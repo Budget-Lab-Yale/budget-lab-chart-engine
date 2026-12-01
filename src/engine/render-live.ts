@@ -16,7 +16,7 @@ import {
   legendInRightColumn,
   resolveLegendPosition,
 } from "./legend-layout.js";
-import { resolveSelections } from "../spec/title.js";
+import { filterRowsBySelections, hasRowFilter, resolveSelections } from "../spec/title.js";
 import type { TidyRow } from "../data/index.js";
 import type { FigureRenderResult } from "./figure.js";
 import { renderChart } from "./index.js";
@@ -93,12 +93,14 @@ export interface MountOptions {
    *  `attachBandCrosshair`, the only attach function this reaches. */
   onHover?: (ctx: BandHoverCtx | null) => void;
   /** Fires after every (re-)render of the chart body: once at mount, once after each width-driven
-   *  resize redraw, once after a title-selector change forces a redraw (for its color accent),
+   *  resize redraw, once after a title-selector change forces a redraw (for its color accent, and
+   *  for a selector with `column` the rows it keeps),
    *  and once after an area chart's legend-driven click-to-restack forces its own redraw
    *  (`phase: "restack"` — pinning/unpinning a series moves it to the bottom of the stack and
    *  re-renders; guarded by `suppressRestack` so the focus hand-back inside that redraw does not
    *  re-enter this branch and double-fire; a reselect that drops a pinned series restacks too, so
-   *  it fires "reselect" then "restack"). A small-multiples figure fires once PER PANE (each
+   *  it fires "reselect" then "restack"; a selector with `column` clears the pins and the restack
+   *  order before its one "reselect" draw). A small-multiples figure fires once PER PANE (each
    *  call's `svg` is that pane's own), rather than once for the figure — there is no single
    *  wrapping SVG to report; small multiples has no restack feature, so `"restack"` never reaches
    *  that path. A bubbling `tbl-render` CustomEvent (same detail) also dispatches from the card
@@ -108,8 +110,9 @@ export interface MountOptions {
    *  blur, or the reset button — with the full active series set. A bubbling `tbl-legend-select`
    *  CustomEvent (same detail) also dispatches from the card root. Distinct from `onSelect`,
    *  which is the title-selector callback — this is the legend's own pin/dim gesture. No-op on a
-   *  chart with no legend. Pins are carried across the mount's own redraws; a redraw whose legend
-   *  no longer has a pinned row drops it and fires this once with what remains. */
+   *  chart with no legend. Pins are carried across the mount's own redraws, except a reselect of a
+   *  selector with `column`, which clears them; a redraw whose legend no longer has a pinned row
+   *  drops it and fires this once with what remains. */
   onLegendSelect?: (ctx: { active: string[] }) => void;
   /** Reparent the floating hover-tooltip card into this element instead of the default
    *  `container.ownerDocument.body`. Opt-in, not the default: the card is positioned
@@ -200,11 +203,6 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   if (opts.spec.small_multiples) return mountFigure(container, opts);
 
   const { spec, rows, width: initialWidth } = opts;
-  // Explicit height (callers / golden path) wins; otherwise horizontal bars grow taller
-  // with the bar/row count and everything else uses the fixed default.
-  const height = opts.height ?? computeChartHeight(spec, rows);
-  // The engine chose the height, not the host (RenderOptions.heightFromModel).
-  const heightFromModel = opts.height == null;
   const doc = container.ownerDocument;
   // See MountOptions.tooltipContainer for why body is the default rather than `container` itself.
   const tooltipContainer = opts.tooltipContainer ?? doc.body;
@@ -232,6 +230,20 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   // later reads see the live state; the header itself is built once and never rebuilt by the
   // resize draw() loop, so the control + its state survive the engine's own re-renders.
   const selections = resolveSelections(spec, opts.selections);
+  // A selector with `column` filters the rows drawn (spec/title.ts filterRowsBySelections). Every
+  // render is handed the live `selections`; a row-sized chart's height and the legend position are
+  // measured from the rows drawn, as the PNG export measures them (buildExportSvg's `drawnRows`).
+  // `rows` itself when no selector filters.
+  const filters = hasRowFilter(spec);
+  const drawnRows = (): TidyRow[] => filterRowsBySelections(spec, rows, selections);
+  // Explicit height (callers / golden path) wins; otherwise horizontal bars grow taller with the
+  // bar/row count and everything else uses the fixed default. Re-measured on a filtering reselect.
+  // A timeline's estimate reads every row, as its export frame does (timelineExportFrame).
+  const measureHeight = (): number =>
+    opts.height ?? computeChartHeight(spec, growsWithRows(spec) ? drawnRows() : rows);
+  let height = measureHeight();
+  // The engine chose the height, not the host (RenderOptions.heightFromModel).
+  const heightFromModel = opts.height == null;
 
   // Color accent feed: a single-series chart driven by a
   // colored title selector adopts the active option's resolved color as its line color, so it
@@ -359,6 +371,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
         ...(timelineOrientation ? { timelineOrientation } : {}),
         ...(restack.order ? { stackOrder: restack.order } : {}),
         ...(accentColor ? { accentColor } : {}),
+        ...(filters ? { selections } : {}),
       });
     } catch (e) {
       // Skipped when a hook (tickLabel, valueLabel, afterRender) tore the mount down. The commit is
@@ -438,7 +451,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
       shapeItems: shapeLegendItems ?? undefined,
       colorTitle: colorLegendTitle,
       shapeTitle: shapeLegendTitle,
-      state: carried?.state,
+      state: life.legendStartState(carried),
     };
     const legendHandle = legendDom.place({
       legendPos,
@@ -625,26 +638,34 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   // else a real mount would fire a mutating, possibly side-effecting hook twice: once uselessly
   // on this throwaway probe, once more on the real draw() below. Every other hook is a pure
   // formatter, unaffected by running against output nobody sees.
+  // Re-run on a filtering reselect, whose legend rows can differ (the selections, as draw() passes
+  // them).
   let prelimLegendItems: NonNullable<ReturnType<typeof renderChart>["legendItems"]> = [];
   let prelimShapeRows = 0;
-  try {
-    const prelimHooks = opts.hooks?.afterRender ? { ...opts.hooks, afterRender: undefined } : opts.hooks;
-    // The accent too, as draw() passes it: without it a single series is painted its base colour,
-    // which under a texture can be one the engine cannot read (validation accepts it wherever the
-    // accent is always painted over it), and the throw would leave the legend placed with no rows.
-    const prelimAccent = currentAccent();
-    const prelim = renderChart(spec, rows, {
-      width: initialCardWidth,
-      height,
-      ...(heightFromModel ? { heightFromModel: true } : {}),
-      hooks: prelimHooks,
-      ...(prelimAccent ? { accentColor: prelimAccent } : {}),
-    });
-    prelimLegendItems = prelim.legendItems ?? [];
-    prelimShapeRows = prelim.shapeLegendItems?.length ?? 0;
-  } catch {
-    // Ignore — draw() will surface the error.
-  }
+  const probeLegend = (): void => {
+    prelimLegendItems = [];
+    prelimShapeRows = 0;
+    try {
+      const prelimHooks = opts.hooks?.afterRender ? { ...opts.hooks, afterRender: undefined } : opts.hooks;
+      // The accent too, as draw() passes it: without it a single series is painted its base colour,
+      // which under a texture can be one the engine cannot read (validation accepts it wherever the
+      // accent is always painted over it), and the throw would leave the legend placed with no rows.
+      const prelimAccent = currentAccent();
+      const prelim = renderChart(spec, rows, {
+        width: initialCardWidth,
+        height,
+        ...(heightFromModel ? { heightFromModel: true } : {}),
+        hooks: prelimHooks,
+        ...(prelimAccent ? { accentColor: prelimAccent } : {}),
+        ...(filters ? { selections } : {}),
+      });
+      prelimLegendItems = prelim.legendItems ?? [];
+      prelimShapeRows = prelim.shapeLegendItems?.length ?? 0;
+    } catch {
+      // Ignore — draw() will surface the error.
+    }
+  };
+  probeLegend();
   // The spec's legend position on a card `cardW` wide, by the export's rule (legendInRightColumn):
   // "right" only for a legend with rows to show. A legend with none — a single series,
   // `series_legend: false` with no other rows, a treemap's flat data — reserves no column, so the
@@ -655,7 +676,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   // column would leave.
   const specPos = (cardW: number): "top" | "right" => {
     if (spec.chartType !== "timeline") {
-      return legendInRightColumn(spec, prelimLegendItems, prelimShapeRows, rows) ? "right" : "top";
+      return legendInRightColumn(spec, prelimLegendItems, prelimShapeRows, drawnRows()) ? "right" : "top";
     }
     // A timeline's position never depends on its row count (only a stacked chart's does), so this
     // check is cheap and skips the orientation layout for every timeline that is not "right".
@@ -678,10 +699,22 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   // Wire the accent-redraw hook (see its declaration above): a title-selector change forces
   // draw() past its same-width/same-legendPos early return, mirroring the area click-to-restack
   // pattern (`life.invalidate()` then a fresh draw() call at the current width/legendPos).
+  // A filtering selector changes the rows drawn: the height and legend position are measured again,
+  // and the pins (with an area chart's restack order) are cleared, since a pinned series may be gone.
   requestAccentRedraw = () => {
     if (life.disposed) return;
     life.invalidate();
-    draw(card.clientWidth || lastOuterWidth || initialCardWidth, currentLegendPos ?? resolvedPos(), "reselect");
+    if (filters) {
+      height = measureHeight();
+      probeLegend();
+      life.clearPins();
+      restack.reset();
+    }
+    draw(
+      card.clientWidth || lastOuterWidth || initialCardWidth,
+      filters ? resolvedPos() : currentLegendPos ?? resolvedPos(),
+      "reselect",
+    );
   };
 
   // Single persistent scrollLeft → translateX for the sticky y-axis overlay.
@@ -806,6 +839,9 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
   // live (parity with mountChart's requestAccentRedraw). Forward-declared: assigned once draw()
   // exists below. See TitleSelectorWiring.afterChange.
   const selections = resolveSelections(spec, opts.selections);
+  // A filtering selector (`column`): every pane draws the rows the live `selections` keep, and a
+  // reselect redraws the grid with them (as mountChart's).
+  const filters = hasRowFilter(spec);
   let requestFigureRedraw: (() => void) | undefined;
   const closeTitleSelectors = buildFigureHeader(
     card, doc, spec, opts.eyebrow,
@@ -861,14 +897,15 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
   // column count BEFORE computing paneW, so the per-pane render width matches the grid cell
   // width even when there are fewer panes than the reflow/config would allow.
   // Counted over the rows renderFigure draws: a pane holding only rows of a section section_order
-  // leaves out is never rendered, so it must not take a grid column.
+  // leaves out is never rendered, and neither is one the active selection empties, so neither may
+  // take a grid column.
   const figCols = resolveColumns(spec, rows);
   const facetCol = figCols.facet;
   const sectionCol = figCols.section;
-  const drawnRows = rowsInSectionOrder(rows, spec.section_order, sectionCol ? (r) => r[sectionCol] as string : null);
+  const sectionRows = rowsInSectionOrder(rows, spec.section_order, sectionCol ? (r) => r[sectionCol] as string : null);
   const paneCount = (): number => {
     const distinct = new Set<string>();
-    for (const r of drawnRows) {
+    for (const r of filterRowsBySelections(spec, sectionRows, selections)) {
       const v = facetCol ? r[facetCol] : undefined;
       if (typeof v === "string" && v !== "") distinct.add(v);
     }
@@ -939,6 +976,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
             columns: cols,
             hooks: opts.hooks,
             ...(accentColor ? { accentColor } : {}),
+            ...(filters ? { selections } : {}),
           })
         : renderFigure(spec, rows, {
             width: paneW,
@@ -946,6 +984,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
             columns: cols,
             hooks: opts.hooks,
             ...(accentColor ? { accentColor } : {}),
+            ...(filters ? { selections } : {}),
           });
     } catch (e) {
       // Skipped when a hook in a pane's render tore the mount down. Invalidated, as mountChart's
@@ -980,6 +1019,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
     life.setSvgs(fig.panes.map((p) => (p.svg as SVGSVGElement | undefined) ?? undefined));
     // Read before the old legend leaves the DOM: focus falls to <body> once it does.
     const carried = life.carryLegend();
+    const legendState = life.legendStartState(carried);
     legendSlot.replaceChildren();
     // Highlight root = the grid, so legend hover/pin dims [data-series] across EVERY pane SVG.
     // Each pane registers its value-pill driver here; the legend fires them all on highlight.
@@ -1000,7 +1040,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
           shapeItems: fig.shapeLegendItems ?? undefined,
           colorTitle: fig.colorLegendTitle,
           shapeTitle: fig.shapeLegendTitle,
-          state: carried?.state,
+          state: legendState,
           abandoned: life.isDisposed,
         })
       : null;
@@ -1116,10 +1156,12 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
 
   const initialWidth = card.clientWidth || opts.width || 720;
   // On a selection change, re-render the grid so the accent tracks the active option. Reset the
-  // width-keyed guard (sig is width-only) so the same-width re-render isn't skipped.
+  // width-keyed guard (sig is width-only) so the same-width re-render isn't skipped. A filtering
+  // selector clears the pins too, as mountChart's.
   requestFigureRedraw = () => {
     if (life.disposed) return;
     life.invalidate();
+    if (filters) life.clearPins();
     draw(card.clientWidth || initialWidth, "reselect");
   };
   draw(initialWidth, "mount");

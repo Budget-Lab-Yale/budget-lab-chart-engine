@@ -75,6 +75,8 @@ export interface RestackController {
   readonly order: string[] | undefined;
   /** The full series list of the latest successful draw, in its default order. */
   setSeries(names: string[]): void;
+  /** Back to the spec's own order, for a redraw that clears the pins (a filtering title selector). */
+  reset(): void;
   /** Called from a draw's legend onHighlight on an area chart. When the pins changed the stack
    *  order, re-renders through `redraw` (draw() in phase "restack") and morphs the bands from
    *  `svg`, the svg of the draw whose legend fired. Throws what `redraw` threw, after reporting
@@ -104,6 +106,9 @@ export function createRestackController(deps: {
     },
     setSeries(names) {
       currentSeriesNames = names;
+    },
+    reset() {
+      restackOrder = undefined;
     },
     update(active, svg, redraw) {
       if (!suppressRestack) {

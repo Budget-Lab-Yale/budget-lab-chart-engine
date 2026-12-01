@@ -151,6 +151,7 @@ export class LiveLifecycle<K> {
   private svgs: Array<SVGSVGElement | undefined> = [];
   private legendHandle: LegendHandle | null = null;
   private committed: K | null = null;
+  private pinsCleared = false;
 
   constructor(private readonly card: HTMLElement) {}
 
@@ -242,6 +243,22 @@ export class LiveLifecycle<K> {
   /** Read before the old legend leaves the DOM: focus falls to <body> once it does. */
   carryLegend(): CarriedLegend | null {
     return carryLegend(this.legendHandle);
+  }
+
+  /** A filtering title-selector change (`title_selectors.<key>.column`): the next legend built starts
+   *  with no pins, since a pinned key may no longer be drawn. The carried state still holds them, so
+   *  `adoptLegend` reports them dropped and the host is told once. */
+  clearPins(): void {
+    this.pinsCleared = true;
+  }
+
+  /** The state a rebuilt legend starts from: `carried`'s, less every pin after `clearPins()`. Called
+   *  once per legend build, which consumes a `clearPins()` request. */
+  legendStartState(carried: CarriedLegend | null): LegendState | undefined {
+    const cleared = this.pinsCleared;
+    this.pinsCleared = false;
+    if (!carried) return undefined;
+    return cleared ? { ...carried.state, pins: { series: [], annotations: [], shapes: [] } } : carried.state;
   }
 
   /** Make `handle` the current legend; true when it dropped a pin `carried` held. */

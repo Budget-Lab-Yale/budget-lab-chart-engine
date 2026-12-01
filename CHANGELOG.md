@@ -35,7 +35,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   to each selection); a categorical axis follows the rows drawn.
   Colours and shape markers are assigned over every row; the legend lists only the series drawn.
   Small multiples included. `renderChart`/`renderFigure` take `selections` (absent = the defaults),
-  and the PNG export draws the selection it is given. Download data still returns every row.
+  and the PNG export draws the selection it is given. Live charts and small multiples draw the
+  active option's rows and redraw on a change, which clears legend pins; a horizontal bar chart's
+  height and the legend column follow the rows drawn, as in the PNG. Download data still returns
+  every row.
   Validation: some row must have `column`, every non-`all` option must match a row, at most one
   `all`, `all` needs `column`, and every combination of options must keep a drawn row (more than
   10,000 combinations is an error). A selector without `column` is unchanged. No existing figure
