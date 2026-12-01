@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// `palette: extended`: slots 1-14 stay the house palette; slots 15+ are engine-computed hues at the
-// house lightness and chroma (golden-angle steps in CIE LCh), each at least ΔE76 10 from every
+// `palette: extended`: slots 1-14 stay the house palette; slots 15+ are engine-computed hues aimed at
+// the house lightness and chroma (golden-angle steps in CIE LCh, clipped into sRGB), each at least ΔE76 10 from every
 // earlier slot, instead of cycling the light tier again. Absent, nothing changes.
 import { describe, it, expect } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
@@ -86,13 +86,36 @@ describe("tblColorScale / extendedHue", () => {
     for (const c of tblColorScale(40, { extended: true }).slice(14)) expect(tokenHexes.has(c.toLowerCase())).toBe(false);
   });
 
-  it("extended: computed hues sit at the house lightness and chroma (mean of the 7 base hues)", () => {
+  it("extended: in-gamut hues hit the house L*/chroma; the five sRGB-clipped blue-greens are paler and lighter", () => {
     const L = d3.mean(BASE, (c: string) => d3.lch(c).l)!;
     const C = d3.mean(BASE, (c: string) => d3.lch(c).c)!;
-    // In-gamut slots match exactly up to hex rounding; a clamped slot can drift, so check the first.
-    const first = d3.lch(extendedHue(0));
-    expect(first.l).toBeCloseTo(L, 0);
-    expect(first.c).toBeCloseTo(C, 0);
+    const CLIPPED = new Set([16, 18, 22, 26, 29]);
+    const scale = tblColorScale(33, { extended: true });
+    for (let slot = 15; slot <= 33; slot++) {
+      const hex = scale[slot - 1]!;
+      const lch = d3.lch(hex);
+      // Unclipped, the colour is what the target asked for: re-aiming at its own hue round-trips.
+      const target = d3.lch(L, C, lch.h);
+      const inGamut = [target.rgb().r, target.rgb().g, target.rgb().b].every((v) => v >= -0.5 && v <= 255.5);
+      expect(inGamut, `slot ${slot} ${hex}`).toBe(!CLIPPED.has(slot));
+      if (CLIPPED.has(slot)) {
+        expect(lch.c, `slot ${slot} chroma`).toBeLessThan(C - 5);
+        expect(lch.l, `slot ${slot} L*`).toBeGreaterThan(L);
+        expect(lch.h, `slot ${slot} hue (blue-green)`).toBeGreaterThan(150);
+        expect(lch.h, `slot ${slot} hue (blue-green)`).toBeLessThan(250);
+      } else {
+        expect(Math.abs(lch.l - L), `slot ${slot} L*`).toBeLessThan(0.5);
+        expect(Math.abs(lch.c - C), `slot ${slot} chroma`).toBeLessThan(0.5);
+      }
+    }
+  });
+
+  it("extended: slots 15-33 are pinned (a change here recolours published figures)", () => {
+    expect(tblColorScale(33, { extended: true }).slice(14)).toEqual([
+      "#c25747", "#008f6c", "#8d770f", "#008bb9", "#c84c77", "#4f78d3", "#b3632e", "#008f8c", "#b357a7",
+      "#708014", "#c75159", "#008e59", "#816cca", "#9d7018", "#008daa", "#c44e8a", "#4c872a", "#127ed4",
+      "#a45eb6",
+    ]);
   });
 
   it("extended: deterministic, and extendedHue(0) is pinned", () => {

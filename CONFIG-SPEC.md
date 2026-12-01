@@ -1800,7 +1800,9 @@ hues, then their seven `-light` variants. By default the 15th series and on repe
 variants from the start, so the 15th series is drawn in the 8th series' colour.
 
 `palette: extended` keeps the first 14 colours and gives the 15th series and on hues the engine
-computes, at the average lightness and chroma of the seven categorical hues. Through the 33rd
+computes, aimed at the average lightness and chroma of the seven categorical hues. A hue that sRGB
+cannot show at that chroma is clipped into sRGB, so it comes out less saturated and slightly
+lighter than the rest (five of the first 19 computed colours, all blue-greens). Through the 33rd
 series, each computed colour differs from each of the other 32 colours by at least 10 (CIE76 ΔE);
 past that the colours come closer together, though no two are the same through the 900th series.
 They are deterministic: the same series get the same colours on every render, and adding a series
