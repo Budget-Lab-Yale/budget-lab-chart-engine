@@ -552,6 +552,11 @@ function figureBinThresholds(
   return histogramThresholds(values, spec.histogram, isTemporal);
 }
 
+/** A stacked chart shaded by stack position (`barStack.mono.base`) rather than by palette. */
+function isMonoStack(spec: ChartSpec): boolean {
+  return spec.chartType === "stacked" && spec.barStack?.mono?.base != null;
+}
+
 /** ONE value-axis domain over several probes' own: the union of their domains. A lone yAxisPolicy
  *  bound's ascending fallback is decided over the whole set (Ruling 74): whenever another probe
  *  ascends on its own, a probe whose own axis needed it (nothing on the bound's open side) contributes
@@ -631,7 +636,8 @@ function measuredSelections(spec: ChartSpec): Iterable<Record<string, string>> {
  * small-multiples figure's probes do: a continuous x range (`sharedX`), `x_ticks: data` positions,
  * and the series list colours and markers index (`paletteSeries`, so a series keeps its palette, ramp
  * and group position). A point chart's separate shape channel takes its marker list from every row
- * the same way, and a raw histogram bins at thresholds over every row. The value-axis domain
+ * the same way, a mono stack ranks its shades over every row (`monoBasisRows`), and a raw histogram
+ * bins at thresholds over every row. The value-axis domain
  * (`yDomain`) is the union of the selections' own (R15, see SelectionDomains; explicit `yAxisPolicy`
  * bounds are already in each). A categorical axis is left to the filtered rows. Undefined when no
  * selector filters, which leaves every other chart's render untouched.
@@ -686,6 +692,7 @@ export function selectorFilterOptions(
       yDomain,
       paletteSeries: opts.paletteSeries ?? probe.paletteSeries,
       ...(paletteShapes && !opts.paletteShapes ? { paletteShapes } : {}),
+      ...(isMonoStack(spec) && !opts.monoBasisRows ? { monoBasisRows: rows } : {}),
     },
   };
 }
@@ -965,8 +972,8 @@ export function renderFigure(
     return p;
   };
   // Under a filtering selector, what a pane takes from every row of it beyond the mode's own options:
-  // its bin edges and a histogram's bin span (which `sharesXRange` leaves to each pane). Its value
-  // axis is the mode's (selectionYDomains).
+  // its bin edges, a histogram's bin span (which `sharesXRange` leaves to each pane) and a mono
+  // stack's shade ranking. Its value axis is the mode's (selectionYDomains).
   const filterPaneOpts = (value: string): Partial<RenderOptions> => {
     if (!filtering) return {};
     const bins = paneBins(value);
@@ -974,6 +981,7 @@ export function renderFigure(
     return {
       ...(bins ? { binThresholds: bins } : {}),
       ...(histX ? { sharedX: { data: histX, scale: histX } } : {}),
+      ...(isMonoStack(spec) ? { monoBasisRows: allPaneRowsOf(value) } : {}),
     };
   };
 

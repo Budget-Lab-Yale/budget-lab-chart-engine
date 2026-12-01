@@ -34,7 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   one at a time (a stack, area, waterfall or histogram counts only rows drawn together), and a
   numeric or date x-axis and histogram bins span every row, so none of them move between options;
   a categorical axis follows the rows drawn.
-  Colours and shape markers are assigned over every row; the legend lists only the series drawn.
+  Colours, mono stack shades and shape markers are assigned over every row; the legend lists only
+  the series drawn.
   Small multiples included. `renderChart`/`renderFigure` take `selections` (absent = the defaults),
   and the PNG export draws the selection it is given. Live charts and small multiples draw the
   active option's rows and redraw on a change; moving a filtering selector to another option clears

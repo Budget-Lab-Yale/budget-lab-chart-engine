@@ -169,9 +169,9 @@ every option, beside the one industry chosen, and an `all: true` option draws ev
   `yAxisPolicy.min`/`max` still sets its end. A numeric or date x-axis spans every row, a histogram
   bins every option at the same edges, and `x_ticks: data` puts ticks on every row's x values. A
   categorical axis shows only the categories of the rows drawn.
-- **Colours and legend.** Palette positions, `series_ramp` shades and a point chart's
-  `columns.shape` markers are assigned over every row, so a series keeps its colour (and a shape its
-  marker) under every option. `series_order` still filters and orders. The legend lists only the
+- **Colours and legend.** Palette positions, `series_ramp` shades, a `barStack.mono` stack's shades
+  and a point chart's `columns.shape` markers are assigned over every row, so a series keeps its
+  colour (and a shape its marker) under every option. `series_order` still filters and orders. The legend lists only the
   series drawn.
 - **Small multiples.** Each pane draws the rows kept in it, and a pane with none is left out. The
   shared value axis is the union over every selection and pane; in `mode: per-pane`, each pane's

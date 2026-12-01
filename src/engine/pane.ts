@@ -152,6 +152,11 @@ export interface RenderOptions {
    *  takes its colour from `paletteSeries`; the pane's own shape list still decides what it draws.
    *  Absent (single chart) → the pane's own list, unchanged. */
   paletteShapes?: string[];
+  /** A mono stack (`barStack.mono.base`) under a filtering title selector: the rows its shades are
+   *  ranked over, every row (of the pane), as `paletteSeries` positions colours, so a series keeps
+   *  its shade under every option. Absent → this pane's own rows (with every section, when
+   *  section_order leaves one out), unchanged. Ignored by every other chart. */
+  monoBasisRows?: TidyRow[];
   /** Small multiples: how many DISTINCT series the figure draws (rows in its drawn panes, through
    *  series_order). A pane's own list can undercount it. Read by the stacked builder's net dot
    *  (spec/bar-stack.ts drawsNetDots). Absent (single chart) → the pane's own distinct count. */
@@ -301,7 +306,11 @@ export function renderPane(
   const allSections = !opts.paletteSeries || monoStack ? rowsWithEverySection(spec, rows, cols, adapter, data) : undefined;
   const paletteSeries = opts.paletteSeries ?? seriesBeforeSectionScope(spec, allSections, data);
   const paneOpts = paletteSeries ? { ...opts, paletteSeries } : opts;
-  const monoBasis = monoStack && allSections ? scopeToSeries(spec, allSections) : undefined;
+  const monoRows =
+    monoStack && opts.monoBasisRows
+      ? prepareRows({ ...spec, section_order: undefined }, opts.monoBasisRows, cols, adapter)
+      : allSections;
+  const monoBasis = monoStack && monoRows ? scopeToSeries(spec, monoRows) : undefined;
   // In the row order the full render sums them (assemblePaneResult sorts its rows the same way): a
   // series' sign is a float sum, so a different order can flip a near-cancelling one and swap shades.
   if (monoBasis) sortByCategoryOrder(spec, monoBasis.dataInScope);
