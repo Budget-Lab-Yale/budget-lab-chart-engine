@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
-// `series_styles.<key>.bold` (line charts only): a 3px stroke drawn over every non-bold series, a
-// thicker legend swatch live and in the PNG export, and a validation error on any other chart type.
+// `series_styles.<key>.bold` (line charts only): a 3px stroke drawn over every non-bold series (a
+// series_groups member stays beneath the ungrouped series), a thicker legend swatch live and in the
+// PNG export, and a validation error on any other chart type.
 import { describe, it, expect } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
@@ -64,6 +65,15 @@ describe("bold series (series_styles.<key>.bold)", () => {
     for (const p of linePaths(svg)) {
       expect(p.getAttribute("stroke")?.toLowerCase()).toBe(colors.get(p.getAttribute("data-series")!)?.toLowerCase());
     }
+  });
+
+  it("the exception: a bold series_groups member stays beneath a non-bold ungrouped series, live and in the export", () => {
+    const spec = line({ series_styles: { B: { bold: true } }, series_groups: [{ label: "G", series: ["B", "C"] }] });
+    const order = (svg: Element) => linePaths(svg).map((p) => p.getAttribute("data-series"));
+    // Members first (non-bold C, then bold B), then the ungrouped A.
+    expect(order(renderChart(spec, ROWS).svg)).toEqual(["C", "B", "A"]);
+    expect(order(buildExportSvg(spec, ROWS))).toEqual(["C", "B", "A"]);
+    expect(widthsBySeries(renderChart(spec, ROWS).svg).B).toEqual(["3"]);
   });
 
   it("bold + dashed: 3px AND the dash array; the bold dashed line still paints above non-bold solid", () => {

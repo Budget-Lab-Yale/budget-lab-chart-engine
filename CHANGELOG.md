@@ -8,7 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ### Added
 - `series_styles.<key>.bold: true` (line charts, small multiples included): the series draws at
-  3px instead of 2, over every line that is not bold, with a heavier legend key live and in the PNG export.
+  3px instead of 2, over every line that is not bold (a bold `series_groups` member stays beneath
+  every ungrouped series), with a heavier legend key live and in the PNG export.
   Combines with `dashed`. A validation error on any other chart type. No existing figure changes.
 - `palette: extended`: series 15 and on take engine-computed hues (aimed at the house lightness
   and chroma, a few blue-greens less saturated where sRGB clips them; deterministic; at least ΔE 10

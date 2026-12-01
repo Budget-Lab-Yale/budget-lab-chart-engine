@@ -444,6 +444,17 @@ describe("series_groups: one member present", () => {
     document.body.innerHTML = "";
   });
 
+  it("CONFIG-SPEC annotation legend: a lone grouped series with a keyed annotation keeps its group row beside the annotation row", () => {
+    const annotations = { yAxis: [{ y: 2, label: "Threshold", legend: true }] };
+    const spec = GROUPED({ annotations });
+    expect(renderChart(spec, ONE).legendItems!.map((r) => r.label)).toEqual(["Industries", "Threshold"]);
+    const labels = exportedLabels(buildExportSvg(spec, ONE));
+    expect(labels).toContain("Industries");
+    expect(labels).toContain("Threshold");
+    // Control: the same series ungrouped gets a legend of the annotation row alone.
+    expect(renderChart(line({ annotations }), ONE).legendItems!.map((r) => r.label)).toEqual(["Threshold"]);
+  });
+
   it("a lone ungrouped series still draws no legend (unchanged)", () => {
     expect(renderChart(line(), ONE).legendItems).toBeNull();
   });
