@@ -428,6 +428,11 @@ export const CHART_SPEC_SCHEMA = {
     series_order: { type: "array", items: { type: "string" }, uniqueItems: true },
     series_colors: { type: "object", additionalProperties: { type: "string" } },
     palette: { type: "string", enum: ["extended"] },
+    // The 7 categorical hues and their Style-Guide aliases (theme tokens `scales` / `aliases`).
+    series_ramp: {
+      type: "string",
+      enum: ["blue", "amber", "violet", "green", "red", "rose", "russet", "purple", "pink", "yellow", "brown"],
+    },
     // A closed enum, so an unrecognised hatch (including a matplotlib density repeat like "//")
     // fails at load rather than silently rendering a flat fill.
     series_patterns: {

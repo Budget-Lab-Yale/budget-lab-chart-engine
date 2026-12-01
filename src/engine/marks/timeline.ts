@@ -415,7 +415,7 @@ export function renderTimeline(spec: ChartSpec, rows: TidyRow[], opts: RenderOpt
   const width = opts.width ?? 720;
   const orientation = opts.timelineOrientation ?? spec.orientation ?? "horizontal";
   const { layout, events, seriesNames, lanesOn } = build(spec, rows, width, orientation, opts.timelineBudgetWidth);
-  const colors = buildColorMap(seriesNames, spec.series_colors, undefined, { palette: spec.palette });
+  const colors = buildColorMap(seriesNames, spec.series_colors, undefined, { palette: spec.palette, ramp: spec.series_ramp });
   const svg = draw(opts.document ?? document, layout, events, colors);
 
   const seriesLabels = spec.series_labels ?? {};

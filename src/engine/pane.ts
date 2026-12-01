@@ -688,7 +688,7 @@ function assemblePaneResult(
   monoBasis?: MarkContext["monoBasis"],
 ): PaneResult {
   const { seriesNames, dataInScope } = scopeToSeries(spec, data);
-  const colors = buildColorMap(seriesNames, spec.series_colors, opts.paletteSeries, { palette: spec.palette });
+  const colors = buildColorMap(seriesNames, spec.series_colors, opts.paletteSeries, { palette: spec.palette, ramp: spec.series_ramp });
   // Single-series charts driven by a colored inline title selector (e.g. a by-industry picker)
   // adopt the selector's color, so the line matches the selector's tinted label. Multi-series
   // charts keep their distinct palette/series_colors untouched — see RenderOptions.accentColor.

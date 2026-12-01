@@ -547,6 +547,16 @@ function colorErrors(spec: ChartSpec): string[] {
   return errors;
 }
 
+/** `series_ramp` sets every unlisted series' colour, as `palette: extended` and a mono stack's tonal
+ *  tiers also do; with either, one of the two would be silently ignored. */
+function seriesRampConflictErrors(spec: ChartSpec): string[] {
+  if (spec.series_ramp === undefined) return [];
+  const errors: string[] = [];
+  if (spec.palette !== undefined) errors.push(`series_ramp cannot be combined with palette: ${spec.palette}`);
+  if (spec.barStack?.mono !== undefined) errors.push(`series_ramp cannot be combined with barStack.mono`);
+  return errors;
+}
+
 /** `series_styles.<key>.bold` is drawn by the line mark builder only (marks/line.ts). Every other
  *  chart type would ignore it, so reject it there. `bold: false` asks for nothing and passes. */
 function boldSeriesChartTypeError(spec: { chartType?: unknown; series_styles?: Record<string, { bold?: boolean }> }): string | null {
@@ -893,7 +903,7 @@ function legendAndRugErrors(spec: ChartSpec): string[] {
  *  must be classified here rather than silently accepted and ignored on a timeline. */
 export const TIMELINE_ALLOWED_FIELDS: readonly string[] = [
   "chartType", "columns", "title", "subtitle", "source", "note", "x_axis_title", "xAxisType",
-  "series_order", "series_colors", "series_labels", "palette", "projected_field",
+  "series_order", "series_colors", "series_labels", "palette", "series_ramp", "projected_field",
   "orientation", "legendPosition", "legend", "series_legend", "data", "tags", "timeline",
 ];
 
@@ -967,6 +977,9 @@ export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
   "projected_style", "orientation", "valueLabels", "barStack", "waterfall", "histogram", "timeline",
   "series_marker", "connector", "dot_radius", "gap_annotation", "value_axis_title", "highlightSeries",
   "small_multiples",
+  // A treemap shades each group's tiles within a band around the group's colour, so groups on
+  // adjacent ramp tiers would share shades.
+  "series_ramp",
 ];
 
 const TREEMAP_ALLOWED_COLUMNS: readonly string[] = ["x", "value", "series"];
@@ -1053,6 +1066,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   legendAndRugErrors,
   single(highlightSeriesChartTypeError),
   single(boldSeriesChartTypeError),
+  seriesRampConflictErrors,
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>

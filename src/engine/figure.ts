@@ -624,7 +624,7 @@ export function renderFigure(
     ? spec.series_order.filter((s) => seenSeries.has(s))
     : seriesEncountered;
   rows = inSectionOrder(spec, cols, rows);
-  const figureColors = buildColorMap(figureSeries, spec.series_colors, undefined, { palette: spec.palette });
+  const figureColors = buildColorMap(figureSeries, spec.series_colors, undefined, { palette: spec.palette, ramp: spec.series_ramp });
   // Mirrors assemblePaneResult: a figure that resolves to ONE series adopts the title selector's
   // colour, so the figure-level legend matches the panes.
   if (opts.accentColor && figureSeries.length === 1) {

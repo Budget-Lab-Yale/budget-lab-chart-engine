@@ -275,3 +275,30 @@ export function monoScale(base: string, n: number): string[] {
   const count = Math.min(n, MONO_TIERS.length);
   return MONO_TIERS.slice(0, count).map((tier) => scale[tier] as string);
 }
+
+/**
+ * `n` evenly spaced shades of one hue for spec `series_ramp`, LIGHTEST first: shade i sits at
+ * position p = i * 6 / (n - 1) along tiers 100..700 (one series: tier 400).
+ *
+ * - n <= 7: the tier at round(p), so every shade is a palette token.
+ * - n > 7: an integer p is that tier exactly; otherwise the CIELAB interpolation between the two
+ *   tiers either side of p, as 8-bit hex — engine-computed, not a token (the same interpolation
+ *   treemap-labels.ts `treemapShades` uses for its half-steps).
+ * - `hue` is one of the 7 categorical hues or a Style-Guide alias; throws otherwise, as monoScale.
+ */
+export function rampScale(hue: string, n: number): string[] {
+  if (!Number.isInteger(n) || n < 1) throw new RangeError(`rampScale: n must be a positive integer, got ${n}`);
+  const canonical = (tokens.aliases as Record<string, string>)[hue] ?? hue;
+  const scale = (tokens.scales as Record<string, Record<string, string>>)[canonical];
+  if (!scale) throw new Error(`rampScale: "${hue}" is not a known categorical hue`);
+  const tiers = MONO_TIERS.slice().reverse().map((t) => scale[t] as string); // 100..700
+  const last = tiers.length - 1;
+  if (n === 1) return [tiers[3] as string];
+  return Array.from({ length: n }, (_, i) => {
+    const p = (i * last) / (n - 1);
+    if (n <= tiers.length) return tiers[Math.round(p)] as string;
+    const lo = Math.floor(p);
+    if (lo === p) return tiers[lo] as string;
+    return d3.color(d3.interpolateLab(tiers[lo] as string, tiers[lo + 1] as string)(p - lo))!.formatHex().toUpperCase();
+  });
+}

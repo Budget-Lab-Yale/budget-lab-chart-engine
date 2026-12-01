@@ -639,6 +639,10 @@ export interface ChartSpec {
   /** `"extended"`: series 15 and on take engine-computed hues (engine/palette.ts `extendedHue`)
    *  instead of repeating the light tier. Slots 1-14 are unchanged. Absent: today's palette. */
   palette?: "extended";
+  /** A categorical hue (or Style-Guide alias): the series take evenly spaced shades of it, lightest
+   *  first (engine/palette.ts `rampScale`), in palette order, less any with a `series_colors` entry.
+   *  Not with `palette: extended` or `barStack.mono`; not on a treemap. */
+  series_ramp?: "blue" | "amber" | "violet" | "green" | "red" | "rose" | "russet" | "purple" | "pink" | "yellow" | "brown";
   /** `{ <seriesKey>: hatch }` — a TEXTURE for the series' fill, alongside its colour, on the chart
    *  types whose marks are filled areas (bar, stacked, area, histogram, waterfall). The six values
    *  are matplotlib's hatch characters, and each is a picture of its own result: `"/"` `"\\"`

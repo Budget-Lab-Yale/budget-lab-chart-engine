@@ -1,28 +1,51 @@
 // Series palette construction. Lives below index.ts so the chart renderers that need it (pane.ts,
 // figure.ts, marks/timeline.ts, marks/treemap.ts) import it without importing the entry point.
-import { tblColorScale, resolveColor } from "./palette";
+import { tblColorScale, rampScale, resolveColor } from "./palette";
 import { ownValue } from "../spec/own-key";
 
 /** Options shared by every chart type's colour assignment; each mirrors a ChartSpec field. */
 export interface ColorMapOptions {
   /** ChartSpec `palette`: `"extended"` gives slots 15+ computed hues (palette.ts `extendedHue`). */
   palette?: "extended" | undefined;
+  /** ChartSpec `series_ramp`: a hue; the ramp series (`rampSeries`) take `rampScale` shades. */
+  ramp?: string | undefined;
+}
+
+/** The series that take a `series_ramp` shade, in ramp order (lightest first): the palette order
+ *  (`paletteOrder`, else `seriesNames`, plus any series it doesn't name), less every series with a
+ *  `series_colors` entry. The one place that decides who takes a ramp position. */
+function rampSeries(
+  seriesNames: string[],
+  seriesColorsCfg: Record<string, string> | undefined,
+  paletteOrder: string[] | undefined,
+): string[] {
+  const order = paletteOrder ? [...paletteOrder, ...seriesNames.filter((s) => !paletteOrder.includes(s))] : seriesNames;
+  return order.filter((s) => !resolveColor(ownValue(seriesColorsCfg, s)));
 }
 
 /** Series → colour. The palette is assigned BY POSITION, and `paletteOrder` (small multiples: the
  *  figure's full series list) decides whose position counts — see RenderOptions.paletteSeries.
- *  Absent, or a series it doesn't name, falls back to the position in `seriesNames`. */
+ *  Absent, or a series it doesn't name, falls back to the position in `seriesNames`. With
+ *  `opts.ramp`, the position is in `rampSeries` instead and the colour comes from `rampScale`. */
 export function buildColorMap(
   seriesNames: string[],
   seriesColorsCfg?: Record<string, string>,
   paletteOrder?: string[],
   opts?: ColorMapOptions,
 ): Map<string, string> {
+  const m = new Map<string, string>();
+  if (opts?.ramp) {
+    const ramped = rampSeries(seriesNames, seriesColorsCfg, paletteOrder);
+    const shades = ramped.length ? rampScale(opts.ramp, ramped.length) : [];
+    for (const s of seriesNames) {
+      m.set(s, resolveColor(ownValue(seriesColorsCfg, s)) || (shades[ramped.indexOf(s)] as string));
+    }
+    return m;
+  }
   const order = paletteOrder ?? [];
   const palette = tblColorScale(Math.max(seriesNames.length, order.length), {
     extended: opts?.palette === "extended",
   });
-  const m = new Map<string, string>();
   seriesNames.forEach((s, i) => {
     const override = resolveColor(ownValue(seriesColorsCfg, s));
     const at = order.indexOf(s);

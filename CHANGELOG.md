@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   apart through series 33) instead of repeating the light tier.
   Series 1–14 are unchanged. Every chart type that colours series by position, small multiples,
   timelines and treemap groups included, live and in the PNG export. No existing figure changes.
+- `series_ramp: <hue>` (one of the seven categorical hues or an alias): the series take evenly
+  spaced shades of that hue, tier 100 to tier 700, in `series_order` (else data order). Up to seven
+  series use tonal tiers only; more get engine-computed in-between shades. A `series_colors` entry
+  takes no shade. Small multiples and timelines included, live and in the PNG export. A validation
+  error on a treemap and with `palette: extended` or `barStack.mono`. No existing figure changes.
+- CONFIG-SPEC: the timeline and treemap accepted-field lists now name `palette`, which both accept.
 
 ## [1.20.0] - 2026-10-20
 

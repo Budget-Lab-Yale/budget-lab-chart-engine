@@ -245,6 +245,7 @@ The series **column** is set via `columns.series`. These options reference the s
 | `series_order` | array | Render order. **Also an inclusion filter** — when it lists at least one series, only listed series render (an empty `series_order: []` filters nothing). On an area chart it is also the bottom→top stack order. **A stacked bar chart does not stack in `series_order`:** each category's segments stack in the order that category's rows appear in the data, and `series_order` sets which series draw, the legend order and the colours. To set a stacked bar's stack order, use `barStack.stackOrder` (see [Bar / stacked-bar options](#bar--stacked-bar-options)). Without it, the per-segment `valueLabels` assume each category's rows arrive in `series_order`, so in a category whose rows arrive in another order a label can be drawn inside a segment it does not name. **A treemap is the exception:** there it neither filters nor orders the layout — every group draws, largest first — and only sets the groups' hue order and breaks ties between equal group totals (see [Treemap options](#treemap-options)). Entries must be unique: a series listed twice is a validation error naming it. |
 | `series_colors` | object | `{ <seriesKey>: color }`. Overrides palette assignment. `color` is a palette name or a CSS color (see [Colors](#colors)). On a treemap the key is a group, and the colour picks that group's hue family or, off the hue ramps, fills its tiles as written (see [Treemap options](#treemap-options)). |
 | `palette` | string | `extended` is the only value. Series 15 and on take hues the engine computes instead of repeating the palette's light tier; series 1–14 keep their colours. Absent, the palette is unchanged. Any chart type whose series take palette colours in order, small multiples, timelines and treemap groups included. See [Palette](#palette). |
+| `series_ramp` | string | A hue: `blue`, `amber`, `violet`, `green`, `red`, `rose` or `russet`, or an alias (`purple`, `pink`, `yellow`, `brown`). The series take evenly spaced shades of that hue, lightest first, in `series_order` (without it, in the order the series first appear in the data). See [Palette](#palette). |
 | `series_patterns` | object | `{ <seriesKey>: hatch }` — a **texture** for the series' fill, alongside its color. Filled chart types only (`bar`, `stacked`, `area`, `histogram`, `waterfall`); rejected elsewhere. See [Series textures](#series-textures). |
 | `series_styles` | object | `{ <seriesKey>: { dashed: true, bold: true } }`. Two flags, each optional, and they combine. `dashed` draws a line series dashed throughout. `bold` draws a line series at 3px instead of 2 and paints it over every line that is not bold; its legend key is drawn heavier too, in the PNG export as well. `bold` is for `chartType: line` only (small multiples included): `bold: true` on any other chart type is a validation error. |
 | `series_labels` | object | `{ <seriesKey>: "Display name" }`. Lets the CSV use short keys while the legend/tooltip show full names. |
@@ -957,7 +958,7 @@ vertical render draws those on one track).
 
 **Accepted fields.** A timeline accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
 `xAxisType`, `data`, `tags`, `columns` (roles `x`, `end`, `label`, `description`, `date_label`,
-`series`), `series_order`, `series_colors`, `series_labels`, `projected_field`, `orientation`,
+`series`), `series_order`, `series_colors`, `series_labels`, `palette`, `series_ramp`, `projected_field`, `orientation`,
 `legend`, `legendPosition`, `series_legend`, `x_axis_title` (with `timeline.axis`) and `timeline`.
 Every other field is a validation error — among them `annotations`, `overlays`, `shading`, `rug`,
 `confidence_bands`, `small_multiples`, `title_selectors`, every `tooltip_*` field, `chrome`,
@@ -1147,9 +1148,9 @@ right-hand legend), and on more than seven groups with no `series_colors` set.
 
 **Accepted fields.** A treemap accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
 `xAxisType`, `data`, `tags`, `columns` (roles `x`, `value`, `series`), `series_order`,
-`series_colors`, `series_labels`, `value_format`, `tooltip_decimals`, `chrome` (`chrome.tooltip`
+`series_colors`, `series_labels`, `palette`, `value_format`, `tooltip_decimals`, `chrome` (`chrome.tooltip`
 only), `legend`, `legendPosition`, `series_legend` and `treemap`. Every other field is a validation
-error — among them `value_prefix` and `value_suffix` (use `value_format`), `annotations`,
+error — among them `value_prefix` and `value_suffix` (use `value_format`), `series_ramp`, `annotations`,
 `overlays`, `small_multiples`, the top-level `shading`, every axis field and every other chart
 type's options — as is any other column role.
 
@@ -1809,7 +1810,22 @@ They are deterministic: the same series get the same colours on every render, an
 never changes the colour of an earlier one. Computed colours are not palette tokens and have no
 names a figure can set. `series_colors` still overrides any series, and the override does not move
 another series' colour. In small multiples a series has the same colour in every pane and in the figure legend. The PNG
-export draws the same colours as the live chart.
+export draws the same colours as the live chart. `palette: extended` cannot be combined with
+`series_ramp`; the pair is a validation error.
+
+`series_ramp: <hue>` colours the series with shades of one hue instead, for series that have an
+order: the first series is tier `100`, the last tier `700`, and the rest are evenly spaced between,
+each darker than the one before. The order is `series_order`, or without it the order the series
+first appear in the data. A single series is tier `400`. With up to seven series every shade is a
+tonal tier: three series are `100`, `400` and `700`, seven are `100` through `700`. With more than
+seven, a series that falls between two tiers takes a shade the engine computes between them (CIELAB
+interpolation), which is not a palette token. A series with a `series_colors` entry keeps that
+colour and takes no shade, so the other series still run from `100` to `700`: eight series with
+one of them set to `black` give the other seven tiers `100` through `700`. In small multiples a
+series has the same shade in every pane and in the figure legend, and the PNG export draws the same
+shades as the live chart. `series_ramp` applies to the chart types `palette: extended` does except
+the treemap, where it is a validation error (a treemap already shades each group's tiles around
+the group's colour). It is also a validation error with `palette: extended` or `barStack.mono`.
 
 ---
 
