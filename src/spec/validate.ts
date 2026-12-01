@@ -893,7 +893,7 @@ function legendAndRugErrors(spec: ChartSpec): string[] {
  *  must be classified here rather than silently accepted and ignored on a timeline. */
 export const TIMELINE_ALLOWED_FIELDS: readonly string[] = [
   "chartType", "columns", "title", "subtitle", "source", "note", "x_axis_title", "xAxisType",
-  "series_order", "series_colors", "series_labels", "projected_field",
+  "series_order", "series_colors", "series_labels", "palette", "projected_field",
   "orientation", "legendPosition", "legend", "series_legend", "data", "tags", "timeline",
 ];
 
@@ -953,7 +953,7 @@ function timelineSpecErrors(chartSpec: ChartSpec): string[] {
  *  these two lists — test/treemap-spec.test.ts enforces it. Inside `chrome`, only `tooltip`. */
 export const TREEMAP_ALLOWED_FIELDS: readonly string[] = [
   "chartType", "title", "subtitle", "note", "source", "xAxisType", "data", "tags", "columns",
-  "series_order", "series_colors", "series_labels", "value_format", "tooltip_decimals", "chrome", "treemap",
+  "series_order", "series_colors", "series_labels", "palette", "value_format", "tooltip_decimals", "chrome", "treemap",
   "legend", "legendPosition", "series_legend",
 ];
 

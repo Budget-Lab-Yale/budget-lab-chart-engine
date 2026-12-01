@@ -636,6 +636,9 @@ export interface ChartSpec {
   /** Render order; also an inclusion filter when set. */
   series_order?: string[];
   series_colors?: Record<string, ColorRef>;
+  /** `"extended"`: series 15 and on take engine-computed hues (engine/palette.ts `extendedHue`)
+   *  instead of repeating the light tier. Slots 1-14 are unchanged. Absent: today's palette. */
+  palette?: "extended";
   /** `{ <seriesKey>: hatch }` — a TEXTURE for the series' fill, alongside its colour, on the chart
    *  types whose marks are filled areas (bar, stacked, area, histogram, waterfall). The six values
    *  are matplotlib's hatch characters, and each is a picture of its own result: `"/"` `"\\"`

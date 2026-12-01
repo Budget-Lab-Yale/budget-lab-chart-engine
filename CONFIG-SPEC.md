@@ -244,6 +244,7 @@ The series **column** is set via `columns.series`. These options reference the s
 |---|---|---|
 | `series_order` | array | Render order. **Also an inclusion filter** — when it lists at least one series, only listed series render (an empty `series_order: []` filters nothing). On an area chart it is also the bottom→top stack order. **A stacked bar chart does not stack in `series_order`:** each category's segments stack in the order that category's rows appear in the data, and `series_order` sets which series draw, the legend order and the colours. To set a stacked bar's stack order, use `barStack.stackOrder` (see [Bar / stacked-bar options](#bar--stacked-bar-options)). Without it, the per-segment `valueLabels` assume each category's rows arrive in `series_order`, so in a category whose rows arrive in another order a label can be drawn inside a segment it does not name. **A treemap is the exception:** there it neither filters nor orders the layout — every group draws, largest first — and only sets the groups' hue order and breaks ties between equal group totals (see [Treemap options](#treemap-options)). Entries must be unique: a series listed twice is a validation error naming it. |
 | `series_colors` | object | `{ <seriesKey>: color }`. Overrides palette assignment. `color` is a palette name or a CSS color (see [Colors](#colors)). On a treemap the key is a group, and the colour picks that group's hue family or, off the hue ramps, fills its tiles as written (see [Treemap options](#treemap-options)). |
+| `palette` | string | `extended` is the only value. Series 15 and on take hues the engine computes instead of repeating the palette's light tier; series 1–14 keep their colours. Absent, the palette is unchanged. Any chart type whose series take palette colours in order, small multiples, timelines and treemap groups included. See [Palette](#palette). |
 | `series_patterns` | object | `{ <seriesKey>: hatch }` — a **texture** for the series' fill, alongside its color. Filled chart types only (`bar`, `stacked`, `area`, `histogram`, `waterfall`); rejected elsewhere. See [Series textures](#series-textures). |
 | `series_styles` | object | `{ <seriesKey>: { dashed: true, bold: true } }`. Two flags, each optional, and they combine. `dashed` draws a line series dashed throughout. `bold` draws a line series at 3px instead of 2 and paints it over every line that is not bold; its legend key is drawn heavier too, in the PNG export as well. `bold` is for `chartType: line` only (small multiples included): `bold: true` on any other chart type is a validation error. |
 | `series_labels` | object | `{ <seriesKey>: "Display name" }`. Lets the CSV use short keys while the legend/tooltip show full names. |
@@ -1075,7 +1076,10 @@ colour sits nearest `200`, `100` or `50` — among the palette's colours, the de
 groups and every lighter repeat except russet's (`russet-300`, whose band is `400` to `100`). With
 `shading: none`, a group's tiles are a `50` tier when its `series_colors` sets one, or, with no
 `series_colors` entry, when it is the 9th or 13th group in hue order or any seventh after either
-(16th, 20th, …): the palette's `amber-50` and `rose-50` repeats.
+(16th, 20th, …): the palette's `amber-50` and `rose-50` repeats. With `palette: extended` the
+groups from the 15th in hue order take computed hues instead of those repeats (see
+[Palette](#palette)); being on no tonal ramp, each such group fills its tiles flat with its hue
+under either `shading`.
 `series_labels` renames a group in the legend, the hover card and the screen-reader labels.
 
 **Groups and the legend.** With two or more groups, the chart's legend names them, as on other
@@ -1788,6 +1792,22 @@ names the field, the value, and the near miss.
 
 `barStack.mono.base` accepts only the 7 categorical hues (or an alias) — it pulls that hue's tonal
 scale, so a hex has no scale to pull and is rejected too.
+
+### Palette
+
+Series without a `series_colors` entry take palette colours by position: the seven categorical
+hues, then their seven `-light` variants. By default the 15th series and on repeat the light
+variants from the start, so the 15th series is drawn in the 8th series' colour.
+
+`palette: extended` keeps the first 14 colours and gives the 15th series and on hues the engine
+computes, at the average lightness and chroma of the seven categorical hues. Through the 33rd
+series, each computed colour differs from each of the other 32 colours by at least 10 (CIE76 ΔE);
+past that the colours come closer together, though no two are the same through the 900th series.
+They are deterministic: the same series get the same colours on every render, and adding a series
+never changes the colour of an earlier one. Computed colours are not palette tokens and have no
+names a figure can set. `series_colors` still overrides any series, and the override does not move
+another series' colour. In small multiples a series has the same colour in every pane and in the figure legend. The PNG
+export draws the same colours as the live chart.
 
 ---
 

@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - `series_styles.<key>.bold: true` (line charts, small multiples included): the series draws at
   3px instead of 2, over every line that is not bold, with a heavier legend key live and in the PNG export.
   Combines with `dashed`. A validation error on any other chart type. No existing figure changes.
+- `palette: extended`: series 15 and on take engine-computed hues (house lightness and chroma,
+  deterministic, at least ΔE 10 apart through series 33) instead of repeating the light tier.
+  Series 1–14 are unchanged. Every chart type that colours series by position, small multiples,
+  timelines and treemap groups included, live and in the PNG export. No existing figure changes.
 
 ## [1.20.0] - 2026-10-20
 

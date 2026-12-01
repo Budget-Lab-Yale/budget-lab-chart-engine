@@ -427,6 +427,7 @@ export const CHART_SPEC_SCHEMA = {
     // A repeated entry is an author error (validate.ts formats the message naming the value).
     series_order: { type: "array", items: { type: "string" }, uniqueItems: true },
     series_colors: { type: "object", additionalProperties: { type: "string" } },
+    palette: { type: "string", enum: ["extended"] },
     // A closed enum, so an unrecognised hatch (including a matplotlib density repeat like "//")
     // fails at load rather than silently rendering a flat fill.
     series_patterns: {
