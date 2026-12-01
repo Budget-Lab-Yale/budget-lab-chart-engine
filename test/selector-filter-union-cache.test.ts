@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+//
+// R15's value axis (the union over every selection) takes one probe render per selection, so it is
+// measured once per rows array and spec, not on every draw: a live mount's resize or reselect, and
+// the PNG export of the same chart, reuse it. Counted here through the probe renders themselves.
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("../src/engine/pane", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../src/engine/pane")>();
+  return { ...mod, renderPane: vi.fn(mod.renderPane) };
+});
+
+import { renderPane } from "../src/engine/pane";
+import { renderChart, renderFigure } from "../src/engine/index";
+import { buildExportSvg } from "../src/embed/export-png";
+import { mountChart } from "../src/engine/render-live";
+import type { ChartSpec } from "../src/spec/types";
+import type { TidyRow } from "../src/data/index";
+
+const probes = (): number => vi.mocked(renderPane).mock.calls.filter((c) => c[3] === "probe").length;
+
+const OPTIONS = ["a", "b", "c", "d"];
+const rows: TidyRow[] = ["2020", "2021"].flatMap((time) =>
+  OPTIONS.map((g, i) => ({ time, series: `S${i}`, g, pane: i % 2 ? "Q" : "P", value: String(i + 1) })),
+);
+const spec = (extra: Record<string, unknown> = {}): ChartSpec =>
+  ({
+    chartType: "stacked",
+    title: "{g}",
+    data: "d.csv",
+    xAxisType: "categorical",
+    columns: { x: "time", value: "value", series: "series" },
+    title_selectors: { g: { column: "g", options: OPTIONS.map((id) => ({ id })) } },
+    ...extra,
+  }) as unknown as ChartSpec;
+
+beforeEach(() => {
+  vi.mocked(renderPane).mockClear();
+});
+
+describe("the R15 value axis is measured once per rows and spec", () => {
+  it("single chart: the first render probes every selection; later renders at other widths and selections do not", () => {
+    const s = spec();
+    renderChart(s, rows, { width: 600, selections: { g: "a" } });
+    // One all-rows probe (x range, colours) plus one per selection.
+    expect(probes()).toBe(1 + OPTIONS.length);
+    vi.mocked(renderPane).mockClear();
+    renderChart(s, rows, { width: 400, selections: { g: "c" } });
+    buildExportSvg(s, rows, { selections: { g: "b" } });
+    // Only the all-rows probe of each render: the chart, and the export's two passes.
+    expect(probes()).toBe(3);
+  });
+
+  it("a different rows array or spec object is measured afresh", () => {
+    const s = spec();
+    renderChart(s, rows);
+    vi.mocked(renderPane).mockClear();
+    renderChart(spec(), rows);
+    expect(probes()).toBe(1 + OPTIONS.length);
+    vi.mocked(renderPane).mockClear();
+    renderChart(s, [...rows]);
+    expect(probes()).toBe(1 + OPTIONS.length);
+  });
+
+  it("live: a reselect redraws without measuring again", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    mountChart(host, { spec: spec(), rows, width: 900 });
+    vi.mocked(renderPane).mockClear();
+    host.querySelector<HTMLButtonElement>("button.inline-select")!.click();
+    host.querySelector<HTMLLIElement>('li[data-id="c"]')!.click();
+    // The redraw's renders each make their one all-rows probe; measuring again would add four each.
+    const renders = vi.mocked(renderPane).mock.calls.filter((c) => c[3] !== "probe").length;
+    expect(renders).toBeGreaterThan(0);
+    expect(probes()).toBeLessThan(OPTIONS.length);
+    document.body.replaceChildren();
+  });
+
+  it.each(["shared", "per-pane"] as const)("%s figure: the selection probes run on the first render only", (mode) => {
+    const s = spec({
+      columns: { x: "time", value: "value", series: "series", facet: "pane" },
+      small_multiples: { columns: 2, mode },
+    });
+    renderFigure(s, rows, { width: 600, selections: { g: "a" } });
+    const first = probes();
+    vi.mocked(renderPane).mockClear();
+    renderFigure(s, rows, { width: 300, selections: { g: "b" } });
+    const again = probes();
+    // Each option keeps rows in one pane, so the first render adds one probe per selection.
+    expect(first - again).toBe(OPTIONS.length);
+  });
+});

@@ -114,6 +114,40 @@ export function filterRowsBySelections(
   );
 }
 
+/** How many selections (the cross-product of the filtering selectors' options) validation checks
+ *  before refusing the spec instead (Ruling R12): past it the check would be too slow to run. The
+ *  render's value axis (engine/figure.ts) measures no more than this many either. */
+export const SELECTOR_COMBINATION_LIMIT = 10_000;
+
+/** How many selections the filtering selectors make: the product of their option counts (1 when
+ *  none filters). */
+export function selectionCount(spec: TitleSpec): number {
+  return Object.values(spec.title_selectors ?? {}).reduce((n, s) => (s.column == null ? n : n * s.options.length), 1);
+}
+
+/** Every selection of the filtering selectors (`column` set): each combination of their options,
+ *  `all` included, as a `selections` map naming only those selectors, the last selector's option
+ *  varying fastest. Nothing when no selector filters. Lazy, so a caller can stop early; check
+ *  `selectionCount` first before walking a large product. Validation's "every selection keeps a
+ *  drawn row" rule and the render's value axis (the union over these, engine/figure.ts) both walk it. */
+export function* filteringSelections(spec: TitleSpec): Generator<Record<string, string>> {
+  const filtering = Object.entries(spec.title_selectors ?? {}).filter(([, s]) => s.column != null);
+  if (!filtering.length || filtering.some(([, s]) => !s.options.length)) return;
+  const index = filtering.map(() => 0);
+  for (;;) {
+    const selections: Record<string, string> = {};
+    filtering.forEach(([key, s], i) => (selections[key] = s.options[index[i]!]!.id));
+    yield selections;
+    let i = index.length - 1;
+    for (; i >= 0; i--) {
+      index[i]!++;
+      if (index[i]! < filtering[i]![1].options.length) break;
+      index[i] = 0;
+    }
+    if (i < 0) return;
+  }
+}
+
 /** Resolve `spec.title` to a plain string, substituting each `{key}` token with its active
  *  option's label (falling back to the option id). `selections` omitted ⇒ resolved via
  *  `resolveSelections(spec)` (i.e. the defaults). A spec without title_selectors returns

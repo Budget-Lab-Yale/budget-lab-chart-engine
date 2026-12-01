@@ -38,7 +38,7 @@ import { textureGroundErrors } from "./texture-grounds";
 import type { RefDomains } from "./data-refs";
 import { ownValue } from "./own-key";
 import { GROUP_KEY_PATTERN } from "./series-groups";
-import { filterRowsBySelections } from "./title";
+import { filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "./title";
 
 export interface ValidationResult {
   valid: boolean;
@@ -308,9 +308,7 @@ function titleSelectorsError(spec: {
   return null;
 }
 
-/** How many selections (the cross-product of the filtering selectors' options) validation checks
- *  before refusing the spec instead (Ruling R12): past it the check would be too slow to run. */
-export const SELECTOR_COMBINATION_LIMIT = 10_000;
+export { SELECTOR_COMBINATION_LIMIT };
 
 /** Whether the render draws `row`, for the "every selection keeps a drawn row" rule: `series_order`
  *  (when set) lists its series, and its value cell is not blank. A raw histogram has no value
@@ -371,7 +369,7 @@ function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: Resolve
   }
   if (errors.length || !filtering.length) return errors;
 
-  const total = filtering.reduce((n, [, s]) => n * s.options.length, 1);
+  const total = selectionCount(spec);
   if (total > SELECTOR_COMBINATION_LIMIT) {
     return [
       `title_selectors: the filtering selectors' options combine into ${total} selections, more than the ${SELECTOR_COMBINATION_LIMIT} validation checks for a drawn row — reduce the options or the filtering selectors`,
@@ -379,10 +377,7 @@ function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: Resolve
   }
   const drawn = selectorDrawnRows(spec, cols, rows);
   const facet = spec.small_multiples ? cols.facet : null;
-  const index = filtering.map(() => 0);
-  for (let c = 0; c < total; c++) {
-    const selections: Record<string, string> = {};
-    filtering.forEach(([key, s], i) => (selections[key] = s.options[index[i]!]!.id));
+  for (const selections of filteringSelections(spec)) {
     const kept = filterRowsBySelections(spec, drawn, selections);
     const empty = facet ? figurePaneValues(spec, kept, facet).length === 0 : kept.length === 0;
     if (empty) {
@@ -390,11 +385,6 @@ function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: Resolve
       return [
         `title_selectors: the selection ${named} keeps no row the ${facet ? "figure draws in a pane" : "chart draws"} — a row is drawn when its ${spec.chartType === "histogram" && !isPreBinned(cols) ? "x" : "value"} cell is not blank, series_order, if set, lists its series, and section_order, if set, lists its section${facet ? ", and its pane is drawn" : ""}`,
       ];
-    }
-    for (let i = index.length - 1; i >= 0; i--) {
-      index[i]!++;
-      if (index[i]! < filtering[i]![1].options.length) break;
-      index[i] = 0;
     }
   }
   return errors;

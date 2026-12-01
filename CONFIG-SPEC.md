@@ -161,20 +161,21 @@ them keeps it. For example, a hires chart can tag each industry's rows with the 
 `industry` column and leave the Total private rows blank there: Total private is then drawn under
 every option, beside the one industry chosen, and an `all: true` option draws every industry.
 
-- **Axes.** The value axis spans every row under every option, so it does not move when the
-  selection changes; an explicit `yAxisPolicy.min`/`max` still sets its end. A numeric or date
-  x-axis spans every row too, a histogram bins every option at the same edges, and `x_ticks: data`
-  puts ticks on every row's x values. A categorical axis shows only the categories of the rows drawn.
-  A histogram with `histogram.normalize` (`proportion` or `density`) is the exception on the value
-  axis: its bars are normalized over the rows drawn, so its value axis refits to each selection,
-  while its bins and x-axis still span every row.
+- **Axes.** The value axis is the union of the axes the selections need one at a time: each
+  selection (each combination of the filtering selectors' options, `all` included) is measured over
+  the rows it draws, so a stack's or an area's totals, a waterfall's running path and a histogram's
+  bar heights (`histogram.normalize` included) count only rows drawn together. The axis therefore
+  fits every option and does not move when the selection changes; an explicit
+  `yAxisPolicy.min`/`max` still sets its end. A numeric or date x-axis spans every row, a histogram
+  bins every option at the same edges, and `x_ticks: data` puts ticks on every row's x values. A
+  categorical axis shows only the categories of the rows drawn.
 - **Colours and legend.** Palette positions, `series_ramp` shades and a point chart's
   `columns.shape` markers are assigned over every row, so a series keeps its colour (and a shape its
   marker) under every option. `series_order` still filters and orders. The legend lists only the
   series drawn.
 - **Small multiples.** Each pane draws the rows kept in it, and a pane with none is left out. The
-  shared value axis spans every row of every pane; in `mode: per-pane`, each pane's axis spans every
-  row of that pane.
+  shared value axis is the union over every selection and pane; in `mode: per-pane`, each pane's
+  axis is the union of that pane's axes under every selection.
 - **Live.** A mounted chart draws the active option's rows from the start (`MountOptions.selections`,
   else the defaults), and changing the selection redraws it with the new option's rows, every pane of
   a small-multiples figure included. Moving a filtering selector to another option clears every

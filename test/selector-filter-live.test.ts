@@ -102,7 +102,7 @@ describe("mountChart with a filtering title selector", () => {
     choose(host, "b");
     expect(drawn(canvasSvg(host))).toEqual(["B", "Overall"]);
     expect(legendSeries(host)).toEqual(["Overall", "B"]);
-    // The colour is assigned over every row, and the value axis spans every row: neither moves.
+    // The colour is assigned over every row, and the value axis fits every selection: neither moves.
     expect(strokes(canvasSvg(host)).get("B")).toBe(BASE[2]);
     expect(yDomain(canvasSvg(host))).toEqual(yAll);
     // The header is not rebuilt; onRender reports the reselect once.

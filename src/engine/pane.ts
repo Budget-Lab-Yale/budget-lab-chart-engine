@@ -172,8 +172,9 @@ export interface RenderOptions {
   phase?: "live" | "export";
   /** Inline title selectors: the active option ids (`spec/title.ts resolveSelections`; absent ⇒ the
    *  spec's defaults). Read by `renderChart` and `renderFigure` only, and only when a selector has a
-   *  `column`: they draw the rows `filterRowsBySelections` keeps, with the value axis, a continuous
-   *  x-axis and the colours taken from every row (see `selectorFilterOptions` in figure.ts).
+   *  `column`: they draw the rows `filterRowsBySelections` keeps, with a continuous x-axis and the
+   *  colours taken from every row and the value axis from every selection (see
+   *  `selectorFilterOptions` and `SelectionDomains` in figure.ts).
    *  `renderPane` ignores it. With no filtering selector it changes nothing. */
   selections?: Record<string, string>;
   /** Timeline only: render this orientation instead of the authored one. Set by the live mount's

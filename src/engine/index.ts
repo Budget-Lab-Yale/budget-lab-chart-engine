@@ -94,7 +94,8 @@ export function renderChart(
   if (spec.chartType === "timeline") return renderTimeline(spec, rows, opts);
   // Treemap likewise draws its own SVG.
   if (spec.chartType === "treemap") return renderTreemap(spec, rows, opts);
-  // A filtering title selector draws the rows it keeps, with its axes and colours from every row.
+  // A filtering title selector draws the rows it keeps, with its x-axis and colours from every row
+  // and its value axis from every selection.
   const filtered = selectorFilterOptions(spec, rows, opts);
   if (filtered) ({ rows, opts } = filtered);
   const pane = renderPane(spec, rows, opts);

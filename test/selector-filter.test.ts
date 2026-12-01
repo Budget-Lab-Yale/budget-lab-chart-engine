@@ -3,8 +3,9 @@
 // Title selectors that filter the drawn rows by a column (`title_selectors.<key>.column`, option
 // `all: true`). Selecting option `id` keeps the rows whose `column` cell is exactly `id` plus the rows
 // whose cell is blank (empty or missing); an `all` option keeps every row; several filtering
-// selectors combine with AND. The value axis and a continuous x-axis span every row, so they do not
-// move between options; a categorical axis follows the filtered rows. Colours are assigned over the
+// selectors combine with AND. A continuous x-axis spans every row and the value axis every selection
+// (test/selector-filter-union.test.ts), so they do not move between options; a categorical axis
+// follows the filtered rows. Colours are assigned over the
 // full series list, so a series keeps its colour across options. The PNG export draws the selection
 // it is given. A selector without `column` leaves the rows alone.
 import { describe, it, expect } from "vitest";
@@ -195,7 +196,7 @@ describe("renderChart with a filtering selector", () => {
     } as unknown as ChartSpec;
     const e = renderChart(spec, rows, { selections: { group: "e" } }).svg;
     expect([...((e as any).scale("x").domain as string[])]).toEqual(["North", "East"]);
-    // The value axis still spans every row: West's 40 is in the domain under option e.
+    // The value axis fits every selection: West's 40 (option w) is in the domain under option e.
     expect(yDomain(e)[1]).toBeGreaterThanOrEqual(40);
   });
 
@@ -565,7 +566,7 @@ describe("fix round 1", () => {
     expect(drawn(renderChart(spec, rows, { selections: { g: "b" } }).svg)).toEqual(["B", "Overall"]);
   });
 
-  describe("R13: a normalized histogram refits its value axis per selection", () => {
+  describe("a normalized histogram's value axis fits the selection (R15: the union over selections, replacing R13)", () => {
     const raw: TidyRow[] = [{ x: "1", g: "a" }, { x: "9", g: "b" }];
     const pre: TidyRow[] = [
       { x0: "0", x1: "5", value: "3", g: "a" },
