@@ -314,7 +314,8 @@ export const SELECTOR_COMBINATION_LIMIT = 10_000;
 
 /** Whether the render draws `row`, for the "every selection keeps a drawn row" rule: `series_order`
  *  (when set) lists its series, and its value cell is not blank. A raw histogram has no value
- *  column, so there its x cell must not be blank. */
+ *  column, so there its x cell must not be blank. `section_order` is applied separately, by
+ *  `selectorDrawnRows`, through the same `rowsInSectionOrder` the render's row prep calls. */
 function selectorDrawnRow(spec: ChartSpec, cols: ResolvedColumns): (r: TidyRow) => boolean {
   const listed = spec.series_order?.length ? new Set(spec.series_order) : null;
   const read = spec.chartType === "histogram" && !isPreBinned(cols) ? cols.x : cols.value;
@@ -322,6 +323,18 @@ function selectorDrawnRow(spec: ChartSpec, cols: ResolvedColumns): (r: TidyRow) 
     if (listed && !listed.has(cols.series ? (ownValue(r, cols.series) ?? "") : SINGLE_SERIES_KEY)) return false;
     return (ownValue(r, read) ?? "") !== "";
   };
+}
+
+/** The rows the render draws: `selectorDrawnRow`'s, less the rows of a section `section_order` leaves
+ *  out. That drop is `rowsInSectionOrder` with the section cell read as engine/pane.ts prepareRows
+ *  and engine/figure.ts inSectionOrder read it (no section_order = no drop; a missing cell is ""). */
+function selectorDrawnRows(spec: ChartSpec, cols: ResolvedColumns, rows: TidyRow[]): TidyRow[] {
+  const sectionField = cols.section;
+  return rowsInSectionOrder(
+    rows.filter(selectorDrawnRow(spec, cols)),
+    spec.section_order,
+    sectionField ? (r) => r[sectionField] : null,
+  );
 }
 
 /** A filtering title selector's data rules:
@@ -364,7 +377,7 @@ function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: Resolve
       `title_selectors: the filtering selectors' options combine into ${total} selections, more than the ${SELECTOR_COMBINATION_LIMIT} validation checks for a drawn row — reduce the options or the filtering selectors`,
     ];
   }
-  const drawn = rows.filter(selectorDrawnRow(spec, cols));
+  const drawn = selectorDrawnRows(spec, cols, rows);
   const facet = spec.small_multiples ? cols.facet : null;
   const index = filtering.map(() => 0);
   for (let c = 0; c < total; c++) {
@@ -375,7 +388,7 @@ function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: Resolve
     if (empty) {
       const named = filtering.map(([key]) => `${key} ${JSON.stringify(selections[key])}`).join(", ");
       return [
-        `title_selectors: the selection ${named} keeps no row the ${facet ? "figure draws in a pane" : "chart draws"} — a row is drawn when its ${spec.chartType === "histogram" && !isPreBinned(cols) ? "x" : "value"} cell is not blank and series_order, if set, lists its series${facet ? ", and its pane is drawn" : ""}`,
+        `title_selectors: the selection ${named} keeps no row the ${facet ? "figure draws in a pane" : "chart draws"} — a row is drawn when its ${spec.chartType === "histogram" && !isPreBinned(cols) ? "x" : "value"} cell is not blank, series_order, if set, lists its series, and section_order, if set, lists its section${facet ? ", and its pane is drawn" : ""}`,
       ];
     }
     for (let i = index.length - 1; i >= 0; i--) {

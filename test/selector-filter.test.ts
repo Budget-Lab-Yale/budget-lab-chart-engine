@@ -11,7 +11,7 @@ import { describe, it, expect } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { filterRowsBySelections, resolveSelections } from "../src/spec/title";
-import { validateChart } from "../src/spec/validate";
+import { validateChart, validateChartData } from "../src/spec/validate";
 import { resolveColor, tblColorScale } from "../src/engine/palette";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -685,5 +685,55 @@ describe("fix round 1", () => {
       const rows: TidyRow[] = Array.from({ length: 101 }, (_, i) => ({ time: "2020", series: "S", value: "1", p: `v${i}`, q: `v${i % 100}` }));
       expect(validateChart(spec, rows).errors.join("\n")).toMatch(/combine into 10100 selections, more than the 10000/);
     });
+  });
+});
+
+describe("fix round 2: section_order in the drawn-row rule (R12)", () => {
+  const SECTIONED_ROWS: TidyRow[] = [
+    { cat: "x", sec: "s2", g: "", value: "1" },
+    { cat: "y", sec: "s1", g: "a", value: "2" },
+    { cat: "z", sec: "s2", g: "b", value: "3" },
+  ];
+  const sectioned = (extra: Record<string, unknown> = {}) =>
+    ({
+      chartType: "bar",
+      orientation: "horizontal",
+      title: "By {g}",
+      data: "d.csv",
+      xAxisType: "categorical",
+      columns: { x: "cat", value: "value", section: "sec" },
+      section_order: ["s1"],
+      title_selectors: { g: { column: "g", options: [{ id: "a" }, { id: "b" }] } },
+      ...extra,
+    }) as unknown as ChartSpec;
+
+  it("an option kept only by rows of a section section_order leaves out is rejected (the render would throw)", () => {
+    expect(() => renderChart(sectioned(), SECTIONED_ROWS, { selections: { g: "b" } })).toThrow();
+    expect(validateChart(sectioned(), SECTIONED_ROWS).errors.join("\n")).toMatch(
+      /title_selectors: the selection g "b" keeps no row the chart draws/,
+    );
+  });
+
+  it("the same rows with the blank row in a listed section validate and render under every option", () => {
+    const rows = SECTIONED_ROWS.map((r) => (r.cat === "x" ? { ...r, sec: "s1" } : r));
+    expect(validateChart(sectioned(), rows).errors).toEqual([]);
+    for (const g of ["a", "b"]) expect(() => renderChart(sectioned(), rows, { selections: { g } })).not.toThrow();
+  });
+
+  it("no section_order: every section is drawn, so the selection is valid", () => {
+    expect(validateChart(sectioned({ section_order: undefined }), SECTIONED_ROWS).errors).toEqual([]);
+  });
+
+  it("small multiples: every pane left with only excluded-section rows is rejected by the data rules", () => {
+    // validateSpec refuses columns.section beside a facet (a sectioned axis is horizontal, and a
+    // horizontal chart takes no facet), so this reaches the data layer directly.
+    const spec = sectioned({
+      columns: { x: "cat", value: "value", section: "sec", facet: "pane" },
+      small_multiples: { columns: 2 },
+    });
+    const rows = (["P", "Q"] as const).flatMap((pane) => SECTIONED_ROWS.map((r) => ({ ...r, pane })));
+    expect(validateChartData(spec, rows).errors.join("\n")).toMatch(
+      /title_selectors: the selection g "b" keeps no row the figure draws in a pane/,
+    );
   });
 });
