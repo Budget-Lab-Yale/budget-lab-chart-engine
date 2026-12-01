@@ -1816,7 +1816,9 @@ export draws the same colours as the live chart. `palette: extended` cannot be c
 `series_ramp: <hue>` colours the series with shades of one hue instead, for series that have an
 order: the first series is tier `100`, the last tier `700`, and the rest are evenly spaced between,
 each darker than the one before. The order is `series_order`, or without it the order the series
-first appear in the data. A single series is tier `400`. With up to seven series every shade is a
+first appear in the data. A series found only in a section that `section_order` leaves out keeps
+its colour position (see [Section axis](#section-axis-horizontal-charts)), so it still takes a shade
+and the drawn series can stop short of `700`. A single series is tier `400`. With up to seven series every shade is a
 tonal tier: three series are `100`, `400` and `700`, seven are `100` through `700`. With more than
 seven, a series that falls between two tiers takes a shade the engine computes between them (CIELAB
 interpolation), which is not a palette token. A series with a `series_colors` entry keeps that

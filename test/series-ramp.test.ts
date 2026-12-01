@@ -12,6 +12,7 @@ import { buildColorMap } from "../src/engine/color-map";
 import { validateSpec } from "../src/spec/validate";
 import { tokens } from "../src/theme/tokens";
 import { d3 } from "../src/engine/vendor";
+import { TBL } from "../src/engine/theme";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -243,6 +244,72 @@ describe("series_ramp on a chart", () => {
     const { colors, svg } = renderChart(spec, tlRows, { width: 900 });
     expect(keys(3).map((s) => colors.get(s))).toEqual(tiers("violet", [100, 400, 700]));
     expect(svg.outerHTML.toLowerCase()).toContain(scale("violet")["700"]!.toLowerCase());
+  });
+});
+
+describe("series_ramp: stacked segment labels", () => {
+  // Distinct values so each label names its series: s01 10s, s02 20s, s03 30s.
+  const rows = ["A", "B"].flatMap((cat, ci) =>
+    keys(3).map((s, si) => ({ cat, series: s, value: String((si + 1) * 10 + ci) })),
+  ) as unknown as TidyRow[];
+  const spec = {
+    chartType: "stacked", title: "t", data: "d.csv", xAxisType: "categorical",
+    columns: { x: "cat", value: "value", series: "series" },
+    valueLabels: { show: true },
+  } as unknown as ChartSpec;
+  /** Label text → its fill (Plot hoists a constant fill onto the group). */
+  const labelFills = (svg: Element): Map<string, string> => {
+    const m = new Map<string, string>();
+    for (const g of svg.querySelectorAll("g.tbl-segment-label")) {
+      for (const t of g.querySelectorAll("text")) {
+        m.set(t.textContent!, (t.getAttribute("fill") ?? g.getAttribute("fill"))!.toLowerCase());
+      }
+    }
+    return m;
+  };
+  const heading = TBL.color.heading.toLowerCase();
+
+  it("tiers 100 and 200 get heading-colour text, darker shades white, live and in the PNG export", () => {
+    const ramped = { ...spec, series_ramp: "blue" } as ChartSpec;
+    for (const svg of [renderChart(ramped, rows).svg, buildExportSvg(ramped, rows)]) {
+      const fills = labelFills(svg);
+      expect(fills.get("10")).toBe(heading); // s01: tier 100
+      expect(fills.get("20")).not.toBe(heading); // s02: tier 400
+      expect(fills.get("30")).not.toBe(heading); // s03: tier 700
+      expect(fills.get("30")).toMatch(/^(#fff|#ffffff|white)$/);
+    }
+    // One bar, value 100 + i for series i, so each label names its series.
+    const oneBar = (n: number): TidyRow[] =>
+      keys(n).map((s, i) => ({ cat: "A", series: s, value: String(100 + i) })) as unknown as TidyRow[];
+    // Seven series: tiers 100 and 200 dark text, tier 300 on white.
+    const f7 = labelFills(renderChart({ ...ramped, series_ramp: "green" } as ChartSpec, oneBar(7), { height: 900 }).svg);
+    expect([f7.get("100"), f7.get("101"), f7.get("102")]).toEqual([heading, heading, "#ffffff"]);
+    // Thirteen: the computed shade between 100 and 200 is dark text; the one between 200 and 300 is white.
+    const f13 = labelFills(renderChart({ ...ramped, series_ramp: "green" } as ChartSpec, oneBar(13), { height: 1600 }).svg);
+    expect([f13.get("101"), f13.get("102"), f13.get("103")]).toEqual([heading, heading, "#ffffff"]);
+  });
+
+  it("without series_ramp every label stays white (unchanged)", () => {
+    const fills = labelFills(renderChart(spec, rows).svg);
+    expect(fills.size).toBeGreaterThan(0);
+    for (const f of fills.values()) expect(f).not.toBe(heading);
+  });
+});
+
+describe("series_ramp with section_order", () => {
+  it("a series found only in a left-out section keeps its ramp position, so the drawn series stop short of 700", () => {
+    const rows = [
+      ...keys(4).map((s, i) => ({ sec: "Keep", bar: "A", series: s, value: String(10 + i) })),
+      { sec: "Drop", bar: "B", series: "s05", value: "5" },
+    ] as unknown as TidyRow[];
+    const spec = {
+      chartType: "stacked", orientation: "horizontal", title: "t", data: "d.csv", xAxisType: "categorical",
+      columns: { x: "bar", value: "value", series: "series", section: "sec" },
+      section_order: ["Keep"], series_ramp: "blue",
+    } as unknown as ChartSpec;
+    const { colors, legendItems } = renderChart(spec, rows);
+    expect(keys(4).map((s) => colors.get(s))).toEqual(tiers("blue", [100, 300, 400, 600]));
+    expect(legendItems!.map((r) => r.series)).toEqual(keys(4));
   });
 });
 
