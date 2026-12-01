@@ -567,6 +567,8 @@ export interface TitleSelectorOption {
   id: string;
   label?: string;
   color?: ColorRef;
+  /** Only on a selector with `column`: this option keeps every row. At most one per selector. */
+  all?: boolean;
 }
 
 /** An engine-owned interactive single-select control bound to a `{key}` token in `title`. See
@@ -577,6 +579,11 @@ export interface TitleSelector {
   /** Initial active option id. Must be one of `options[].id`. Falls back to the first option
    *  when omitted. */
   default?: string;
+  /** A data column the selector filters the drawn rows by: the active option keeps the rows whose
+   *  cell is exactly its `id`, plus the rows whose cell is blank (empty or missing); an `all: true`
+   *  option keeps every row. See `src/spec/title.ts#filterRowsBySelections`. Absent ⇒ the selector
+   *  changes the title (and accent) only. */
+  column?: string;
 }
 
 export interface ChartSpec {

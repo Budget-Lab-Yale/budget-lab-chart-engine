@@ -94,6 +94,9 @@ export function renderChart(
   if (spec.chartType === "timeline") return renderTimeline(spec, rows, opts);
   // Treemap likewise draws its own SVG.
   if (spec.chartType === "treemap") return renderTreemap(spec, rows, opts);
+  // A filtering title selector draws the rows it keeps, with its axes and colours from every row.
+  const filtered = selectorFilterOptions(spec, rows, opts);
+  if (filtered) ({ rows, opts } = filtered);
   const pane = renderPane(spec, rows, opts);
   const { svg, seriesNames, colors, valueAffixes, dataInScope, layers } = pane;
 
@@ -102,9 +105,13 @@ export function renderChart(
   // same inputs, so building them twice (and re-resolving every texture with them) only bought a
   // second chance for the two to differ. The textures come from the RENDER (`pane.seriesHatches`),
   // which is what makes the mark, the tooltip, the export and the legend one drawing over one ground.
-  const seriesKeyRows = buildSeriesKeyRows(spec, seriesNames, colors, layers, pane.seriesHatches, pane.seriesPainted);
+  // Under a filtering selector the marks number their markers over every row's series (and shapes), so
+  // the key rows do too; otherwise each row's own index, unchanged.
+  const seriesKeyRows = buildSeriesKeyRows(
+    spec, seriesNames, colors, layers, pane.seriesHatches, pane.seriesPainted, filtered ? pane.paletteSeries : undefined,
+  );
   const legendItems = buildLegendItems(spec, seriesNames, colors, layers, seriesKeyRows, pane.formatValue);
-  const shapeLegendItems = buildShapeLegendItems(spec, layers);
+  const shapeLegendItems = buildShapeLegendItems(spec, layers, filtered ? opts.paletteShapes : undefined);
 
   // Escape hatch: LAST thing before the SVG is handed back — every mark/axis/legend-metadata build
   // above is done, and nothing downstream removes or replaces what's here (render-live.ts only ADDS
@@ -144,6 +151,7 @@ export function renderChart(
 // Figure orchestrator (small multiples), re-exported for library consumers. figure.ts imports the
 // pane pipeline and legend builders from pane.ts / legend-items.ts, not from this module.
 export { renderFigure } from "./figure";
+import { selectorFilterOptions } from "./figure";
 export type { FigureRenderResult, FigurePane } from "./figure";
 // Timeline and treemap renderers draw their own SVG; both take buildColorMap from color-map.ts.
 import { renderTimeline } from "./marks/timeline";

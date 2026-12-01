@@ -133,7 +133,7 @@ ahead all behave the same.
 
 | field | type | notes |
 |---|---|---|
-| `title_selectors` | object | `{ <key>: { options: [{id, label?, color?}, ...], default? } }`. `label` defaults to `id`. `default` must be one of `options[].id`; falls back to the first option when omitted. |
+| `title_selectors` | object | `{ <key>: { options: [{id, label?, color?, all?}, ...], default?, column? } }`. `label` defaults to `id`. `default` must be one of `options[].id`; falls back to the first option when omitted. `column` (a data column) makes the selector filter the rows drawn, and `all: true` marks the option that keeps every row; see **Filtering rows** below. |
 
 Changing the selection updates the trigger label in place (no rebuild of the header) and fires a
 bubbling `tbl-title-select` CustomEvent (`detail: { id, value }`). `MountOptions.selections` sets
@@ -144,11 +144,40 @@ whichever option is currently active (or the initial `selections`, for a scripte
 **Color matching.** An option's trigger label is tinted to its resolved color: an explicit
 `option.color` wins; else `series_colors[option.label ?? option.id]` (the chart's own per-series
 color map); else the label inherits the surrounding title color, unchanged. On a **single-series**
-chart, the active option's resolved color is also fed back as an accent onto the rendered line
-itself — selecting a different option re-colors the chart to match, and a PNG export downloaded
-with that selection matches what was on screen. A series in a `series_groups` group is never
+chart (with a `column` selector, one whose drawn rows hold a single series), the active option's
+resolved color is also fed back as an accent onto the rendered line itself — selecting a different
+option re-colors the chart to match, and a PNG export downloaded with that selection matches what
+was on screen. A series in a `series_groups` group is never
 re-coloured this way: it keeps its group's colour (see [Series groups](#series-groups)). On a **multi-series** chart this accent is not applied — only the trigger label
 tints; each series keeps its own distinct color from the palette/`series_colors`.
+
+**Filtering rows.** Without `column`, a selector changes only the title text and the accent above,
+and the chart draws every row. With `column`, the chart draws only the rows the active option keeps:
+those whose `column` cell is exactly the option's `id`, plus those whose cell is blank. Blank means
+an empty cell or a row without that column; a cell holding only spaces is not blank, and the match
+is exact (case- and whitespace-sensitive), like every other data reference. The option with
+`all: true` keeps every row. With several filtering selectors, a row is drawn only when every one of
+them keeps it. For example, a hires chart can tag each industry's rows with the industry in an
+`industry` column and leave the Total private rows blank there: Total private is then drawn under
+every option, beside the one industry chosen, and an `all: true` option draws every industry.
+
+- **Axes.** The value axis spans every row under every option, so it does not move when the
+  selection changes; an explicit `yAxisPolicy.min`/`max` still sets its end. A numeric or date
+  x-axis spans every row too, a histogram bins every option at the same edges, and `x_ticks: data`
+  puts ticks on every row's x values. A categorical axis shows only the categories of the rows drawn.
+- **Colours and legend.** Palette positions, `series_ramp` shades and a point chart's
+  `columns.shape` markers are assigned over every row, so a series keeps its colour (and a shape its
+  marker) under every option. `series_order` still filters and orders. The legend lists only the
+  series drawn.
+- **Small multiples.** Each pane draws the rows kept in it, and a pane with none is left out. The
+  shared value axis spans every row of every pane; in `mode: per-pane`, each pane's axis spans every
+  row of that pane.
+- **Export and download.** The PNG export draws the rows of the selection it is given (else the
+  defaults). **Download data** (CSV) returns every row, whatever the selection.
+
+`column` must name a column of the data. Every option without `all: true` must match at least one
+row's `column` cell exactly. At most one option per selector may set `all: true`, and `all: true` on
+a selector without `column` is a validation error.
 
 ### Axes
 

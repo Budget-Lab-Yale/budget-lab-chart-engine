@@ -6,6 +6,7 @@
 // export-png.ts and bundle-standalone.ts use resolveTitleText to get the plain-text title with
 // tokens substituted by their active option's label.
 import type { TitleSelector } from "./types";
+import type { TidyRow } from "../data/index";
 import { ownValue } from "./own-key";
 
 /** Structural subset of ChartSpec these helpers need — lets TableSpec-shaped objects (which
@@ -74,6 +75,43 @@ export function resolveSelections(
     }
   }
   return result;
+}
+
+/** Whether any of the spec's title selectors filters rows (has a `column`). False ⇒ every
+ *  selector only changes the title text and accent, and the rows are drawn as given. */
+export function hasRowFilter(spec: TitleSpec): boolean {
+  return Object.values(spec.title_selectors ?? {}).some((s) => s.column != null);
+}
+
+/** The rows a chart draws under `selections`. A row is kept iff, for EVERY selector with a
+ *  `column`, the active option has `all: true`, or the row's cell in that column is blank (the empty
+ *  string, or no such key on the row), or the cell is exactly the active option's id. Matching is
+ *  exact string equality, like every other data reference: no trimming, case-sensitive, so a
+ *  whitespace-only cell is not blank. `selections` is resolved first (`resolveSelections`), so a
+ *  missing or unknown id falls back to the default. With no filtering selector this returns `rows`
+ *  itself (the same array), which is what keeps every other chart's render unchanged. */
+export function filterRowsBySelections(
+  spec: TitleSpec,
+  rows: TidyRow[],
+  selections: Record<string, string>,
+): TidyRow[] {
+  if (!hasRowFilter(spec)) return rows;
+  const active = resolveSelections(spec, selections);
+  const tests: Array<{ column: string; id: string }> = [];
+  for (const [key, selector] of Object.entries(spec.title_selectors ?? {})) {
+    if (selector.column == null) continue;
+    const opt = selector.options.find((o) => o.id === active[key]);
+    if (!opt || opt.all === true) continue;
+    tests.push({ column: selector.column, id: opt.id });
+  }
+  if (!tests.length) return rows.slice();
+  return rows.filter((row) =>
+    tests.every(({ column, id }) => {
+      // Own-property read: a column named like an Object.prototype member must not match it.
+      const cell = ownValue(row, column);
+      return cell == null || cell === "" || cell === id;
+    }),
+  );
 }
 
 /** Resolve `spec.title` to a plain string, substituting each `{key}` token with its active

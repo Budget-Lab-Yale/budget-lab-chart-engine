@@ -27,6 +27,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   position. Hovering or pinning the row selects every member, and `onLegendSelect` reports member
   keys; the hover card keeps a row per member. `legendKey` sees the row as `group:<index>`, a key
   reserved in the data while groups are set. No existing figure changes.
+- `title_selectors.<key>.column` (+ option `all: true`): a title selector can filter the rows drawn.
+  The active option keeps the rows whose `column` cell is exactly its `id` plus the rows whose cell
+  is blank (empty or missing; whitespace is not blank); `all: true` keeps every row; several
+  filtering selectors combine with AND. The value axis, a numeric or date x-axis and histogram bins
+  span every row, so they do not move between options; a categorical axis follows the rows drawn.
+  Colours and shape markers are assigned over every row; the legend lists only the series drawn.
+  Small multiples included. `renderChart`/`renderFigure` take `selections` (absent = the defaults),
+  and the PNG export draws the selection it is given. Download data still returns every row.
+  Validation: `column` must exist, every non-`all` option must match a row, at most one `all`, and
+  `all` needs `column`. A selector without `column` is unchanged. No existing figure changes.
 - CONFIG-SPEC: the timeline and treemap accepted-field lists now name `palette`, which both accept.
 
 ## [1.20.0] - 2026-10-20

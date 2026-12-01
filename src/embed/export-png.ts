@@ -3,7 +3,7 @@
 
 import type { ChartSpec } from "../spec/types.js";
 import type { RenderHooks } from "../spec/hooks.js";
-import { resolveSelections, resolveTitleText } from "../spec/title.js";
+import { filterRowsBySelections, resolveSelections, resolveTitleText } from "../spec/title.js";
 import type { TidyRow } from "../data/index.js";
 import { renderChart, renderFigure } from "../engine/index.js";
 import { normalizeSpec } from "../engine/util.js";
@@ -443,6 +443,9 @@ interface ExportMetaInput {
    *  rows are read from this pass, so without it they key a single series in its palette colour
    *  while the final pass draws it in the accent (A1). */
   accentColor: string | undefined;
+  /** The caller's selections as they stand before the pass (`undefined` = spec defaults). A
+   *  filtering title selector draws, and keys in the legend, only the rows they keep. */
+  selections: Record<string, string> | undefined;
 }
 
 /** Read BEFORE the metadata pass. */
@@ -457,7 +460,7 @@ function resolveExportMetaInput(
   // actually returned. Every other hook is a pure formatter (idempotent), so passing them through
   // unchanged there is harmless.
   const metaHooks = opts.hooks?.afterRender ? { ...opts.hooks, afterRender: undefined } : opts.hooks;
-  return { width, metaHooks, accentColor: resolveAccent(spec, opts.selections) };
+  return { width, metaHooks, accentColor: resolveAccent(spec, opts.selections), selections: opts.selections };
 }
 
 /** The accent for the caller's `selections` (`undefined` = spec defaults): the one the live mount
@@ -493,11 +496,12 @@ function resolveExportFinalInput(
  *  discarded. */
 function metaPassOpts(
   input: ExportMetaInput,
-): { width: number; hooks: RenderHooks | undefined; accentColor?: string } {
+): { width: number; hooks: RenderHooks | undefined; accentColor?: string; selections?: Record<string, string> } {
   return {
     width: input.width,
     hooks: input.metaHooks,
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
+    ...(input.selections ? { selections: input.selections } : {}),
   };
 }
 
@@ -506,11 +510,12 @@ function metaPassOpts(
 function finalPassOpts(
   input: ExportFinalInput,
   hooks: RenderHooks | undefined,
-): { hooks: RenderHooks | undefined; phase: "export"; accentColor?: string } {
+): { hooks: RenderHooks | undefined; phase: "export"; accentColor?: string; selections?: Record<string, string> } {
   return {
     hooks,
     phase: "export",
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
+    ...(input.selections ? { selections: input.selections } : {}),
   };
 }
 
@@ -574,6 +579,10 @@ export function buildExportSvg(
 
   // Read after the metadata pass — see ExportFinalInput.
   const finalInput = resolveExportFinalInput(spec, opts);
+  // The rows the final pass draws: a filtering title selector's (filterRowsBySelections), which a
+  // row-sized chart's height and the legend position are measured from, as the drawing is. `rows`
+  // itself when no selector filters.
+  const drawnRows = filterRowsBySelections(spec, rows, finalInput.selections ?? {});
   // Title-selector tokens → the active (or default) option labels, as plain SVG text.
   const title = spec.title ? resolveTitleText(spec, finalInput.selections) : "";
   const subtitle = spec.subtitle ?? "";
@@ -617,7 +626,7 @@ export function buildExportSvg(
     !isFigure &&
     (tlFrame
       ? tlFrame.rightLegend
-      : legendInRightColumn(spec, legendItems, shapeLegendItems.length, rows) &&
+      : legendInRightColumn(spec, legendItems, shapeLegendItems.length, drawnRows) &&
         !(frame && FIW < LEGEND_RIGHT_MIN_CARD_WIDTH));
   const chartW = tlFrame ? tlFrame.chartW : rightLegend ? FIW - LEGEND_COLUMN_WIDTH - LEGEND_GAP : FIW;
 
@@ -694,7 +703,7 @@ export function buildExportSvg(
     // fractional (chartTop can be), so a fitted chart lands on the frame height exactly.
     const rowsCap = rowSized && frame?.fitRows === true ? FH - chartTop - bottomH : undefined;
     contentHeight = rowSized
-      ? horizontalBarChartHeight(spec, rows, rowsCap !== undefined ? { maxHeight: rowsCap } : {})
+      ? horizontalBarChartHeight(spec, drawnRows, rowsCap !== undefined ? { maxHeight: rowsCap } : {})
       : isTimeline
         ? timelineHeight(spec, rows, chartW, undefined, tlFrame?.budgetWidth)
         : isTreemap

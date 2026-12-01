@@ -170,6 +170,12 @@ export interface RenderOptions {
    *  probe) — those callers omit `afterRender` from the hooks object they pass instead, so the hook
    *  never sees a discarded SVG (see the call sites in render-live.ts / export-png.ts). */
   phase?: "live" | "export";
+  /** Inline title selectors: the active option ids (`spec/title.ts resolveSelections`; absent ⇒ the
+   *  spec's defaults). Read by `renderChart` and `renderFigure` only, and only when a selector has a
+   *  `column`: they draw the rows `filterRowsBySelections` keeps, with the value axis, a continuous
+   *  x-axis and the colours taken from every row (see `selectorFilterOptions` in figure.ts).
+   *  `renderPane` ignores it. With no filtering selector it changes nothing. */
+  selections?: Record<string, string>;
   /** Timeline only: render this orientation instead of the authored one. Set by the live mount's
    *  auto-switch (resolveTimelineOrientation); absent everywhere else, so the PNG export and every
    *  other caller render the authored orientation. */
@@ -205,6 +211,10 @@ export interface PaneResult {
    *  have had without it, nice'd as `yDomain` is (reversed or [b, b]). Shared-mode probes read it:
    *  whenever another pane ascends on its own, the figure unions this in place of `yDomain`. */
   yDomainWithoutFallback?: [number, number];
+  /** The series list this pane's colours and per-series markers index: `opts.paletteSeries` when
+   *  given (or resolved before section scoping), else `seriesNames`. A filtering title selector's
+   *  probe reads it, so the filtered chart colours its series as the unfiltered one does. */
+  paletteSeries: string[];
   /** Formats a value the way this pane's value AXIS does (decimal places derived from its tick
    *  set, plus the chart's affixes). Carried so a `{value}` token in a keyed annotation's legend
    *  label reads exactly as the in-frame label would have. */
@@ -466,8 +476,19 @@ function renderHistogramPane(
   const binned = histogramPaneRows(spec, rows, cols, xType, opts.binThresholds);
   if (!binned.length) throw new Error("No data.");
 
-  const adapter = makeXAdapter(xType, spec.xAxisPolicy, histogramDomainOf(binned), spec.tooltip_x_format);
+  // A forced x range (a filtering title selector's, from every row) wins over the bins drawn here; no
+  // other caller hands a histogram `sharedX` (small multiples share its bin edges instead).
+  const adapter = makeXAdapter(xType, spec.xAxisPolicy, opts.sharedX?.scale ?? histogramDomainOf(binned), spec.tooltip_x_format);
   return assemblePaneResult(spec, opts, classNameSuffix, adapter, cols, binned);
+}
+
+/** The bin-edge span a histogram of `rows` draws its x-axis over, binned at `binThresholds` (else its
+ *  own). A filtering title selector forces it (as `sharedX`) from every row. */
+export function histogramXDomain(spec: ChartSpec, rows: TidyRow[], binThresholds?: number[]): [number, number] {
+  spec = normalizeSpec(spec);
+  const xType = spec.xAxisType;
+  if (!xType) throw new Error("No xAxisType.");
+  return histogramDomainOf(histogramPaneRows(spec, rows, resolveColumns(spec, rows), xType, binThresholds));
 }
 
 /** A histogram pane's binned `_x0/_x1/_y` rows: pre-binned rows read directly, raw rows binned at
@@ -1207,6 +1228,7 @@ function assemblePaneResult(
   return {
     svg,
     seriesNames,
+    paletteSeries: opts.paletteSeries ?? seriesNames,
     colors,
     valueAffixes,
     yDomain,

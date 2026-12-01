@@ -317,10 +317,14 @@ const TITLE_SELECTOR = {
           // Explicit trigger-label tint for this option; falls back to
           // series_colors[label ?? id] when absent (see spec/title.ts).
           color: { type: "string" },
+          // Keeps every row; only with `column` (validate.ts titleSelectorsError).
+          all: { type: "boolean" },
         },
       },
     },
     default: { type: "string" },
+    // A data column the selector filters the drawn rows by (spec/title.ts filterRowsBySelections).
+    column: { type: "string", minLength: 1 },
   },
 } as const;
 

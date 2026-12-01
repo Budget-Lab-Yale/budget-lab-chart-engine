@@ -274,7 +274,7 @@ function barBandAxisError(spec: { chartType?: unknown; xAxisType?: unknown }): s
  *  Non-empty option id / options array are enforced structurally (schema.ts TITLE_SELECTOR). */
 function titleSelectorsError(spec: {
   title?: unknown;
-  title_selectors?: Record<string, { options?: Array<{ id?: string }>; default?: string }>;
+  title_selectors?: Record<string, { options?: Array<{ id?: string; all?: boolean }>; default?: string; column?: string }>;
 }): string | null {
   const selectors = spec.title_selectors;
   if (!selectors) return null;
@@ -294,8 +294,43 @@ function titleSelectorsError(spec: {
     if (selector.default != null && !ids.has(selector.default)) {
       return `title_selectors.${key}: default ${JSON.stringify(selector.default)} is not one of the option ids (${JSON.stringify([...ids])})`;
     }
+    // `all` keeps every row of a FILTERING selector, so it means nothing without `column`; and two
+    // of them would be two names for one view.
+    const allAt = (selector.options ?? []).flatMap((o, i) => (o.all === true ? [i] : []));
+    if (allAt.length && selector.column == null) {
+      return `title_selectors.${key}.options[${allAt[0]}].all needs \`column\` — an \`all\` option keeps every row of a selector that filters rows by a column`;
+    }
+    if (allAt.length > 1) {
+      return `title_selectors.${key}: at most one option may set \`all\` (options ${allAt.join(", ")} do)`;
+    }
   }
   return null;
+}
+
+/** A filtering title selector's data rules: its `column` exists in the data, and every option but
+ *  an `all` one matches at least one row's cell exactly (the same exact-match contract the filter
+ *  applies, spec/title.ts filterRowsBySelections). An option matching nothing would draw only the
+ *  blank-cell rows, which is a typo rather than a view. */
+function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], columns: Set<string>): string[] {
+  const errors: string[] = [];
+  for (const [key, selector] of Object.entries(spec.title_selectors ?? {})) {
+    const column = selector.column;
+    if (column == null) continue;
+    if (!columns.has(column)) {
+      errors.push(
+        `title_selectors.${key}.column ${JSON.stringify(column)}: no such column in the data (columns: ${JSON.stringify([...columns].sort())})`,
+      );
+      continue;
+    }
+    const cells = new Set(rows.map((r) => ownValue(r, column)));
+    for (const opt of selector.options) {
+      if (opt.all === true || cells.has(opt.id)) continue;
+      errors.push(
+        `title_selectors.${key}: option ${JSON.stringify(opt.id)} matches no row — no ${JSON.stringify(column)} cell equals it (exact match, case- and whitespace-sensitive)`,
+      );
+    }
+  }
+  return errors;
 }
 
 
@@ -1338,7 +1373,9 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   // Histogram diverges from the shared x/value contract (optional value in count mode; pre-binned
   // edge columns instead of a continuous x). Handle it separately, leaving the path below intact.
   if (spec.chartType === "histogram") {
-    return validateHistogramData(spec, rows, cols, columns);
+    const result = validateHistogramData(spec, rows, cols, columns);
+    const selectorErrors = titleSelectorDataErrors(spec, rows, columns);
+    return selectorErrors.length ? { valid: false, errors: [...result.errors, ...selectorErrors] } : result;
   }
 
   // Timeline has no value column and its own row contract (start / end / label). Its errors come
@@ -1382,6 +1419,7 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
     }
   }
   errors.push(...missingColumnErrors(requiredRoles, columns));
+  errors.push(...titleSelectorDataErrors(spec, rows, columns));
 
   // A `point:` callout must match EXACTLY one row's raw `columns.point_label` cell, across every row
   // (a faceted chart's match lives in one pane; the pane drop happens at render). Zero matches is a

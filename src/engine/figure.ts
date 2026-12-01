@@ -16,11 +16,12 @@ import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
 import { isHorizontalDumbbell as isHorizontalDumbbellSpec } from "../spec/dumbbell-orientation";
 import { figurePaneValues } from "../spec/panes";
+import { hasRowFilter, filterRowsBySelections } from "../spec/title";
 import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
-import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent } from "./pane";
+import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent, histogramXDomain } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
 import { buildColorMap, seriesGroupColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
@@ -482,6 +483,12 @@ export interface FigureRenderResult {
   netMode?: NetMode;
 }
 
+/** `series` (a figure's series list) narrowed to the ones `rows` carry, in `series`' order. */
+function seriesPresentIn(series: string[], rows: TidyRow[], seriesCol: string | null | undefined): string[] {
+  const present = new Set(rows.map((r) => (seriesCol ? (r[seriesCol] ?? "") : SINGLE_SERIES_KEY)));
+  return series.filter((s) => present.has(s));
+}
+
 /** Whether a figure's panes share one x range: every continuous axis, in both modes. A categorical
  *  axis keeps each pane's own categories (panes may legitimately hold different ones), and a
  *  histogram already shares its bin edges (`figureBinThresholds`). */
@@ -543,6 +550,56 @@ function figureBinThresholds(
     .map((r) => (isTemporal ? parseDate(r[cols.x] ?? "").getTime() : +(r[cols.x] ?? "")))
     .filter((v) => Number.isFinite(v));
   return histogramThresholds(values, spec.histogram, isTemporal);
+}
+
+/**
+ * A single chart under a filtering title selector (`title_selectors.<key>.column`): the rows it draws
+ * (`filterRowsBySelections` under `opts.selections`, else the defaults) and the options that tie
+ * everything but its categories to EVERY row, so nothing but the drawn rows moves between options.
+ * One probe render over all rows (its SVG discarded, hooks withheld) supplies, the way a
+ * small-multiples figure's probes do: the value-axis domain (`yDomain`; explicit `yAxisPolicy` bounds
+ * are already in it), a continuous x range (`sharedX`), `x_ticks: data` positions, and the series list
+ * colours and markers index (`paletteSeries`, so a series keeps its palette, ramp and group position).
+ * A point chart's separate shape channel takes its marker list from every row the same way, and a
+ * raw histogram bins at thresholds over every row. A categorical axis is left to the filtered rows.
+ * Undefined when no selector filters, which leaves every other chart's render untouched.
+ */
+export function selectorFilterOptions(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  opts: RenderOptions,
+): { rows: TidyRow[]; opts: RenderOptions } | undefined {
+  spec = normalizeSpec(spec);
+  if (!hasRowFilter(spec)) return undefined;
+  const kept = filterRowsBySelections(spec, rows, opts.selections ?? {});
+  const cols = resolveColumns(spec, rows);
+  const binThresholds = opts.binThresholds ?? figureBinThresholds(spec, rows, cols, "shared");
+  const binned = binThresholds ? { binThresholds } : {};
+  const probe = renderPane(spec, rows, { ...opts, hooks: undefined, ...binned }, "probe");
+  // A histogram's x span is its bin edges, which the probe's data extent does not carry.
+  const histX = spec.chartType === "histogram" ? histogramXDomain(spec, rows, binThresholds) : undefined;
+  const sharedX = histX
+    ? { data: histX, scale: histX }
+    : spec.xAxisType !== "categorical"
+      ? figureSharedX([probe])
+      : undefined;
+  const xTickValues = figureXTickValues(spec, [probe]);
+  const paletteShapes =
+    cols.shape && cols.shape !== cols.series && (spec.chartType === "scatter" || spec.chartType === "dotplot")
+      ? shapeDomainOver(spec, rows)
+      : undefined;
+  return {
+    rows: kept,
+    opts: {
+      ...opts,
+      ...binned,
+      yDomain: opts.yDomain ?? probe.yDomain,
+      paletteSeries: opts.paletteSeries ?? probe.paletteSeries,
+      ...(sharedX && !opts.sharedX ? { sharedX } : {}),
+      ...(xTickValues && !opts.xTickValues ? { xTickValues } : {}),
+      ...(paletteShapes && !opts.paletteShapes ? { paletteShapes } : {}),
+    },
+  };
 }
 
 /**
@@ -624,6 +681,13 @@ export function renderFigure(
     ? spec.series_order.filter((s) => seenSeries.has(s))
     : seriesEncountered;
   rows = inSectionOrder(spec, cols, rows);
+  // A filtering title selector (`title_selectors.<key>.column`): the panes DRAW the rows it keeps, while
+  // the series list above (colours), the shape list, the bin edges and the probes that set the shared
+  // axes all read every row, so nothing but the drawn rows moves between options. `allRows` IS `rows`
+  // when no selector filters, which keeps every other figure's render unchanged.
+  const allRows = rows;
+  const filtering = hasRowFilter(spec);
+  if (filtering) rows = filterRowsBySelections(spec, rows, opts.selections ?? {});
   const figureGroups = seriesGroupColors(spec, figureSeries);
   const figureColors = buildColorMap(figureSeries, spec.series_colors, undefined, {
     palette: spec.palette,
@@ -632,14 +696,16 @@ export function renderFigure(
   });
   // Mirrors assemblePaneResult: a figure that resolves to ONE series adopts the title selector's
   // colour, so the figure-level legend matches the panes. A group member keeps its group's colour.
-  if (opts.accentColor && figureSeries.length === 1 && !figureGroups?.has(figureSeries[0] as string)) {
-    figureColors.set(figureSeries[0] as string, opts.accentColor);
+  // Under a filtering selector, the series counted are the ones its rows keep.
+  const accentSeries = filtering ? seriesPresentIn(figureSeries, rows, cols.series) : figureSeries;
+  if (opts.accentColor && accentSeries.length === 1 && !figureGroups?.has(accentSeries[0] as string)) {
+    figureColors.set(accentSeries[0] as string, opts.accentColor);
   }
 
   // Histogram shared mode (default): bin every pane to ONE set of thresholds computed over ALL
   // in-scope rows, so panes share a common continuous x-domain and their bars line up. Threaded into
   // every pane's renderPane via opts.binThresholds.
-  const binThresholds = figureBinThresholds(spec, rows, cols, mode);
+  const binThresholds = figureBinThresholds(spec, allRows, cols, mode);
 
   // A horizontal bar, stacked or dumbbell chart never reaches here: `columns.facet` is rejected on it
   // (spec/facet-groups.ts), and normalizeSpec at the top throws. So every figure is a vertical
@@ -651,6 +717,9 @@ export function renderFigure(
   const paneValues = figurePaneValues(spec, rows, facetField);
 
   if (!paneValues.length) throw new Error("No panes: facet_field produced no values in scope.");
+  // The panes the axes are probed over: every pane of the unfiltered figure, so a pane an option
+  // empties still holds the shared axes where they were.
+  const allPaneValues = filtering ? figurePaneValues(spec, allRows, facetField) : paneValues;
 
   // How many DISTINCT series the figure draws: rows in a drawn pane, through series_order's filter.
   // The stacked net dot needs two (spec/bar-stack.ts drawsNetDots). Not `figureSeries.length`, which
@@ -675,9 +744,10 @@ export function renderFigure(
   // (pane.ts shapeDomainOver), so a figure whose panes already agreed resolves the list each pane
   // did and renders unchanged. Unlike a series' colour position, a shape found only in a pane
   // pane_order leaves out takes no position: the panes never counted it, and neither did the legend.
+  const shapePanes = filtering ? new Set(allPaneValues) : drawnPanes;
   const figureShapes =
     cols.shape && cols.shape !== cols.series && (spec.chartType === "scatter" || spec.chartType === "dotplot")
-      ? shapeDomainOver(spec, rows.filter((r) => drawnPanes.has(r[facetField] as string)))
+      ? shapeDomainOver(spec, allRows.filter((r) => shapePanes.has(r[facetField] as string)))
       : undefined;
   // The figure's shape legend: every shape some pane draws (a pane's `shapeNames` is its symbol
   // domain, which is also its draw filter), in the figure's order and with the figure's symbols.
@@ -774,23 +844,50 @@ export function renderFigure(
   };
 
   const paneRowsOf = (value: string): TidyRow[] => rows.filter((r) => (r[facetField] as string) === value);
+  const allPaneRowsOf = (value: string): TidyRow[] => allRows.filter((r) => (r[facetField] as string) === value);
+
+  // A pane's bin edges: the figure's in shared mode. Per-pane mode bins each pane on its own, so
+  // under a filtering selector a pane bins at the edges of all ITS rows, as its probe does.
+  const paneBins = (value: string): number[] | undefined =>
+    binThresholds ?? (filtering ? figureBinThresholds(spec, allPaneRowsOf(value), cols, "shared") : undefined);
 
   // A probe render of one pane over its own rows (classNameSuffix "probe", SVG discarded), which
   // each mode reads its shared ranges off. `binThresholds` is only ever set in shared mode
-  // (figureBinThresholds), so a per-pane probe passes none.
-  const probePane = (value: string): PaneResult =>
-    renderPane(
+  // (figureBinThresholds), so a per-pane probe passes none unless a selector filters. Under a
+  // filtering selector the probe reads every row of the pane. Each pane is probed at most once.
+  const probeCache = new Map<string, PaneResult>();
+  const probePane = (value: string): PaneResult => {
+    const cached = probeCache.get(value);
+    if (cached) return cached;
+    const bins = paneBins(value);
+    const p = renderPane(
       spec,
-      paneRowsOf(value),
+      allPaneRowsOf(value),
       {
         ...opts,
         height: effHeight,
         pane: true,
         paneFacetValue: value,
-        ...(binThresholds ? { binThresholds } : {}),
+        ...(bins ? { binThresholds: bins } : {}),
       },
       "probe",
     );
+    probeCache.set(value, p);
+    return p;
+  };
+  // Under a filtering selector, what a pane takes from every row of it beyond the mode's own options:
+  // its bin edges and a histogram's bin span (which `sharesXRange` leaves to each pane), and in
+  // per-pane mode its own y-domain (shared mode forces the union).
+  const filterPaneOpts = (value: string): Partial<RenderOptions> => {
+    if (!filtering) return {};
+    const bins = paneBins(value);
+    const histX = spec.chartType === "histogram" ? histogramXDomain(spec, allPaneRowsOf(value), bins) : undefined;
+    return {
+      ...(bins ? { binThresholds: bins } : {}),
+      ...(histX ? { sharedX: { data: histX, scale: histX } } : {}),
+      ...(mode === "per-pane" ? { yDomain: probePane(value).yDomain } : {}),
+    };
+  };
 
   // Both modes render their panes through this ONE loop, so the result collection cannot drift
   // between them (it has: `paneFills` was once pushed only in per-pane mode, so shared mode, the
@@ -826,6 +923,7 @@ export function renderFigure(
           paletteSeries: figureSeries,
           ...(figureShapes ? { paletteShapes: figureShapes } : {}),
           chartSeriesCount,
+          ...filterPaneOpts(value),
           ...modeOpts(col),
         },
         `p${i}`,
@@ -932,7 +1030,7 @@ export function renderFigure(
       : Array.from({ length: columns }, () => (opts.width ?? availW) - TBL_MARGIN_LEFT - TBL_MARGIN_RIGHT);
     const { mode: ppXLabelMode, marginBottom: ppMarginBottom } = coordinateXLabels(perPaneDataW);
     // The panes share one x range (see sharesXRange), read off a probe render of each pane.
-    const xProbes = sharesXRange(spec) ? paneValues.map(probePane) : [];
+    const xProbes = sharesXRange(spec) ? allPaneValues.map(probePane) : [];
     const sharedX = figureSharedX(xProbes);
     const xTickValues = figureXTickValues(spec, xProbes);
     // Ticks fit the narrowest pane, measured with the margins renderPane itself subtracts.
@@ -975,7 +1073,7 @@ export function renderFigure(
   //    beyond a bar's ceiling), and leaves those figures exactly as they were before the fallback.
   //    Dropping the pane instead lost such a marker's extent and drew it off the frame. Only when
   //    every pane needs the fallback does the figure take it, as the union of their fallback domains.
-  const probes = paneValues.map(probePane);
+  const probes = allPaneValues.map(probePane);
   //    A REVERSED axis (both bounds pinned, min > max) gives descending pane domains: those are
   //    unioned on their numeric bounds and the union re-oriented, since min-of-firsts /
   //    max-of-seconds over [top, floor] pairs is their intersection. The lone-bound pairs above are
