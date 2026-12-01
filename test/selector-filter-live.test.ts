@@ -331,3 +331,107 @@ describe("standalone page with a filtering title selector", () => {
     dom.window.close();
   });
 });
+
+describe("fix round 1: only a change that moves the rows clears the pins", () => {
+  // `sector` filters; `unit` does not. The title carries both, `sector` first.
+  const MIXED = line({
+    title: "Hires in {sector}, {unit}",
+    title_selectors: { sector: SECTOR, unit: { options: [{ id: "x" }, { id: "y" }] } },
+  });
+  const FIG_ROWS: TidyRow[] = (["P", "Q"] as const).flatMap((pane) => ROWS.map((r) => ({ ...r, pane })));
+  const MIXED_FIG = line({
+    title: "Hires in {sector}, {unit}",
+    title_selectors: { sector: SECTOR, unit: { options: [{ id: "x" }, { id: "y" }] } },
+    columns: { x: "time", value: "value", series: "series", facet: "pane" },
+    small_multiples: { columns: 2 },
+  });
+  /** Pick option `id` on the `index`th selector of the title. */
+  const chooseAt = (host: HTMLElement, index: number, id: string): void => {
+    const wrap = host.querySelectorAll<HTMLElement>(".inline-select-wrap")[index]!;
+    wrap.querySelector<HTMLButtonElement>("button.inline-select")!.click();
+    wrap.querySelector<HTMLLIElement>(`li[data-id="${id}"]`)!.click();
+  };
+
+  for (const [name, spec, rows] of [["chart", MIXED, ROWS], ["figure", MIXED_FIG, FIG_ROWS]] as const) {
+    it(`${name}: changing a selector without column keeps the pin, beside a filtering one`, () => {
+      const seen: string[][] = [];
+      const phases: string[] = [];
+      const host = mount({ spec, rows, onLegendSelect: (c) => seen.push(c.active), onRender: (c) => phases.push(c.phase) });
+      legendItem(host, "B")!.click();
+      const before = seen.length;
+      phases.length = 0;
+      chooseAt(host, 1, "y");
+      expect(legendItem(host, "B")!.getAttribute("aria-pressed")).toBe("true");
+      expect(seen.length).toBe(before);
+      expect(phases.every((p) => p === "reselect")).toBe(true);
+      expect(phases.length).toBeGreaterThan(0);
+      // The filtering one still clears it.
+      chooseAt(host, 0, "b");
+      expect(legendItem(host, "B")!.getAttribute("aria-pressed")).toBe("false");
+      expect(seen.slice(before)).toEqual([[]]);
+    });
+
+    it(`${name}: re-picking the active option of a filtering selector keeps the pin`, () => {
+      const seen: string[][] = [];
+      const host = mount({ spec, rows, onLegendSelect: (c) => seen.push(c.active) });
+      legendItem(host, "B")!.click();
+      const before = seen.length;
+      chooseAt(host, 0, "all");
+      expect(legendItem(host, "B")!.getAttribute("aria-pressed")).toBe("true");
+      expect(seen.length).toBe(before);
+    });
+  }
+
+  it("area: changing a selector without column keeps the pin and the restack order", () => {
+    const host = mount({ spec: line({ ...MIXED, chartType: "area" }), rows: ROWS });
+    const bottom = (): string | null | undefined =>
+      host.querySelector('g[aria-label="area"] path[data-series]')?.getAttribute("data-series");
+    legendItem(host, "B")!.click();
+    expect(bottom()).toBe("B");
+    chooseAt(host, 1, "y");
+    expect(legendItem(host, "B")!.getAttribute("aria-pressed")).toBe("true");
+    expect(bottom()).toBe("B");
+  });
+
+  it("an annotation-row pin is cleared too, and onLegendSelect is told once", () => {
+    const spec = line({
+      annotations: { bands: [{ start: "2020", end: "2021", label: "Recession", legend: true }] },
+    });
+    const seen: string[][] = [];
+    const host = mount({ spec, rows: ROWS, onLegendSelect: (c) => seen.push(c.active) });
+    const annRow = (): HTMLElement => host.querySelector<HTMLElement>(".tbl-legend-item[data-annotation]")!;
+    annRow().click();
+    expect(annRow().getAttribute("aria-pressed")).toBe("true");
+    const before = seen.length;
+    choose(host, "b");
+    expect(annRow().getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelector<HTMLButtonElement>(".tbl-legend-reset")!.hidden).toBe(true);
+    expect(seen.slice(before)).toEqual([[]]);
+  });
+});
+
+describe("fix round 1: a selection that leaves no legend rows takes the legend down", () => {
+  // No blank rows: under a or b a single series is drawn, which has no legend.
+  const TWO: TidyRow[] = ROWS.filter((r) => r.sector !== "");
+  const exportLegend = (selections: Record<string, string>): string[] =>
+    [...buildExportSvg(line(), TWO, { selections }).querySelectorAll("text")]
+      .filter((t) => !t.closest('svg[class*="tblchart"]'))
+      .map((t) => (t.textContent ?? "").trim())
+      .filter((s) => s === "A" || s === "B");
+
+  it("multi- to single-series reselect leaves no .tbl-legend, as the export draws none", () => {
+    const seen: string[][] = [];
+    const host = mount({ spec: line(), rows: TWO, onLegendSelect: (c) => seen.push(c.active) });
+    expect(legendSeries(host)).toEqual(["A", "B"]);
+    expect(exportLegend({ sector: "all" }).sort()).toEqual(["A", "B"]);
+
+    choose(host, "b");
+    expect(drawn(canvasSvg(host))).toEqual(["B"]);
+    expect(host.querySelector(".tbl-legend")).toBeNull();
+    expect(exportLegend({ sector: "b" })).toEqual([]);
+    expect(seen).toEqual([]);
+
+    choose(host, "all");
+    expect(legendSeries(host)).toEqual(["A", "B"]);
+  });
+});

@@ -23,11 +23,19 @@ export interface TitleSelectorWiring {
    *  fired — the mount's hook to re-render the chart body (mountChart) or the pane grid
    *  (mountFigure): a single-series chart adopts the newly-active option's color (see
    *  engine/index.ts RenderOptions.accentColor), and a selector with `column` redraws the rows the
-   *  new option keeps (spec/title.ts filterRowsBySelections). */
-  afterChange?: () => void;
+   *  new option keeps (spec/title.ts filterRowsBySelections). `change` names the selector and
+   *  says whether its value moved: re-picking the active option still calls this, unchanged. */
+  afterChange?: (change: SelectorChange) => void;
   /** The owning mount's disposal state. Read on every change, because teardown can re-enter the
    *  widget before it closes the header (its own `onHover(null)` may pick an option). */
   isDisposed?: () => boolean;
+}
+
+/** The selection change `TitleSelectorWiring.afterChange` reports: the selector key, and whether
+ *  its value differs from the one active before (false when the active option is picked again). */
+export interface SelectorChange {
+  id: string;
+  changed: boolean;
 }
 
 /** One option's DATA for the inline-select widget below: display label + the RAW (unresolved)
@@ -271,11 +279,12 @@ function buildSelectorTitle(
     // incomplete wiring.selections.
     const initialActiveId = selections[key] ?? selector.options[0]?.id ?? "";
     const { el, destroy } = buildInlineSelect(doc, items, initialActiveId, (value) => {
+      const changed = selections[key] !== value;
       selections[key] = value;
       if (off()) return;
       notify(card, "tbl-title-select", { id: key, value }, onSelect, off);
       if (off()) return;
-      afterChange?.();
+      afterChange?.({ id: key, changed });
     });
     h.appendChild(el);
     cleanups.push(destroy);

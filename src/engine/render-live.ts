@@ -34,7 +34,8 @@ import { resolveTooltipIcons } from "./icon.js";
 import type { HighlightPillsHandle, BandHoverCtx, HoverDetach } from "./crosshair.js";
 import { renderSourceLine } from "./source-line.js";
 import { LiveLifecycle } from "./live/lifecycle.js";
-import { buildFigureHeader } from "./live/title-select.js";
+import { buildFigureHeader, type SelectorChange } from "./live/title-select.js";
+import { ownValue } from "../spec/own-key.js";
 import { buildDownloadActions } from "./live/downloads.js";
 import { type OverlayEl, appendAxisTitleEl, appendXAxisTitle, attachYAxisOverlay } from "./live/axis-chrome.js";
 import { CLICK_TO_PIN_SVGS, resolveRugAnnotationAtPoint, rugStripTop, wireClickToPin } from "./live/hit-test.js";
@@ -99,20 +100,20 @@ export interface MountOptions {
    *  (`phase: "restack"` — pinning/unpinning a series moves it to the bottom of the stack and
    *  re-renders; guarded by `suppressRestack` so the focus hand-back inside that redraw does not
    *  re-enter this branch and double-fire; a reselect that drops a pinned series restacks too, so
-   *  it fires "reselect" then "restack"; a selector with `column` clears the pins and the restack
-   *  order before its one "reselect" draw). A small-multiples figure fires once PER PANE (each
-   *  call's `svg` is that pane's own), rather than once for the figure — there is no single
-   *  wrapping SVG to report; small multiples has no restack feature, so `"restack"` never reaches
-   *  that path. A bubbling `tbl-render` CustomEvent (same detail) also dispatches from the card
+   *  it fires "reselect" then "restack"; a selector with `column` moving to another option clears
+   *  the pins and the restack order before its one "reselect" draw). A small-multiples figure
+   *  fires once PER PANE (each call's `svg` is that pane's own), rather than once for the figure —
+   *  there is no single wrapping SVG to report; small multiples has no restack feature, so
+   *  `"restack"` never reaches that path. A bubbling `tbl-render` CustomEvent (same detail) also dispatches from the card
    *  root. */
   onRender?: (ctx: { svg: SVGSVGElement; phase: "mount" | "resize" | "reselect" | "restack" }) => void;
   /** Fires whenever the legend's active highlight set changes — a pin (click), a hover, focus/
    *  blur, or the reset button — with the full active series set. A bubbling `tbl-legend-select`
    *  CustomEvent (same detail) also dispatches from the card root. Distinct from `onSelect`,
    *  which is the title-selector callback — this is the legend's own pin/dim gesture. No-op on a
-   *  chart with no legend. Pins are carried across the mount's own redraws, except a reselect of a
-   *  selector with `column`, which clears them; a redraw whose legend no longer has a pinned row
-   *  drops it and fires this once with what remains. */
+   *  chart with no legend. Pins are carried across the mount's own redraws, except when a selector
+   *  with `column` moves to another option, which clears them; a redraw whose legend no longer has
+   *  a pinned row drops it and fires this once with what remains. */
   onLegendSelect?: (ctx: { active: string[] }) => void;
   /** Reparent the floating hover-tooltip card into this element instead of the default
    *  `container.ownerDocument.body`. Opt-in, not the default: the card is positioned
@@ -251,7 +252,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   // below (forward reference — only invoked later, from a user's selection, by which point the
   // assignment has already run); `draw()` itself recomputes the accent color from the live
   // `selections` on every call, so a selection change picks it up on the very next redraw.
-  let requestAccentRedraw: (() => void) | undefined;
+  let requestAccentRedraw: ((change: SelectorChange) => void) | undefined;
   // The accent for the live `selections` (palette.resolveAccentColor). renderChart only applies it
   // when the chart resolves to exactly one series (engine/index.ts) — a multi-series chart's
   // palette/series_colors stay untouched.
@@ -267,7 +268,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
           selections,
           onSelect: opts.onSelect,
           seriesColors: spec.series_colors,
-          afterChange: () => requestAccentRedraw?.(),
+          afterChange: (change) => requestAccentRedraw?.(change),
           isDisposed: life.isDisposed,
         }
       : undefined,
@@ -459,7 +460,6 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
       legendItems,
       shapeLegendItems,
       legendVisualOrder,
-      isTimeline: spec.chartType === "timeline",
       render: (slot, items) => renderLegend(slot, items, {
         svg,
         onHighlight,
@@ -699,12 +699,13 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   // Wire the accent-redraw hook (see its declaration above): a title-selector change forces
   // draw() past its same-width/same-legendPos early return, mirroring the area click-to-restack
   // pattern (`life.invalidate()` then a fresh draw() call at the current width/legendPos).
-  // A filtering selector changes the rows drawn: the height and legend position are measured again,
-  // and the pins (with an area chart's restack order) are cleared, since a pinned series may be gone.
-  requestAccentRedraw = () => {
+  // A change that moves the rows drawn (changesRows) measures the height and legend position again,
+  // and clears the pins (with an area chart's restack order), since a pinned series may be gone.
+  requestAccentRedraw = (change) => {
     if (life.disposed) return;
     life.invalidate();
-    if (filters) {
+    const refiltered = changesRows(spec, change);
+    if (refiltered) {
       height = measureHeight();
       probeLegend();
       life.clearPins();
@@ -712,7 +713,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
     }
     draw(
       card.clientWidth || lastOuterWidth || initialCardWidth,
-      filters ? resolvedPos() : currentLegendPos ?? resolvedPos(),
+      refiltered ? resolvedPos() : currentLegendPos ?? resolvedPos(),
       "reselect",
     );
   };
@@ -763,6 +764,13 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
     currentOverlay?._ro?.disconnect();
     closeTitleSelectors();
   };
+}
+
+/** True when a title-selector change moves the rows drawn: the selector filters (`column`) and its
+ *  value actually changed. A selector without `column`, or the active option picked again, leaves
+ *  the rows (and the legend pins) as they were. */
+function changesRows(spec: ChartSpec, change: SelectorChange): boolean {
+  return change.changed && ownValue(spec.title_selectors, change.id)?.column != null;
 }
 
 // --- Small-multiples figure mount ----------------------------------------------------------
@@ -842,7 +850,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
   // A filtering selector (`column`): every pane draws the rows the live `selections` keep, and a
   // reselect redraws the grid with them (as mountChart's).
   const filters = hasRowFilter(spec);
-  let requestFigureRedraw: (() => void) | undefined;
+  let requestFigureRedraw: ((change: SelectorChange) => void) | undefined;
   const closeTitleSelectors = buildFigureHeader(
     card, doc, spec, opts.eyebrow,
     spec.title_selectors
@@ -851,7 +859,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
           selections,
           onSelect: opts.onSelect,
           seriesColors: spec.series_colors,
-          afterChange: () => requestFigureRedraw?.(),
+          afterChange: (change) => requestFigureRedraw?.(change),
           isDisposed: life.isDisposed,
         }
       : undefined,
@@ -1156,12 +1164,12 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
 
   const initialWidth = card.clientWidth || opts.width || 720;
   // On a selection change, re-render the grid so the accent tracks the active option. Reset the
-  // width-keyed guard (sig is width-only) so the same-width re-render isn't skipped. A filtering
-  // selector clears the pins too, as mountChart's.
-  requestFigureRedraw = () => {
+  // width-keyed guard (sig is width-only) so the same-width re-render isn't skipped. A change that
+  // moves the rows drawn clears the pins too, as mountChart's.
+  requestFigureRedraw = (change) => {
     if (life.disposed) return;
     life.invalidate();
-    if (filters) life.clearPins();
+    if (changesRows(spec, change)) life.clearPins();
     draw(card.clientWidth || initialWidth, "reselect");
   };
   draw(initialWidth, "mount");

@@ -19,7 +19,6 @@ export interface LegendSlots {
     legendItems: LegendItem[] | null | undefined;
     shapeLegendItems: ShapeLegendItem[] | null | undefined;
     legendVisualOrder: string[] | undefined;
-    isTimeline: boolean;
     render: (slot: HTMLElement, items: LegendItem[]) => LegendHandle | null;
     isDisposed: () => boolean;
   }): LegendHandle | null;
@@ -44,7 +43,7 @@ export function createLegendSlots(
   };
 
   const place: LegendSlots["place"] = ({
-    legendPos, currentLegendPos, legendItems, shapeLegendItems, legendVisualOrder, isTimeline,
+    legendPos, currentLegendPos, legendItems, shapeLegendItems, legendVisualOrder,
     render, isDisposed,
   }) => {
     let legendHandle: LegendHandle | null = null;
@@ -92,9 +91,10 @@ export function createLegendSlots(
         legendHandle = render(legendSlot, legendItems ?? []);
         if (isDisposed()) return legendHandle; // legendKey tore the mount down
       }
-    } else if (isTimeline) {
-      // Drawn lanes name the categories and a vertical render may draw one track instead, so a
-      // timeline's legend comes and goes on a resize: drop the last draw's.
+    } else {
+      // A draw with no legend rows drops the last draw's legend. A timeline's comes and goes on a
+      // resize (drawn lanes name the categories, and a vertical render may draw one track instead),
+      // and a filtering title selector can leave a single series, which has none.
       legendSlot.replaceChildren();
     }
     return legendHandle;
