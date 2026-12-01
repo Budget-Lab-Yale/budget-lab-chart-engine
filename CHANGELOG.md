@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+### Added
+- `series_styles.<key>.bold: true` (line charts, small multiples included): the series draws at
+  3px instead of 2, over every other series, with a heavier legend key live and in the PNG export.
+  Combines with `dashed`. A validation error on any other chart type. No existing figure changes.
+
 ## [1.20.0] - 2026-10-20
 
 ### Added

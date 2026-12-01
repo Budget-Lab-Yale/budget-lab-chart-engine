@@ -123,105 +123,140 @@ export function buildLineMarks(
   // Group series into dashed vs solid so each is a single Plot.line call (z: "series").
   // Dashed paints first so solid lines paint over them where paths cross.
   const dashedNames = new Set<string>();
+  const boldNames = new Set<string>();
   for (const [s, st] of Object.entries(spec.series_styles ?? {})) {
     if (st?.dashed) dashedNames.add(s);
+    if (st?.bold) boldNames.add(s);
   }
-  const dashedData = data.filter((r) => dashedNames.has(r.series));
-  const solidData = data.filter((r) => !dashedNames.has(r.series));
+  // Draw tiers, bottom to top: each tier paints its dashed group, then its solid group(s), and the
+  // next tier paints over all of it. Bold series are the top tier, so they read over every
+  // non-bold line they cross. With no bold series there is ONE tier holding every row, which is
+  // exactly the old dashed-then-solid emission (byte-identical). A new tier goes into this list at
+  // its paint position; the emission loop below needs no other change.
+  const tiers: Array<{ rows: PreparedRow[]; solidWidth: number; dashedWidth: number }> = boldNames.size
+    ? [
+        { rows: data.filter((r) => !boldNames.has(r.series)), solidWidth: solidStroke, dashedWidth: dashedStroke },
+        { rows: data.filter((r) => boldNames.has(r.series)), solidWidth: TBL.strokeWidth.bold, dashedWidth: TBL.strokeWidth.bold },
+      ]
+    : [{ rows: data, solidWidth: solidStroke, dashedWidth: dashedStroke }];
   // Mirrors Plot's own y-channel definedness test: Plot draws no path for a z group with no finite
   // scaled y, and the path tagging below counts groups by this predicate. The marks' `defined`
   // option is inert in Plot 0.6.16 (it decides from the scaled x/y values alone). Unguarded: a group
   // with finite y but no valid x draws no path yet is still counted here.
   const definedY = (r: PreparedRow): boolean => Number.isFinite(r._y);
 
+  // Path encounter order within each line group, so post-render path tagging maps each
+  // <path data-series> correctly even when several groups share a color. `g[aria-label="line"]
+  // path` returns all line paths in document order, matching the overlay's paint order below.
+  // Plot emits one <path> per z group with at least one defined point, in the group's
+  // first-appearance order in its call's data (marks/emission-order.ts), so the tagging key must be
+  // the z FIELD actually used by that call: plain "series" for the unsplit dashed/solid groups,
+  // "_seg" (falling back to "series") once projected_field splits solidData into multiple per-run
+  // paths per series — each unique _seg is its own path and must get its own (repeated) series tag.
+  // A series with no finite value draws no path, so it takes no tag; counting it shifted every later
+  // path's tag by one.
+  const encounterOrder = (rs: PreparedRow[], keyField: "series" | "_seg" = "series"): string[] => {
+    const zOf = (r: PreparedRow): string =>
+      keyField === "_seg" ? ((r as PreparedRow & { _seg?: string })._seg ?? r.series) : r.series;
+    return groupEmissionOrder(rs, zOf, definedY).map((r) => r.series);
+  };
+
   const overlay: unknown[] = [];
-  if (dashedData.length) {
-    overlay.push(
-      Plot.line(dashedData, {
-        x: xField,
-        y: "_y",
-        z: "series",
-        stroke: "series",
-        strokeWidth: dashedStroke,
-        strokeDasharray: TBL.dashArray,
-        defined: definedY,
-        ...clipOpt,
-      }),
-    );
-  }
-  // Projected-run split (task 12): a per-row `_projected` flag (spec.projected_field) splits
-  // ONLY the solid group into maximal actual/projected runs per series, so the projected date
-  // range(s) render dashed while the rest of the series stays solid — connecting continuously to
-  // the adjacent actual points (splitProjectedRuns extends each projected run with a shallow copy
-  // of its neighboring actual boundary point, so the connector segment renders once, dashed, with
-  // no gap). A series ALSO listed in series_styles[..].dashed lives in dashedData (above), never
-  // solidData, so it is NEVER split here — whole-series dashed wins outright over per-row
-  // projected styling for that series.
+  const seriesOrder: string[] = [];
+  // Point rows in the lines' paint order (each tier's dashed, then its solid), so the dots stack
+  // like their lines and the dot tagging below maps each marker to its series. Concatenated, not
+  // `push(...rows)`: a spread passes every row as an argument and overflows the call stack on a
+  // large chart (test/large-array-extent.test.ts).
+  let pointSource: PreparedRow[] = [];
   const hasProjected = !!spec.projected_field;
-  let projRows: PreparedRow[] = [];
-  let actualRows: PreparedRow[] = solidData;
-  if (hasProjected) {
-    const split = splitProjectedRuns(solidData);
-    projRows = split.projected;
-    actualRows = split.actual;
-  }
   // Default true (projected runs render dashed); an explicit `false` opts a chart out of the
   // visual distinction while keeping projected_field wired (e.g. for tooling that only needs the
   // area fade, or a future non-dash treatment).
   const projDashed = spec.projected_style?.dashed !== false;
 
-  if (hasProjected) {
-    // Paint order: dashed-series (above) → projected-runs → actual-runs. z:"_seg" (not "series")
-    // is essential in both calls: grouping by series would let Plot bridge the projected gap (or
-    // bridge two disjoint projected runs) with an unwanted solid/dashed segment.
-    if (projRows.length) {
+  for (const tier of tiers) {
+    const dashedData = tier.rows.filter((r) => dashedNames.has(r.series));
+    const solidData = tier.rows.filter((r) => !dashedNames.has(r.series));
+    if (spec.points) pointSource = pointSource.concat(dashedData, solidData);
+
+    if (dashedData.length) {
       overlay.push(
-        Plot.line(projRows, {
+        Plot.line(dashedData, {
           x: xField,
           y: "_y",
-          z: "_seg",
+          z: "series",
           stroke: "series",
-          strokeWidth: solidStroke,
-          ...(projDashed ? { strokeDasharray: TBL.dashArray } : {}),
+          strokeWidth: tier.dashedWidth,
+          strokeDasharray: TBL.dashArray,
           defined: definedY,
           ...clipOpt,
         }),
       );
+      seriesOrder.push(...encounterOrder(dashedData));
     }
-    if (actualRows.length) {
+    // Projected-run split (task 12): a per-row `_projected` flag (spec.projected_field) splits
+    // ONLY the solid group into maximal actual/projected runs per series, so the projected date
+    // range(s) render dashed while the rest of the series stays solid — connecting continuously to
+    // the adjacent actual points (splitProjectedRuns extends each projected run with a shallow copy
+    // of its neighboring actual boundary point, so the connector segment renders once, dashed, with
+    // no gap). A series ALSO listed in series_styles[..].dashed lives in dashedData (above), never
+    // solidData, so it is NEVER split here — whole-series dashed wins outright over per-row
+    // projected styling for that series.
+    if (hasProjected) {
+      const { projected: projRows, actual: actualRows } = splitProjectedRuns(solidData);
+      // Paint order: dashed-series (above) → projected-runs → actual-runs. z:"_seg" (not "series")
+      // is essential in both calls: grouping by series would let Plot bridge the projected gap (or
+      // bridge two disjoint projected runs) with an unwanted solid/dashed segment.
+      if (projRows.length) {
+        overlay.push(
+          Plot.line(projRows, {
+            x: xField,
+            y: "_y",
+            z: "_seg",
+            stroke: "series",
+            strokeWidth: tier.solidWidth,
+            ...(projDashed ? { strokeDasharray: TBL.dashArray } : {}),
+            defined: definedY,
+            ...clipOpt,
+          }),
+        );
+        seriesOrder.push(...encounterOrder(projRows, "_seg"));
+      }
+      if (actualRows.length) {
+        overlay.push(
+          Plot.line(actualRows, {
+            x: xField,
+            y: "_y",
+            z: "_seg",
+            stroke: "series",
+            strokeWidth: tier.solidWidth,
+            defined: definedY,
+            ...clipOpt,
+          }),
+        );
+        seriesOrder.push(...encounterOrder(actualRows, "_seg"));
+      }
+    } else if (solidData.length) {
       overlay.push(
-        Plot.line(actualRows, {
+        Plot.line(solidData, {
           x: xField,
           y: "_y",
-          z: "_seg",
+          z: "series",
           stroke: "series",
-          strokeWidth: solidStroke,
+          strokeWidth: tier.solidWidth,
           defined: definedY,
           ...clipOpt,
         }),
       );
+      seriesOrder.push(...encounterOrder(solidData));
     }
-  } else if (solidData.length) {
-    overlay.push(
-      Plot.line(solidData, {
-        x: xField,
-        y: "_y",
-        z: "series",
-        stroke: "series",
-        strokeWidth: solidStroke,
-        defined: definedY,
-        ...clipOpt,
-      }),
-    );
   }
 
   // Data-point markers (spec.points): a filled dot at each finite point, on top of the lines.
-  // Dashed-then-solid order matches the line groups so post-render tagging maps each <circle>
-  // to its series (one tagging entry per circle, in this exact DOM order) → dots dim with the
-  // legend like the lines. Pane charts use a slightly smaller radius.
-  const pointData = spec.points
-    ? [...dashedData, ...solidData].filter((r) => Number.isFinite(r._y))
-    : [];
+  // The tier-by-tier dashed-then-solid order matches the line groups so post-render tagging maps
+  // each <circle> to its series (one tagging entry per circle, in this exact DOM order) → dots dim
+  // with the legend like the lines. Pane charts use a slightly smaller radius.
+  const pointData = spec.points ? pointSource.filter((r) => Number.isFinite(r._y)) : [];
   if (pointData.length) {
     overlay.push(
       Plot.dot(pointData, {
@@ -237,30 +272,6 @@ export function buildLineMarks(
         ...clipOpt,
       }),
     );
-  }
-
-  // Path encounter order within each line group, so post-render path tagging maps each
-  // <path data-series> correctly even when several groups share a color. `g[aria-label="line"]
-  // path` returns all line paths in document order, matching the overlay's paint order above.
-  // Plot emits one <path> per z group with at least one defined point, in the group's
-  // first-appearance order in its call's data (marks/emission-order.ts), so the tagging key must be
-  // the z FIELD actually used by that call: plain "series" for the unsplit dashed/solid groups,
-  // "_seg" (falling back to "series") once projected_field splits solidData into multiple per-run
-  // paths per series — each unique _seg is its own path and must get its own (repeated) series tag.
-  // A series with no finite value draws no path, so it takes no tag; counting it shifted every later
-  // path's tag by one.
-  const encounterOrder = (rs: PreparedRow[], keyField: "series" | "_seg" = "series"): string[] => {
-    const zOf = (r: PreparedRow): string =>
-      keyField === "_seg" ? ((r as PreparedRow & { _seg?: string })._seg ?? r.series) : r.series;
-    return groupEmissionOrder(rs, zOf, definedY).map((r) => r.series);
-  };
-  const seriesOrder: string[] = [];
-  if (dashedData.length) seriesOrder.push(...encounterOrder(dashedData));
-  if (hasProjected) {
-    if (projRows.length) seriesOrder.push(...encounterOrder(projRows, "_seg"));
-    if (actualRows.length) seriesOrder.push(...encounterOrder(actualRows, "_seg"));
-  } else if (solidData.length) {
-    seriesOrder.push(...encounterOrder(solidData));
   }
 
   // Categorical x (xField "_xc"): a line connects category points, so use a POINT scale (points

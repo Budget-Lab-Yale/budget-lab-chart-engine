@@ -146,6 +146,8 @@ function drawLegend(
     label: string;
     color: string | undefined;
     dashed: boolean;
+    /** A bold line series' heavier key. */
+    bold?: boolean;
     markerSymbol?: string;
     markerShape?: LegendItem["markerShape"];
     /** `series_patterns` texture, resolved upstream by the engine's legend builder. */

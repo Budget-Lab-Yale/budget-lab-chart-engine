@@ -547,6 +547,18 @@ function colorErrors(spec: ChartSpec): string[] {
   return errors;
 }
 
+/** `series_styles.<key>.bold` is drawn by the line mark builder only (marks/line.ts). Every other
+ *  chart type would ignore it, so reject it there. `bold: false` asks for nothing and passes. */
+function boldSeriesChartTypeError(spec: { chartType?: unknown; series_styles?: Record<string, { bold?: boolean }> }): string | null {
+  if (spec.chartType === "line") return null;
+  const bold = Object.keys(spec.series_styles ?? {}).filter((k) => spec.series_styles![k]?.bold === true);
+  if (!bold.length) return null;
+  return (
+    `series_styles bold is supported on chartType "line" only (got ${JSON.stringify(spec.chartType)}; ` +
+    `bold on ${bold.map((k) => JSON.stringify(k)).join(", ")})`
+  );
+}
+
 function shadingSpecError(spec: { chartType?: unknown; shading?: unknown[] }): string | null {
   if (!spec.shading?.length) return null;
   return spec.chartType === "line"
@@ -1040,6 +1052,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   dateCoordinateErrors,
   legendAndRugErrors,
   single(highlightSeriesChartTypeError),
+  single(boldSeriesChartTypeError),
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>

@@ -27,7 +27,7 @@ export const TBL = {
   },
   // `pane` was a thinner small-multiples line stroke; panes now match single charts (2px) for
   // legibility, so `pane` equals `solid` (kept for any non-line callers).
-  strokeWidth: { solid: 2, dashed: 2, pane: 2 },
+  strokeWidth: { solid: 2, dashed: 2, pane: 2, bold: 3 },
   dashArray: "5 3",
 } as const;
 

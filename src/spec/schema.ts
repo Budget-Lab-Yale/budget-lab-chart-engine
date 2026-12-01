@@ -440,7 +440,7 @@ export const CHART_SPEC_SCHEMA = {
       additionalProperties: {
         type: "object",
         additionalProperties: false,
-        properties: { dashed: { type: "boolean" } },
+        properties: { dashed: { type: "boolean" }, bold: { type: "boolean" } },
       },
     },
     series_labels: { type: "object", additionalProperties: { type: "string" } },

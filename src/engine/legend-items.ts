@@ -13,6 +13,9 @@ export interface LegendItem {
   label: string;
   color: string | undefined;
   dashed: boolean;
+  /** `series_styles.<key>.bold` on a line chart: the line swatch draws heavier. Present only when
+   *  true, so a row without it is byte-identical to before the field existed. */
+  bold?: boolean;
   /** Swatch style: "line"/"rect"/"dot" for line/bar/stacked; "point" for scatter/dotplot — a
    *  filled colored marker (the `markerSymbol`, default circle); "chip" — a filled rounded-square
    *  color key (point charts' color-only legend, where a point shape would be ambiguous). */
@@ -178,6 +181,7 @@ export function buildSeriesKeyRows(
       label: labelFor(name),
       color: legendColorFor(name),
       dashed: ownValue(spec.series_styles, name)?.dashed === true,
+      ...(chartType === "line" && ownValue(spec.series_styles, name)?.bold === true ? { bold: true } : {}),
       markerShape,
       ...(withSymbols ? { markerSymbol: markerSymbolForSeries(name, i, symbolOrder) } : {}),
     }));

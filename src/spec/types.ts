@@ -255,6 +255,9 @@ export interface ConfidenceBand {
 
 export interface SeriesStyle {
   dashed?: boolean;
+  /** Line charts only (validation rejects `bold: true` elsewhere): a heavier stroke
+   *  (`TBL.strokeWidth.bold`), drawn over every non-bold series, with a heavier legend key. */
+  bold?: boolean;
 }
 
 /** One shaded region between a line and its baseline (LINE charts only). Entries in `shading` are
