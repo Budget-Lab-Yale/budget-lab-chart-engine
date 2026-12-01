@@ -595,7 +595,8 @@ function unionValueDomain(probes: Array<Pick<PaneResult, "yDomain" | "yDomainWit
  *  which is too costly to repeat on every draw, and it depends only on the spec and the rows (not
  *  on the width, the height or the active selection). So it is kept per rows array and spec object
  *  (identity): a live mount redraws, resizes and reselects over the same two, and its PNG export
- *  re-renders them, so each measures it once. */
+ *  re-renders them, so each measures it once. A render that forces an option the probes inherit
+ *  measures afresh and keeps nothing (forcesValueDomain). */
 interface SelectionDomains {
   chart?: [number, number];
   figure?: { shared?: [number, number]; panes: Map<string, [number, number]> };
@@ -607,6 +608,17 @@ function selectionDomainsFor(rows: TidyRow[], spec: ChartSpec): SelectionDomains
   let entry = bySpec.get(spec);
   if (!entry) bySpec.set(spec, (entry = {}));
   return entry;
+}
+
+/** The caller forced an option the selection probes inherit and that can move a value axis: a
+ *  domain (`yDomain`), bins (`binThresholds`), an x range (`sharedX`, which crops a `column`
+ *  overlay) or a pane (`paneFacetValue`, which scopes markers). What such a render measures is not
+ *  the spec's and rows' own union, so it is measured afresh and never cached: cached, a later
+ *  render or PNG export of the same two kept it. (`stackOrder`, the live area restack, moves only
+ *  a callout's snap, which stays inside the stack's own extent; nothing else they inherit reaches
+ *  the value axis.) */
+function forcesValueDomain(opts: RenderOptions): boolean {
+  return opts.yDomain != null || opts.binThresholds != null || opts.sharedX != null || opts.paneFacetValue != null;
 }
 
 /** A value-axis probe of `rows` (`renderPane`, SVG discarded, hooks withheld), or undefined when they
@@ -681,8 +693,7 @@ export function selectorFilterOptions(
       return probes.length ? unionValueDomain(probes) : probe.yDomain;
     };
     // A caller's own bins, x range or pane can move the axis, so such a render measures afresh.
-    const own = opts.binThresholds != null || opts.sharedX != null || opts.paneFacetValue != null;
-    yDomain = own ? measure() : (selectionDomainsFor(rows, spec).chart ??= measure());
+    yDomain = forcesValueDomain(opts) ? measure() : (selectionDomainsFor(rows, spec).chart ??= measure());
   }
   return {
     rows: kept,
@@ -988,10 +999,12 @@ export function renderFigure(
   // Under a filtering selector, the value axes (R15, see SelectionDomains): each pane's is the union
   // of its domains under every selection that draws it, and the shared axis the union over every
   // selection and pane. Each selection's panes are probed with the options they are drawn with
-  // (`filterPaneOpts`, then the mode's x range `xOpts`). Measured once per rows and spec; a pane no
-  // selection could be measured in (past SELECTOR_COMBINATION_LIMIT) is left to its all-rows probe.
+  // (`filterPaneOpts`, then the mode's x range `xOpts`). Measured once per rows and spec, unless the
+  // caller forced an option the probes inherit (forcesValueDomain): a forced `yDomain` is then every
+  // probe's and so the axis drawn, and is not kept for later renders. A pane no selection could be
+  // measured in (past SELECTOR_COMBINATION_LIMIT) is left to its all-rows probe.
   const selectionYDomains = (xOpts: Partial<RenderOptions>): NonNullable<SelectionDomains["figure"]> => {
-    const entry = selectionDomainsFor(inputRows, spec);
+    const entry: SelectionDomains = forcesValueDomain(opts) ? {} : selectionDomainsFor(inputRows, spec);
     if (entry.figure) return entry.figure;
     const byPane = new Map<string, PaneResult[]>();
     for (const sel of measuredSelections(spec)) {

@@ -90,3 +90,65 @@ describe("the R15 value axis is measured once per rows and spec", () => {
     expect(first - again).toBe(OPTIONS.length);
   });
 });
+
+// The cached union is a property of the spec and rows alone, so a render with a caller-forced
+// domain-affecting option (`yDomain`, `binThresholds`, `sharedX`) must not store what it measured:
+// the probes inherit the override, so its "union" is the forced domain, and a later plain render
+// or PNG export of the same objects kept it. The forced render still draws the forced domain.
+describe("a caller-forced domain does not become the cached union", () => {
+  const forcedRows: TidyRow[] = [
+    { time: "2020", series: "S", g: "a", pane: "P", value: "10" },
+    { time: "2020", series: "S", g: "b", pane: "P", value: "100" },
+    { time: "2021", series: "S", g: "a", pane: "Q", value: "10" },
+    { time: "2021", series: "S", g: "b", pane: "Q", value: "100" },
+  ];
+  const forcedSpec = (extra: Record<string, unknown> = {}): ChartSpec =>
+    ({
+      chartType: "line",
+      title: "{g}",
+      data: "d.csv",
+      xAxisType: "numeric",
+      yAxisPolicy: { includeZero: true },
+      columns: { x: "time", value: "value", series: "series" },
+      title_selectors: { g: { column: "g", options: [{ id: "a" }, { id: "b" }] } },
+      ...extra,
+    }) as unknown as ChartSpec;
+  // The value domain each non-probe render of the call drew.
+  const drawn = (call: () => unknown): Array<[number, number]> => {
+    vi.mocked(renderPane).mockClear();
+    call();
+    const m = vi.mocked(renderPane).mock;
+    return m.calls.flatMap((c, i) =>
+      c[3] === "probe" ? [] : [(m.results[i]!.value as { yDomain: [number, number] }).yDomain],
+    );
+  };
+
+  it("single chart: a forced yDomain render, then a plain render and an export, draw [0, 100]", () => {
+    const s = forcedSpec();
+    expect(drawn(() => renderChart(s, forcedRows, { yDomain: [0, 1] }))).toEqual([[0, 1]]);
+    expect(drawn(() => renderChart(s, forcedRows))).toEqual([[0, 100]]);
+    const exported = drawn(() => buildExportSvg(s, forcedRows, {}));
+    expect(exported.length).toBeGreaterThan(0);
+    for (const d of exported) expect(d).toEqual([0, 100]);
+  });
+
+  it.each(["shared", "per-pane"] as const)(
+    "%s figure: a forced yDomain render, then a plain render and an export, draw [0, 100]",
+    (mode) => {
+      const s = forcedSpec({
+        columns: { x: "time", value: "value", series: "series", facet: "pane" },
+        small_multiples: { columns: 2, mode },
+      });
+      const fresh = drawn(() => renderFigure(forcedSpec({
+        columns: { x: "time", value: "value", series: "series", facet: "pane" },
+        small_multiples: { columns: 2, mode },
+      }), forcedRows));
+      expect(fresh).toEqual([[0, 100], [0, 100]]);
+      expect(drawn(() => renderFigure(s, forcedRows, { yDomain: [0, 1] }))).toEqual([[0, 1], [0, 1]]);
+      expect(drawn(() => renderFigure(s, forcedRows))).toEqual(fresh);
+      const exported = drawn(() => buildExportSvg(s, forcedRows, {}));
+      expect(exported.length).toBeGreaterThan(0);
+      for (const d of exported) expect(d).toEqual([0, 100]);
+    },
+  );
+});
