@@ -214,6 +214,8 @@ function legendShowsSeriesRows(spec: ChartSpec, seriesNames: string[], layers: M
   // this from the top-level `legend: false` that removes the whole box.
   if (spec.series_legend === false) return false;
   if (seriesNames.length > 1) return true;
+  // A `series_groups` row names a group, not the lone series, so one member present still keys it.
+  if (resolveSeriesGroups(spec, seriesNames).size) return true;
   const chartType = spec.chartType;
   if (chartType === "scatter" || chartType === "dotplot" || chartType === "dumbbell") return false;
   return layers.dashedNames.size > 0;
@@ -222,7 +224,7 @@ function legendShowsSeriesRows(spec: ChartSpec, seriesNames: string[], layers: M
 /** `series_groups`: the ungrouped rows in their order, then one row per group with at least one
  *  member among `keyRows`, in `series_groups` order. The row takes its first member's colour and
  *  swatch shape (a point swatch as a plain circle, since members' symbols differ), and draws dashed
- *  only when every member is. The member rows themselves stay in `keyRows` for the hover card. No
+ *  (or bold) only when every member is. The member rows themselves stay in `keyRows` for the hover card. No
  *  members: `keyRows` itself, unchanged. */
 function collapseGroups(spec: ChartSpec, seriesNames: string[], keyRows: LegendItem[]): LegendItem[] {
   const memberOf = resolveSeriesGroups(spec, seriesNames);
@@ -237,6 +239,7 @@ function collapseGroups(spec: ChartSpec, seriesNames: string[], keyRows: LegendI
       label: g.label,
       color: first.color,
       dashed: memberRows.every((r) => r.dashed),
+      ...(memberRows.every((r) => r.bold) ? { bold: true } : {}),
       markerShape: first.markerShape,
       ...(first.markerShape === "point" ? { markerSymbol: "circle" } : {}),
       members: memberRows.map((r) => r.series),

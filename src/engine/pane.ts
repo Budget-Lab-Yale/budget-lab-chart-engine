@@ -695,7 +695,8 @@ function assemblePaneResult(
   // Single-series charts driven by a colored inline title selector (e.g. a by-industry picker)
   // adopt the selector's color, so the line matches the selector's tinted label. Multi-series
   // charts keep their distinct palette/series_colors untouched — see RenderOptions.accentColor.
-  if (opts.accentColor && seriesNames.length === 1) {
+  // A `series_groups` member keeps its group's colour: the group's legend row names the group.
+  if (opts.accentColor && seriesNames.length === 1 && !groups?.has(seriesNames[0]!)) {
     colors.set(seriesNames[0]!, opts.accentColor);
   }
 

@@ -624,14 +624,15 @@ export function renderFigure(
     ? spec.series_order.filter((s) => seenSeries.has(s))
     : seriesEncountered;
   rows = inSectionOrder(spec, cols, rows);
+  const figureGroups = seriesGroupColors(spec, figureSeries);
   const figureColors = buildColorMap(figureSeries, spec.series_colors, undefined, {
     palette: spec.palette,
     ramp: spec.series_ramp,
-    groups: seriesGroupColors(spec, figureSeries),
+    groups: figureGroups,
   });
   // Mirrors assemblePaneResult: a figure that resolves to ONE series adopts the title selector's
-  // colour, so the figure-level legend matches the panes.
-  if (opts.accentColor && figureSeries.length === 1) {
+  // colour, so the figure-level legend matches the panes. A group member keeps its group's colour.
+  if (opts.accentColor && figureSeries.length === 1 && !figureGroups?.has(figureSeries[0] as string)) {
     figureColors.set(figureSeries[0] as string, opts.accentColor);
   }
 

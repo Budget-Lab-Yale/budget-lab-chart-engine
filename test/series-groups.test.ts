@@ -421,6 +421,105 @@ describe("series_groups: small multiples", () => {
   });
 });
 
+describe("series_groups: one member present", () => {
+  const RED = resolveColor("red")!.toLowerCase();
+  const ONE = rowsOf(["a"]);
+  const GROUPED = (extra: Record<string, unknown> = {}): ChartSpec =>
+    line({ series_groups: [{ label: "Industries", series: "rest" }], ...extra });
+  const exportedLabels = (svg: Element): Array<string | null> =>
+    [...svg.querySelectorAll("text")].filter((t) => !t.closest('svg[class*="tblchart"]')).map((t) => t.textContent);
+
+  it("a lone member keeps its group's legend row, line and scatter, live and in the export", async () => {
+    for (const spec of [GROUPED(), scatter({ series_groups: [{ label: "Industries", series: "rest" }] })]) {
+      const { legendItems } = renderChart(spec, ONE);
+      expect(legendItems!.map((r) => [r.series, r.label, r.members])).toEqual([["group:0", "Industries", ["a"]]]);
+      expect(exportedLabels(buildExportSvg(spec, ONE))).toContain("Industries");
+    }
+    const { mountChart } = await import("../src/engine/render-live");
+    document.body.innerHTML = "";
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    mountChart(host, { spec: GROUPED(), rows: ONE, width: 720 });
+    expect([...host.querySelectorAll<HTMLElement>(".tbl-legend-item")].map((b) => b.dataset.series)).toEqual(["group:0"]);
+    document.body.innerHTML = "";
+  });
+
+  it("a lone ungrouped series still draws no legend (unchanged)", () => {
+    expect(renderChart(line(), ONE).legendItems).toBeNull();
+  });
+
+  it("a figure that resolves to one member keeps the group row, in the figure legend and its export", () => {
+    const rows = (["P", "Q"] as const).flatMap((pane) => rowsOf(["a"], { pane }));
+    const spec = GROUPED({ columns: { x: "time", value: "value", series: "series", facet: "pane" }, small_multiples: { columns: 2 } });
+    expect(renderFigure(spec, rows).legendItems!.map((r) => r.series)).toEqual(["group:0"]);
+    expect(exportedLabels(buildExportSvg(spec, rows))).toContain("Industries");
+  });
+
+  const SELECTOR = { k: { options: [{ id: "x", label: "X", color: "red" }, { id: "y", label: "Y" }] } };
+
+  it("the title-selector accent never recolours a lone group member: standalone, live and export", async () => {
+    const spec = GROUPED({ title: "t {k}", title_selectors: SELECTOR });
+    const r = renderChart(spec, ONE, { accentColor: resolveColor("red")! });
+    expect(strokes(r.svg).get("a")).toBe(DIM);
+    expect(r.legendItems![0]!.color!.toLowerCase()).toBe(DIM);
+    const ex = buildExportSvg(spec, ONE, { selections: { k: "x" } });
+    expect(strokes(ex.querySelector("svg.tblchart")!).get("a")).toBe(DIM);
+    const { mountChart } = await import("../src/engine/render-live");
+    document.body.innerHTML = "";
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    mountChart(host, { spec, rows: ONE, width: 720 });
+    expect(strokes(host.querySelector(".figure-canvas svg")!).get("a")).toBe(DIM);
+    expect(iconStroke(host.querySelector('.tbl-legend-item[data-series="group:0"] .tbl-legend-swatch line'))).toBe(DIM);
+    document.body.innerHTML = "";
+  });
+
+  it("control: the accent still recolours a lone ungrouped series", () => {
+    const spec = line({ title: "t {k}", title_selectors: SELECTOR });
+    expect(strokes(renderChart(spec, ONE, { accentColor: resolveColor("red")! }).svg).get("a")).toBe(RED);
+  });
+
+  it("the accent never recolours group members in single-series panes: figure, live and export", async () => {
+    const rows = [...rowsOf(["a"], { pane: "P" }), ...rowsOf(["b"], { pane: "Q" })];
+    const spec = GROUPED({
+      title: "t {k}",
+      title_selectors: SELECTOR,
+      columns: { x: "time", value: "value", series: "series", facet: "pane" },
+      small_multiples: { columns: 2 },
+    });
+    const fig = renderFigure(spec, rows, { accentColor: resolveColor("red")! });
+    expect(fig.legendItems!.map((r) => [r.series, r.color!.toLowerCase()])).toEqual([["group:0", DIM]]);
+    for (const pane of fig.panes) for (const c of strokes(pane.svg!).values()) expect(c).toBe(DIM);
+    const ex = buildExportSvg(spec, rows, { selections: { k: "x" } });
+    for (const svg of ex.querySelectorAll('svg[class*="tblchart"]')) for (const c of strokes(svg).values()) expect(c).toBe(DIM);
+    const { mountChart } = await import("../src/engine/render-live");
+    document.body.innerHTML = "";
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    mountChart(host, { spec, rows, width: 900 });
+    const panes = [...host.querySelectorAll(".figure-pane svg")];
+    expect(panes.length).toBe(2);
+    for (const svg of panes) for (const c of strokes(svg).values()) expect(c).toBe(DIM);
+    expect(iconStroke(host.querySelector('.tbl-legend-item[data-series="group:0"] .tbl-legend-swatch line'))).toBe(DIM);
+    document.body.innerHTML = "";
+  });
+});
+
+describe("series_groups: group key style", () => {
+  it("the group row is bold when every member is bold, and not when only some are", () => {
+    const all = renderChart(
+      line({ series_styles: { m1: { bold: true }, m2: { bold: true } }, series_groups: [{ label: "G", series: ["m1", "m2"] }] }),
+      rowsOf(["a", "m1", "m2"]),
+    ).legendItems!.at(-1)!;
+    expect(all.bold).toBe(true);
+    const some = renderChart(
+      line({ series_styles: { m1: { bold: true } }, series_groups: [{ label: "G", series: ["m1", "m2"] }] }),
+      rowsOf(["a", "m1", "m2"]),
+    ).legendItems!.at(-1)!;
+    expect("bold" in some).toBe(false);
+  });
+});
+
 describe("series_groups: absent", () => {
   it("no series_groups: no legend row carries members, and series draw in data order", () => {
     const { svg, legendItems } = renderChart(line(), rowsOf(["a", "b", "c"]));
@@ -469,6 +568,8 @@ describe("series_groups validation", () => {
   it("two rest groups is an error", () => {
     const r = validateSpec(line({ series_groups: [{ label: "A", series: "rest" }, { label: "B", series: "rest" }] }));
     expect(r.errors).toContain(`series_groups: only one group may use "rest" (groups 0 and 1 both do)`);
+    const three = validateSpec(line({ series_groups: ["A", "B", "C"].map((label) => ({ label, series: "rest" })) }));
+    expect(three.errors).toContain(`series_groups: only one group may use "rest" (groups 0, 1 and 2 all do)`);
   });
 
   it("a series in two groups is an error naming it and both groups", () => {

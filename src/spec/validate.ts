@@ -573,7 +573,8 @@ function seriesGroupErrors(spec: ChartSpec): string[] {
   }
   const rest = groups.flatMap((g, i) => (g.series === "rest" ? [i] : []));
   if (rest.length > 1) {
-    errors.push(`series_groups: only one group may use "rest" (groups ${rest.slice(0, -1).join(", ")} and ${rest.at(-1)} both do)`);
+    const which = `${rest.slice(0, -1).join(", ")} and ${rest.at(-1)} ${rest.length === 2 ? "both" : "all"}`;
+    errors.push(`series_groups: only one group may use "rest" (groups ${which} do)`);
   }
   const owner = new Map<string, number>();
   groups.forEach((g, i) => {
