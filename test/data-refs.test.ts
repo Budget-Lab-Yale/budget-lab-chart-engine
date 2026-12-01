@@ -107,6 +107,12 @@ const CASES: Case[] = [
     message: /^series_order names series \["Nope"\] not found in the data \(data series: \["a","b"\]\)$/,
   },
   {
+    field: "series_groups[].series", on: [line, lineFaceted],
+    ok: () => ({ series_groups: [{ label: "G", series: ["a"] }] }),
+    bad: () => ({ series_groups: [{ label: "G", series: ["a", "Nope"] }] }),
+    message: /^series_groups\[0\]\.series names series \["Nope"\] not found in the data \(data series: \["a","b"\]\)$/,
+  },
+  {
     field: "series_colors", on: [line, histogram, timeline, treemap],
     ok: () => ({ series_colors: { a: "blue" } }), bad: () => ({ series_colors: { Nope: "blue" } }),
     message: /^series_colors names series \["Nope"\] not found in the data/,

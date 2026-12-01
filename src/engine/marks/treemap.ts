@@ -144,7 +144,7 @@ function treemapGroups(spec: ChartSpec, data: TreemapDatum[]): {
   for (const d of data) if (d.group !== null && !appearance.includes(d.group)) appearance.push(d.group);
   const listed = (spec.series_order ?? []).filter((g) => appearance.includes(g));
   const groupNames = grouped ? [...listed, ...appearance.filter((g) => !listed.includes(g))] : [];
-  const colors = buildColorMap(groupNames, spec.series_colors);
+  const colors = buildColorMap(groupNames, spec.series_colors, undefined, { palette: spec.palette });
   const keyRows: LegendItem[] = groupNames.map((g) => ({
     series: g, label: labelOf(g), color: colors.get(g), dashed: false, markerShape: "rect",
   }));

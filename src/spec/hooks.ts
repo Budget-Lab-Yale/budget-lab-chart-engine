@@ -53,7 +53,8 @@ export interface TooltipHookCtx {
  *  checks the screen, which is why this is spelled out rather than left to be discovered. */
 export interface LegendKeyHookCtx {
   /** The row's series key; `__annotation:<label>` on a row keyed from an annotation, `shading`
-   *  region, overlay or rug track. */
+   *  region, overlay or rug track; `group:<index>` on a `series_groups` row (the group's index in
+   *  `series_groups`). */
   series: string;
   label: string;
   color: string | undefined;

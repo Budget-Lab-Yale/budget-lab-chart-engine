@@ -30,7 +30,7 @@ import {
   FACETED_CAT_LABEL_PX,
   CAT_LABEL_CLASS,
 } from "../axes";
-import { monoScale } from "../palette";
+import { monoScale, rampScale, lightness } from "../palette";
 import { applyValueAffixes, resolveValueAffixes, applyValueLabelHook } from "../util";
 import type { ValueAffixes } from "../../spec/types";
 import type { ChartSpec } from "../../spec/types";
@@ -365,12 +365,18 @@ export function buildStackedMarks(
   if (stackedSegmentLabelsShown(spec, netMode, pane)) {
     // Mono light tiers (the two lightest, 100 & 200 per the Style-Guide) get dark text;
     // everything else white. monoScale returns darkest-first, so the light tiers are the
-    // last two hexes assigned.
+    // last two hexes assigned. A `series_ramp` stack does the same by lightness: a series at or
+    // lighter than the ramp hue's tier 200 (its computed shades between 100 and 200 included).
+    // Any other stack keeps white text throughout, as published.
     let lightSeries: Set<string> | null = null;
     if (monoTierForSeries) {
       const lightHexes = new Set(monoScale(monoBase as string, monoSeries.length).slice(-2));
       lightSeries = new Set<string>();
       for (const [s, hex] of monoTierForSeries) if (lightHexes.has(hex)) lightSeries.add(s);
+    } else if (spec.series_ramp) {
+      const tier200 = lightness(rampScale(spec.series_ramp, 7)[1] as string) as number;
+      lightSeries = new Set<string>();
+      for (const [s, hex] of seriesColors) if ((lightness(hex) ?? 0) >= tier200) lightSeries.add(s);
     }
     const segLabels = buildSegmentLabels(data, categories, {
       catField,
@@ -380,7 +386,6 @@ export function buildStackedMarks(
       horizontal,
       plotHeight: ctx.plotHeight ?? 0,
       plotWidth: ctx.plotWidth ?? 0,
-      mono: monoBase != null,
       lightSeries,
       fmt: segFmt,
       hooks: ctx.hooks,
@@ -513,7 +518,7 @@ function buildSegmentLabels(
     horizontal: boolean;
     plotHeight: number;
     plotWidth: number;
-    mono: boolean;
+    /** Series whose labels take dark text (light mono tiers, light ramp shades); null: all white. */
     lightSeries: Set<string> | null;
     fmt: (d: number) => string;
     hooks: MarkContext["hooks"];
@@ -524,7 +529,7 @@ function buildSegmentLabels(
 ): { marks: unknown[]; dropped: boolean } {
   const {
     catField, rank, posSumByCat, normalize,
-    horizontal, plotHeight, plotWidth, mono, lightSeries, fmt, hooks, facet, rowChannels,
+    horizontal, plotHeight, plotWidth, lightSeries, fmt, hooks, facet, rowChannels,
   } = opts;
 
   // Per-category totals (sum of |value| on each side) for normalization shares.
@@ -599,8 +604,8 @@ function buildSegmentLabels(
         dropped = true;
         continue;
       }
-      // Light mono tiers (100/200) get dark text; everything else white (§7).
-      const light = mono && lightSeries != null && lightSeries.has(r.series);
+      // Light mono tiers (100/200) and light ramp shades get dark text; everything else white (§7).
+      const light = lightSeries != null && lightSeries.has(r.series);
       const text = applyValueLabelHook(fmt(labelNum), hooks, {
         series: r.series,
         category: cat,
@@ -612,7 +617,7 @@ function buildSegmentLabels(
   }
 
   if (!rows.length) return { marks: [], dropped };
-  // Text color: white on categorical/dark mono; dark on light mono tiers (per-row).
+  // Text color: white on categorical/dark mono/dark ramp; dark on light mono tiers and light ramp shades (per-row).
   const fill = (d: LabelRow) => (d.light ? TBL.color.heading : WHITE);
   const common = {
     className: SEGMENT_LABEL_CLASS,

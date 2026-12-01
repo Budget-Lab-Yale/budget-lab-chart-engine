@@ -11,7 +11,7 @@ import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import type { TidyRow } from "../data/index";
-import { buildColorMap } from "./color-map";
+import { buildColorMap, seriesGroupColors } from "./color-map";
 import {
   computeYAxis,
   niceDomain,
@@ -152,6 +152,11 @@ export interface RenderOptions {
    *  takes its colour from `paletteSeries`; the pane's own shape list still decides what it draws.
    *  Absent (single chart) → the pane's own list, unchanged. */
   paletteShapes?: string[];
+  /** A mono stack (`barStack.mono.base`) under a filtering title selector: the rows its shades are
+   *  ranked over, every row (of the pane), as `paletteSeries` positions colours, so a series keeps
+   *  its shade under every option. Absent → this pane's own rows (with every section, when
+   *  section_order leaves one out), unchanged. Ignored by every other chart. */
+  monoBasisRows?: TidyRow[];
   /** Small multiples: how many DISTINCT series the figure draws (rows in its drawn panes, through
    *  series_order). A pane's own list can undercount it. Read by the stacked builder's net dot
    *  (spec/bar-stack.ts drawsNetDots). Absent (single chart) → the pane's own distinct count. */
@@ -170,6 +175,13 @@ export interface RenderOptions {
    *  probe) — those callers omit `afterRender` from the hooks object they pass instead, so the hook
    *  never sees a discarded SVG (see the call sites in render-live.ts / export-png.ts). */
   phase?: "live" | "export";
+  /** Inline title selectors: the active option ids (`spec/title.ts resolveSelections`; absent ⇒ the
+   *  spec's defaults). Read by `renderChart` and `renderFigure` only, and only when a selector has a
+   *  `column`: they draw the rows `filterRowsBySelections` keeps, with a continuous x-axis and the
+   *  colours taken from every row and the value axis from every selection (see
+   *  `selectorFilterOptions` and `SelectionDomains` in figure.ts).
+   *  `renderPane` ignores it. With no filtering selector it changes nothing. */
+  selections?: Record<string, string>;
   /** Timeline only: render this orientation instead of the authored one. Set by the live mount's
    *  auto-switch (resolveTimelineOrientation); absent everywhere else, so the PNG export and every
    *  other caller render the authored orientation. */
@@ -205,6 +217,10 @@ export interface PaneResult {
    *  have had without it, nice'd as `yDomain` is (reversed or [b, b]). Shared-mode probes read it:
    *  whenever another pane ascends on its own, the figure unions this in place of `yDomain`. */
   yDomainWithoutFallback?: [number, number];
+  /** The series list this pane's colours and per-series markers index: `opts.paletteSeries` when
+   *  given (or resolved before section scoping), else `seriesNames`. A filtering title selector's
+   *  probe reads it, so the filtered chart colours its series as the unfiltered one does. */
+  paletteSeries: string[];
   /** Formats a value the way this pane's value AXIS does (decimal places derived from its tick
    *  set, plus the chart's affixes). Carried so a `{value}` token in a keyed annotation's legend
    *  label reads exactly as the in-frame label would have. */
@@ -290,7 +306,11 @@ export function renderPane(
   const allSections = !opts.paletteSeries || monoStack ? rowsWithEverySection(spec, rows, cols, adapter, data) : undefined;
   const paletteSeries = opts.paletteSeries ?? seriesBeforeSectionScope(spec, allSections, data);
   const paneOpts = paletteSeries ? { ...opts, paletteSeries } : opts;
-  const monoBasis = monoStack && allSections ? scopeToSeries(spec, allSections) : undefined;
+  const monoRows =
+    monoStack && opts.monoBasisRows
+      ? prepareRows({ ...spec, section_order: undefined }, opts.monoBasisRows, cols, adapter)
+      : allSections;
+  const monoBasis = monoStack && monoRows ? scopeToSeries(spec, monoRows) : undefined;
   // In the row order the full render sums them (assemblePaneResult sorts its rows the same way): a
   // series' sign is a float sum, so a different order can flip a near-cancelling one and swap shades.
   if (monoBasis) sortByCategoryOrder(spec, monoBasis.dataInScope);
@@ -466,8 +486,19 @@ function renderHistogramPane(
   const binned = histogramPaneRows(spec, rows, cols, xType, opts.binThresholds);
   if (!binned.length) throw new Error("No data.");
 
-  const adapter = makeXAdapter(xType, spec.xAxisPolicy, histogramDomainOf(binned), spec.tooltip_x_format);
+  // A forced x range (a filtering title selector's, from every row) wins over the bins drawn here; no
+  // other caller hands a histogram `sharedX` (small multiples share its bin edges instead).
+  const adapter = makeXAdapter(xType, spec.xAxisPolicy, opts.sharedX?.scale ?? histogramDomainOf(binned), spec.tooltip_x_format);
   return assemblePaneResult(spec, opts, classNameSuffix, adapter, cols, binned);
+}
+
+/** The bin-edge span a histogram of `rows` draws its x-axis over, binned at `binThresholds` (else its
+ *  own). A filtering title selector forces it (as `sharedX`) from every row. */
+export function histogramXDomain(spec: ChartSpec, rows: TidyRow[], binThresholds?: number[]): [number, number] {
+  spec = normalizeSpec(spec);
+  const xType = spec.xAxisType;
+  if (!xType) throw new Error("No xAxisType.");
+  return histogramDomainOf(histogramPaneRows(spec, rows, resolveColumns(spec, rows), xType, binThresholds));
 }
 
 /** A histogram pane's binned `_x0/_x1/_y` rows: pre-binned rows read directly, raw rows binned at
@@ -688,11 +719,15 @@ function assemblePaneResult(
   monoBasis?: MarkContext["monoBasis"],
 ): PaneResult {
   const { seriesNames, dataInScope } = scopeToSeries(spec, data);
-  const colors = buildColorMap(seriesNames, spec.series_colors, opts.paletteSeries);
+  // Groups resolved over the figure's list too: a member this pane lacks must still give up its
+  // palette position, or the pane's colours would shift against the figure legend's.
+  const groups = seriesGroupColors(spec, opts.paletteSeries ? [...opts.paletteSeries, ...seriesNames] : seriesNames);
+  const colors = buildColorMap(seriesNames, spec.series_colors, opts.paletteSeries, { palette: spec.palette, ramp: spec.series_ramp, groups });
   // Single-series charts driven by a colored inline title selector (e.g. a by-industry picker)
   // adopt the selector's color, so the line matches the selector's tinted label. Multi-series
   // charts keep their distinct palette/series_colors untouched — see RenderOptions.accentColor.
-  if (opts.accentColor && seriesNames.length === 1) {
+  // A `series_groups` member keeps its group's colour: the group's legend row names the group.
+  if (opts.accentColor && seriesNames.length === 1 && !groups?.has(seriesNames[0]!)) {
     colors.set(seriesNames[0]!, opts.accentColor);
   }
 
@@ -1203,6 +1238,7 @@ function assemblePaneResult(
   return {
     svg,
     seriesNames,
+    paletteSeries: opts.paletteSeries ?? seriesNames,
     colors,
     valueAffixes,
     yDomain,

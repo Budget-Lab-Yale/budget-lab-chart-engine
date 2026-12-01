@@ -6,6 +6,7 @@
 // export-png.ts and bundle-standalone.ts use resolveTitleText to get the plain-text title with
 // tokens substituted by their active option's label.
 import type { TitleSelector } from "./types";
+import type { TidyRow } from "../data/index";
 import { ownValue } from "./own-key";
 
 /** Structural subset of ChartSpec these helpers need — lets TableSpec-shaped objects (which
@@ -74,6 +75,77 @@ export function resolveSelections(
     }
   }
   return result;
+}
+
+/** Whether any of the spec's title selectors filters rows (has a `column`). False ⇒ every
+ *  selector only changes the title text and accent, and the rows are drawn as given. */
+export function hasRowFilter(spec: TitleSpec): boolean {
+  return Object.values(spec.title_selectors ?? {}).some((s) => s.column != null);
+}
+
+/** The rows a chart draws under `selections`. A row is kept iff, for EVERY selector with a
+ *  `column`, the active option has `all: true`, or the row's cell in that column is blank (the empty
+ *  string, or no such key on the row), or the cell is exactly the active option's id. Matching is
+ *  exact string equality, like every other data reference: no trimming, case-sensitive, so a
+ *  whitespace-only cell is not blank. `selections` is resolved first (`resolveSelections`), so a
+ *  missing or unknown id falls back to the default. With no filtering selector this returns `rows`
+ *  itself (the same array), which is what keeps every other chart's render unchanged. */
+export function filterRowsBySelections(
+  spec: TitleSpec,
+  rows: TidyRow[],
+  selections: Record<string, string>,
+): TidyRow[] {
+  if (!hasRowFilter(spec)) return rows;
+  const active = resolveSelections(spec, selections);
+  const tests: Array<{ column: string; id: string }> = [];
+  for (const [key, selector] of Object.entries(spec.title_selectors ?? {})) {
+    if (selector.column == null) continue;
+    const opt = selector.options.find((o) => o.id === active[key]);
+    if (!opt || opt.all === true) continue;
+    tests.push({ column: selector.column, id: opt.id });
+  }
+  if (!tests.length) return rows.slice();
+  return rows.filter((row) =>
+    tests.every(({ column, id }) => {
+      // Own-property read: a column named like an Object.prototype member must not match it.
+      const cell = ownValue(row, column);
+      return cell == null || cell === "" || cell === id;
+    }),
+  );
+}
+
+/** How many selections (the cross-product of the filtering selectors' options) validation checks
+ *  before refusing the spec instead (Ruling R12): past it the check would be too slow to run. The
+ *  render's value axis (engine/figure.ts) measures no more than this many either. */
+export const SELECTOR_COMBINATION_LIMIT = 10_000;
+
+/** How many selections the filtering selectors make: the product of their option counts (1 when
+ *  none filters). */
+export function selectionCount(spec: TitleSpec): number {
+  return Object.values(spec.title_selectors ?? {}).reduce((n, s) => (s.column == null ? n : n * s.options.length), 1);
+}
+
+/** Every selection of the filtering selectors (`column` set): each combination of their options,
+ *  `all` included, as a `selections` map naming only those selectors, the last selector's option
+ *  varying fastest. Nothing when no selector filters. Lazy, so a caller can stop early; check
+ *  `selectionCount` first before walking a large product. Validation's "every selection keeps a
+ *  drawn row" rule and the render's value axis (the union over these, engine/figure.ts) both walk it. */
+export function* filteringSelections(spec: TitleSpec): Generator<Record<string, string>> {
+  const filtering = Object.entries(spec.title_selectors ?? {}).filter(([, s]) => s.column != null);
+  if (!filtering.length || filtering.some(([, s]) => !s.options.length)) return;
+  const index = filtering.map(() => 0);
+  for (;;) {
+    const selections: Record<string, string> = {};
+    filtering.forEach(([key, s], i) => (selections[key] = s.options[index[i]!]!.id));
+    yield selections;
+    let i = index.length - 1;
+    for (; i >= 0; i--) {
+      index[i]!++;
+      if (index[i]! < filtering[i]![1].options.length) break;
+      index[i] = 0;
+    }
+    if (i < 0) return;
+  }
 }
 
 /** Resolve `spec.title` to a plain string, substituting each `{key}` token with its active

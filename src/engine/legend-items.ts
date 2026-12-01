@@ -7,12 +7,16 @@ import type { MarkLayers } from "./marks/index";
 import { markerSymbolForSeries } from "./theme";
 import { buildAnnotationLegendItems } from "./annotation-legend";
 import { type SeriesHatch } from "./hatch";
+import { groupKey, resolveSeriesGroups } from "../spec/series-groups";
 
 export interface LegendItem {
   series: string;
   label: string;
   color: string | undefined;
   dashed: boolean;
+  /** `series_styles.<key>.bold` on a line chart: the line swatch draws heavier. Present only when
+   *  true, so a row without it is byte-identical to before the field existed. */
+  bold?: boolean;
   /** Swatch style: "line"/"rect"/"dot" for line/bar/stacked; "point" for scatter/dotplot — a
    *  filled colored marker (the `markerSymbol`, default circle); "chip" — a filled rounded-square
    *  color key (point charts' color-only legend, where a point shape would be ambiguous). */
@@ -50,6 +54,10 @@ export interface LegendItem {
    *  gradients, and the PNG export re-emits it as a real `<pattern>`. Absent ⇒ flat fill,
    *  byte-identical to before the field existed. */
   hatch?: SeriesHatch;
+  /** A `series_groups` row: the member series keys it stands for, in series order. Present only on
+   *  a group row, whose `series` is the synthetic `group:<index>` (spec/series-groups.ts `groupKey`).
+   *  The live legend hovers, pins and reports these keys, never the synthetic one. */
+  members?: string[];
 }
 
 /** One row of the SHAPE legend (point charts, dual color/shape encoding): a neutral-colored
@@ -178,6 +186,7 @@ export function buildSeriesKeyRows(
       label: labelFor(name),
       color: legendColorFor(name),
       dashed: ownValue(spec.series_styles, name)?.dashed === true,
+      ...(chartType === "line" && ownValue(spec.series_styles, name)?.bold === true ? { bold: true } : {}),
       markerShape,
       ...(withSymbols ? { markerSymbol: markerSymbolForSeries(name, i, symbolOrder) } : {}),
     }));
@@ -205,9 +214,38 @@ function legendShowsSeriesRows(spec: ChartSpec, seriesNames: string[], layers: M
   // this from the top-level `legend: false` that removes the whole box.
   if (spec.series_legend === false) return false;
   if (seriesNames.length > 1) return true;
+  // A `series_groups` row names a group, not the lone series, so one member present still keys it.
+  if (resolveSeriesGroups(spec, seriesNames).size) return true;
   const chartType = spec.chartType;
   if (chartType === "scatter" || chartType === "dotplot" || chartType === "dumbbell") return false;
   return layers.dashedNames.size > 0;
+}
+
+/** `series_groups`: the ungrouped rows in their order, then one row per group with at least one
+ *  member among `keyRows`, in `series_groups` order. The row takes its first member's colour and
+ *  swatch shape (a point swatch as a plain circle, since members' symbols differ), and draws dashed
+ *  (or bold) only when every member is. The member rows themselves stay in `keyRows` for the hover card. No
+ *  members: `keyRows` itself, unchanged. */
+function collapseGroups(spec: ChartSpec, seriesNames: string[], keyRows: LegendItem[]): LegendItem[] {
+  const memberOf = resolveSeriesGroups(spec, seriesNames);
+  if (!memberOf.size) return keyRows;
+  const rows = keyRows.filter((r) => !memberOf.has(r.series));
+  (spec.series_groups ?? []).forEach((g, i) => {
+    const memberRows = keyRows.filter((r) => memberOf.get(r.series) === i);
+    const first = memberRows[0];
+    if (!first) return;
+    rows.push({
+      series: groupKey(i),
+      label: g.label,
+      color: first.color,
+      dashed: memberRows.every((r) => r.dashed),
+      ...(memberRows.every((r) => r.bold) ? { bold: true } : {}),
+      markerShape: first.markerShape,
+      ...(first.markerShape === "point" ? { markerSymbol: "circle" } : {}),
+      members: memberRows.map((r) => r.series),
+    });
+  });
+  return rows;
 }
 
 /** Build the legend rows from a spec + a rendered pane's series order / colors / mark layers.
@@ -228,7 +266,7 @@ export function buildLegendItems(
   formatValue?: (v: number) => string,
 ): LegendItem[] | null {
   if (spec.legend === false) return null;
-  const baseItems = legendShowsSeriesRows(spec, seriesNames, layers) ? keyRows : null;
+  const baseItems = legendShowsSeriesRows(spec, seriesNames, layers) ? collapseGroups(spec, seriesNames, keyRows) : null;
 
   // Append legendExtras (e.g. diverging stacked Total row) after the series rows.
   let legendItems: LegendItem[] | null = baseItems;

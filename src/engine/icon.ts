@@ -141,6 +141,9 @@ export function symbolArea(symbol: string, onLine = false, hollow = false): numb
 
 /** Line weight for the `line` shape — thick enough to read as a rule, not a hairline. */
 const LINE_WEIGHT = 3;
+/** Line weight for a BOLD series' key: the plain key scaled by the chart's own bold-to-solid stroke
+ *  ratio (3px over 2px), so the key is as much heavier as the line it names. */
+const BOLD_LINE_WEIGHT = (LINE_WEIGHT * TBL.strokeWidth.bold) / TBL.strokeWidth.solid;
 /** Dash pattern — the CHART's own, so a dashed key matches the dashed line it names. It existed in
  *  three spellings before this: "4 2" in the legend, TBL.dashArray in the export, and a hard-stop CSS
  *  gradient in the tooltip. */
@@ -173,6 +176,8 @@ export interface IconSpec {
   color?: string;
   /** `line`: dash it. */
   dashed?: boolean;
+  /** `line`: draw it heavier — a bold series (`series_styles.<key>.bold`). */
+  bold?: boolean;
   /** `line`: also draw this marker centred on the line (a line chart with point markers). */
   symbol?: string;
   /** `rect`: round the corners further — the "chip" a point chart's colour legend uses. Has no
@@ -231,7 +236,7 @@ export function iconShapes(icon: IconSpec): IconPrimitive[] {
           x2: ICON_BOX,
           y2: mid,
           stroke: color,
-          strokeWidth: LINE_WEIGHT,
+          strokeWidth: icon.bold ? BOLD_LINE_WEIGHT : LINE_WEIGHT,
           ...(icon.dashed ? { dasharray: LINE_DASH } : {}),
         },
       ];
@@ -501,6 +506,7 @@ export function iconSvgGroup(doc: Document, icon: IconSpec): SVGElement | null {
 export function iconFromLegendItem(item: {
   color?: string | undefined;
   dashed?: boolean;
+  bold?: boolean;
   markerShape?: "line" | "rect" | "dot" | "point" | "chip";
   markerSymbol?: string;
   hollow?: boolean;
@@ -543,6 +549,7 @@ export function iconFromLegendItem(item: {
         shape: "line",
         ...(color ? { color } : {}),
         ...(item.dashed ? { dashed: true } : {}),
+        ...(item.bold ? { bold: true } : {}),
         ...(item.markerSymbol ? { symbol: item.markerSymbol } : {}),
       };
   }
@@ -573,6 +580,7 @@ export function resolveTooltipIcons(opts: {
     series: string;
     color?: string | undefined;
     dashed?: boolean;
+    bold?: boolean;
     markerShape?: "line" | "rect" | "dot" | "point" | "chip";
     markerSymbol?: string;
     hollow?: boolean;

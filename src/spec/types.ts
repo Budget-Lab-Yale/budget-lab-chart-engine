@@ -253,8 +253,21 @@ export interface ConfidenceBand {
   upper: string;
 }
 
+/** One `series_groups` entry. `series` lists the members, or `"rest"`: every series no other group
+ *  lists and that has no `series_colors` entry. `color` is a palette name or CSS colour; omitted,
+ *  the structural `annotationDim` grey. */
+export interface SeriesGroup {
+  label: string;
+  series: string[] | "rest";
+  color?: ColorRef;
+}
+
 export interface SeriesStyle {
   dashed?: boolean;
+  /** Line charts only (validation rejects `bold: true` elsewhere): a heavier stroke
+   *  (`TBL.strokeWidth.bold`), drawn over every non-bold series (a `series_groups` member stays
+   *  beneath every ungrouped series), with a heavier legend key. */
+  bold?: boolean;
 }
 
 /** One shaded region between a line and its baseline (LINE charts only). Entries in `shading` are
@@ -555,6 +568,8 @@ export interface TitleSelectorOption {
   id: string;
   label?: string;
   color?: ColorRef;
+  /** Only on a selector with `column`: this option keeps every row. At most one per selector. */
+  all?: boolean;
 }
 
 /** An engine-owned interactive single-select control bound to a `{key}` token in `title`. See
@@ -565,6 +580,11 @@ export interface TitleSelector {
   /** Initial active option id. Must be one of `options[].id`. Falls back to the first option
    *  when omitted. */
   default?: string;
+  /** A data column the selector filters the drawn rows by: the active option keeps the rows whose
+   *  cell is exactly its `id`, plus the rows whose cell is blank (empty or missing); an `all: true`
+   *  option keeps every row. See `src/spec/title.ts#filterRowsBySelections`. Absent ⇒ the selector
+   *  changes the title (and accent) only. */
+  column?: string;
 }
 
 export interface ChartSpec {
@@ -633,6 +653,16 @@ export interface ChartSpec {
   /** Render order; also an inclusion filter when set. */
   series_order?: string[];
   series_colors?: Record<string, ColorRef>;
+  /** `"extended"`: series 15 and on take engine-computed hues (engine/palette.ts `extendedHue`)
+   *  instead of repeating the light tier. Slots 1-14 are unchanged. Absent: today's palette. */
+  palette?: "extended";
+  /** A categorical hue (or Style-Guide alias): the series take evenly spaced shades of it, lightest
+   *  first (engine/palette.ts `rampScale`), in palette order, less any with a `series_colors` entry.
+   *  Not with `palette: extended` or `barStack.mono`; not on a treemap. */
+  series_ramp?: "blue" | "amber" | "violet" | "green" | "red" | "rose" | "russet" | "purple" | "pink" | "yellow" | "brown";
+  /** Line and scatter charts only: each group's members draw in one colour beneath every ungrouped
+   *  series and share ONE legend row (spec/series-groups.ts). */
+  series_groups?: SeriesGroup[];
   /** `{ <seriesKey>: hatch }` — a TEXTURE for the series' fill, alongside its colour, on the chart
    *  types whose marks are filled areas (bar, stacked, area, histogram, waterfall). The six values
    *  are matplotlib's hatch characters, and each is a picture of its own result: `"/"` `"\\"`

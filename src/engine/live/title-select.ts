@@ -20,15 +20,22 @@ export interface TitleSelectorWiring {
    *  spec/title.ts#resolveActiveOptionColor, which this mirrors at build time). */
   seriesColors?: Record<string, string>;
   /** Called after a selection's shared-state update + host callback + CustomEvent have all
-   *  fired — mountChart's hook to re-render the chart body so a single-series chart's line
-   *  adopts the newly-active option's color (see engine/index.ts
-   *  RenderOptions.accentColor). mountFigure (small multiples) omits this: the label still
-   *  tints, but the per-pane grid isn't re-rendered — each pane is one facet's chart body, not a
-   *  single accent target, and this port does not touch figure.ts. */
-  afterChange?: () => void;
+   *  fired — the mount's hook to re-render the chart body (mountChart) or the pane grid
+   *  (mountFigure): a single-series chart adopts the newly-active option's color (see
+   *  engine/index.ts RenderOptions.accentColor), and a selector with `column` redraws the rows the
+   *  new option keeps (spec/title.ts filterRowsBySelections). `change` names the selector and
+   *  says whether its value moved: re-picking the active option still calls this, unchanged. */
+  afterChange?: (change: SelectorChange) => void;
   /** The owning mount's disposal state. Read on every change, because teardown can re-enter the
    *  widget before it closes the header (its own `onHover(null)` may pick an option). */
   isDisposed?: () => boolean;
+}
+
+/** The selection change `TitleSelectorWiring.afterChange` reports: the selector key, and whether
+ *  its value differs from the one active before (false when the active option is picked again). */
+export interface SelectorChange {
+  id: string;
+  changed: boolean;
 }
 
 /** One option's DATA for the inline-select widget below: display label + the RAW (unresolved)
@@ -237,7 +244,7 @@ function buildInlineSelect(
  *  from its TitleSelector, active = the current selection). On change: the shared selections
  *  object is updated in place, the host callback fires, a bubbling `tbl-title-select` CustomEvent
  *  dispatches from the card root (for standalone bundles with no host callback), and — when
- *  wired (mountChart only) — `afterChange` re-renders the chart body for the color accent. */
+ *  wired (both chart mounts) — `afterChange` re-renders the chart body. */
 function buildSelectorTitle(
   h: HTMLElement,
   doc: Document,
@@ -272,11 +279,12 @@ function buildSelectorTitle(
     // incomplete wiring.selections.
     const initialActiveId = selections[key] ?? selector.options[0]?.id ?? "";
     const { el, destroy } = buildInlineSelect(doc, items, initialActiveId, (value) => {
+      const changed = selections[key] !== value;
       selections[key] = value;
       if (off()) return;
       notify(card, "tbl-title-select", { id: key, value }, onSelect, off);
       if (off()) return;
-      afterChange?.();
+      afterChange?.({ id: key, changed });
     });
     h.appendChild(el);
     cleanups.push(destroy);

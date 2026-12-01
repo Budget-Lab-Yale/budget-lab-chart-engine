@@ -6,6 +6,50 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-01
+
+### Added
+- `series_styles.<key>.bold: true` (line charts, small multiples included): the series draws at
+  3px instead of 2, over every line that is not bold (a bold `series_groups` member stays beneath
+  every ungrouped series), with a heavier legend key live and in the PNG export.
+  Combines with `dashed`. A validation error on any other chart type. No existing figure changes.
+- `palette: extended`: series 15 and on take engine-computed hues (aimed at the house lightness
+  and chroma, a few blue-greens less saturated where sRGB clips them; deterministic; at least ΔE 10
+  apart through series 33) instead of repeating the light tier.
+  Series 1–14 are unchanged. Every chart type that colours series by position, small multiples,
+  timelines and treemap groups included, live and in the PNG export. No existing figure changes.
+- `series_ramp: <hue>` (one of the seven categorical hues or an alias): the series take evenly
+  spaced shades of that hue, tier 100 to tier 700, in `series_order` (else data order). Up to seven
+  series use tonal tiers only; more get engine-computed in-between shades. A `series_colors` entry
+  takes no shade. Small multiples and timelines included, live and in the PNG export. A validation
+  error on a treemap and with `palette: extended` or `barStack.mono`. No existing figure changes.
+- `series_groups: [{ label, series: [keys] | rest, color? }]` (line and scatter charts, small
+  multiples included): each group's members draw in one colour (default `#BBBBBB`) beneath every
+  ungrouped series and share one legend row, live and in the PNG export. `rest` takes every series
+  no other group lists and that has no `series_colors` entry. Members take no palette or ramp
+  position. Hovering or pinning the row selects every member, and `onLegendSelect` reports member
+  keys; the hover card keeps a row per member. `legendKey` sees the row as `group:<index>`, a key
+  reserved in the data while groups are set. No existing figure changes.
+- `title_selectors.<key>.column` (+ option `all: true`): a title selector can filter the rows drawn.
+  The active option keeps the rows whose `column` cell is exactly its `id` plus the rows whose cell
+  is blank (empty or missing; whitespace is not blank); `all: true` keeps every row; several
+  filtering selectors combine with AND. The value axis is the union of the axes the selections need
+  one at a time (a stack, area, waterfall or histogram counts only rows drawn together), and a
+  numeric or date x-axis and histogram bins span every row, so none of them move between options;
+  a categorical axis follows the rows drawn.
+  Colours, mono stack shades and shape markers are assigned over every row; the legend lists only
+  the series drawn.
+  Small multiples included. `renderChart`/`renderFigure` take `selections` (absent = the defaults),
+  and the PNG export draws the selection it is given. Live charts and small multiples draw the
+  active option's rows and redraw on a change; moving a filtering selector to another option clears
+  legend pins (any other change keeps them). A horizontal bar chart's height and the legend column
+  follow the rows drawn, as in the PNG. Download data still returns every row.
+  Validation: some row must have `column`, every non-`all` option must match a row, at most one
+  `all`, `all` needs `column`, and every combination of options must keep a drawn row (more than
+  10,000 combinations is an error). A selector without `column` is unchanged. No existing figure
+  changes.
+- CONFIG-SPEC: the timeline and treemap accepted-field lists now name `palette`, which both accept.
+
 ## [1.20.0] - 2026-10-20
 
 ### Added

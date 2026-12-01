@@ -317,10 +317,14 @@ const TITLE_SELECTOR = {
           // Explicit trigger-label tint for this option; falls back to
           // series_colors[label ?? id] when absent (see spec/title.ts).
           color: { type: "string" },
+          // Keeps every row; only with `column` (validate.ts titleSelectorsError).
+          all: { type: "boolean" },
         },
       },
     },
     default: { type: "string" },
+    // A data column the selector filters the drawn rows by (spec/title.ts filterRowsBySelections).
+    column: { type: "string", minLength: 1 },
   },
 } as const;
 
@@ -427,6 +431,31 @@ export const CHART_SPEC_SCHEMA = {
     // A repeated entry is an author error (validate.ts formats the message naming the value).
     series_order: { type: "array", items: { type: "string" }, uniqueItems: true },
     series_colors: { type: "object", additionalProperties: { type: "string" } },
+    palette: { type: "string", enum: ["extended"] },
+    // The 7 categorical hues and their Style-Guide aliases (theme tokens `scales` / `aliases`).
+    series_ramp: {
+      type: "string",
+      enum: ["blue", "amber", "violet", "green", "red", "rose", "russet", "purple", "pink", "yellow", "brown"],
+    },
+    // Member lists, label and colour are checked further in validate.ts (seriesGroupErrors).
+    series_groups: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["label", "series"],
+        properties: {
+          label: { type: "string" },
+          series: {
+            anyOf: [
+              { const: "rest" },
+              { type: "array", minItems: 1, uniqueItems: true, items: { type: "string" } },
+            ],
+          },
+          color: { type: "string" },
+        },
+      },
+    },
     // A closed enum, so an unrecognised hatch (including a matplotlib density repeat like "//")
     // fails at load rather than silently rendering a flat fill.
     series_patterns: {
@@ -440,7 +469,7 @@ export const CHART_SPEC_SCHEMA = {
       additionalProperties: {
         type: "object",
         additionalProperties: false,
-        properties: { dashed: { type: "boolean" } },
+        properties: { dashed: { type: "boolean" }, bold: { type: "boolean" } },
       },
     },
     series_labels: { type: "object", additionalProperties: { type: "string" } },

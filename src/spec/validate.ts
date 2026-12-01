@@ -36,6 +36,9 @@ import { keyReferenceErrors } from "./data-refs";
 import { figurePaneValues } from "./panes";
 import { textureGroundErrors } from "./texture-grounds";
 import type { RefDomains } from "./data-refs";
+import { ownValue } from "./own-key";
+import { GROUP_KEY_PATTERN } from "./series-groups";
+import { filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "./title";
 
 export interface ValidationResult {
   valid: boolean;
@@ -272,7 +275,7 @@ function barBandAxisError(spec: { chartType?: unknown; xAxisType?: unknown }): s
  *  Non-empty option id / options array are enforced structurally (schema.ts TITLE_SELECTOR). */
 function titleSelectorsError(spec: {
   title?: unknown;
-  title_selectors?: Record<string, { options?: Array<{ id?: string }>; default?: string }>;
+  title_selectors?: Record<string, { options?: Array<{ id?: string; all?: boolean }>; default?: string; column?: string }>;
 }): string | null {
   const selectors = spec.title_selectors;
   if (!selectors) return null;
@@ -292,10 +295,134 @@ function titleSelectorsError(spec: {
     if (selector.default != null && !ids.has(selector.default)) {
       return `title_selectors.${key}: default ${JSON.stringify(selector.default)} is not one of the option ids (${JSON.stringify([...ids])})`;
     }
+    // `all` keeps every row of a FILTERING selector, so it means nothing without `column`; and two
+    // of them would be two names for one view.
+    const allAt = (selector.options ?? []).flatMap((o, i) => (o.all === true ? [i] : []));
+    if (allAt.length && selector.column == null) {
+      return `title_selectors.${key}.options[${allAt[0]}].all needs \`column\` — an \`all\` option keeps every row of a selector that filters rows by a column`;
+    }
+    if (allAt.length > 1) {
+      return `title_selectors.${key}: at most one option may set \`all\` (options ${allAt.join(", ")} do)`;
+    }
   }
   return null;
 }
 
+export { SELECTOR_COMBINATION_LIMIT };
+
+/** The column whose blank cell leaves a row undrawn: the value, or a raw histogram's x (it has no
+ *  value column). */
+function selectorDrawnRowValueColumn(spec: ChartSpec, cols: ResolvedColumns): string {
+  return spec.chartType === "histogram" && !isPreBinned(cols) ? cols.x : cols.value;
+}
+
+/** A point chart's separate shape channel (`columns.shape` not the series): its shape domain is a
+ *  draw filter (engine/pane.ts resolveShapeNames, marks/point.ts), so it is the column the drawn-row
+ *  rule reads for it. Null on every other chart. */
+function selectorDrawnRowShapeColumn(spec: ChartSpec, cols: ResolvedColumns): string | null {
+  const point = spec.chartType === "scatter" || spec.chartType === "dotplot";
+  return point && cols.shape && cols.shape !== cols.series ? cols.shape : null;
+}
+
+/** Whether the render draws `row`, for the "every selection keeps a drawn row" rule: `series_order`
+ *  (when set) lists its series, its value cell is not blank (a raw histogram's x cell), and on a
+ *  point chart with a separate shape channel its shape is in the shape domain: listed in
+ *  `shape_order` when that is set (a listed blank counts), else not blank, which is the draw filter
+ *  the point marks apply (the keyed-callout rule below reads it the same way). `section_order` is
+ *  applied separately, by `selectorDrawnRows`, through the same `rowsInSectionOrder` the render's row
+ *  prep calls. */
+function selectorDrawnRow(spec: ChartSpec, cols: ResolvedColumns): (r: TidyRow) => boolean {
+  const listed = spec.series_order?.length ? new Set(spec.series_order) : null;
+  const read = selectorDrawnRowValueColumn(spec, cols);
+  const shape = selectorDrawnRowShapeColumn(spec, cols);
+  const shapes = spec.shape_order?.length ? new Set(spec.shape_order) : null;
+  return (r) => {
+    if (listed && !listed.has(cols.series ? (ownValue(r, cols.series) ?? "") : SINGLE_SERIES_KEY)) return false;
+    if (shape) {
+      const s = ownValue(r, shape) ?? "";
+      if (shapes ? !shapes.has(s) : s === "") return false;
+    }
+    return (ownValue(r, read) ?? "") !== "";
+  };
+}
+
+/** The rows the render draws: `selectorDrawnRow`'s, less the rows of a section `section_order` leaves
+ *  out. That drop is `rowsInSectionOrder` with the section cell read as engine/pane.ts prepareRows
+ *  and engine/figure.ts inSectionOrder read it (no section_order = no drop; a missing cell is ""). */
+function selectorDrawnRows(spec: ChartSpec, cols: ResolvedColumns, rows: TidyRow[]): TidyRow[] {
+  const sectionField = cols.section;
+  return rowsInSectionOrder(
+    rows.filter(selectorDrawnRow(spec, cols)),
+    spec.section_order,
+    sectionField ? (r) => r[sectionField] : null,
+  );
+}
+
+/** A filtering title selector's data rules:
+ *  1. Its `column` exists in the data: some row has it (Ruling R14; a row without it is blank, which
+ *     the filter keeps, so the first row alone does not decide).
+ *  2. Every option but an `all` one matches at least one row's cell exactly (the same exact-match
+ *     contract the filter applies, spec/title.ts filterRowsBySelections). An option matching nothing
+ *     would draw only the blank-cell rows, which is a typo rather than a view.
+ *  3. Every selection (every combination of the filtering selectors' options, `all` included) keeps
+ *     a row the render draws (`selectorDrawnRow`), and on a small-multiples figure a row in a pane it
+ *     draws; otherwise that selection renders nothing and throws (Ruling R12). Past
+ *     SELECTOR_COMBINATION_LIMIT combinations the spec is refused rather than left unchecked. Not
+ *     checked when a column the drawn-row rule reads is missing from the data (`columns`, the first
+ *     row's keys, as the role checks read them): the role check reports that column, and every
+ *     selection would otherwise be reported empty too. */
+function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns, columns: Set<string>): string[] {
+  const errors: string[] = [];
+  const filtering: Array<[string, NonNullable<ChartSpec["title_selectors"]>[string]]> = [];
+  for (const [key, selector] of Object.entries(spec.title_selectors ?? {})) {
+    const column = selector.column;
+    if (column == null) continue;
+    filtering.push([key, selector]);
+    if (!rows.some((r) => Object.hasOwn(r, column))) {
+      const all = [...new Set(rows.flatMap((r) => Object.keys(r)))].sort();
+      errors.push(
+        `title_selectors.${key}.column ${JSON.stringify(column)}: no such column in the data (columns: ${JSON.stringify(all)})`,
+      );
+      continue;
+    }
+    const cells = new Set(rows.map((r) => ownValue(r, column)));
+    for (const opt of selector.options) {
+      if (opt.all === true || cells.has(opt.id)) continue;
+      errors.push(
+        `title_selectors.${key}: option ${JSON.stringify(opt.id)} matches no row — no ${JSON.stringify(column)} cell equals it (exact match, case- and whitespace-sensitive)`,
+      );
+    }
+  }
+  if (errors.length || !filtering.length) return errors;
+  const read = [
+    selectorDrawnRowValueColumn(spec, cols),
+    cols.series,
+    cols.section,
+    spec.small_multiples ? cols.facet : null,
+    selectorDrawnRowShapeColumn(spec, cols),
+  ];
+  if (read.some((c) => c != null && !columns.has(c))) return errors;
+
+  const total = selectionCount(spec);
+  if (total > SELECTOR_COMBINATION_LIMIT) {
+    return [
+      `title_selectors: the filtering selectors' options combine into ${total} selections, more than the ${SELECTOR_COMBINATION_LIMIT} validation checks for a drawn row — reduce the options or the filtering selectors`,
+    ];
+  }
+  const drawn = selectorDrawnRows(spec, cols, rows);
+  const facet = spec.small_multiples ? cols.facet : null;
+  for (const selections of filteringSelections(spec)) {
+    const kept = filterRowsBySelections(spec, drawn, selections);
+    const empty = facet ? figurePaneValues(spec, kept, facet).length === 0 : kept.length === 0;
+    if (empty) {
+      const named = filtering.map(([key]) => `${key} ${JSON.stringify(selections[key])}`).join(", ");
+      return [
+        `title_selectors: the selection ${named} keeps no row the ${facet ? "figure draws in a pane" : "chart draws"} — a row is drawn when its ${spec.chartType === "histogram" && !isPreBinned(cols) ? "x" : "value"} cell is not blank, series_order, if set, lists its series, ${selectorDrawnRowShapeColumn(spec, cols) ? "shape_order, if set, lists its shape (else its shape is not blank), " : ""}and section_order, if set, lists its section${facet ? ", and its pane is drawn" : ""}`,
+      ];
+    }
+  }
+  return errors;
+}
 
 /** `columns.section` groups the category rows of a one-row-per-category HORIZONTAL chart under
  *  section headers: a horizontal `bar` or `stacked` chart (see marks/category-band.ts) or a
@@ -517,6 +644,7 @@ function colorErrors(spec: ChartSpec): string[] {
     check(`category_colors[${JSON.stringify(k)}]`, v);
   }
   check("bar_color", spec.bar_color);
+  (spec.series_groups ?? []).forEach((g, i) => check(`series_groups[${i}].color`, g.color));
 
   // Only the LIVE annotation source is checked. The unified `annotations` block wins PER FIELD over
   // the legacy axis policy (resolveAnnotations), and whichever loses is never painted — rejecting a
@@ -545,6 +673,69 @@ function colorErrors(spec: ChartSpec): string[] {
   const mono = monoBaseError("barStack.mono.base", spec.barStack?.mono?.base);
   if (mono) errors.push(mono);
   return errors;
+}
+
+/** `series_ramp` sets every unlisted series' colour, as `palette: extended` and a mono stack's tonal
+ *  tiers also do; with either, one of the two would be silently ignored. */
+function seriesRampConflictErrors(spec: ChartSpec): string[] {
+  if (spec.series_ramp === undefined) return [];
+  const errors: string[] = [];
+  if (spec.palette !== undefined) errors.push(`series_ramp cannot be combined with palette: ${spec.palette}`);
+  if (spec.barStack?.mono !== undefined) errors.push(`series_ramp cannot be combined with barStack.mono`);
+  return errors;
+}
+
+/** `series_groups` rules the schema cannot state. Groups are drawn by the line and point mark
+ *  builders and collapsed by the legend builder for line and scatter charts only. A timeline and a
+ *  treemap reject the field through their own field lists, so they are left to those. An explicit
+ *  member with a `series_colors` entry would have two colours. */
+function seriesGroupErrors(spec: ChartSpec): string[] {
+  const groups = spec.series_groups;
+  if (!groups?.length) return [];
+  const errors: string[] = [];
+  if (spec.chartType !== "line" && spec.chartType !== "scatter" && spec.chartType !== "timeline" && spec.chartType !== "treemap") {
+    errors.push(`series_groups is supported on chartType "line" and "scatter" only (got ${JSON.stringify(spec.chartType)})`);
+  }
+  const rest = groups.flatMap((g, i) => (g.series === "rest" ? [i] : []));
+  if (rest.length > 1) {
+    const which = `${rest.slice(0, -1).join(", ")} and ${rest.at(-1)} ${rest.length === 2 ? "both" : "all"}`;
+    errors.push(`series_groups: only one group may use "rest" (groups ${which} do)`);
+  }
+  const owner = new Map<string, number>();
+  groups.forEach((g, i) => {
+    if (g.label.trim() === "") errors.push(`series_groups[${i}].label is empty — a group's label is its legend row`);
+    if (!Array.isArray(g.series)) return;
+    for (const s of g.series) {
+      const first = owner.get(s);
+      if (first !== undefined) {
+        errors.push(
+          `series_groups: series ${JSON.stringify(s)} is listed in group ${first} (${JSON.stringify(groups[first]!.label)}) ` +
+            `and group ${i} (${JSON.stringify(g.label)}) — a series may belong to one group`,
+        );
+      } else {
+        owner.set(s, i);
+      }
+      if (ownValue(spec.series_colors, s) !== undefined) {
+        errors.push(
+          `series_groups[${i}] lists series ${JSON.stringify(s)}, which also has a series_colors entry — ` +
+            `a member is drawn in its group's colour, so remove one of the two`,
+        );
+      }
+    }
+  });
+  return errors;
+}
+
+/** `series_styles.<key>.bold` is drawn by the line mark builder only (marks/line.ts). Every other
+ *  chart type would ignore it, so reject it there. `bold: false` asks for nothing and passes. */
+function boldSeriesChartTypeError(spec: { chartType?: unknown; series_styles?: Record<string, { bold?: boolean }> }): string | null {
+  if (spec.chartType === "line") return null;
+  const bold = Object.keys(spec.series_styles ?? {}).filter((k) => spec.series_styles![k]?.bold === true);
+  if (!bold.length) return null;
+  return (
+    `series_styles bold is supported on chartType "line" only (got ${JSON.stringify(spec.chartType)}; ` +
+    `bold on ${bold.map((k) => JSON.stringify(k)).join(", ")})`
+  );
 }
 
 function shadingSpecError(spec: { chartType?: unknown; shading?: unknown[] }): string | null {
@@ -881,7 +1072,7 @@ function legendAndRugErrors(spec: ChartSpec): string[] {
  *  must be classified here rather than silently accepted and ignored on a timeline. */
 export const TIMELINE_ALLOWED_FIELDS: readonly string[] = [
   "chartType", "columns", "title", "subtitle", "source", "note", "x_axis_title", "xAxisType",
-  "series_order", "series_colors", "series_labels", "projected_field",
+  "series_order", "series_colors", "series_labels", "palette", "series_ramp", "projected_field",
   "orientation", "legendPosition", "legend", "series_legend", "data", "tags", "timeline",
 ];
 
@@ -893,7 +1084,7 @@ export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   "shape_order", "shape_labels", "shape_legend_title", "confidence_bands", "overlays", "shading",
   "rug", "points", "projected_style", "valueLabels", "barStack", "waterfall", "histogram",
   "series_marker", "connector", "dot_radius", "gap_annotation", "value_axis_title", "value_format",
-  "highlightSeries", "chrome", "small_multiples", "treemap",
+  "highlightSeries", "chrome", "small_multiples", "treemap", "series_groups",
   // Drawn only as a heading in the shape-legend layout, and a timeline has no shape legend.
   "color_legend_title",
 ];
@@ -941,7 +1132,7 @@ function timelineSpecErrors(chartSpec: ChartSpec): string[] {
  *  these two lists — test/treemap-spec.test.ts enforces it. Inside `chrome`, only `tooltip`. */
 export const TREEMAP_ALLOWED_FIELDS: readonly string[] = [
   "chartType", "title", "subtitle", "note", "source", "xAxisType", "data", "tags", "columns",
-  "series_order", "series_colors", "series_labels", "value_format", "tooltip_decimals", "chrome", "treemap",
+  "series_order", "series_colors", "series_labels", "palette", "value_format", "tooltip_decimals", "chrome", "treemap",
   "legend", "legendPosition", "series_legend",
 ];
 
@@ -954,7 +1145,10 @@ export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
   "shape_legend_title", "confidence_bands", "shading", "rug", "points", "projected_field",
   "projected_style", "orientation", "valueLabels", "barStack", "waterfall", "histogram", "timeline",
   "series_marker", "connector", "dot_radius", "gap_annotation", "value_axis_title", "highlightSeries",
-  "small_multiples",
+  "small_multiples", "series_groups",
+  // A treemap shades each group's tiles within a band around the group's colour, so groups on
+  // adjacent ramp tiers would share shades.
+  "series_ramp",
 ];
 
 const TREEMAP_ALLOWED_COLUMNS: readonly string[] = ["x", "value", "series"];
@@ -1040,6 +1234,9 @@ const SPEC_RULES: readonly SpecRule[] = [
   dateCoordinateErrors,
   legendAndRugErrors,
   single(highlightSeriesChartTypeError),
+  single(boldSeriesChartTypeError),
+  seriesRampConflictErrors,
+  seriesGroupErrors,
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>
@@ -1266,7 +1463,9 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   // Histogram diverges from the shared x/value contract (optional value in count mode; pre-binned
   // edge columns instead of a continuous x). Handle it separately, leaving the path below intact.
   if (spec.chartType === "histogram") {
-    return validateHistogramData(spec, rows, cols, columns);
+    const result = validateHistogramData(spec, rows, cols, columns);
+    const selectorErrors = titleSelectorDataErrors(spec, rows, cols, columns);
+    return selectorErrors.length ? { valid: false, errors: [...result.errors, ...selectorErrors] } : result;
   }
 
   // Timeline has no value column and its own row contract (start / end / label). Its errors come
@@ -1310,6 +1509,7 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
     }
   }
   errors.push(...missingColumnErrors(requiredRoles, columns));
+  errors.push(...titleSelectorDataErrors(spec, rows, cols, columns));
 
   // A `point:` callout must match EXACTLY one row's raw `columns.point_label` cell, across every row
   // (a faceted chart's match lives in one pane; the pane drop happens at render). Zero matches is a
@@ -1435,6 +1635,17 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   const seriesSeen = domains.series as Set<string>;
   const knownSeries = JSON.stringify([...seriesSeen].sort());
   errors.push(...keyReferenceErrors(spec, domains));
+  // A group's legend row is keyed `group:<index>` (spec/series-groups.ts); a data series with such a
+  // key would share its row's key, so with groups set the key is reserved.
+  if (spec.series_groups?.length) {
+    for (const s of seriesSeen) {
+      if (GROUP_KEY_PATTERN.test(s)) {
+        errors.push(
+          `series ${JSON.stringify(s)}: a series key of the form group:<number> is reserved for series_groups legend rows — rename the series`,
+        );
+      }
+    }
+  }
   errors.push(...paneWidthsErrors(spec, rows, cols, columns));
   // A texture over an unreadable colour that only the data shows will be painted under it.
   errors.push(...textureGroundErrors(spec, rows, cols));

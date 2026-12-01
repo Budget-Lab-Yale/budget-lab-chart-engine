@@ -39,17 +39,90 @@ export function parseCssColor(color: string): { r: number; g: number; b: number;
 const BASE = tokens.categorical.map((c) => c.base);
 const LIGHT = tokens.categorical.map((c) => c.light);
 
-/** N palette colors: base hues first, then the light tier of the same hues. */
-export function tblColorScale(n: number): string[] {
+/** N palette colors: base hues first, then the light tier of the same hues. Past slot 14 the light
+ *  tier repeats, unless `extended` (spec `palette: extended`), which takes `extendedHue(0..)` there
+ *  instead. Slots 1-14 are the same either way. */
+export function tblColorScale(n: number, opts?: { extended?: boolean }): string[] {
   const out: string[] = [];
+  const house = BASE.length + LIGHT.length;
   for (let i = 0; i < n; i++) {
     if (i < BASE.length) {
       out.push(BASE[i] as string);
+    } else if (opts?.extended && i >= house) {
+      out.push(extendedHue(i - house));
     } else {
       out.push(LIGHT[(i - BASE.length) % LIGHT.length] as string);
     }
   }
   return out;
+}
+
+// Extended palette (slots 15+). Engine-computed, so not palette tokens.
+//
+// Candidate k (0-based) is the CIE LCh colour at the house lightness and chroma (the mean L* and
+// chroma of the 7 base hues) whose hue is blue's hue plus (k + 1) golden angles, formatted to hex
+// (d3 clamps an out-of-gamut channel). Slot 15 + j is the j-th ACCEPTED candidate, scanning k
+// upward from just past the previous accepted one:
+// - SKIP RULE: a candidate within ΔE76 < 10 of any earlier slot (the 14 house colours and every
+//   computed slot before it) is skipped and k advances. At these L*/chroma that admits 19 hues
+//   (slots 15-33).
+// - EXHAUSTION: once none of the next EXTENDED_SCAN candidates passes (first at slot 34), the skip
+//   rule is dropped for good: each later slot takes the first of the next EXTENDED_SCAN candidates
+//   whose hex no earlier slot uses, else candidate k itself. Hexes stay distinct, no longer 10 apart,
+//   through slot 919 (the hue circle holds about 920 hexes); every scan is bounded.
+// The sequence depends on nothing but the tokens, so it is built once and cached.
+const GOLDEN_ANGLE = 137.508;
+const EXTENDED_MIN_DE = 10;
+const EXTENDED_SCAN = 360;
+const EXTENDED: string[] = [];
+let extendedGen: ((j: number) => void) | null = null;
+
+function extendedGenerator(): (j: number) => void {
+  const lch = BASE.map((c) => d3.lch(c));
+  const L = lch.reduce((s, c) => s + c.l, 0) / lch.length;
+  const C = lch.reduce((s, c) => s + c.c, 0) / lch.length;
+  const h0 = lch[0]!.h;
+  const labOf = (hex: string): [number, number, number] => {
+    const c = d3.lab(hex);
+    return [c.l, c.a, c.b];
+  };
+  const candidate = (k: number): string => d3.lch(L, C, (h0 + (k + 1) * GOLDEN_ANGLE) % 360).formatHex();
+  const labs = [...BASE, ...LIGHT].map(labOf);
+  const used = new Set([...BASE, ...LIGHT].map((c) => c.toLowerCase()));
+  const farEnough = (lab: [number, number, number]): boolean =>
+    labs.every((o) => Math.hypot(lab[0] - o[0], lab[1] - o[1], lab[2] - o[2]) >= EXTENDED_MIN_DE);
+  let k = 0;
+  let exhausted = false;
+  const accept = (hex: string, at: number): void => {
+    EXTENDED.push(hex);
+    labs.push(labOf(hex));
+    used.add(hex);
+    k = at + 1;
+  };
+  return (j: number): void => {
+    while (EXTENDED.length <= j) {
+      let found = -1;
+      for (let t = k; !exhausted && t < k + EXTENDED_SCAN; t++) {
+        if (farEnough(labOf(candidate(t)))) { found = t; break; }
+      }
+      if (found < 0) {
+        exhausted = true;
+        found = k;
+        for (let t = k; t < k + EXTENDED_SCAN; t++) {
+          if (!used.has(candidate(t))) { found = t; break; }
+        }
+      }
+      accept(candidate(found), found);
+    }
+  };
+}
+
+/** The colour of extended-palette slot 15 + `j` (`j` 0-based). See the rule above. */
+export function extendedHue(j: number): string {
+  if (!Number.isInteger(j) || j < 0) throw new RangeError(`extendedHue: j must be a non-negative integer, got ${j}`);
+  extendedGen ??= extendedGenerator();
+  extendedGen(j);
+  return EXTENDED[j] as string;
 }
 
 // The name → hex table itself lives in spec/color-ref.ts, which the VALIDATOR also reads to reject an
@@ -201,4 +274,31 @@ export function monoScale(base: string, n: number): string[] {
   }
   const count = Math.min(n, MONO_TIERS.length);
   return MONO_TIERS.slice(0, count).map((tier) => scale[tier] as string);
+}
+
+/**
+ * `n` evenly spaced shades of one hue for spec `series_ramp`, LIGHTEST first: shade i sits at
+ * position p = i * 6 / (n - 1) along tiers 100..700 (one series: tier 400).
+ *
+ * - n <= 7: the tier at round(p), so every shade is a palette token.
+ * - n > 7: an integer p is that tier exactly; otherwise the CIELAB interpolation between the two
+ *   tiers either side of p, as 8-bit hex — engine-computed, not a token (the same interpolation
+ *   treemap-labels.ts `treemapShades` uses for its half-steps).
+ * - `hue` is one of the 7 categorical hues or a Style-Guide alias; throws otherwise, as monoScale.
+ */
+export function rampScale(hue: string, n: number): string[] {
+  if (!Number.isInteger(n) || n < 1) throw new RangeError(`rampScale: n must be a positive integer, got ${n}`);
+  const canonical = (tokens.aliases as Record<string, string>)[hue] ?? hue;
+  const scale = (tokens.scales as Record<string, Record<string, string>>)[canonical];
+  if (!scale) throw new Error(`rampScale: "${hue}" is not a known categorical hue`);
+  const tiers = MONO_TIERS.slice().reverse().map((t) => scale[t] as string); // 100..700
+  const last = tiers.length - 1;
+  if (n === 1) return [tiers[3] as string];
+  return Array.from({ length: n }, (_, i) => {
+    const p = (i * last) / (n - 1);
+    if (n <= tiers.length) return tiers[Math.round(p)] as string;
+    const lo = Math.floor(p);
+    if (lo === p) return tiers[lo] as string;
+    return d3.color(d3.interpolateLab(tiers[lo] as string, tiers[lo + 1] as string)(p - lo))!.formatHex().toUpperCase();
+  });
 }

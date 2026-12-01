@@ -133,7 +133,7 @@ ahead all behave the same.
 
 | field | type | notes |
 |---|---|---|
-| `title_selectors` | object | `{ <key>: { options: [{id, label?, color?}, ...], default? } }`. `label` defaults to `id`. `default` must be one of `options[].id`; falls back to the first option when omitted. |
+| `title_selectors` | object | `{ <key>: { options: [{id, label?, color?, all?}, ...], default?, column? } }`. `label` defaults to `id`. `default` must be one of `options[].id`; falls back to the first option when omitted. `column` (a data column) makes the selector filter the rows drawn, and `all: true` marks the option that keeps every row; see **Filtering rows** below. |
 
 Changing the selection updates the trigger label in place (no rebuild of the header) and fires a
 bubbling `tbl-title-select` CustomEvent (`detail: { id, value }`). `MountOptions.selections` sets
@@ -144,10 +144,60 @@ whichever option is currently active (or the initial `selections`, for a scripte
 **Color matching.** An option's trigger label is tinted to its resolved color: an explicit
 `option.color` wins; else `series_colors[option.label ?? option.id]` (the chart's own per-series
 color map); else the label inherits the surrounding title color, unchanged. On a **single-series**
-chart, the active option's resolved color is also fed back as an accent onto the rendered line
-itself — selecting a different option re-colors the chart to match, and a PNG export downloaded
-with that selection matches what was on screen. On a **multi-series** chart this accent is not applied — only the trigger label
+chart (with a `column` selector, one whose drawn rows hold a single series), the active option's
+resolved color is also fed back as an accent onto the rendered line itself — selecting a different
+option re-colors the chart to match, and a PNG export downloaded with that selection matches what
+was on screen. A series in a `series_groups` group is never
+re-coloured this way: it keeps its group's colour (see [Series groups](#series-groups)). On a **multi-series** chart this accent is not applied — only the trigger label
 tints; each series keeps its own distinct color from the palette/`series_colors`.
+
+**Filtering rows.** Without `column`, a selector changes only the title text and the accent above,
+and the chart draws every row. With `column`, the chart draws only the rows the active option keeps:
+those whose `column` cell is exactly the option's `id`, plus those whose cell is blank. Blank means
+an empty cell or a row without that column; a cell holding only spaces is not blank, and the match
+is exact (case- and whitespace-sensitive), like every other data reference. The option with
+`all: true` keeps every row. With several filtering selectors, a row is drawn only when every one of
+them keeps it. For example, a hires chart can tag each industry's rows with the industry in an
+`industry` column and leave the Total private rows blank there: Total private is then drawn under
+every option, beside the one industry chosen, and an `all: true` option draws every industry.
+
+- **Axes.** The value axis is the union of the axes the selections need one at a time: each
+  selection (each combination of the filtering selectors' options, `all` included) is measured over
+  the rows it draws, so a stack's or an area's totals, a waterfall's running path and a histogram's
+  bar heights (`histogram.normalize` included) count only rows drawn together. The axis therefore
+  fits every option and does not move when the selection changes; an explicit
+  `yAxisPolicy.min`/`max` still sets its end. A numeric or date x-axis spans every row, a histogram
+  bins every option at the same edges, and `x_ticks: data` puts ticks on every row's x values. A
+  categorical axis shows only the categories of the rows drawn.
+- **Colours and legend.** Palette positions, `series_ramp` shades, a `barStack.mono` stack's shades
+  and a point chart's `columns.shape` markers are assigned over every row, so a series keeps its
+  colour (and a shape its marker) under every option. `series_order` still filters and orders. The legend lists only the
+  series drawn.
+- **Small multiples.** Each pane draws the rows kept in it, and a pane with none is left out. The
+  shared value axis is the union over every selection and pane; in `mode: per-pane`, each pane's
+  axis is the union of that pane's axes under every selection.
+- **Live.** A mounted chart draws the active option's rows from the start (`MountOptions.selections`,
+  else the defaults), and changing the selection redraws it with the new option's rows, every pane of
+  a small-multiples figure included. Moving a filtering selector to another option clears every
+  legend pin, since a pinned series may no longer be drawn, and `onLegendSelect` is told once if
+  anything was pinned; changing a selector without `column`, or picking the active option again,
+  keeps the pins. A horizontal bar
+  chart's height, and whether the legend takes a right-hand column, follow the rows drawn, on the
+  page as in the PNG.
+- **Export and download.** The PNG export draws the rows of the selection it is given (else the
+  defaults); the card's **Download image** hands it the selection on screen. **Download data** (CSV)
+  returns every row, whatever the selection.
+
+`column` must name a column at least one row has (rows without it count as blank). Every option
+without `all: true` must match at least one row's `column` cell exactly. At most one option per
+selector may set `all: true`, and `all: true` on a selector without `column` is a validation error.
+Every selection, meaning every combination of the filtering selectors' options (`all` included),
+must keep at least one row the chart draws: a row whose value cell (a raw histogram's x cell) is not
+blank, whose series `series_order`, if set, lists, whose section `section_order`, if set, lists, and,
+on a `scatter` or `dotplot` with its own `columns.shape`, whose shape `shape_order`, if set, lists
+(without `shape_order`, whose shape cell is not blank);
+on small multiples, such a row in a pane the figure draws. The error names the first selection that keeps none. With more than 10,000
+combinations the spec is a validation error rather than left unchecked.
 
 ### Axes
 
@@ -244,11 +294,68 @@ The series **column** is set via `columns.series`. These options reference the s
 |---|---|---|
 | `series_order` | array | Render order. **Also an inclusion filter** — when it lists at least one series, only listed series render (an empty `series_order: []` filters nothing). On an area chart it is also the bottom→top stack order. **A stacked bar chart does not stack in `series_order`:** each category's segments stack in the order that category's rows appear in the data, and `series_order` sets which series draw, the legend order and the colours. To set a stacked bar's stack order, use `barStack.stackOrder` (see [Bar / stacked-bar options](#bar--stacked-bar-options)). Without it, the per-segment `valueLabels` assume each category's rows arrive in `series_order`, so in a category whose rows arrive in another order a label can be drawn inside a segment it does not name. **A treemap is the exception:** there it neither filters nor orders the layout — every group draws, largest first — and only sets the groups' hue order and breaks ties between equal group totals (see [Treemap options](#treemap-options)). Entries must be unique: a series listed twice is a validation error naming it. |
 | `series_colors` | object | `{ <seriesKey>: color }`. Overrides palette assignment. `color` is a palette name or a CSS color (see [Colors](#colors)). On a treemap the key is a group, and the colour picks that group's hue family or, off the hue ramps, fills its tiles as written (see [Treemap options](#treemap-options)). |
+| `palette` | string | `extended` is the only value. Series 15 and on take hues the engine computes instead of repeating the palette's light tier; series 1–14 keep their colours. Absent, the palette is unchanged. Any chart type whose series take palette colours in order, small multiples, timelines and treemap groups included. See [Palette](#palette). |
+| `series_ramp` | string | A hue: `blue`, `amber`, `violet`, `green`, `red`, `rose` or `russet`, or an alias (`purple`, `pink`, `yellow`, `brown`). The series take evenly spaced shades of that hue, lightest first, in `series_order` (without it, in the order the series first appear in the data). See [Palette](#palette). |
+| `series_groups` | array | `[{ label, series, color? }]`. Line and scatter charts only. Collapses many series into one legend row per group, drawn in one colour beneath the other series. See [Series groups](#series-groups). |
 | `series_patterns` | object | `{ <seriesKey>: hatch }` — a **texture** for the series' fill, alongside its color. Filled chart types only (`bar`, `stacked`, `area`, `histogram`, `waterfall`); rejected elsewhere. See [Series textures](#series-textures). |
-| `series_styles` | object | `{ <seriesKey>: { dashed: true } }`. `dashed` is currently the only flag. |
+| `series_styles` | object | `{ <seriesKey>: { dashed: true, bold: true } }`. Two flags, each optional, and they combine. `dashed` draws a line series dashed throughout. `bold` draws a line series at 3px instead of 2 and paints it over every line that is not bold, except that a bold `series_groups` member stays beneath every series not in a group (see [Series groups](#series-groups)); its legend key is drawn heavier too, in the PNG export as well. `bold` is for `chartType: line` only (small multiples included): `bold: true` on any other chart type is a validation error. |
 | `series_labels` | object | `{ <seriesKey>: "Display name" }`. Lets the CSV use short keys while the legend/tooltip show full names. |
 | `bar_color` | color | **Single-series bar charts only.** The one series' bar fill, resolved through the palette. A first-class replacement for the `series_colors: {"": color}` idiom — that idiom still works; `bar_color` wins when both are set. Ignored on multi-series (grouped) bar charts. With `highlightSeries`, `bar_color` replaces the base color only — a non-highlighted series still dims. |
 | `category_colors` | object | **Single-series bar charts** (both orientations) **and waterfalls**. `{ <xCategory>: color }` — per-category fill override, e.g. a distinct color for one "Total" category while the rest keep the base fill (`bar_color` or series color; on a waterfall, its step color — see [Waterfall options](#waterfall-options)). Unlisted categories are unaffected. Ignored on multi-series (grouped) bar charts. Validation flags any key not found in the x column. |
+
+### Series groups
+
+`series_groups` draws many series as one: each group's members take one colour, are drawn beneath
+the other series and share a single legend row. For example, every industry in grey behind a bold
+black overall line, with a legend of two rows (Overall, Industries):
+
+```yaml
+series_colors: { Overall: black }
+series_styles: { Overall: { bold: true } }
+series_groups:
+  - label: Industries
+    series: rest
+```
+
+Each group has a `label` (its legend row; it may not be empty), a `series` and an optional `color`.
+`series` is a list of series keys, or `rest`: every series that no other group lists and that has
+no `series_colors` entry. A series with its own `series_colors` entry, like `Overall` above, is
+therefore never pulled into `rest`. `color` is a palette name or a CSS color, as in
+`series_colors`, and an unresolvable one is a validation error; without it the group is drawn in
+the light grey `#BBBBBB`. `series_groups` is for `chartType: line` and `scatter`, small multiples
+included; on any other chart type it is a validation error.
+
+- **Colour.** Every member is drawn in its group's colour. Members take no palette position: the
+  series outside the groups are coloured as if the members were absent, so two ungrouped series
+  listed after ten members take the first two palette colours. With `series_ramp`, members take no
+  shade either.
+- **Drawing order.** On a line chart each member's line is drawn beneath the line of every series
+  not in a group, and with `points: true` its markers beneath theirs. A `bold` member is drawn at
+  3px in its group's colour, above the other members and still beneath the ungrouped series. On a
+  scatter chart a member's markers are drawn beneath every ungrouped series' markers.
+- **Legend.** Each group has one row, after the rows of the series not in a group, in
+  `series_groups` order (a right-hand legend lists the rows in reverse, so there the group rows
+  come first). Its key is drawn in the group's colour: a line on a line chart, a dot on a
+  scatter chart, or a colour chip when the scatter chart's shape legend is separate. A group with
+  no member in the data, or none that `series_order` keeps, has no row; a group with one member
+  present keeps its row, even when that member is the chart's only series (a lone series otherwise
+  draws no legend row). A group's key is drawn bold when every member present is `bold`. Members
+  have no row of their own, and the PNG export draws the same rows.
+- **Selection.** Hovering or clicking a group row highlights or pins all its members together, and
+  clicking a member's line in the chart pins its group's row. `onLegendSelect` reports the member
+  series keys, never the row's own key.
+- **Hover card.** The card still lists each member on its own row, under its `series_labels` name,
+  with a key in the group's colour.
+- **Small multiples.** The figure legend has the group row, and the members are drawn in the
+  group's colour in every pane.
+- **Title-selector accent.** A member keeps its group's colour when a coloured title selector
+  re-colours a single-series chart or pane, live and in the PNG export.
+
+A series may be listed in only one group, at most one group may use `rest`, and every listed series
+must exist in the data; each is a validation error. A listed series may not also have a
+`series_colors` entry (the pair is a validation error naming both fields). A group's legend row is
+keyed `group:<index>` (the group's position in `series_groups`, counting from 0), so while
+`series_groups` is set a data series key of that form, such as `group:0`, is a validation error.
 
 ### Annotations
 
@@ -342,7 +449,7 @@ In-frame regions — band rects and `shading` fills — are deliberately **not**
 where the reader sweeps the crosshair to read values, so hovering them would flicker the whole chart
 on and off as the pointer crossed each region. The rug is the hoverable key.
 
-A chart with **one** series and keyed annotations gets a legend built from those rows alone — which
+A chart with **one** series (not in a `series_groups` group) and keyed annotations gets a legend built from those rows alone — which
 is the case the feature was built for. `annotations.points` cannot take `legend: true`: a callout
 *is* its label, and moving it into the legend loses the coordinate it points at. (A callout's own
 `point:` key is a different thing — it names the data row the callout sits on; see the table above.)
@@ -683,7 +790,7 @@ shape-encoding legend. When color and shape encode different fields, each legend
 | `barStack.stackOrder` | array | Visual bottom→top stack order, independent of `series_order` (which still drives legend + colors). Listed series stack first, the rest after them in `series_order`, in every category. Without it, each category stacks in the order its rows appear in the data (see `series_order` under [Series](#series)). |
 | `barStack.segmentGap` | number | px of whitespace **between** adjacent stacked segments. Default `0` (segments abut). Separates two slices from the same hue family without spending another color. Applied as subtractive geometry, not a stroke: each segment's trailing edge is pulled in, floored at 0.5px so a slice thinner than the gap survives as a hairline rather than being painted over. **No gap is added at the bar's outer ends** — the baseline and the total do not move, and the net marker stays at the true net. A genuine `0` value stays zero-height. With `valueLabels.show`, each label re-centres on its segment as gapped, but the gap never changes **whether** a label is drawn: the ~25px fit threshold is a judgement about a segment's share of the data, applied once to the un-gapped extent, and a rect that cleared it is at worst 13px after the maximum gap — still room for a 10px glyph. Honored in both orientations, on 100%-normalized stacks, in small-multiples panes, and in the PNG export. Max 12. |
 | `highlightSeries` | array | **Bar and histogram charts only.** Series keys to emphasize (dims all others). Validation rejects it on every other chart type, a stacked bar included. |
-| `legendPosition` | enum | `top` \| `right`, **on a standalone live chart wide enough to hold a right column**. Default `top`, except a diverging stacked chart or one with ≥5 series defaults to `right`. **The count is of the SERIES rows the legend actually shows**, so `series_legend: false` removes them and a chart that qualified only on count falls back to `top` — a right-hand column holding just overlay rows would be a tall gutter for two lines of text. **A DIVERGING stacked chart still resolves `right`**: that test is on the data (any negative value in the rows the chart draws, so not in a series `series_order` or a section `section_order` leaves out), not on the legend, so suppressing the series rows does not reach it — but with them suppressed the column needs another row to show. A stacked chart's legend has a Total row exactly when `barStack.netDisplay` resolves to a dot and the chart has two or more series: an explicit `dot` on any stack of two or more series (diverging or not), the default `auto` on a diverging one, and never with `text` or `none`, with `normalize` (which overrides even `dot`), or on a single-series stack, an explicit `dot` included (there is nothing to net); a legend left with no rows at all takes no column (see below). **Five routes ignore this field entirely, an explicit value included** — `legend: false` resolves `top` before the field is read (unobservable, since no legend is drawn); a card narrower than the right-column minimum falls back to `top`, at mount and on every resize (a card narrowed below it moves the legend to the top, and one widened past it again moves the legend back to the right column); a `small_multiples` figure has only a top legend slot, in the export as on screen (a horizontal `bar`, `stacked` or `dumbbell` chart is never a figure: `columns.facet` is rejected there); a vertical `timeline`'s PNG export always puts the legend above the chart, in its portrait image (see [Timeline options](#timeline-options)); and a legend with no rows to show reserves no column, so the plot takes the full width, on screen as in the PNG, on every chart type — for example a single-series line, a stacked chart with `series_legend: false` whose `netDisplay` does not resolve to a dot (so has no Total row), a single-series diverging stack (no series row, and no Total row), a horizontal `timeline` whose drawn lanes name its categories, or a `treemap` with no groups or a single group (see [Treemap options](#treemap-options)). On screen a `timeline`'s rows are judged in the orientation it would draw beside the column, so a resize that switches it to a single vertical track, whose legend does show the rows, gets the column. **Otherwise the PNG export follows this field for a legend with rows to show**, so a standalone chart with a right legend on screen downloads with the legend on the right: it reserves a 160px column plus a 16px gap, renders the plot into what is left, and stacks the rows in the same top-to-bottom order the live column uses. Where a right legend is possible, an explicit value wins over the defaults above. |
+| `legendPosition` | enum | `top` \| `right`, **on a standalone live chart wide enough to hold a right column**. Default `top`, except a diverging stacked chart or one with ≥5 series defaults to `right`. **The count is of the SERIES rows the legend actually shows**, so `series_legend: false` removes them and a chart that qualified only on count falls back to `top` — a right-hand column holding just overlay rows would be a tall gutter for two lines of text. **A DIVERGING stacked chart still resolves `right`**: that test is on the data (any negative value in the rows the chart draws, so not in a series `series_order` or a section `section_order` leaves out), not on the legend, so suppressing the series rows does not reach it — but with them suppressed the column needs another row to show. A stacked chart's legend has a Total row exactly when `barStack.netDisplay` resolves to a dot and the chart has two or more series: an explicit `dot` on any stack of two or more series (diverging or not), the default `auto` on a diverging one, and never with `text` or `none`, with `normalize` (which overrides even `dot`), or on a single-series stack, an explicit `dot` included (there is nothing to net); a legend left with no rows at all takes no column (see below). **Five routes ignore this field entirely, an explicit value included** — `legend: false` resolves `top` before the field is read (unobservable, since no legend is drawn); a card narrower than the right-column minimum falls back to `top`, at mount and on every resize (a card narrowed below it moves the legend to the top, and one widened past it again moves the legend back to the right column); a `small_multiples` figure has only a top legend slot, in the export as on screen (a horizontal `bar`, `stacked` or `dumbbell` chart is never a figure: `columns.facet` is rejected there); a vertical `timeline`'s PNG export always puts the legend above the chart, in its portrait image (see [Timeline options](#timeline-options)); and a legend with no rows to show reserves no column, so the plot takes the full width, on screen as in the PNG, on every chart type — for example a single-series line whose series is in no `series_groups` group, a stacked chart with `series_legend: false` whose `netDisplay` does not resolve to a dot (so has no Total row), a single-series diverging stack (no series row, and no Total row), a horizontal `timeline` whose drawn lanes name its categories, or a `treemap` with no groups or a single group (see [Treemap options](#treemap-options)). On screen a `timeline`'s rows are judged in the orientation it would draw beside the column, so a resize that switches it to a single vertical track, whose legend does show the rows, gets the column. **Otherwise the PNG export follows this field for a legend with rows to show**, so a standalone chart with a right legend on screen downloads with the legend on the right: it reserves a 160px column plus a 16px gap, renders the plot into what is left, and stacks the rows in the same top-to-bottom order the live column uses. Where a right legend is possible, an explicit value wins over the defaults above. |
 | `series_legend` | boolean | Set `false` to drop the **series rows** from the legend while keeping the rows overlays and annotations opted into with `legend: true`. For a chart whose colour channel does not need naming because the points are identified some other way — a `columns.point_label`, or a single highlighted observation the note explains. Distinct from `legend: false` directly below, which removes the whole box (and, having nowhere to put them, pushes overlay labels back in-frame). Because the box survives, click-to-pin/dim still works for the rows that remain. One caveat, and it is per DIMENSION rather than per legend: colour/annotation rows and shape rows are selected independently, and each dims only on a strict subset of its own dimension. So selecting a row that is the only one left in **its** dimension dims nothing — which `series_legend: false` makes reachable on a dual-encoding point chart, where it strips the colour rows but **not** the shape rows (those follow the top-level `legend` only), leaving a lone overlay row in the colour/annotation dimension beside two live shape rows. The same is already true of a single-series scatter with one keyed overlay. Not chart-type specific. Default true. |
 | `legend` | boolean | Set `false` to hide the legend entirely (top/right/figure/PNG export alike) while keeping multi-series coloring, tooltips, and crosshair. Click-to-pin/dim is consequently unavailable, since it's driven through the legend. Default true. Not bar-specific — applies to any chart type with a legend, a grouped treemap included. |
 | `chrome.tooltip` | boolean | Turn the floating hover-tooltip card off, from the spec itself rather than a stylesheet — so the PNG export (which re-renders from the spec, never sees CSS) agrees. Hit-testing and the band/point highlight are untouched; only the card is suppressed — on a treemap, the hovered tile's outline and the dimming of the other tiles stay. Applies to any chart type that has a tooltip — which is a real restriction, not a formality: on a chart whose hover is the coordinated cursor or the value pills rather than a card (see `small_multiples.coordinated_cursor` and `barStack.hover`) there is no card to suppress and this switch is a no-op, pills included. Use `chrome.valuePills` for those. Default true. Not bar-specific. The card itself is capped at 320px wide and **wraps** a row label longer than that onto further lines rather than clipping it — including a label with no space or hyphen to break at, which is broken mid-word rather than run out through the border. A row's value is joined to its label by a non-breaking space, so a wrap does not separate them. A long series name, category name, overlay label or (on a `scatter`) axis title therefore makes the card taller, never wider, and never leaves its number outside the card. Wrapping is live-DOM CSS: a PNG export has no card, so nothing about it changes in a download. |
@@ -956,7 +1063,7 @@ vertical render draws those on one track).
 
 **Accepted fields.** A timeline accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
 `xAxisType`, `data`, `tags`, `columns` (roles `x`, `end`, `label`, `description`, `date_label`,
-`series`), `series_order`, `series_colors`, `series_labels`, `projected_field`, `orientation`,
+`series`), `series_order`, `series_colors`, `series_labels`, `palette`, `series_ramp`, `projected_field`, `orientation`,
 `legend`, `legendPosition`, `series_legend`, `x_axis_title` (with `timeline.axis`) and `timeline`.
 Every other field is a validation error — among them `annotations`, `overlays`, `shading`, `rug`,
 `confidence_bands`, `small_multiples`, `title_selectors`, every `tooltip_*` field, `chrome`,
@@ -1075,7 +1182,10 @@ colour sits nearest `200`, `100` or `50` — among the palette's colours, the de
 groups and every lighter repeat except russet's (`russet-300`, whose band is `400` to `100`). With
 `shading: none`, a group's tiles are a `50` tier when its `series_colors` sets one, or, with no
 `series_colors` entry, when it is the 9th or 13th group in hue order or any seventh after either
-(16th, 20th, …): the palette's `amber-50` and `rose-50` repeats.
+(16th, 20th, …): the palette's `amber-50` and `rose-50` repeats. With `palette: extended` the
+groups from the 15th in hue order take computed hues instead of those repeats (see
+[Palette](#palette)); being on no tonal ramp, each such group fills its tiles flat with its hue
+under either `shading`.
 `series_labels` renames a group in the legend, the hover card and the screen-reader labels.
 
 **Groups and the legend.** With two or more groups, the chart's legend names them, as on other
@@ -1143,9 +1253,9 @@ right-hand legend), and on more than seven groups with no `series_colors` set.
 
 **Accepted fields.** A treemap accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
 `xAxisType`, `data`, `tags`, `columns` (roles `x`, `value`, `series`), `series_order`,
-`series_colors`, `series_labels`, `value_format`, `tooltip_decimals`, `chrome` (`chrome.tooltip`
+`series_colors`, `series_labels`, `palette`, `value_format`, `tooltip_decimals`, `chrome` (`chrome.tooltip`
 only), `legend`, `legendPosition`, `series_legend` and `treemap`. Every other field is a validation
-error — among them `value_prefix` and `value_suffix` (use `value_format`), `annotations`,
+error — among them `value_prefix` and `value_suffix` (use `value_format`), `series_ramp`, `annotations`,
 `overlays`, `small_multiples`, the top-level `shading`, every axis field and every other chart
 type's options — as is any other column role.
 
@@ -1330,6 +1440,9 @@ correct on screen and missing from the download. Switch on `ctx.medium` (or simp
 band, a `shading` region, a reference line, an overlay or a rug track passes, for example,
 `__annotation:US recessions`, live and in the export, so a hook can tell those rows from series rows.
 
+**`legendKey`'s `ctx.series` on a `series_groups` row is `group:<index>`**, the group's position in
+`series_groups` counting from 0 (`group:0` for the first group), live and in the export.
+
 **In the export, a `legendKey` row whose markup the hook changes is drawn as returned, on every
 chart type.** A hook that returns `null`, or `ctx.rendered` unchanged, gets the default row, exactly
 as with no hook. Anything else is placed as written, unwrapped: where the export would wrap the
@@ -1361,8 +1474,8 @@ no callback wired through JavaScript at mount time.
 | event | callback | fires | frequency note |
 |---|---|---|---|
 | Hover | `onHover` | `attachBandCrosshair` only — categorical bar/stacked band crosshairs, standalone and faceted. **Not** wired for line, scatter, histogram, dot-plot, dumbbell, categorical-line, or treemap charts; those report nothing, which is not the same as "no hover occurred." | Fires on every `pointermove`, and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, or a title-selector reselect) or the mount's teardown ends the hovered chart's wiring under a still pointer. (The area click-to-restack also redraws, but an area chart has no `onHover`.) Consumers wanting less than that should debounce/throttle themselves. |
-| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
-| Legend select | `onLegendSelect` | Any chart with a legend. Reports the full active/dimmed series set. | Fires on a pin (click), **and also on hover, focus, blur, and the reset button** — issue #30's own gloss for this is "pin/**dim**", so hover-firing is intended, not a bug. A consumer that only cares about pins should debounce or de-duplicate. Pins survive the mount's own redraws (a resize, a title-selector reselect). A redraw whose legend no longer has a pinned row drops that pin and fires once with the active set that remains, even when that redraw's `onRender` throws, unless that `onRender` tore the mount down. |
+| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
+| Legend select | `onLegendSelect` | Any chart with a legend. Reports the full active/dimmed series set. | Fires on a pin (click), **and also on hover, focus, blur, and the reset button** — issue #30's own gloss for this is "pin/**dim**", so hover-firing is intended, not a bug. A consumer that only cares about pins should debounce or de-duplicate. Pins survive the mount's own redraws (a resize, a title-selector reselect), except that moving a selector with `column` to another option clears them (see **Filtering rows**). A redraw whose legend no longer has a pinned row drops that pin and fires once with the active set that remains, even when that redraw's `onRender` throws, unless that `onRender` tore the mount down. |
 
 **`onHover`'s payload** is `{ category, series, values }`, plus `facet` in a small-multiples pane
 and `section` on a chart with `columns.section`: the hovered row's section, which tells apart two
@@ -1788,6 +1901,41 @@ names the field, the value, and the near miss.
 
 `barStack.mono.base` accepts only the 7 categorical hues (or an alias) — it pulls that hue's tonal
 scale, so a hex has no scale to pull and is rejected too.
+
+### Palette
+
+Series without a `series_colors` entry take palette colours by position: the seven categorical
+hues, then their seven `-light` variants. By default the 15th series and on repeat the light
+variants from the start, so the 15th series is drawn in the 8th series' colour.
+
+`palette: extended` keeps the first 14 colours and gives the 15th series and on hues the engine
+computes, aimed at the average lightness and chroma of the seven categorical hues. A hue that sRGB
+cannot show at that chroma is clipped into sRGB, so it comes out less saturated and slightly
+lighter than the rest (five of the first 19 computed colours, all blue-greens). Through the 33rd
+series, each computed colour differs from each of the other 32 colours by at least 10 (CIE76 ΔE);
+past that the colours come closer together, though no two are the same through the 900th series.
+They are deterministic: the same series get the same colours on every render, and adding a series
+never changes the colour of an earlier one. Computed colours are not palette tokens and have no
+names a figure can set. `series_colors` still overrides any series, and the override does not move
+another series' colour. In small multiples a series has the same colour in every pane and in the figure legend. The PNG
+export draws the same colours as the live chart. `palette: extended` cannot be combined with
+`series_ramp`; the pair is a validation error.
+
+`series_ramp: <hue>` colours the series with shades of one hue instead, for series that have an
+order: the first series is tier `100`, the last tier `700`, and the rest are evenly spaced between,
+each darker than the one before. The order is `series_order`, or without it the order the series
+first appear in the data. A series found only in a section that `section_order` leaves out keeps
+its colour position (see [Section axis](#section-axis-horizontal-charts)), so it still takes a shade
+and the drawn series can stop short of `700`. A single series is tier `400`. With up to seven series every shade is a
+tonal tier: three series are `100`, `400` and `700`, seven are `100` through `700`. With more than
+seven, a series that falls between two tiers takes a shade the engine computes between them (CIELAB
+interpolation), which is not a palette token. A series with a `series_colors` entry keeps that
+colour and takes no shade, so the other series still run from `100` to `700`: eight series with
+one of them set to `black` give the other seven tiers `100` through `700`. In small multiples a
+series has the same shade in every pane and in the figure legend, and the PNG export draws the same
+shades as the live chart. `series_ramp` applies to the chart types `palette: extended` does except
+the treemap, where it is a validation error (a treemap already shades each group's tiles around
+the group's colour). It is also a validation error with `palette: extended` or `barStack.mono`.
 
 ---
 
