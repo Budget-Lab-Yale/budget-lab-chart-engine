@@ -310,15 +310,38 @@ function titleSelectorsError(spec: {
 
 export { SELECTOR_COMBINATION_LIMIT };
 
+/** The column whose blank cell leaves a row undrawn: the value, or a raw histogram's x (it has no
+ *  value column). */
+function selectorDrawnRowValueColumn(spec: ChartSpec, cols: ResolvedColumns): string {
+  return spec.chartType === "histogram" && !isPreBinned(cols) ? cols.x : cols.value;
+}
+
+/** A point chart's separate shape channel (`columns.shape` not the series): its shape domain is a
+ *  draw filter (engine/pane.ts resolveShapeNames, marks/point.ts), so it is the column the drawn-row
+ *  rule reads for it. Null on every other chart. */
+function selectorDrawnRowShapeColumn(spec: ChartSpec, cols: ResolvedColumns): string | null {
+  const point = spec.chartType === "scatter" || spec.chartType === "dotplot";
+  return point && cols.shape && cols.shape !== cols.series ? cols.shape : null;
+}
+
 /** Whether the render draws `row`, for the "every selection keeps a drawn row" rule: `series_order`
- *  (when set) lists its series, and its value cell is not blank. A raw histogram has no value
- *  column, so there its x cell must not be blank. `section_order` is applied separately, by
- *  `selectorDrawnRows`, through the same `rowsInSectionOrder` the render's row prep calls. */
+ *  (when set) lists its series, its value cell is not blank (a raw histogram's x cell), and on a
+ *  point chart with a separate shape channel its shape is in the shape domain: listed in
+ *  `shape_order` when that is set (a listed blank counts), else not blank, which is the draw filter
+ *  the point marks apply (the keyed-callout rule below reads it the same way). `section_order` is
+ *  applied separately, by `selectorDrawnRows`, through the same `rowsInSectionOrder` the render's row
+ *  prep calls. */
 function selectorDrawnRow(spec: ChartSpec, cols: ResolvedColumns): (r: TidyRow) => boolean {
   const listed = spec.series_order?.length ? new Set(spec.series_order) : null;
-  const read = spec.chartType === "histogram" && !isPreBinned(cols) ? cols.x : cols.value;
+  const read = selectorDrawnRowValueColumn(spec, cols);
+  const shape = selectorDrawnRowShapeColumn(spec, cols);
+  const shapes = spec.shape_order?.length ? new Set(spec.shape_order) : null;
   return (r) => {
     if (listed && !listed.has(cols.series ? (ownValue(r, cols.series) ?? "") : SINGLE_SERIES_KEY)) return false;
+    if (shape) {
+      const s = ownValue(r, shape) ?? "";
+      if (shapes ? !shapes.has(s) : s === "") return false;
+    }
     return (ownValue(r, read) ?? "") !== "";
   };
 }
@@ -344,8 +367,11 @@ function selectorDrawnRows(spec: ChartSpec, cols: ResolvedColumns, rows: TidyRow
  *  3. Every selection (every combination of the filtering selectors' options, `all` included) keeps
  *     a row the render draws (`selectorDrawnRow`), and on a small-multiples figure a row in a pane it
  *     draws; otherwise that selection renders nothing and throws (Ruling R12). Past
- *     SELECTOR_COMBINATION_LIMIT combinations the spec is refused rather than left unchecked. */
-function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): string[] {
+ *     SELECTOR_COMBINATION_LIMIT combinations the spec is refused rather than left unchecked. Not
+ *     checked when a column the drawn-row rule reads is missing from the data (`columns`, the first
+ *     row's keys, as the role checks read them): the role check reports that column, and every
+ *     selection would otherwise be reported empty too. */
+function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns, columns: Set<string>): string[] {
   const errors: string[] = [];
   const filtering: Array<[string, NonNullable<ChartSpec["title_selectors"]>[string]]> = [];
   for (const [key, selector] of Object.entries(spec.title_selectors ?? {})) {
@@ -368,6 +394,14 @@ function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: Resolve
     }
   }
   if (errors.length || !filtering.length) return errors;
+  const read = [
+    selectorDrawnRowValueColumn(spec, cols),
+    cols.series,
+    cols.section,
+    spec.small_multiples ? cols.facet : null,
+    selectorDrawnRowShapeColumn(spec, cols),
+  ];
+  if (read.some((c) => c != null && !columns.has(c))) return errors;
 
   const total = selectionCount(spec);
   if (total > SELECTOR_COMBINATION_LIMIT) {
@@ -383,7 +417,7 @@ function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: Resolve
     if (empty) {
       const named = filtering.map(([key]) => `${key} ${JSON.stringify(selections[key])}`).join(", ");
       return [
-        `title_selectors: the selection ${named} keeps no row the ${facet ? "figure draws in a pane" : "chart draws"} — a row is drawn when its ${spec.chartType === "histogram" && !isPreBinned(cols) ? "x" : "value"} cell is not blank, series_order, if set, lists its series, and section_order, if set, lists its section${facet ? ", and its pane is drawn" : ""}`,
+        `title_selectors: the selection ${named} keeps no row the ${facet ? "figure draws in a pane" : "chart draws"} — a row is drawn when its ${spec.chartType === "histogram" && !isPreBinned(cols) ? "x" : "value"} cell is not blank, series_order, if set, lists its series, ${selectorDrawnRowShapeColumn(spec, cols) ? "shape_order, if set, lists its shape (else its shape is not blank), " : ""}and section_order, if set, lists its section${facet ? ", and its pane is drawn" : ""}`,
       ];
     }
   }
@@ -1430,7 +1464,7 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   // edge columns instead of a continuous x). Handle it separately, leaving the path below intact.
   if (spec.chartType === "histogram") {
     const result = validateHistogramData(spec, rows, cols, columns);
-    const selectorErrors = titleSelectorDataErrors(spec, rows, cols);
+    const selectorErrors = titleSelectorDataErrors(spec, rows, cols, columns);
     return selectorErrors.length ? { valid: false, errors: [...result.errors, ...selectorErrors] } : result;
   }
 
@@ -1475,7 +1509,7 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
     }
   }
   errors.push(...missingColumnErrors(requiredRoles, columns));
-  errors.push(...titleSelectorDataErrors(spec, rows, cols));
+  errors.push(...titleSelectorDataErrors(spec, rows, cols, columns));
 
   // A `point:` callout must match EXACTLY one row's raw `columns.point_label` cell, across every row
   // (a faceted chart's match lives in one pane; the pane drop happens at render). Zero matches is a

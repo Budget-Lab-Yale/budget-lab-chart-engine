@@ -193,7 +193,9 @@ without `all: true` must match at least one row's `column` cell exactly. At most
 selector may set `all: true`, and `all: true` on a selector without `column` is a validation error.
 Every selection, meaning every combination of the filtering selectors' options (`all` included),
 must keep at least one row the chart draws: a row whose value cell (a raw histogram's x cell) is not
-blank, whose series `series_order`, if set, lists, and whose section `section_order`, if set, lists;
+blank, whose series `series_order`, if set, lists, whose section `section_order`, if set, lists, and,
+on a `scatter` or `dotplot` with its own `columns.shape`, whose shape `shape_order`, if set, lists
+(without `shape_order`, whose shape cell is not blank);
 on small multiples, such a row in a pane the figure draws. The error names the first selection that keeps none. With more than 10,000
 combinations the spec is a validation error rather than left unchecked.
 
