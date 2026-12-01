@@ -7,6 +7,7 @@ import { Plot } from "../vendor";
 import { markerSymbolForSeries, MARK_POINT_R, MARK_POINT_PANE_R } from "../theme";
 import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
+import { resolveSeriesGroups } from "../../spec/series-groups";
 
 /** Per-series horizontal dodge offset (px) for a categorical dot plot, centered on the band.
  *  Shared by the mark builder (to offset the markers) and the coordinated cursor (to place its
@@ -19,7 +20,7 @@ export function pointDodgeOffsets(seriesNames: string[], pane: boolean): Map<str
 
 export function buildPointMarks(
   data: PreparedRow[],
-  _spec: ChartSpec,
+  spec: ChartSpec,
   ctx: MarkContext,
 ): MarkLayers {
   const { xField, shapeField, shapeNames, shapeIsSeries } = ctx;
@@ -53,9 +54,15 @@ export function buildPointMarks(
   // (src/spec/validate.ts), which refuse a `point:` callout keyed to a row this filter drops —
   // change both.
   const symbolDomain = symbolScaleOpts ? new Set(symbolScaleOpts.domain) : null;
-  const rendered = data.filter(
+  const drawn = data.filter(
     (d) => Number.isFinite(d._y) && (!symbolDomain || symbolDomain.has(d._shape ?? "")),
   );
+  // `series_groups` members are drawn first, beneath every ungrouped series' markers; the rows keep
+  // their order within each half. No members: the data order, unchanged.
+  const members = resolveSeriesGroups(spec, [...new Set(drawn.map((d) => d.series))]);
+  const rendered = members.size
+    ? [...drawn.filter((d) => members.has(d.series)), ...drawn.filter((d) => !members.has(d.series))]
+    : drawn;
 
   // Marker radius. Dot plots (and other faceted point panes) use a larger marker so the data
   // dots read close to the ~11px legend symbols; single-frame scatters stay a touch smaller.

@@ -22,7 +22,7 @@ import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
 import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
-import { buildColorMap } from "./color-map";
+import { buildColorMap, seriesGroupColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
 import type { LegendItem, ShapeLegendItem } from "./legend-items";
 import type { SharedXDomain } from "./x-adapter";
@@ -624,7 +624,11 @@ export function renderFigure(
     ? spec.series_order.filter((s) => seenSeries.has(s))
     : seriesEncountered;
   rows = inSectionOrder(spec, cols, rows);
-  const figureColors = buildColorMap(figureSeries, spec.series_colors, undefined, { palette: spec.palette, ramp: spec.series_ramp });
+  const figureColors = buildColorMap(figureSeries, spec.series_colors, undefined, {
+    palette: spec.palette,
+    ramp: spec.series_ramp,
+    groups: seriesGroupColors(spec, figureSeries),
+  });
   // Mirrors assemblePaneResult: a figure that resolves to ONE series adopts the title selector's
   // colour, so the figure-level legend matches the panes.
   if (opts.accentColor && figureSeries.length === 1) {

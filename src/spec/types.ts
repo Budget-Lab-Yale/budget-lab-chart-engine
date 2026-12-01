@@ -253,6 +253,15 @@ export interface ConfidenceBand {
   upper: string;
 }
 
+/** One `series_groups` entry. `series` lists the members, or `"rest"`: every series no other group
+ *  lists and that has no `series_colors` entry. `color` is a palette name or CSS colour; omitted,
+ *  the structural `annotationDim` grey. */
+export interface SeriesGroup {
+  label: string;
+  series: string[] | "rest";
+  color?: ColorRef;
+}
+
 export interface SeriesStyle {
   dashed?: boolean;
   /** Line charts only (validation rejects `bold: true` elsewhere): a heavier stroke
@@ -643,6 +652,9 @@ export interface ChartSpec {
    *  first (engine/palette.ts `rampScale`), in palette order, less any with a `series_colors` entry.
    *  Not with `palette: extended` or `barStack.mono`; not on a treemap. */
   series_ramp?: "blue" | "amber" | "violet" | "green" | "red" | "rose" | "russet" | "purple" | "pink" | "yellow" | "brown";
+  /** Line and scatter charts only: each group's members draw in one colour beneath every ungrouped
+   *  series and share ONE legend row (spec/series-groups.ts). */
+  series_groups?: SeriesGroup[];
   /** `{ <seriesKey>: hatch }` — a TEXTURE for the series' fill, alongside its colour, on the chart
    *  types whose marks are filled areas (bar, stacked, area, histogram, waterfall). The six values
    *  are matplotlib's hatch characters, and each is a picture of its own result: `"/"` `"\\"`

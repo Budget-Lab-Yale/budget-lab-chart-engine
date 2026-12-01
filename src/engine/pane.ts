@@ -11,7 +11,7 @@ import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import type { TidyRow } from "../data/index";
-import { buildColorMap } from "./color-map";
+import { buildColorMap, seriesGroupColors } from "./color-map";
 import {
   computeYAxis,
   niceDomain,
@@ -688,7 +688,10 @@ function assemblePaneResult(
   monoBasis?: MarkContext["monoBasis"],
 ): PaneResult {
   const { seriesNames, dataInScope } = scopeToSeries(spec, data);
-  const colors = buildColorMap(seriesNames, spec.series_colors, opts.paletteSeries, { palette: spec.palette, ramp: spec.series_ramp });
+  // Groups resolved over the figure's list too: a member this pane lacks must still give up its
+  // palette position, or the pane's colours would shift against the figure legend's.
+  const groups = seriesGroupColors(spec, opts.paletteSeries ? [...opts.paletteSeries, ...seriesNames] : seriesNames);
+  const colors = buildColorMap(seriesNames, spec.series_colors, opts.paletteSeries, { palette: spec.palette, ramp: spec.series_ramp, groups });
   // Single-series charts driven by a colored inline title selector (e.g. a by-industry picker)
   // adopt the selector's color, so the line matches the selector's tinted label. Multi-series
   // charts keep their distinct palette/series_colors untouched — see RenderOptions.accentColor.

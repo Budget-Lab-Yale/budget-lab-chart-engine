@@ -1,7 +1,10 @@
 // Series palette construction. Lives below index.ts so the chart renderers that need it (pane.ts,
 // figure.ts, marks/timeline.ts, marks/treemap.ts) import it without importing the entry point.
-import { tblColorScale, rampScale, resolveColor } from "./palette";
+import { tblColorScale, rampScale, resolveColor, resolveColorOr } from "./palette";
+import { TBL } from "./theme";
 import { ownValue } from "../spec/own-key";
+import { resolveSeriesGroups } from "../spec/series-groups";
+import type { ChartSpec } from "../spec/types";
 
 /** Options shared by every chart type's colour assignment; each mirrors a ChartSpec field. */
 export interface ColorMapOptions {
@@ -9,6 +12,20 @@ export interface ColorMapOptions {
   palette?: "extended" | undefined;
   /** ChartSpec `series_ramp`: a hue; the ramp series (`rampSeries`) take `rampScale` shades. */
   ramp?: string | undefined;
+  /** ChartSpec `series_groups`, resolved (`seriesGroupColors`): member → its group's colour. A member
+   *  takes that colour and no palette or ramp position. */
+  groups?: Map<string, string> | undefined;
+}
+
+/** Member → resolved group colour for the members among `seriesNames` (a group's `color` through
+ *  the palette, default `annotationDim`). Undefined without `series_groups`, so a caller passing it
+ *  straight to `buildColorMap` changes nothing for a spec that has none. */
+export function seriesGroupColors(spec: ChartSpec, seriesNames: readonly string[]): Map<string, string> | undefined {
+  if (!spec.series_groups?.length) return undefined;
+  const groupColors = spec.series_groups.map((g) => resolveColorOr(g.color, TBL.color.annotationDim));
+  const out = new Map<string, string>();
+  for (const [s, i] of resolveSeriesGroups(spec, seriesNames)) out.set(s, groupColors[i] as string);
+  return out;
 }
 
 /** The series that take a `series_ramp` shade, in ramp order (lightest first): the palette order
@@ -26,13 +43,25 @@ function rampSeries(
 /** Series → colour. The palette is assigned BY POSITION, and `paletteOrder` (small multiples: the
  *  figure's full series list) decides whose position counts — see RenderOptions.paletteSeries.
  *  Absent, or a series it doesn't name, falls back to the position in `seriesNames`. With
- *  `opts.ramp`, the position is in `rampSeries` instead and the colour comes from `rampScale`. */
+ *  `opts.ramp`, the position is in `rampSeries` instead and the colour comes from `rampScale`.
+ *  With `opts.groups`, members take their group colour and every position (palette or ramp) is
+ *  counted over the other series only. */
 export function buildColorMap(
   seriesNames: string[],
   seriesColorsCfg?: Record<string, string>,
   paletteOrder?: string[],
   opts?: ColorMapOptions,
 ): Map<string, string> {
+  const groups = opts?.groups;
+  if (groups?.size) {
+    const free = buildColorMap(
+      seriesNames.filter((s) => !groups.has(s)),
+      seriesColorsCfg,
+      paletteOrder?.filter((s) => !groups.has(s)),
+      { ...opts, groups: undefined },
+    );
+    return new Map(seriesNames.map((s) => [s, groups.get(s) ?? (free.get(s) as string)]));
+  }
   const m = new Map<string, string>();
   if (opts?.ramp) {
     const ramped = rampSeries(seriesNames, seriesColorsCfg, paletteOrder);

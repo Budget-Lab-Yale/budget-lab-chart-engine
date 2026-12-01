@@ -14,6 +14,7 @@ import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { splitProjectedRuns } from "./projected";
 import { groupEmissionOrder } from "./emission-order";
+import { resolveSeriesGroups } from "../../spec/series-groups";
 
 /** Stamped on every `shading` fill group so tagging (and any future styling) can address the fills
  *  without catching confidence bands, which render as `g[aria-label="area"]` too. Plot puts `class`
@@ -133,12 +134,20 @@ export function buildLineMarks(
   // non-bold line they cross. With no bold series there is ONE tier holding every row, which is
   // exactly the old dashed-then-solid emission (byte-identical). A new tier goes into this list at
   // its paint position; the emission loop below needs no other change.
-  const tiers: Array<{ rows: PreparedRow[]; solidWidth: number; dashedWidth: number }> = boldNames.size
-    ? [
-        { rows: data.filter((r) => !boldNames.has(r.series)), solidWidth: solidStroke, dashedWidth: dashedStroke },
-        { rows: data.filter((r) => boldNames.has(r.series)), solidWidth: TBL.strokeWidth.bold, dashedWidth: TBL.strokeWidth.bold },
-      ]
-    : [{ rows: data, solidWidth: solidStroke, dashedWidth: dashedStroke }];
+  type Tier = { rows: PreparedRow[]; solidWidth: number; dashedWidth: number };
+  const boldTiers = (rows: PreparedRow[]): Tier[] =>
+    boldNames.size
+      ? [
+          { rows: rows.filter((r) => !boldNames.has(r.series)), solidWidth: solidStroke, dashedWidth: dashedStroke },
+          { rows: rows.filter((r) => boldNames.has(r.series)), solidWidth: TBL.strokeWidth.bold, dashedWidth: TBL.strokeWidth.bold },
+        ]
+      : [{ rows, solidWidth: solidStroke, dashedWidth: dashedStroke }];
+  // `series_groups` members go beneath every ungrouped series, each half split by bold as above:
+  // members (non-bold, bold), then ungrouped (non-bold, bold). No members: the tiers are unchanged.
+  const members = resolveSeriesGroups(spec, [...new Set(data.map((r) => r.series))]);
+  const tiers: Tier[] = members.size
+    ? [...boldTiers(data.filter((r) => members.has(r.series))), ...boldTiers(data.filter((r) => !members.has(r.series)))]
+    : boldTiers(data);
   // Mirrors Plot's own y-channel definedness test: Plot draws no path for a z group with no finite
   // scaled y, and the path tagging below counts groups by this predicate. The marks' `defined`
   // option is inert in Plot 0.6.16 (it decides from the scaled x/y values alone). Unguarded: a group

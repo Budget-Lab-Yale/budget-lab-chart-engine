@@ -36,6 +36,8 @@ import { keyReferenceErrors } from "./data-refs";
 import { figurePaneValues } from "./panes";
 import { textureGroundErrors } from "./texture-grounds";
 import type { RefDomains } from "./data-refs";
+import { ownValue } from "./own-key";
+import { GROUP_KEY_PATTERN } from "./series-groups";
 
 export interface ValidationResult {
   valid: boolean;
@@ -517,6 +519,7 @@ function colorErrors(spec: ChartSpec): string[] {
     check(`category_colors[${JSON.stringify(k)}]`, v);
   }
   check("bar_color", spec.bar_color);
+  (spec.series_groups ?? []).forEach((g, i) => check(`series_groups[${i}].color`, g.color));
 
   // Only the LIVE annotation source is checked. The unified `annotations` block wins PER FIELD over
   // the legacy axis policy (resolveAnnotations), and whichever loses is never painted — rejecting a
@@ -554,6 +557,46 @@ function seriesRampConflictErrors(spec: ChartSpec): string[] {
   const errors: string[] = [];
   if (spec.palette !== undefined) errors.push(`series_ramp cannot be combined with palette: ${spec.palette}`);
   if (spec.barStack?.mono !== undefined) errors.push(`series_ramp cannot be combined with barStack.mono`);
+  return errors;
+}
+
+/** `series_groups` rules the schema cannot state. Groups are drawn by the line and point mark
+ *  builders and collapsed by the legend builder for line and scatter charts only. A timeline and a
+ *  treemap reject the field through their own field lists, so they are left to those. An explicit
+ *  member with a `series_colors` entry would have two colours. */
+function seriesGroupErrors(spec: ChartSpec): string[] {
+  const groups = spec.series_groups;
+  if (!groups?.length) return [];
+  const errors: string[] = [];
+  if (spec.chartType !== "line" && spec.chartType !== "scatter" && spec.chartType !== "timeline" && spec.chartType !== "treemap") {
+    errors.push(`series_groups is supported on chartType "line" and "scatter" only (got ${JSON.stringify(spec.chartType)})`);
+  }
+  const rest = groups.flatMap((g, i) => (g.series === "rest" ? [i] : []));
+  if (rest.length > 1) {
+    errors.push(`series_groups: only one group may use "rest" (groups ${rest.slice(0, -1).join(", ")} and ${rest.at(-1)} both do)`);
+  }
+  const owner = new Map<string, number>();
+  groups.forEach((g, i) => {
+    if (g.label.trim() === "") errors.push(`series_groups[${i}].label is empty — a group's label is its legend row`);
+    if (!Array.isArray(g.series)) return;
+    for (const s of g.series) {
+      const first = owner.get(s);
+      if (first !== undefined) {
+        errors.push(
+          `series_groups: series ${JSON.stringify(s)} is listed in group ${first} (${JSON.stringify(groups[first]!.label)}) ` +
+            `and group ${i} (${JSON.stringify(g.label)}) — a series may belong to one group`,
+        );
+      } else {
+        owner.set(s, i);
+      }
+      if (ownValue(spec.series_colors, s) !== undefined) {
+        errors.push(
+          `series_groups[${i}] lists series ${JSON.stringify(s)}, which also has a series_colors entry — ` +
+            `a member is drawn in its group's colour, so remove one of the two`,
+        );
+      }
+    }
+  });
   return errors;
 }
 
@@ -915,7 +958,7 @@ export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   "shape_order", "shape_labels", "shape_legend_title", "confidence_bands", "overlays", "shading",
   "rug", "points", "projected_style", "valueLabels", "barStack", "waterfall", "histogram",
   "series_marker", "connector", "dot_radius", "gap_annotation", "value_axis_title", "value_format",
-  "highlightSeries", "chrome", "small_multiples", "treemap",
+  "highlightSeries", "chrome", "small_multiples", "treemap", "series_groups",
   // Drawn only as a heading in the shape-legend layout, and a timeline has no shape legend.
   "color_legend_title",
 ];
@@ -976,7 +1019,7 @@ export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
   "shape_legend_title", "confidence_bands", "shading", "rug", "points", "projected_field",
   "projected_style", "orientation", "valueLabels", "barStack", "waterfall", "histogram", "timeline",
   "series_marker", "connector", "dot_radius", "gap_annotation", "value_axis_title", "highlightSeries",
-  "small_multiples",
+  "small_multiples", "series_groups",
   // A treemap shades each group's tiles within a band around the group's colour, so groups on
   // adjacent ramp tiers would share shades.
   "series_ramp",
@@ -1067,6 +1110,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(highlightSeriesChartTypeError),
   single(boldSeriesChartTypeError),
   seriesRampConflictErrors,
+  seriesGroupErrors,
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>
@@ -1462,6 +1506,17 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   const seriesSeen = domains.series as Set<string>;
   const knownSeries = JSON.stringify([...seriesSeen].sort());
   errors.push(...keyReferenceErrors(spec, domains));
+  // A group's legend row is keyed `group:<index>` (spec/series-groups.ts); a data series with such a
+  // key would share its row's key, so with groups set the key is reserved.
+  if (spec.series_groups?.length) {
+    for (const s of seriesSeen) {
+      if (GROUP_KEY_PATTERN.test(s)) {
+        errors.push(
+          `series ${JSON.stringify(s)}: a series key of the form group:<number> is reserved for series_groups legend rows — rename the series`,
+        );
+      }
+    }
+  }
   errors.push(...paneWidthsErrors(spec, rows, cols, columns));
   // A texture over an unreadable colour that only the data shows will be painted under it.
   errors.push(...textureGroundErrors(spec, rows, cols));

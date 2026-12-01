@@ -246,11 +246,62 @@ The series **column** is set via `columns.series`. These options reference the s
 | `series_colors` | object | `{ <seriesKey>: color }`. Overrides palette assignment. `color` is a palette name or a CSS color (see [Colors](#colors)). On a treemap the key is a group, and the colour picks that group's hue family or, off the hue ramps, fills its tiles as written (see [Treemap options](#treemap-options)). |
 | `palette` | string | `extended` is the only value. Series 15 and on take hues the engine computes instead of repeating the palette's light tier; series 1–14 keep their colours. Absent, the palette is unchanged. Any chart type whose series take palette colours in order, small multiples, timelines and treemap groups included. See [Palette](#palette). |
 | `series_ramp` | string | A hue: `blue`, `amber`, `violet`, `green`, `red`, `rose` or `russet`, or an alias (`purple`, `pink`, `yellow`, `brown`). The series take evenly spaced shades of that hue, lightest first, in `series_order` (without it, in the order the series first appear in the data). See [Palette](#palette). |
+| `series_groups` | array | `[{ label, series, color? }]`. Line and scatter charts only. Collapses many series into one legend row per group, drawn in one colour beneath the other series. See [Series groups](#series-groups). |
 | `series_patterns` | object | `{ <seriesKey>: hatch }` — a **texture** for the series' fill, alongside its color. Filled chart types only (`bar`, `stacked`, `area`, `histogram`, `waterfall`); rejected elsewhere. See [Series textures](#series-textures). |
 | `series_styles` | object | `{ <seriesKey>: { dashed: true, bold: true } }`. Two flags, each optional, and they combine. `dashed` draws a line series dashed throughout. `bold` draws a line series at 3px instead of 2 and paints it over every line that is not bold; its legend key is drawn heavier too, in the PNG export as well. `bold` is for `chartType: line` only (small multiples included): `bold: true` on any other chart type is a validation error. |
 | `series_labels` | object | `{ <seriesKey>: "Display name" }`. Lets the CSV use short keys while the legend/tooltip show full names. |
 | `bar_color` | color | **Single-series bar charts only.** The one series' bar fill, resolved through the palette. A first-class replacement for the `series_colors: {"": color}` idiom — that idiom still works; `bar_color` wins when both are set. Ignored on multi-series (grouped) bar charts. With `highlightSeries`, `bar_color` replaces the base color only — a non-highlighted series still dims. |
 | `category_colors` | object | **Single-series bar charts** (both orientations) **and waterfalls**. `{ <xCategory>: color }` — per-category fill override, e.g. a distinct color for one "Total" category while the rest keep the base fill (`bar_color` or series color; on a waterfall, its step color — see [Waterfall options](#waterfall-options)). Unlisted categories are unaffected. Ignored on multi-series (grouped) bar charts. Validation flags any key not found in the x column. |
+
+### Series groups
+
+`series_groups` draws many series as one: each group's members take one colour, are drawn beneath
+the other series and share a single legend row. For example, every industry in grey behind a bold
+black overall line, with a legend of two rows (Overall, Industries):
+
+```yaml
+series_colors: { Overall: black }
+series_styles: { Overall: { bold: true } }
+series_groups:
+  - label: Industries
+    series: rest
+```
+
+Each group has a `label` (its legend row; it may not be empty), a `series` and an optional `color`.
+`series` is a list of series keys, or `rest`: every series that no other group lists and that has
+no `series_colors` entry. A series with its own `series_colors` entry, like `Overall` above, is
+therefore never pulled into `rest`. `color` is a palette name or a CSS color, as in
+`series_colors`, and an unresolvable one is a validation error; without it the group is drawn in
+the light grey `#BBBBBB`. `series_groups` is for `chartType: line` and `scatter`, small multiples
+included; on any other chart type it is a validation error.
+
+- **Colour.** Every member is drawn in its group's colour. Members take no palette position: the
+  series outside the groups are coloured as if the members were absent, so two ungrouped series
+  listed after ten members take the first two palette colours. With `series_ramp`, members take no
+  shade either.
+- **Drawing order.** On a line chart each member's line is drawn beneath the line of every series
+  not in a group, and with `points: true` its markers beneath theirs. A `bold` member is drawn at
+  3px in its group's colour, above the other members and still beneath the ungrouped series. On a
+  scatter chart a member's markers are drawn beneath every ungrouped series' markers.
+- **Legend.** Each group has one row, after the rows of the series not in a group, in
+  `series_groups` order (a right-hand legend lists the rows in reverse, so there the group rows
+  come first). Its key is drawn in the group's colour: a line on a line chart, a dot on a
+  scatter chart, or a colour chip when the scatter chart's shape legend is separate. A group with
+  no member in the data, or none that `series_order` keeps, has no row. Members have no row of
+  their own, and the PNG export draws the same rows.
+- **Selection.** Hovering or clicking a group row highlights or pins all its members together, and
+  clicking a member's line in the chart pins its group's row. `onLegendSelect` reports the member
+  series keys, never the row's own key.
+- **Hover card.** The card still lists each member on its own row, under its `series_labels` name,
+  with a key in the group's colour.
+- **Small multiples.** The figure legend has the group row, and the members are drawn in the
+  group's colour in every pane.
+
+A series may be listed in only one group, at most one group may use `rest`, and every listed series
+must exist in the data; each is a validation error. A listed series may not also have a
+`series_colors` entry (the pair is a validation error naming both fields). A group's legend row is
+keyed `group:<index>` (the group's position in `series_groups`, counting from 0), so while
+`series_groups` is set a data series key of that form, such as `group:0`, is a validation error.
 
 ### Annotations
 
@@ -1334,6 +1385,9 @@ correct on screen and missing from the download. Switch on `ctx.medium` (or simp
 **`legendKey`'s `ctx.series` on an annotation row is `__annotation:<label>`.** A row keyed from a
 band, a `shading` region, a reference line, an overlay or a rug track passes, for example,
 `__annotation:US recessions`, live and in the export, so a hook can tell those rows from series rows.
+
+**`legendKey`'s `ctx.series` on a `series_groups` row is `group:<index>`**, the group's position in
+`series_groups` counting from 0 (`group:0` for the first group), live and in the export.
 
 **In the export, a `legendKey` row whose markup the hook changes is drawn as returned, on every
 chart type.** A hook that returns `null`, or `ctx.rendered` unchanged, gets the default row, exactly

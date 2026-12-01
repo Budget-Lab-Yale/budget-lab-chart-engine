@@ -433,6 +433,25 @@ export const CHART_SPEC_SCHEMA = {
       type: "string",
       enum: ["blue", "amber", "violet", "green", "red", "rose", "russet", "purple", "pink", "yellow", "brown"],
     },
+    // Member lists, label and colour are checked further in validate.ts (seriesGroupErrors).
+    series_groups: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["label", "series"],
+        properties: {
+          label: { type: "string" },
+          series: {
+            anyOf: [
+              { const: "rest" },
+              { type: "array", minItems: 1, uniqueItems: true, items: { type: "string" } },
+            ],
+          },
+          color: { type: "string" },
+        },
+      },
+    },
     // A closed enum, so an unrecognised hatch (including a matplotlib density repeat like "//")
     // fails at load rather than silently rendering a flat fill.
     series_patterns: {

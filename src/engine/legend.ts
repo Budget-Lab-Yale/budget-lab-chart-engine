@@ -44,7 +44,8 @@ export interface LegendFocus {
  *  (the internal `pinned` Set) so the chart can act as a second selection input. */
 export interface LegendHandle {
   element: HTMLElement;
-  /** Toggle a series' pinned state (no-op for an unknown/non-interactive series). */
+  /** Toggle a series' pinned state (no-op for an unknown/non-interactive series). A `series_groups`
+   *  member toggles its group's row. */
   toggle(series: string): void;
   /** Hover an ANNOTATION key (or null to clear) — the reciprocal of hovering its legend row, for
    *  when the pointer is over the chart element instead. No-op for an unknown key. */
@@ -159,6 +160,17 @@ export function renderLegend(
   const allAnnotations = safeItems.filter((i) => i.annotation).map((i) => i.series);
   const pinnedAnn = new Set<string>();
   let hoveredAnn: string | null = null;
+  // `series_groups` rows: pins and hover hold the ROW key (`group:<index>`), so carried state and
+  // focus work as for any row, and are expanded to the member keys wherever a series set leaves this
+  // legend (dimming, onHighlight, `active()`, `pinnedSeries()`). No group rows: every key is itself.
+  const membersOf = new Map<string, string[]>();
+  const rowOfMember = new Map<string, string>();
+  for (const i of safeItems) {
+    if (!i.members || i.nonInteractive || i.annotation) continue;
+    membersOf.set(i.series, i.members);
+    for (const m of i.members) rowOfMember.set(m, i.series);
+  }
+  const expand = (keys: Iterable<string>): string[] => [...keys].flatMap((k) => membersOf.get(k) ?? [k]);
 
   // Circular reset button — declared up front (applyHighlight toggles its visibility) but
   // appended at the END of the legend so it sits after the last item. Hidden until pinned,
@@ -168,13 +180,16 @@ export function renderLegend(
   // leave the carried hover alone and do not notify.
   let restoringFocus = false;
 
-  const activeSeries = (): Set<string> => {
+  /** The selected series ROWS: pinned plus a hovered one. */
+  const activeRows = (): Set<string> => {
     const active = new Set(pinned);
     if (hovered) active.add(hovered);
     return active;
   };
+  const activeSeries = (): Set<string> => new Set(expand(activeRows()));
   const applyHighlight = (notify = true): void => {
-    const active = activeSeries();
+    const rows = activeRows();
+    const active = membersOf.size ? new Set(expand(rows)) : rows;
     const activeShape = new Set(pinnedShape);
     if (hoveredShape) activeShape.add(hoveredShape);
     const activeAnn = new Set(pinnedAnn);
@@ -182,7 +197,7 @@ export function renderLegend(
     // Series and annotations share ONE universe for dimming: a selection of either kind dims
     // everything else, which is what makes hovering "False negatives" spotlight the gold fills and
     // rug blocks and drop the line back. Dim only for a strict subset (not all, not none).
-    const selected = active.size + activeAnn.size;
+    const selected = rows.size + activeAnn.size;
     const dimColor = selected > 0 && selected < allSeries.length + allAnnotations.length;
     const dimShape = activeShape.size > 0 && activeShape.size < allShapes.length;
     if (svg) {
@@ -228,7 +243,9 @@ export function renderLegend(
 
   // Shared pin toggle — the single source of truth for both legend-button clicks and
   // chart clicks (via the returned handle). Unknown / non-interactive series are a no-op.
-  const togglePin = (series: string): void => {
+  const togglePin = (key: string): void => {
+    // A chart click names the member it hit; its group row is what pins.
+    const series = rowOfMember.get(key) ?? key;
     if (!allSeries.includes(series)) return;
     if (pinned.has(series)) pinned.delete(series);
     else pinned.add(series);
@@ -396,7 +413,7 @@ export function renderLegend(
       applyHighlight();
     },
     toggleAnnotation: togglePinAnnotation,
-    pinnedSeries: () => [...pinned],
+    pinnedSeries: () => expand(pinned),
     state: () => ({
       pins: { series: [...pinned], annotations: [...pinnedAnn], shapes: [...pinnedShape] },
       hovered: { series: hovered, annotation: hoveredAnn, shape: hoveredShape },

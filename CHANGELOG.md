@@ -20,6 +20,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   series use tonal tiers only; more get engine-computed in-between shades. A `series_colors` entry
   takes no shade. Small multiples and timelines included, live and in the PNG export. A validation
   error on a treemap and with `palette: extended` or `barStack.mono`. No existing figure changes.
+- `series_groups: [{ label, series: [keys] | rest, color? }]` (line and scatter charts, small
+  multiples included): each group's members draw in one colour (default `#BBBBBB`) beneath every
+  ungrouped series and share one legend row, live and in the PNG export. `rest` takes every series
+  no other group lists and that has no `series_colors` entry. Members take no palette or ramp
+  position. Hovering or pinning the row selects every member, and `onLegendSelect` reports member
+  keys; the hover card keeps a row per member. `legendKey` sees the row as `group:<index>`, a key
+  reserved in the data while groups are set. No existing figure changes.
 - CONFIG-SPEC: the timeline and treemap accepted-field lists now name `palette`, which both accept.
 
 ## [1.20.0] - 2026-10-20
