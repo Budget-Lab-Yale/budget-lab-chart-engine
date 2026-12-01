@@ -31,12 +31,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   The active option keeps the rows whose `column` cell is exactly its `id` plus the rows whose cell
   is blank (empty or missing; whitespace is not blank); `all: true` keeps every row; several
   filtering selectors combine with AND. The value axis, a numeric or date x-axis and histogram bins
-  span every row, so they do not move between options; a categorical axis follows the rows drawn.
+  span every row, so they do not move between options (a normalized histogram's value axis refits
+  to each selection); a categorical axis follows the rows drawn.
   Colours and shape markers are assigned over every row; the legend lists only the series drawn.
   Small multiples included. `renderChart`/`renderFigure` take `selections` (absent = the defaults),
   and the PNG export draws the selection it is given. Download data still returns every row.
-  Validation: `column` must exist, every non-`all` option must match a row, at most one `all`, and
-  `all` needs `column`. A selector without `column` is unchanged. No existing figure changes.
+  Validation: some row must have `column`, every non-`all` option must match a row, at most one
+  `all`, `all` needs `column`, and every combination of options must keep a drawn row (more than
+  10,000 combinations is an error). A selector without `column` is unchanged. No existing figure
+  changes.
 - CONFIG-SPEC: the timeline and treemap accepted-field lists now name `palette`, which both accept.
 
 ## [1.20.0] - 2026-10-20

@@ -548,3 +548,142 @@ describe("Download data under a filtering selector", () => {
     document.body.innerHTML = "";
   });
 });
+
+describe("fix round 1", () => {
+  it("R14: a column only later rows carry exists (missing key = blank)", () => {
+    const rows = [
+      { x: "1", value: "1", series: "Overall" },
+      { x: "1", value: "2", series: "A", g: "a" },
+      { x: "1", value: "3", series: "B", g: "b" },
+    ] as unknown as TidyRow[];
+    const spec = line({
+      columns: { x: "x", value: "value", series: "series" },
+      title_selectors: { g: { column: "g", options: [{ id: "a" }, { id: "b" }] } },
+      title: "t {g}",
+    });
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    expect(drawn(renderChart(spec, rows, { selections: { g: "b" } }).svg)).toEqual(["B", "Overall"]);
+  });
+
+  describe("R13: a normalized histogram refits its value axis per selection", () => {
+    const raw: TidyRow[] = [{ x: "1", g: "a" }, { x: "9", g: "b" }];
+    const pre: TidyRow[] = [
+      { x0: "0", x1: "5", value: "3", g: "a" },
+      { x0: "5", x1: "10", value: "3", g: "b" },
+    ];
+    const cases = [
+      { name: "raw", rows: raw, columns: { x: "x" }, histogram: { bins: 2, domain: [0, 10] } },
+      { name: "pre-binned", rows: pre, columns: { x0: "x0", x1: "x1", value: "value" }, histogram: {} },
+    ];
+    // One option's rows land in one bin: proportion 1, density 1 / bin width 5 = 0.2.
+    const peak = { proportion: 1, density: 0.2 } as const;
+    const histSpec = (c: (typeof cases)[number], normalize: "proportion" | "density", extra: Record<string, unknown> = {}) =>
+      ({
+        chartType: "histogram",
+        title: "{g}",
+        data: "d.csv",
+        xAxisType: "numeric",
+        columns: c.columns,
+        histogram: { ...c.histogram, normalize },
+        title_selectors: { g: { column: "g", options: [{ id: "a" }, { id: "b" }] } },
+        ...extra,
+      }) as unknown as ChartSpec;
+    for (const c of cases) {
+      for (const normalize of ["proportion", "density"] as const) {
+        it(`${c.name} ${normalize}: standalone and in the export`, () => {
+          const spec = histSpec(c, normalize);
+          const a = renderChart(spec, c.rows, { selections: { g: "a" } }).svg;
+          expect(yDomain(a)[1]).toBeGreaterThanOrEqual(peak[normalize] - 1e-9);
+          expect(xDomain(a)).toEqual([0, 10]);
+          const ex = buildExportSvg(spec, c.rows, { selections: { g: "a" } }).querySelector("svg.tblchart") as SVGSVGElement;
+          expect(yDomain(ex)[1]).toBeGreaterThanOrEqual(peak[normalize] - 1e-9);
+        });
+        for (const mode of ["shared", "per-pane"]) {
+          it(`${c.name} ${normalize}: small multiples, ${mode}`, () => {
+            const rows = (["P", "Q"] as const).flatMap((pane) => c.rows.map((r) => ({ ...r, pane })));
+            const spec = histSpec(c, normalize, {
+              columns: { ...c.columns, facet: "pane" },
+              small_multiples: { columns: 2, mode },
+            });
+            const panes = renderFigure(spec, rows, { selections: { g: "a" } }).panes;
+            for (const p of panes) {
+              expect(yDomain(p.svg!)[1]).toBeGreaterThanOrEqual(peak[normalize] - 1e-9);
+              expect(xDomain(p.svg!)).toEqual([0, 10]);
+            }
+          });
+        }
+      }
+    }
+
+    it("an unnormalized histogram keeps the all-rows value axis (normalize: none)", () => {
+      const spec = histSpec(cases[0]!, "none" as never);
+      expect(yDomain(renderChart(spec, raw, { selections: { g: "a" } }).svg)).toEqual(
+        yDomain(renderChart(spec, raw, { selections: { g: "b" } }).svg),
+      );
+    });
+  });
+
+  describe("R12: every selection must keep a drawn row", () => {
+    const two = (extra: Record<string, unknown> = {}) =>
+      line({
+        title: "{sector} {region}",
+        title_selectors: {
+          sector: { column: "sector", options: [{ id: "a" }, { id: "b" }] },
+          region: { column: "region", options: [{ id: "n" }, { id: "s" }] },
+        },
+        ...extra,
+      });
+    const crossed: TidyRow[] = [
+      ...YEARS.map((time) => ({ time, series: "A", sector: "a", region: "s", value: "1" })),
+      ...YEARS.map((time) => ({ time, series: "B", sector: "b", region: "n", value: "2" })),
+    ];
+
+    it("two selectors whose default (a, n) keeps nothing: the render would throw, validation rejects it", () => {
+      expect(() => renderChart(two(), crossed)).toThrow();
+      expect(validateChart(two(), crossed).errors.join("\n")).toMatch(
+        /title_selectors: the selection sector "a", region "n" keeps no row the chart draws/,
+      );
+    });
+
+    it("an option whose rows series_order leaves out is rejected", () => {
+      const spec = line({ series_order: ["A", "Overall"], title_selectors: { sector: { column: "sector", options: [{ id: "a" }, { id: "b" }] } } });
+      const tagged = ROWS.filter((r) => r.sector !== "");
+      expect(validateChart(spec, tagged).errors.join("\n")).toMatch(/the selection sector "b" keeps no row the chart draws/);
+    });
+
+    it("an option whose rows have only blank values is rejected", () => {
+      const spec = line({ title_selectors: { sector: { column: "sector", options: [{ id: "a" }, { id: "b" }] } } });
+      const rows = ROWS.filter((r) => r.sector !== "").map((r) => (r.sector === "b" ? { ...r, value: "" } : r));
+      expect(validateChart(spec, rows).errors.join("\n")).toMatch(/the selection sector "b" keeps no row the chart draws/);
+    });
+
+    it("blank-cell rows that are drawn keep every selection valid", () => {
+      expect(validateChart(two(), [...crossed, ...ROWS.filter((r) => r.series === "Overall")]).errors).toEqual([]);
+    });
+
+    it("a figure must keep a drawn pane under every selection", () => {
+      const spec = two({
+        columns: { x: "time", value: "value", series: "series", facet: "pane" },
+        small_multiples: { columns: 2, pane_order: ["P"] },
+      });
+      // (a, s) has rows only in pane Q, which pane_order leaves out.
+      const rows: TidyRow[] = [
+        ...crossed.map((r) => ({ ...r, pane: r.series === "A" ? "Q" : "P" })),
+        ...YEARS.map((time) => ({ time, series: "C", sector: "", region: "", value: "3", pane: "Q" })),
+      ];
+      expect(validateChart(spec, rows).errors.join("\n")).toMatch(
+        /the selection sector "a", region "n" keeps no row the figure draws in a pane/,
+      );
+    });
+
+    it("more than 10,000 combinations is a validation error, not a skipped check", () => {
+      const opts = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `v${i}` }));
+      const spec = line({
+        title: "{p} {q}",
+        title_selectors: { p: { column: "p", options: opts(101) }, q: { column: "q", options: opts(100) } },
+      });
+      const rows: TidyRow[] = Array.from({ length: 101 }, (_, i) => ({ time: "2020", series: "S", value: "1", p: `v${i}`, q: `v${i % 100}` }));
+      expect(validateChart(spec, rows).errors.join("\n")).toMatch(/combine into 10100 selections, more than the 10000/);
+    });
+  });
+});

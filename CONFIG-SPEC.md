@@ -165,6 +165,9 @@ every option, beside the one industry chosen, and an `all: true` option draws ev
   selection changes; an explicit `yAxisPolicy.min`/`max` still sets its end. A numeric or date
   x-axis spans every row too, a histogram bins every option at the same edges, and `x_ticks: data`
   puts ticks on every row's x values. A categorical axis shows only the categories of the rows drawn.
+  A histogram with `histogram.normalize` (`proportion` or `density`) is the exception on the value
+  axis: its bars are normalized over the rows drawn, so its value axis refits to each selection,
+  while its bins and x-axis still span every row.
 - **Colours and legend.** Palette positions, `series_ramp` shades and a point chart's
   `columns.shape` markers are assigned over every row, so a series keeps its colour (and a shape its
   marker) under every option. `series_order` still filters and orders. The legend lists only the
@@ -175,9 +178,14 @@ every option, beside the one industry chosen, and an `all: true` option draws ev
 - **Export and download.** The PNG export draws the rows of the selection it is given (else the
   defaults). **Download data** (CSV) returns every row, whatever the selection.
 
-`column` must name a column of the data. Every option without `all: true` must match at least one
-row's `column` cell exactly. At most one option per selector may set `all: true`, and `all: true` on
-a selector without `column` is a validation error.
+`column` must name a column at least one row has (rows without it count as blank). Every option
+without `all: true` must match at least one row's `column` cell exactly. At most one option per
+selector may set `all: true`, and `all: true` on a selector without `column` is a validation error.
+Every selection, meaning every combination of the filtering selectors' options (`all` included),
+must keep at least one row the chart draws: a row whose value cell (a raw histogram's x cell) is not
+blank and whose series `series_order`, if set, lists; on small multiples, such a row in a pane the
+figure draws. The error names the first selection that keeps none. With more than 10,000
+combinations the spec is a validation error rather than left unchecked.
 
 ### Axes
 

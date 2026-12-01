@@ -552,6 +552,15 @@ function figureBinThresholds(
   return histogramThresholds(values, spec.histogram, isTemporal);
 }
 
+/** A NORMALIZED histogram (`histogram.normalize` proportion or density) under a filtering selector
+ *  refits its value axis to each selection (Ruling R13): its bar heights are re-normalized over the
+ *  rows the selection keeps, so a domain fitted to every row cuts them off (a lone option's
+ *  proportion reaches 1 where every row's peaks at 0.5). Its bins and x range still span every row. */
+function refitsValueAxis(spec: ChartSpec): boolean {
+  const n = spec.chartType === "histogram" ? spec.histogram?.normalize : undefined;
+  return n != null && n !== "none";
+}
+
 /**
  * A single chart under a filtering title selector (`title_selectors.<key>.column`): the rows it draws
  * (`filterRowsBySelections` under `opts.selections`, else the defaults) and the options that tie
@@ -593,7 +602,7 @@ export function selectorFilterOptions(
     opts: {
       ...opts,
       ...binned,
-      yDomain: opts.yDomain ?? probe.yDomain,
+      ...(!opts.yDomain && !refitsValueAxis(spec) ? { yDomain: probe.yDomain } : {}),
       paletteSeries: opts.paletteSeries ?? probe.paletteSeries,
       ...(sharedX && !opts.sharedX ? { sharedX } : {}),
       ...(xTickValues && !opts.xTickValues ? { xTickValues } : {}),
@@ -885,7 +894,7 @@ export function renderFigure(
     return {
       ...(bins ? { binThresholds: bins } : {}),
       ...(histX ? { sharedX: { data: histX, scale: histX } } : {}),
-      ...(mode === "per-pane" ? { yDomain: probePane(value).yDomain } : {}),
+      ...(mode === "per-pane" && !refitsValueAxis(spec) ? { yDomain: probePane(value).yDomain } : {}),
     };
   };
 
@@ -1074,15 +1083,28 @@ export function renderFigure(
   //    Dropping the pane instead lost such a marker's extent and drew it off the frame. Only when
   //    every pane needs the fallback does the figure take it, as the union of their fallback domains.
   const probes = allPaneValues.map(probePane);
+  //    A normalized histogram under a filtering selector unions the DRAWN panes' value domains instead
+  //    (refitsValueAxis): each pane re-normalizes over the rows the selection keeps.
+  const yProbes = filtering && refitsValueAxis(spec)
+    ? paneValues.map((value) => {
+        const bins = paneBins(value);
+        return renderPane(
+          spec,
+          paneRowsOf(value),
+          { ...opts, height: effHeight, pane: true, paneFacetValue: value, ...(bins ? { binThresholds: bins } : {}) },
+          "probe",
+        );
+      })
+    : probes;
   //    A REVERSED axis (both bounds pinned, min > max) gives descending pane domains: those are
   //    unioned on their numeric bounds and the union re-oriented, since min-of-firsts /
   //    max-of-seconds over [top, floor] pairs is their intersection. The lone-bound pairs above are
   //    unioned as written.
-  const anyAscends = probes.some((p) => !p.yDomainWithoutFallback);
+  const anyAscends = yProbes.some((p) => !p.yDomainWithoutFallback);
   let yLo = Infinity;
   let yHi = -Infinity;
   let reversed = false;
-  for (const p of probes) {
+  for (const p of yProbes) {
     const withoutFallback = anyAscends && p.yDomainWithoutFallback;
     if (!withoutFallback && isReversedDomain(p.yDomain)) reversed = true;
     const [lo, hi] = withoutFallback || domainBounds(p.yDomain);

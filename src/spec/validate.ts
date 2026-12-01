@@ -38,6 +38,7 @@ import { textureGroundErrors } from "./texture-grounds";
 import type { RefDomains } from "./data-refs";
 import { ownValue } from "./own-key";
 import { GROUP_KEY_PATTERN } from "./series-groups";
+import { filterRowsBySelections } from "./title";
 
 export interface ValidationResult {
   valid: boolean;
@@ -307,18 +308,43 @@ function titleSelectorsError(spec: {
   return null;
 }
 
-/** A filtering title selector's data rules: its `column` exists in the data, and every option but
- *  an `all` one matches at least one row's cell exactly (the same exact-match contract the filter
- *  applies, spec/title.ts filterRowsBySelections). An option matching nothing would draw only the
- *  blank-cell rows, which is a typo rather than a view. */
-function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], columns: Set<string>): string[] {
+/** How many selections (the cross-product of the filtering selectors' options) validation checks
+ *  before refusing the spec instead (Ruling R12): past it the check would be too slow to run. */
+export const SELECTOR_COMBINATION_LIMIT = 10_000;
+
+/** Whether the render draws `row`, for the "every selection keeps a drawn row" rule: `series_order`
+ *  (when set) lists its series, and its value cell is not blank. A raw histogram has no value
+ *  column, so there its x cell must not be blank. */
+function selectorDrawnRow(spec: ChartSpec, cols: ResolvedColumns): (r: TidyRow) => boolean {
+  const listed = spec.series_order?.length ? new Set(spec.series_order) : null;
+  const read = spec.chartType === "histogram" && !isPreBinned(cols) ? cols.x : cols.value;
+  return (r) => {
+    if (listed && !listed.has(cols.series ? (ownValue(r, cols.series) ?? "") : SINGLE_SERIES_KEY)) return false;
+    return (ownValue(r, read) ?? "") !== "";
+  };
+}
+
+/** A filtering title selector's data rules:
+ *  1. Its `column` exists in the data: some row has it (Ruling R14; a row without it is blank, which
+ *     the filter keeps, so the first row alone does not decide).
+ *  2. Every option but an `all` one matches at least one row's cell exactly (the same exact-match
+ *     contract the filter applies, spec/title.ts filterRowsBySelections). An option matching nothing
+ *     would draw only the blank-cell rows, which is a typo rather than a view.
+ *  3. Every selection (every combination of the filtering selectors' options, `all` included) keeps
+ *     a row the render draws (`selectorDrawnRow`), and on a small-multiples figure a row in a pane it
+ *     draws; otherwise that selection renders nothing and throws (Ruling R12). Past
+ *     SELECTOR_COMBINATION_LIMIT combinations the spec is refused rather than left unchecked. */
+function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): string[] {
   const errors: string[] = [];
+  const filtering: Array<[string, NonNullable<ChartSpec["title_selectors"]>[string]]> = [];
   for (const [key, selector] of Object.entries(spec.title_selectors ?? {})) {
     const column = selector.column;
     if (column == null) continue;
-    if (!columns.has(column)) {
+    filtering.push([key, selector]);
+    if (!rows.some((r) => Object.hasOwn(r, column))) {
+      const all = [...new Set(rows.flatMap((r) => Object.keys(r)))].sort();
       errors.push(
-        `title_selectors.${key}.column ${JSON.stringify(column)}: no such column in the data (columns: ${JSON.stringify([...columns].sort())})`,
+        `title_selectors.${key}.column ${JSON.stringify(column)}: no such column in the data (columns: ${JSON.stringify(all)})`,
       );
       continue;
     }
@@ -330,9 +356,36 @@ function titleSelectorDataErrors(spec: ChartSpec, rows: TidyRow[], columns: Set<
       );
     }
   }
+  if (errors.length || !filtering.length) return errors;
+
+  const total = filtering.reduce((n, [, s]) => n * s.options.length, 1);
+  if (total > SELECTOR_COMBINATION_LIMIT) {
+    return [
+      `title_selectors: the filtering selectors' options combine into ${total} selections, more than the ${SELECTOR_COMBINATION_LIMIT} validation checks for a drawn row — reduce the options or the filtering selectors`,
+    ];
+  }
+  const drawn = rows.filter(selectorDrawnRow(spec, cols));
+  const facet = spec.small_multiples ? cols.facet : null;
+  const index = filtering.map(() => 0);
+  for (let c = 0; c < total; c++) {
+    const selections: Record<string, string> = {};
+    filtering.forEach(([key, s], i) => (selections[key] = s.options[index[i]!]!.id));
+    const kept = filterRowsBySelections(spec, drawn, selections);
+    const empty = facet ? figurePaneValues(spec, kept, facet).length === 0 : kept.length === 0;
+    if (empty) {
+      const named = filtering.map(([key]) => `${key} ${JSON.stringify(selections[key])}`).join(", ");
+      return [
+        `title_selectors: the selection ${named} keeps no row the ${facet ? "figure draws in a pane" : "chart draws"} — a row is drawn when its ${spec.chartType === "histogram" && !isPreBinned(cols) ? "x" : "value"} cell is not blank and series_order, if set, lists its series${facet ? ", and its pane is drawn" : ""}`,
+      ];
+    }
+    for (let i = index.length - 1; i >= 0; i--) {
+      index[i]!++;
+      if (index[i]! < filtering[i]![1].options.length) break;
+      index[i] = 0;
+    }
+  }
   return errors;
 }
-
 
 /** `columns.section` groups the category rows of a one-row-per-category HORIZONTAL chart under
  *  section headers: a horizontal `bar` or `stacked` chart (see marks/category-band.ts) or a
@@ -1374,7 +1427,7 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   // edge columns instead of a continuous x). Handle it separately, leaving the path below intact.
   if (spec.chartType === "histogram") {
     const result = validateHistogramData(spec, rows, cols, columns);
-    const selectorErrors = titleSelectorDataErrors(spec, rows, columns);
+    const selectorErrors = titleSelectorDataErrors(spec, rows, cols);
     return selectorErrors.length ? { valid: false, errors: [...result.errors, ...selectorErrors] } : result;
   }
 
@@ -1419,7 +1472,7 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
     }
   }
   errors.push(...missingColumnErrors(requiredRoles, columns));
-  errors.push(...titleSelectorDataErrors(spec, rows, columns));
+  errors.push(...titleSelectorDataErrors(spec, rows, cols));
 
   // A `point:` callout must match EXACTLY one row's raw `columns.point_label` cell, across every row
   // (a faceted chart's match lives in one pane; the pane drop happens at render). Zero matches is a
