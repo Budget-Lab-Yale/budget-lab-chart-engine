@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-01
+
 ### Added
 - `series_styles.<key>.bold: true` (line charts, small multiples included): the series draws at
   3px instead of 2, over every line that is not bold (a bold `series_groups` member stays beneath
