@@ -1,11 +1,9 @@
-import Ajv from "ajv";
-import { TABLE_SPEC_SCHEMA } from "./table-schema.js";
+// Precompiled from table-schema.ts by scripts/gen-validators.mjs (no runtime `ajv.compile`, whose
+// `new Function` the CSP of published pages forbids; this module ships in the live bundle).
+import structural from "./generated/table-spec-validator.js";
 import type { TableSpec } from "./table-types.js";
 import type { TidyRow } from "../data/index.js";
 import { validateRichText } from "../table/richtext.js";
-
-const ajv = new Ajv({ allErrors: true });
-const structural = ajv.compile(TABLE_SPEC_SCHEMA);
 
 const labelOf = (e: string | { label: string }) => (typeof e === "string" ? e : e.label);
 

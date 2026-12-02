@@ -1517,6 +1517,24 @@ behind, invisible and unreachable.
 picks. A `timeline` or a `treemap` ignores it, each taking the height its content needs, as does a
 small-multiples figure, whose panes the engine sizes, and the PNG download, which is not handed it.
 
+#### `validateChart`
+
+The live bundle (global `BudgetLabChart`) carries the validators `tbl-chart validate` runs, for a
+page that builds or edits a spec in the browser. Each returns `{ valid, errors }`, with `errors` an
+array of strings:
+
+- `BudgetLabChart.validateChart(spec, rows?)` checks a chart spec against the schema and its
+  cross-field rules and, given `rows`, checks the data against the spec.
+- `BudgetLabChart.validateTableSpec(spec)` checks a table spec, and
+  `BudgetLabChart.validateTableData(spec, rows)` checks its data. Call `validateTableData` only on a
+  spec `validateTableSpec` accepted, as the CLI does: on any other it can throw.
+
+They return the same errors as the CLI, without the CLI's spec-path prefix, and none of its
+warnings. A malformed chart or table spec, `null` included, gets errors back rather than a throw.
+The schema check is compiled when the engine is built (`npm run gen:validators`), so no validator
+code calls `eval` or `new Function`. `test/bundle-validate.test.ts` gates this section, and
+`test/standalone-bundle.test.ts` its last sentence.
+
 #### Classes
 
 The coordinated-cursor hover chrome — the shaded band/region a reader sees hovering a bar, stacked

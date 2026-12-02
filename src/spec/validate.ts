@@ -9,12 +9,13 @@
 //                     xAxisType; `value` and CI columns are numeric or empty.
 // Layers 2-3 need the data, so they live in validateChartData(spec, rows). Each failure is a
 // pointed, fix-oriented message (matching the tracker's build-failure style).
-import Ajv from "ajv";
 import type { ErrorObject } from "ajv";
-import { CHART_SPEC_SCHEMA } from "./schema";
+// Precompiled from schema.ts by scripts/gen-validators.mjs. Runtime `ajv.compile` would generate
+// code with `new Function`, which the CSP of published pages forbids, and this module ships in the
+// live bundle (`BudgetLabChart.validateChart`).
+import validateStructural from "./generated/chart-spec-validator.js";
 import { POLY_DEFAULT_DEGREE, SHADE_FILL_OPACITY, Y_BOUND_LIMIT } from "./defaults";
-// Imported, deliberately NOT re-exported: a re-export here would hand browser-bundled code a path
-// back to this Ajv-carrying module. Import it from ./filled-chart-types directly.
+// Imported, not re-exported: the renderer imports it from ./filled-chart-types directly.
 import { FILLED_CHART_TYPES } from "./filled-chart-types";
 import { isHorizontalDumbbell, valueAxisIsX } from "./dumbbell-orientation";
 import { horizontalFacetErrors } from "./facet-groups";
@@ -45,10 +46,8 @@ export interface ValidationResult {
   errors: string[];
 }
 
-const ajv = new Ajv({ allErrors: true });
-const validateStructural = ajv.compile<ChartSpec>(CHART_SPEC_SCHEMA);
-
-function formatAjvError(e: ErrorObject, spec: unknown): string {
+/** One Ajv error as the author-facing message. Exported for test/generated-validators.test.ts. */
+export function formatAjvError(e: ErrorObject, spec: unknown): string {
   const path = e.instancePath || "(root)";
   if (e.keyword === "uniqueItems") {
     // Name the value, not ajv's item indexes: `/series_order: "M" appears more than once`.
@@ -1242,10 +1241,13 @@ const SPEC_RULES: readonly SpecRule[] = [
 const ajvValidationErrors = (spec: unknown): string[] =>
   (validateStructural.errors ?? []).map((e) => formatAjvError(e, spec));
 
+/** The schema check as a type guard (the generated validator's declaration is schema-agnostic). */
+const isStructurallyValid = (spec: unknown): spec is ChartSpec => validateStructural(spec);
+
 /** Layer 1: structural validation against the JSON schema (every schema error), then the
  *  chart-type gates (the first failing one), then every cross-field rule's errors. */
 export function validateSpec(spec: unknown): ValidationResult {
-  if (!validateStructural(spec)) return { valid: false, errors: ajvValidationErrors(spec) };
+  if (!isStructurallyValid(spec)) return { valid: false, errors: ajvValidationErrors(spec) };
   for (const gate of SPEC_GATES) {
     const errors = gate(spec);
     if (errors.length) return { valid: false, errors: [...errors] };

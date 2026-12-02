@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+### Added
+- `BudgetLabChart.validateChart(spec, rows?)`, `validateTableSpec(spec)` and
+  `validateTableData(spec, rows)` on the live bundle: the validators `tbl-chart validate` runs,
+  returning the same errors, for a page that builds or edits specs in the browser. The schema check
+  is now precompiled (`npm run gen:validators`, run by `npm run build`), so the bundle carries no
+  `eval` or `new Function`. `dist/embed/live.js` grows by about 288 KB minified (+26 %), 39 KB
+  gzipped (+10 %). No existing figure changes.
+
 ## [1.21.0] - 2026-12-01
 
 ### Added

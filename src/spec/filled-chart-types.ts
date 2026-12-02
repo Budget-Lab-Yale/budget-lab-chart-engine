@@ -1,20 +1,12 @@
-// KEEP THIS FILE IMPORT-FREE. It holds one constant, split out of `validate.ts` — its only other
-// plausible home — for a bundling reason, not a tidiness one.
-//
-// `validate.ts` instantiates Ajv at module scope, so importing ANY name from it drags the whole
-// validator in. A single such import from anything reachable by `src/embed/standalone-entry.ts` —
-// which `scripts/build.mjs` bundles into the browser IIFE — puts Ajv's schema walker into
-// `dist/embed/live.js`: measured at +128 KB minified (+13 %) when `render-live.ts` took this set
-// from `validate.ts`. That violates the invariant `scripts/build.mjs` states at its spec/data
-// entry: the validator depends on ajv, an authoring/CLI concern, and is "not part of the browser
-// engine bundle". Same shape as `src/engine/painted-fill.ts` and `src/spec/color-ref.ts`.
-//
-// Today `validate.ts` itself is the only non-test importer, so this split guards nothing DIRECTLY —
-// the browser reaches neither file. It is kept because it makes the set safe for a browser-side
-// consumer to import again (`render-live.ts` was one until 1.11.0), and because an import added
-// here would fail silently: nothing breaks, the bundle just grows. What actually holds the line now
-// is `test/standalone-bundle.test.ts` ("browser bundle contents"), which greps the built IIFE for
-// ajv, `src/spec/validate.ts` and `src/spec/schema.ts` and fails if any is reachable.
+// KEEP THIS FILE IMPORT-FREE. It holds one constant, split out of `validate.ts` for a bundling
+// reason that 1.22.0 retired. `validate.ts` used to compile Ajv at module scope, so importing ANY name
+// from it put Ajv's schema compiler into `dist/embed/live.js` (+128 KB minified, +13 %, when
+// `render-live.ts` took this set from `validate.ts`). The live bundle now exports the validators
+// themselves (`BudgetLabChart.validateChart`), with the schema check precompiled
+// (`src/spec/generated/`), so importing `validate.ts` costs the browser nothing extra. The split
+// stays because the engine's renderer (`assemble-plot.ts`) needs only this set, not the validator.
+// `test/standalone-bundle.test.ts` ("browser bundle contents") keeps Ajv's runtime compiler, which
+// needs `new Function`, out of the bundle.
 
 /** Chart types whose marks are filled AREAS, and so can carry a `series_patterns` texture. A line's
  *  2px stroke and a dot's 8px disc are smaller than the 7px hatch period, so a texture there is

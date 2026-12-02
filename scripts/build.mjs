@@ -38,9 +38,10 @@ await build({
   outbase: "src",
 });
 
-// Spec + data entries: Node library entries. The validator depends on ajv and the data
-// loader on node built-ins (fs/path) — both are authoring/CLI concerns, not part of the
-// browser engine bundle. Built for Node with deps + builtins external (resolved at runtime).
+// Spec + data entries: Node library entries. The validator depends on ajv's runtime helpers and
+// the data loader on node built-ins (fs/path) — neither is part of the engine entry above. (The
+// validator does ship in dist/embed/live.js below, as `validateChart`, with its schema check
+// precompiled by scripts/gen-validators.mjs.) Built for Node with deps + builtins external.
 await build({
   ...common,
   platform: "node",
