@@ -1517,6 +1517,26 @@ behind, invisible and unreachable.
 picks. A `timeline` or a `treemap` ignores it, each taking the height its content needs, as does a
 small-multiples figure, whose panes the engine sizes, and the PNG download, which is not handed it.
 
+#### `screenChrome`
+
+`MountOptions.screenChrome` leaves parts of the live card out, for a page that draws its own chrome
+around it: `{ logo, source, note, downloads }`, each a boolean, each shown unless set to `false`.
+`downloads: false` removes the Data and Image buttons. With `note`, `source` and `downloads` all
+`false`, the line below the card is not drawn. Absent, as an empty object, or with every flag
+`true`, the card is exactly as without it. `mountTable` takes the same option; there, a
+`collapsible.control: footer` Collapse-all button stays when `downloads` is `false`. Live-only: the
+Image button exports exactly what it would without the option, logo, note and source included.
+`test/screen-chrome.test.ts` gates this section.
+
+#### `downloadRows`
+
+`MountOptions.downloadRows` sets what the chart card's Data button serves in place of the mounted
+rows: an array of rows, or a function the button calls on each click that returns rows or a string.
+Rows are written as CSV as the mounted rows would be; a string is served verbatim as the CSV file.
+If the function throws, nothing is downloaded and the button reads "Failed" for a moment. The Image
+button still exports the mounted rows. Small-multiples figures take it too.
+`test/download-rows.test.ts` gates this section.
+
 #### `validateChart`
 
 The live bundle (global `BudgetLabChart`) carries the validators `tbl-chart validate` runs, for a

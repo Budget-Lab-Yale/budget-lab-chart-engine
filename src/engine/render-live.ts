@@ -32,11 +32,11 @@ import { CROSSHAIR_HIT_SELECTOR } from "./hover-classes.js";
 import { resolveAccentColor } from "./palette.js";
 import { resolveTooltipIcons } from "./icon.js";
 import type { HighlightPillsHandle, BandHoverCtx, HoverDetach } from "./crosshair.js";
-import { renderSourceLine } from "./source-line.js";
+import { renderSourceLine, type ScreenChrome } from "./source-line.js";
 import { LiveLifecycle } from "./live/lifecycle.js";
 import { buildFigureHeader, type SelectorChange } from "./live/title-select.js";
 import { ownValue } from "../spec/own-key.js";
-import { buildDownloadActions } from "./live/downloads.js";
+import { buildDownloadActions, type DownloadRows } from "./live/downloads.js";
 import { type OverlayEl, appendAxisTitleEl, appendXAxisTitle, attachYAxisOverlay } from "./live/axis-chrome.js";
 import { CLICK_TO_PIN_SVGS, resolveRugAnnotationAtPoint, rugStripTop, wireClickToPin } from "./live/hit-test.js";
 import { createRestackController } from "./live/area-restack.js";
@@ -126,6 +126,13 @@ export interface MountOptions {
    *  mount's lifetime — a fresh element passed in on every re-render leaves the previous one's
    *  empty `.tbl-tooltip` div behind, since `getSharedTooltip` keys its cache by this reference. */
   tooltipContainer?: HTMLElement;
+  /** Leave parts of the live card out: `{ logo, source, note, downloads }`, each shown unless set
+   *  to `false`. For a host page that draws its own chrome around the card. Live-only — the PNG
+   *  export re-renders from the spec and still draws the logo, note and source. */
+  screenChrome?: ScreenChrome;
+  /** What the Data button serves in place of the mounted rows: rows, or a function called on each
+   *  click that returns rows or a CSV string (served verbatim). The Image button is unaffected. */
+  downloadRows?: DownloadRows;
 }
 
 // MIN_CHART_WIDTH (legend-layout.ts): below it the chart stops shrinking and the scroll wrapper
@@ -164,6 +171,24 @@ export function computeChartHeight(spec: ChartSpec, rows: TidyRow[]): number {
 // the top legend so the chart remains usable: LEGEND_RIGHT_MIN_CARD_WIDTH (legend-layout.ts, shared
 // with a framed PNG export).
 
+
+/** The note + source line and the Data/Image buttons below a chart or figure card, less any part
+ *  MountOptions.screenChrome turns off. */
+function appendCardFooter(
+  card: HTMLElement,
+  doc: Document,
+  opts: MountOptions,
+  selections: Record<string, string>,
+): void {
+  const { spec, rows, screenChrome: show = {} } = opts;
+  renderSourceLine(card, {
+    note: show.note === false ? undefined : spec.note,
+    source: show.source === false ? undefined : spec.source,
+    actions: show.downloads === false
+      ? undefined
+      : buildDownloadActions(doc, spec, rows, opts.downloadName, selections, opts.hooks, opts.downloadRows),
+  });
+}
 
 /**
  * Mount a fully interactive chart card into `container`. Returns a teardown() that
@@ -272,6 +297,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
           isDisposed: life.isDisposed,
         }
       : undefined,
+    opts.screenChrome?.logo !== false,
   );
 
   // Legend slot above the canvas (used for top-legend; hidden/empty for right-legend).
@@ -292,11 +318,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   canvasScroll.appendChild(canvas);
   card.appendChild(canvasScroll);
 
-  renderSourceLine(card, {
-    note: spec.note,
-    source: spec.source,
-    actions: buildDownloadActions(doc, spec, rows, opts.downloadName, selections, opts.hooks),
-  });
+  appendCardFooter(card, doc, opts, selections);
 
   container.appendChild(card);
 
@@ -863,6 +885,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
           isDisposed: life.isDisposed,
         }
       : undefined,
+    opts.screenChrome?.logo !== false,
   );
 
   const legendSlot = doc.createElement("div");
@@ -894,11 +917,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
   // Figure-level x-axis title: one centered caption below the whole grid.
   appendAxisTitleEl(card, doc, "figure-x-axis-title", spec.x_axis_title ?? null);
 
-  renderSourceLine(card, {
-    note: spec.note,
-    source: spec.source,
-    actions: buildDownloadActions(doc, spec, rows, opts.downloadName, selections, opts.hooks),
-  });
+  appendCardFooter(card, doc, opts, selections);
   container.appendChild(card);
 
   // Distinct in-scope facet values (respecting pane_order) → the pane count. Used to clamp the

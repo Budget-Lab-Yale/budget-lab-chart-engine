@@ -13,6 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   is now precompiled (`npm run gen:validators`, run by `npm run build`), so the bundle carries no
   `eval` or `new Function`. `dist/embed/live.js` grows by about 288 KB minified (+26 %), 39 KB
   gzipped (+10 %). No existing figure changes.
+- `MountOptions.screenChrome` (`mountChart` and `mountTable`): `{ logo, source, note, downloads }`,
+  each shown unless `false`, for a host page that draws its own chrome around the card. Live-only:
+  the PNG export is unchanged. Absent, the card is byte-identical.
+- `MountOptions.downloadRows`: rows, or a function returning rows or a CSV string, served by the
+  chart card's Data button in place of the mounted rows. The Image button is unaffected.
 
 ## [1.21.0] - 2026-12-01
 

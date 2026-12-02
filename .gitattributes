@@ -13,3 +13,5 @@ src/engine/vendor/** -text
 test/fixtures/hover/*.txt text eol=lf
 # Precompiled Ajv validators: the freshness test compares them byte for byte with the generator.
 src/spec/generated/*.js text eol=lf
+# Live-card markup baselines (test/screen-chrome.test.ts) compare as strings: pin LF.
+test/fixtures/card-chrome/*.html text eol=lf
