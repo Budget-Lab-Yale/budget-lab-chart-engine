@@ -409,6 +409,9 @@ export const CHART_SPEC_SCHEMA = {
     subtitle: { type: "string" },
     value_prefix: { type: "string" },
     value_suffix: { type: "string" },
+    // A numeric x-axis' own affixes (spec/validate.ts rejects them on any other x type).
+    x_value_prefix: { type: "string" },
+    x_value_suffix: { type: "string" },
     source: { type: "string" },
     note: { type: "string" },
     x_axis_title: { type: "string" },

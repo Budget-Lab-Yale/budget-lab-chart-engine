@@ -23,6 +23,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `annotations.xAxis` marker past one is not drawn or keyed. A lone bound past all of the data still
   gives an ascending axis. Never reversed: `min` >= `max` is a validation error, as are the fields on
   any other x-axis or a histogram, and `tickCount` with `x_ticks`. Specs without them are unchanged.
+- `x_value_prefix` and `x_value_suffix` on a numeric x-axis: affixes for the x-axis ticks, the
+  crosshair header, the scatter hover card's x row and a callout's `{x}` token, live and in the PNG
+  (`x_value_suffix: "%"` reads `20%`). A validation error on any other x-axis and on a histogram.
+  Specs without them are unchanged.
 
 ## [1.21.0] - 2026-12-01
 

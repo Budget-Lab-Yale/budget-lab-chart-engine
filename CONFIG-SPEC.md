@@ -96,6 +96,8 @@ it defaults to `x: time`, `value: value`, `series: series` (a timeline has no va
 |---|---|---|
 | `value_prefix` | string | Text placed **before** every rendered value — axis ticks, value labels, tooltips. Concatenated literally, so include any space you want (`"$"` vs `"USD "`). On a negative value it sits **after** the minus sign: `-$5`. A validation error on a treemap, which formats values with `value_format` instead. |
 | `value_suffix` | string | Text placed **after** every rendered value. Concatenated literally, so include any leading space you want (`" pp"`, `" billion"`); `"%"` normally wants none. A validation error on a treemap, as `value_prefix` is. |
+| `x_value_prefix` | string | Text placed **before** a **numeric x-axis**' numbers in four places: the x-axis tick labels and a `points` callout's `{x}` token, on screen and in the PNG, and the hover crosshair header of a `line` or `area` chart and the scatter hover card's x row. Concatenated literally and placed after a minus sign, as `value_prefix` is, and the thousands separator stays: `"$"` reads `$1,500` at 1500 and `-$1,500` at -1500. A separate pair from `value_prefix`/`value_suffix`, which format the values and never reach the x-axis. An `annotations.xAxis` label's `{value}` does not take them (it keeps `value_format`, else the raw `x`). `xAxisType: numeric` only: a validation error on any other x-axis type, and on a `histogram`, whose hover header is the bin range (give it a unit with `histogram.bin_label.unit`). |
+| `x_value_suffix` | string | Text placed **after** a numeric x-axis' numbers: the counterpart of `x_value_prefix`, with the same surfaces and rules. `"%"` puts `20%` on the tick at 20. |
 
 ```yaml
 subtitle: Percentage points     # prose; read by nothing
@@ -391,7 +393,8 @@ parse as a number). A `label` without the token is unaffected.
 decimals, with a thousands separator** on a numeric axis (`2.593569308310415` reads `2.59`,
 `1234567.891` reads `1,234,567.89`) — grouped exactly as the numeric axis ticks are, and identical
 to both the scatter hover card's x row and the crosshair header, so nothing on the chart disagrees
-about the number. A numeric axis is no longer where a year belongs: give an annual series
+about the number. With `x_value_prefix`/`x_value_suffix` set, `{x}` carries them, as the ticks and
+those two do. A numeric axis is no longer where a year belongs: give an annual series
 `xAxisType: temporal` with bare `YYYY` cells and its axis reads `1950 1960 …` (a numeric axis would
 print `2,021`). The tick labels keep full precision while these three round to two decimals, because
 a tick is a value d3 chose and a hover reading is whatever the data says; the tooltip date format

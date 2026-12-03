@@ -649,6 +649,12 @@ export interface ChartSpec {
   /** Text placed AFTER every rendered value. Concatenated literally, so include any leading space
    *  you want (`" pp"`, `" billion"`); `"%"` normally wants none. */
   value_suffix?: string;
+  /** Text placed BEFORE every numeric x value — the x-axis ticks, the crosshair header, the
+   *  scatter card's x row and a callout's `{x}` token. `xAxisType: "numeric"` only, and not on a
+   *  histogram (validation). Literal, and after a minus sign, as `value_prefix` is. */
+  x_value_prefix?: string;
+  /** Text placed AFTER every numeric x value; the counterpart of `x_value_prefix`. */
+  x_value_suffix?: string;
 
   // Axes
   xAxisType: XAxisType;

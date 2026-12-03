@@ -630,6 +630,28 @@ function xAxisBoundsErrors(spec: {
   return errors;
 }
 
+/** `x_value_prefix` / `x_value_suffix` affix a NUMERIC x value (engine/util.ts `formatNumericX` /
+ *  `formatNumericTick`). A date or category label is not a number to affix, so they are rejected
+ *  there. A histogram's x is numeric, but its hover header is the bin range, formatted by
+ *  `histogram.bin_label` (with its own `unit`), so honouring them would put a `%` on the ticks and
+ *  not on the header above them; they are rejected there too. */
+function xValueAffixErrors(spec: {
+  xAxisType?: unknown;
+  chartType?: unknown;
+  x_value_prefix?: unknown;
+  x_value_suffix?: unknown;
+}): string[] {
+  const set = (["x_value_prefix", "x_value_suffix"] as const).filter((f) => spec[f] !== undefined);
+  if (!set.length) return [];
+  if (spec.xAxisType !== "numeric") {
+    return set.map((f) => `${f} applies only to xAxisType "numeric" (got ${JSON.stringify(spec.xAxisType)})`);
+  }
+  if (spec.chartType === "histogram") {
+    return set.map((f) => `${f} is not supported on a histogram — give the bin header a unit with histogram.bin_label`);
+  }
+  return [];
+}
+
 /** `x_ticks` places ticks on a continuous axis, so it needs one: temporal, quarterly or numeric. Not
  *  supported on a histogram, and a timeline draws its own axis (TIMELINE_REJECTED_FIELDS).
  *  A listed value must read in the axis' own grammar — a bare number is a year on a temporal axis. */
@@ -1116,7 +1138,7 @@ export const TIMELINE_ALLOWED_FIELDS: readonly string[] = [
 ];
 
 export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
-  "title_selectors", "value_prefix", "value_suffix", "x_axis_ticks", "y_axis_title",
+  "title_selectors", "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "x_axis_ticks", "y_axis_title",
   "tooltip_decimals", "tooltip_series_name", "tooltip_section", "tooltip_x_format", "tooltip_x_label", "tooltip_y_label",
   "xAxisPolicy", "yAxisPolicy", "annotations", "series_patterns", "bar_color", "category_colors",
   "series_styles", "section_order", "section_labels", "x_order", "x_ticks", "category_order", "x_labels",
@@ -1176,7 +1198,7 @@ export const TREEMAP_ALLOWED_FIELDS: readonly string[] = [
 ];
 
 export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
-  "value_prefix", "value_suffix", "annotations", "overlays",
+  "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "annotations", "overlays",
   "title_selectors", "x_axis_title", "x_axis_ticks", "y_axis_title", "tooltip_series_name", "tooltip_section",
   "tooltip_x_format", "tooltip_x_label", "tooltip_y_label", "xAxisPolicy", "yAxisPolicy",
   "series_patterns", "bar_color", "category_colors", "series_styles", "section_order", "section_labels",
@@ -1268,6 +1290,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(tooltipXFormatError),
   single(xTicksError),
   xAxisBoundsErrors,
+  xValueAffixErrors,
   single(seriesPatternsError),
   colorErrors,
   // Before the rug rule, which leaves a band or shading bound on a date axis to this one.

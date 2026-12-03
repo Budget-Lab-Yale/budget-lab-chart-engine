@@ -42,7 +42,7 @@ import { pointDodgeOffsets } from "../marks/point.js";
 import type { TreemapTileInfo } from "../marks/treemap.js";
 import { attachTreemapHover } from "../treemap-hover.js";
 import { waterfallValueDecimals } from "../scales.js";
-import { applyValueAffixes, formatNumericX } from "../util.js";
+import { applyValueAffixes, formatNumericX, resolveXValueAffixes } from "../util.js";
 import { FACETED_CAT_LABEL_PX } from "../axes.js";
 import type { IconSpec } from "../icon.js";
 import {
@@ -129,7 +129,7 @@ function scatterPointHoverOptions(a: {
     symbols: new Map((symbolScale?.domain ?? []).map((d, i) => [d, symbolScale!.range[i]!] as const)),
     xLabel: spec.tooltip_x_label ?? spec.x_axis_title ?? "x",
     yLabel: spec.tooltip_y_label ?? spec.y_axis_title ?? "Value",
-    xFormat: formatNumericX,
+    xFormat: (v: number) => formatNumericX(v, resolveXValueAffixes(spec)),
     yFormat: (v: number) => formatValue(v, a.valueAffixes, spec.tooltip_decimals),
     ...(a.overlayTooltips ? { overlays: a.overlayTooltips } : {}),
     showTooltip: a.chromeTooltip,

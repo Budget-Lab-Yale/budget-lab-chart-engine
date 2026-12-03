@@ -10,7 +10,7 @@ import {
 import { parseXValue, parseDate, parseQuarter, formatQuarter } from "../spec/parse-time";
 import { formatNumericX, formatNumericTick, isAnnualSeries } from "./util";
 import { resolveHardDomain } from "./scales";
-import type { XAxisType, XAxisPolicy } from "../spec/types";
+import type { XAxisType, XAxisPolicy, ValueAffixes } from "../spec/types";
 
 type Mark = unknown;
 
@@ -221,8 +221,11 @@ export function makeXAdapter(
   xAxisPolicy?: XAxisPolicy,
   histogramDomain?: [number, number],
   tooltipXFormatPattern?: string,
+  /** `resolveXValueAffixes(spec)`: wrapped around every numeric-x tick and hover reading. */
+  xAffixes?: ValueAffixes,
 ): XAdapter {
   if (xType === "numeric") {
+    const tickText = (v: number) => formatNumericTick(v, xAffixes);
     return {
       parseX: (v) => parseXValue("numeric", v),
       xField: "_xn",
@@ -235,12 +238,12 @@ export function makeXAdapter(
             marginBottom: 22 + bottomGutter,
             xPlotOpts: { type: "linear", label: null, axis: null, domain: histogramDomain },
             axisMarks: tblXAxis(
-              { xTickFormat: (d: unknown) => formatNumericTick(+(d as number)) },
+              { xTickFormat: (d: unknown) => tickText(+(d as number)) },
               bottomGutter,
             ),
             markerToX: (m) => +m.x,
             tooltipXParse: (v) => +v,
-            tooltipXFormat: (v) => formatNumericX(+v),
+            tooltipXFormat: (v) => formatNumericX(+v, xAffixes),
           };
         }
         // Default OFF: a numeric axis fits its data range. Anchoring at zero is surprising for a
@@ -281,7 +284,7 @@ export function makeXAdapter(
                 labelsClear(
                   s.length,
                   (i) => ((s[i]! - xMin) / (xMax - xMin)) * tickWidth!,
-                  (i) => measuredLabelWidth(formatNumericTick(s[i]!)),
+                  (i) => measuredLabelWidth(tickText(s[i]!)),
                 ),
               // No numeric label is narrower than one digit.
               maxClearLabels(tickWidth!, measuredLabelWidth("1")),
@@ -298,7 +301,7 @@ export function makeXAdapter(
           // TEMPORAL axis, which parses and labels it correctly (see `parseDate`).
           axisMarks: tblXAxis(
             {
-              xTickFormat: (d: unknown) => formatNumericTick(+(d as number)),
+              xTickFormat: (d: unknown) => tickText(+(d as number)),
               // `x_ticks` and `xAxisPolicy.tickCount` are exclusive (validation); a count is Plot's.
               ...(ticks ? { ticks } : xAxisPolicy?.tickCount != null ? { ticks: xAxisPolicy.tickCount } : {}),
             },
@@ -308,7 +311,7 @@ export function makeXAdapter(
           tooltipXParse: (v) => +v,
           // The crosshair header rounds to two decimals, exactly as the scatter card and the `{x}`
           // token do: all three go through `formatNumericX`, so the three hover surfaces agree.
-          tooltipXFormat: (v) => formatNumericX(+v),
+          tooltipXFormat: (v) => formatNumericX(+v, xAffixes),
         };
       },
     };
