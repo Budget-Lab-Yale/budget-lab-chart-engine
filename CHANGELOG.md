@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 ## [Unreleased]
 
 ### Added
+- A documented DOM contract for host tools: CONFIG-SPEC lists the card, legend, tooltip, crosshair, title-selector and table classes State of Tariffs, the AI Labor Market Tracker and BLSMM rely on, with the chart types that carry each, and `test/dom-contract.test.ts` asserts every row. No output changes.
 - `BudgetLabChart.validateChart(spec, rows?)`, `validateTableSpec(spec)` and
   `validateTableData(spec, rows)` on the live bundle: the validators `tbl-chart validate` runs,
   returning the same errors, for a page that builds or edits specs in the browser. The schema check

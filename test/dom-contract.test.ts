@@ -249,3 +249,253 @@ describe("other coordinated-cursor elements found in the audit (issue #30)", () 
     expect(coord.querySelector("circle.tbl-coord-dot")).not.toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// Documented DOM contract for host tools (1.22, F8). The classes below are the ones State of
+// Tariffs, the AI Labor Market Tracker and BLSMM style or query inside a mounted chart or table
+// (found by grepping their JS/CSS). CONFIG-SPEC `#### Classes` lists them with the chart types that
+// carry each; every sentence there is one of these assertions.
+// ---------------------------------------------------------------------------------------------
+import { mountTable } from "../src/table/mount";
+import type { TableSpec } from "../src/spec/table-types";
+import { mountHover, hoverPlotAt, cardShown } from "./helpers/hover-harness";
+import { LINE_SPEC, LINE_ROWS, TABLE_SPEC, TABLE_ROWS, PANE_SPEC, PANE_ROWS } from "./helpers/card-chrome-fixtures";
+
+function host(): HTMLElement {
+  const c = document.createElement("div");
+  document.body.appendChild(c);
+  return c;
+}
+function mountLine(extra: Partial<Parameters<typeof mountChart>[1]> = {}, spec: Partial<ChartSpec> = {}): HTMLElement {
+  const c = host();
+  mountChart(c, { spec: { ...LINE_SPEC, ...spec } as ChartSpec, rows: LINE_ROWS, width: 700, height: 400, ...extra });
+  return c;
+}
+/** An element of kind `tag` (lower-case) carrying `cls`, under `root`. */
+function el(root: ParentNode, tag: string, cls: string): Element | null {
+  return root.querySelector(`${tag}.${cls}`);
+}
+
+const CAT_ROWS: TidyRow[] = [
+  { time: "A", series: "S1", value: "3" }, { time: "B", series: "S1", value: "5" },
+  { time: "A", series: "S2", value: "4" }, { time: "B", series: "S2", value: "2" },
+];
+const BAR_SPEC = { chartType: "bar", title: "T", xAxisType: "categorical", data: "inline" } as ChartSpec;
+
+describe("DOM contract: card chrome", () => {
+  it("figure-card is the card root div; figure-title is an h3, figure-subtitle a p, figure-logo a div", () => {
+    const c = mountLine();
+    const card = el(c, "div", "figure-card")!;
+    expect(card).not.toBeNull();
+    expect(el(card, "h3", "figure-title")!.textContent).toBe("Test Chart Title");
+    expect(el(card, "p", "figure-subtitle")!.textContent).toBe("Percent");
+    expect(el(card, "div", "figure-logo")!.querySelector("svg")).not.toBeNull();
+  });
+  it("figure-titlebar is a div holding the title and the logo", () => {
+    const c = mountLine();
+    const bar = el(c, "div", "figure-titlebar")!;
+    expect(bar.querySelector("h3.figure-title")).not.toBeNull();
+    expect(bar.querySelector("div.figure-logo")).not.toBeNull();
+  });
+  it("figure-meta (div) holds figure-meta-text (div), figure-note (p), figure-source (p) with figure-source-prefix (span), and figure-downloads (div) with figure-download-btn buttons", () => {
+    const c = mountLine();
+    const meta = el(c, "div", "figure-meta")!;
+    const text = el(meta, "div", "figure-meta-text")!;
+    expect(el(text, "p", "figure-note")!.textContent).toBe("Test note.");
+    const src = el(text, "p", "figure-source")!;
+    expect(el(src, "span", "figure-source-prefix")!.textContent).toBe("Source: ");
+    const dl = el(meta, "div", "figure-downloads")!;
+    expect(dl.querySelectorAll("button.figure-download-btn").length).toBe(2);
+  });
+  it("a table card carries the same figure-card, figure-title, figure-subtitle, figure-logo, figure-meta, figure-note, figure-source, figure-downloads and figure-download-btn", () => {
+    const c = host();
+    mountTable(c, { spec: TABLE_SPEC, rows: TABLE_ROWS, width: 700 } as never);
+    expect(el(c, "div", "figure-card")).not.toBeNull();
+    expect(el(c, "h3", "figure-title")).not.toBeNull();
+    expect(el(c, "p", "figure-subtitle")).not.toBeNull();
+    expect(el(c, "div", "figure-logo")).not.toBeNull();
+    expect(el(c, "div", "figure-meta")).not.toBeNull();
+    expect(el(c, "p", "figure-note")).not.toBeNull();
+    expect(el(c, "p", "figure-source")).not.toBeNull();
+    expect(el(c, "div", "figure-downloads")!.querySelector("button.figure-download-btn")).not.toBeNull();
+  });
+  it("MountOptions.screenChrome removes figure-logo, figure-note, figure-source and figure-downloads, leaving title and subtitle", () => {
+    const c = mountLine({ screenChrome: { logo: false, note: false, source: false, downloads: false } });
+    for (const k of ["figure-logo", "figure-note", "figure-source", "figure-downloads", "figure-download-btn"]) {
+      expect(c.querySelector(`.${k}`), k).toBeNull();
+    }
+    expect(el(c, "h3", "figure-title")).not.toBeNull();
+    expect(el(c, "p", "figure-subtitle")).not.toBeNull();
+  });
+});
+
+describe("DOM contract: figure-canvas, figure-canvas-scroll, figure-legend-slot, figure-x-axis-title, figure-y-axis-title", () => {
+  it("a standalone chart: div.figure-legend-slot, div.figure-canvas-scroll holding div.figure-canvas holding the svg, and the axis titles as divs", () => {
+    const c = mountLine({}, { x_axis_title: "X title", y_axis_title: "Y title" });
+    expect(el(c, "div", "figure-legend-slot")).not.toBeNull();
+    const scroll = el(c, "div", "figure-canvas-scroll")!;
+    expect(el(scroll, "div", "figure-canvas")!.querySelector("svg")).not.toBeNull();
+    expect(el(c, "div", "figure-y-axis-title")!.textContent).toBe("Y title");
+    expect(el(c, "div", "figure-x-axis-title")!.textContent).toBe("X title");
+  });
+  it("a table: div.figure-canvas-scroll holds the table", () => {
+    const c = host();
+    mountTable(c, { spec: TABLE_SPEC, rows: TABLE_ROWS, width: 700 } as never);
+    expect(el(c, "div", "figure-canvas-scroll")!.querySelector("table.tbl-table")).not.toBeNull();
+  });
+});
+
+describe("DOM contract: svg.tblchart", () => {
+  it("the plot svg of a line chart and of a bar chart carries tblchart", () => {
+    expect(el(mountLine(), "svg", "tblchart")).not.toBeNull();
+    const b = host();
+    mountChart(b, { spec: BAR_SPEC, rows: CAT_ROWS, width: 600, height: 360 });
+    expect(el(b, "svg", "tblchart")).not.toBeNull();
+  });
+});
+
+describe("DOM contract: figure-y-axis-overlay and g.tbl-y-tick-label", () => {
+  it("a standalone line chart draws y tick labels in g.tbl-y-tick-label and mirrors them in div.figure-y-axis-overlay", () => {
+    const c = mountLine();
+    expect(c.querySelector("svg g.tbl-y-tick-label text")).not.toBeNull();
+    const ov = el(c, "div", "figure-y-axis-overlay")!;
+    expect(ov.closest(".figure-canvas-scroll")).not.toBeNull();
+    expect(ov.querySelectorAll("span").length).toBeGreaterThan(0);
+  });
+});
+
+describe("DOM contract: figure-error", () => {
+  it("a draw that throws leaves a div.figure-error holding the message as text", () => {
+    const c = mountLine({ hooks: { afterRender: () => { throw new Error("boom"); } } });
+    expect(el(c, "div", "figure-error")!.textContent).toBe("boom");
+  });
+});
+
+describe("DOM contract: tbl-legend, tbl-legend-item, tbl-legend-swatch, tbl-legend-reset, tbl-dimmed", () => {
+  it("a multi-series chart legend is a div.tbl-legend of button.tbl-legend-item, each with span.tbl-legend-swatch", () => {
+    const c = mountLine();
+    const legend = el(c, "div", "tbl-legend")!;
+    const items = legend.querySelectorAll("button.tbl-legend-item");
+    expect(items.length).toBe(2);
+    expect(items[0]!.querySelector("span.tbl-legend-swatch")).not.toBeNull();
+  });
+  it("a right legend also carries tbl-legend--vertical", () => {
+    const c = mountLine({}, { legendPosition: "right" });
+    expect(el(c, "div", "tbl-legend--vertical")).not.toBeNull();
+  });
+  it("pinning a legend item adds tbl-dimmed to the other series marks and shows button.tbl-legend-reset", () => {
+    const c = mountLine();
+    const items = c.querySelectorAll<HTMLElement>("button.tbl-legend-item");
+    expect(c.querySelector("svg .tbl-dimmed")).toBeNull();
+    expect(el(c, "button", "tbl-legend-reset")!.hasAttribute("hidden")).toBe(true);
+    items[0]!.click();
+    const dimmed = c.querySelectorAll("svg [data-series].tbl-dimmed");
+    expect(dimmed.length).toBeGreaterThan(0);
+    for (const d of Array.from(dimmed)) expect(d.getAttribute("data-series")).toBe("B");
+    expect(el(c, "button", "tbl-legend-reset")!.hasAttribute("hidden")).toBe(false);
+  });
+});
+
+describe("DOM contract: tbl-tooltip, tbl-tooltip-head, tbl-tooltip-row, tbl-tooltip-swatch, tbl-tooltip-label, tbl-tooltip-value", () => {
+  it("a shown tooltip is a div.tbl-tooltip child of document.body, with a head div and rows of swatch, label and value", () => {
+    const m = mountHover(LINE_SPEC, LINE_ROWS, false, { noHooks: true });
+    hoverPlotAt(m.svgs[0]!, 0.5);
+    expect(cardShown()).toBe(true);
+    const tip = document.body.querySelector<HTMLElement>("div.tbl-tooltip")!;
+    expect(tip.parentElement).toBe(document.body);
+    expect(tip.querySelector("div.tbl-tooltip-head")).not.toBeNull();
+    const row = tip.querySelector("div.tbl-tooltip-row")!;
+    expect(row.querySelector(".tbl-tooltip-swatch")).not.toBeNull();
+    expect(row.querySelector(".tbl-tooltip-label")).not.toBeNull();
+    expect(row.querySelector(".tbl-tooltip-value")).not.toBeNull();
+  });
+});
+
+describe("DOM contract: tbl-crosshair and tbl-crosshair-hit", () => {
+  it("a temporal line chart draws line.tbl-crosshair and a rect.tbl-crosshair-hit", () => {
+    const svg = mountLine().querySelector("svg.tblchart")!;
+    expect(el(svg, "line", "tbl-crosshair")).not.toBeNull();
+    expect(el(svg, "rect", "tbl-crosshair-hit")).not.toBeNull();
+  });
+});
+
+describe("DOM contract: tbl-catline-guide", () => {
+  it("a categorical-x line chart draws line.tbl-catline-guide with its rect.tbl-catline-hit", () => {
+    const c = host();
+    mountChart(c, { spec: { chartType: "line", title: "T", xAxisType: "categorical", data: "inline" } as ChartSpec, rows: CAT_ROWS, width: 600, height: 360 });
+    const svg = c.querySelector("svg.tblchart")!;
+    expect(el(svg, "line", "tbl-catline-guide")).not.toBeNull();
+    expect(el(svg, "rect", "tbl-catline-hit")).not.toBeNull();
+  });
+});
+
+describe("DOM contract: inline-select*", () => {
+  it("a {token} title becomes button.inline-select (label span, caret span) in .inline-select-wrap, with ul.inline-select-popover of li options", () => {
+    const c = host();
+    mountChart(c, {
+      spec: {
+        chartType: "line", title: "By {dim}", xAxisType: "temporal", data: "inline",
+        title_selectors: { dim: { options: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }], default: "a" } },
+      } as ChartSpec,
+      rows: LINE_ROWS, width: 700, height: 400,
+    });
+    const title = el(c, "h3", "figure-title")!;
+    const wrap = title.querySelector(".inline-select-wrap")!;
+    expect(wrap).not.toBeNull();
+    const btn = wrap.querySelector("button.inline-select")!;
+    expect(btn.querySelector(".inline-select-label")!.textContent).toBe("Alpha");
+    expect(btn.querySelector(".inline-select-caret")).not.toBeNull();
+    const lis = wrap.querySelectorAll("ul.inline-select-popover li");
+    expect(lis.length).toBe(2);
+    expect(lis[0]!.classList.contains("is-active")).toBe(true);
+  });
+});
+
+describe("DOM contract: table classes", () => {
+  const SPEC = {
+    ...TABLE_SPEC,
+    sticky: { firstColumn: true },
+    header_max_lines: 2,
+    emphasis_rows: ["Revenue"],
+    stub_header: "Line",
+    header: ["group", "metric"],
+  } as TableSpec;
+  const ROWS = TABLE_ROWS.map((r) => ({ ...r, group: "Year" }));
+  function table(): HTMLElement {
+    const c = host();
+    mountTable(c, { spec: SPEC, rows: ROWS, width: 700 } as never);
+    return c;
+  }
+  it("tbl-table is the table; tbl-table--sticky-first sits on it when sticky.firstColumn is set, and only then", () => {
+    const t = table().querySelector("table.tbl-table--sticky-first")!;
+    expect(t).not.toBeNull();
+    expect(t.classList.contains("tbl-table")).toBe(true);
+    const plain = host();
+    mountTable(plain, { spec: TABLE_SPEC, rows: TABLE_ROWS, width: 700 } as never);
+    expect(plain.querySelector("table.tbl-table")).not.toBeNull();
+    expect(plain.querySelector(".tbl-table--sticky-first")).toBeNull();
+  });
+  it("th.tbl-table-stub-header is the corner cell; th.tbl-table-stub is each row label", () => {
+    const c = table();
+    expect(el(c, "th", "tbl-table-stub-header")).not.toBeNull();
+    expect(el(c, "th", "tbl-table-stub")!.textContent).toContain("Revenue");
+  });
+  it("a multi-column banner is th.is-spanner holding .tbl-table-spanner; leaf headers hold .tbl-table-header-clamp when header_max_lines is set", () => {
+    const c = table();
+    expect(el(c, "th", "is-spanner")!.querySelector(".tbl-table-spanner")).not.toBeNull();
+    expect(c.querySelector(".tbl-table-header-clamp")).not.toBeNull();
+  });
+  it("emphasis_rows put is-emphasis on the stub th and on that row td cells", () => {
+    const c = table();
+    const th = Array.from(c.querySelectorAll("th.tbl-table-stub")).find((t) => t.textContent!.includes("Revenue"))!;
+    expect(th.classList.contains("is-emphasis")).toBe(true);
+    expect(el(c, "td", "is-emphasis")).not.toBeNull();
+  });
+  it("a paned table carries the same classes in each pane", () => {
+    const c = host();
+    mountTable(c, { spec: PANE_SPEC, rows: PANE_ROWS, width: 700 } as never);
+    const tables = Array.from(c.querySelectorAll("table.tbl-table"));
+    expect(tables.length).toBeGreaterThan(1);
+    for (const tb of tables) expect(tb.querySelector("th.tbl-table-stub")).not.toBeNull();
+  });
+});
