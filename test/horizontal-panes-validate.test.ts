@@ -210,6 +210,37 @@ describe("CONFIG-SPEC Horizontal panes: errors", () => {
     expect(errs({ ...GROUPED, series_order: ["baseline"] }, rows)).toEqual([]);
   });
 
+  // A blank series cell is the series "" to the pane pipeline (prepareRows, scopeToSeries), so it is
+  // compared like any other: a pane that has it draws one more bar per row than a pane that does not.
+  describe("CONFIG-SPEC Horizontal panes: Shared series, a blank series cell is a series", () => {
+    const spec = {
+      chartType: "bar", orientation: "horizontal", title: "t", xAxisType: "categorical", data: "d.csv",
+      columns: { x: "c", facet: "f", series: "s", value: "v" },
+    };
+    it("in one pane only: an error for the other pane", () => {
+      const rows = [
+        { f: "A", c: "Total", s: "named", v: "1" },
+        { f: "A", c: "Total", s: "", v: "2" },
+        { f: "B", c: "Total", s: "named", v: "3" },
+      ];
+      expect(errs(spec, rows)).toEqual([
+        `pane "B" has no "" rows — when columns.series is not the facet, every horizontal pane must carry the same series, so each pane groups its bars alike`,
+      ]);
+    });
+    it("in both panes: valid", () => {
+      const rows = ["A", "B"].flatMap((f) => [{ f, c: "Total", s: "named", v: "1" }, { f, c: "Total", s: "", v: "2" }]);
+      expect(errs(spec, rows)).toEqual([]);
+    });
+    it("series_order not listing it: nothing to compare, as scopeToSeries drops it", () => {
+      const rows = [
+        { f: "A", c: "Total", s: "named", v: "1" },
+        { f: "A", c: "Total", s: "", v: "2" },
+        { f: "B", c: "Total", s: "named", v: "3" },
+      ];
+      expect(errs({ ...spec, series_order: ["named"] }, rows)).toEqual([]);
+    });
+  });
+
   it("a dumbbell with columns.facet keeps its own message", () => {
     for (const orientation of [undefined, "horizontal"]) {
       const spec = { ...withoutSmallMultiples(SOT), chartType: "dumbbell", orientation };
@@ -255,6 +286,23 @@ describe("CONFIG-SPEC Horizontal panes: the rules read the rows the panes draw",
   it("with the series as the facet, each pane carries only its own series: no series rule", () => {
     // SOT_ROWS: pane "presub" holds only series "presub", "postsub" only "postsub".
     expect(errs(SOT, SOT_ROWS)).toEqual([]);
+  });
+});
+
+describe("CONFIG-SPEC Horizontal panes: a repeated pane_order entry is an error", () => {
+  it("names each repeated value once", () => {
+    expect(validateSpec({ ...SOT, small_multiples: { columns: 2, pane_order: ["presub", "presub"] } }).errors).toEqual([
+      `small_multiples.pane_order lists "presub" more than once: horizontal panes draw one pane per facet value — remove the repeat`,
+    ]);
+    expect(validateSpec({ ...SOT, small_multiples: { pane_order: ["a", "b", "a", "b", "a"] } }).errors).toEqual([
+      `small_multiples.pane_order lists "a" more than once: horizontal panes draw one pane per facet value — remove the repeat`,
+      `small_multiples.pane_order lists "b" more than once: horizontal panes draw one pane per facet value — remove the repeat`,
+    ]);
+  });
+
+  it("a vertical figure keeps accepting it", () => {
+    const vertical = { ...SOT, orientation: "vertical", small_multiples: { columns: 2, pane_order: ["presub", "presub"] } };
+    expect(validateChart(vertical, rowsOf(SOT_ROWS))).toEqual({ valid: true, errors: [] });
   });
 });
 

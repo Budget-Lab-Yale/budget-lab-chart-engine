@@ -1317,7 +1317,8 @@ Validation adds these rules:
 - **At most 3 panes.** More is an error: choose them with `small_multiples.pane_order`.
 - **Settings.** `small_multiples.mode: shared` is accepted (State of Tariffs' archived specs carry
   it); `per-pane` is an error. `small_multiples.columns`, if set, must equal the number of panes
-  drawn. `pane_widths` and `coordinated_cursor` are errors, whatever their value.
+  drawn. `pane_widths` and `coordinated_cursor` are errors, whatever their value. A value listed
+  more than once in `small_multiples.pane_order` is an error: there is one pane per facet value.
 - **Shared categories.** Every pane carries the same categories: a pane with no row for a category
   another pane has is an error naming the pane and the category. A row with a blank value cell
   holds the category's place.
@@ -1328,8 +1329,9 @@ Validation adds these rules:
   a section and category; the same section, category and series in two panes is two rows, not a
   repeat.
 - **Shared series.** When `columns.series` is not the facet column, every pane carries the same
-  series: a pane with none of a series' rows is an error. When it is the facet column (each pane
-  coloured by its facet value), the rule does not apply.
+  series: a pane with none of a series' rows is an error. A blank series cell is a series of its
+  own here, compared like any other. When it is the facet column (each pane coloured by its facet
+  value), the rule does not apply.
 - These rules read the rows the panes draw: a pane `pane_order` leaves out, a section
   `section_order` leaves out and a series `series_order` leaves out are not compared.
 - `annotations.yAxis` and `yAxisPolicy.markers` stay errors, as on every horizontal chart: a

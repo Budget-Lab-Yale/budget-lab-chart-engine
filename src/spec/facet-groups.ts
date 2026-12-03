@@ -7,8 +7,8 @@
 // so every `spec.small_multiples` site downstream sees a figure. Accepted for archive compatibility
 // (State of Tariffs' consumer-prices vintages carry `{mode: shared, columns: 2}`): `mode: shared`, and
 // `columns` equal to the pane count. Rejected: any other `columns`, `mode: per-pane` (the value axis
-// is always shared), `pane_widths` (panes are equal width) and `coordinated_cursor` (hover is always
-// coordinated).
+// is always shared), `pane_widths` (panes are equal width), `coordinated_cursor` (hover is always
+// coordinated) and a repeated `pane_order` entry (one pane per facet value).
 //
 // A horizontal DUMBBELL (orientation omitted included) has no panes: `columns.facet` there is a
 // validation error, and every exported render entry throws the same message rather than draw it.
@@ -80,8 +80,9 @@ export function assertNoHorizontalDumbbellFacet(spec: ChartSpec): void {
  *  does not cover (left in place, an annotation's scope is ignored on an unfaceted chart and it draws
  *  across every section).
  *
- *  Horizontal panes: the `small_multiples` settings they do not take. The pane count, `columns` and the
- *  shared categories need the rows (horizontalPanesDataErrors). */
+ *  Horizontal panes: the `small_multiples` settings they do not take, and a repeated `pane_order`
+ *  entry. The pane count, `columns` and the shared categories need the rows
+ *  (horizontalPanesDataErrors). */
 export function horizontalPanesErrors(spec: ChartSpec): string[] {
   if (facetOnHorizontalDumbbell(spec)) {
     const errors = [HORIZONTAL_DUMBBELL_FACET_ERROR];
@@ -117,6 +118,15 @@ export function horizontalPanesErrors(spec: ChartSpec): string[] {
   if (sm.coordinated_cursor !== undefined) {
     errors.push(`small_multiples.coordinated_cursor is not supported on horizontal panes: their hover is always coordinated — remove it`);
   }
+  // figurePaneValues draws a repeated entry's pane twice, which a vertical figure allows; horizontal
+  // panes are one per facet value.
+  const order = sm.pane_order ?? [];
+  const repeated = order.filter((v, i) => order.indexOf(v) !== i);
+  for (const v of new Set(repeated)) {
+    errors.push(
+      `small_multiples.pane_order lists ${JSON.stringify(v)} more than once: horizontal panes draw one pane per facet value — remove the repeat`,
+    );
+  }
   return errors;
 }
 
@@ -127,9 +137,11 @@ export function horizontalPanesErrors(spec: ChartSpec): string[] {
  *  different panes is missing from each; and, when `columns.series` is not the facet, every pane
  *  carrying the same series, so every pane groups its bars alike.
  *
- *  Over the rows the panes draw: in a drawn pane (figurePaneValues), with a category, in a section
- *  `section_order` keeps and of a series `series_order` keeps. A row with a blank value cell counts:
- *  it holds its category's place and draws nothing. Assumes every declared column exists. */
+ *  Over the rows the panes draw: in a drawn pane (figurePaneValues), in a section `section_order`
+ *  keeps and of a series `series_order` keeps. A row with a blank value cell counts: it holds its
+ *  category's place and draws nothing. A pane's series are read as the pane pipeline reads them
+ *  (engine/pane.ts prepareRows, then scopeToSeries): a blank series cell is the series "", compared
+ *  like any other. Assumes every declared column exists. */
 export function horizontalPanesDataErrors(spec: ChartSpec, rows: TidyRow[]): string[] {
   if (!horizontalPanes(spec)) return [];
   const cols = resolveColumns(spec, rows);
@@ -154,11 +166,8 @@ export function horizontalPanesDataErrors(spec: ChartSpec, rows: TidyRow[]): str
   const series = cols.series;
   const seriesOrder = series && spec.series_order?.length ? new Set(spec.series_order) : null;
   const paneSet = new Set(panes);
-  const drawn = rowsInSectionOrder(rows, spec.section_order, section ? (r) => r[section] : null).filter((r) => {
-    const cat = r[cols.x];
-    return paneSet.has(r[facet] as string) && cat != null && cat !== "" &&
-      (!seriesOrder || seriesOrder.has((r[series as string] as string) ?? ""));
-  });
+  const drawn = rowsInSectionOrder(rows, spec.section_order, section ? (r) => r[section] : null).filter((r) =>
+    paneSet.has(r[facet] as string) && (!seriesOrder || seriesOrder.has((r[series as string] as string) ?? "")));
 
   // Every (section, category) pair, in first-encounter order, and the pairs each pane holds.
   const allPairs = new Map<string, { section: string | null; category: string }>();
@@ -168,17 +177,17 @@ export function horizontalPanesDataErrors(spec: ChartSpec, rows: TidyRow[]): str
   const seriesOf = new Map<string, Set<string>>(panes.map((p) => [p, new Set<string>()]));
   for (const r of drawn) {
     const pane = r[facet] as string;
-    const sec = section ? ((r[section] as string) ?? "") : null;
-    const category = r[cols.x] as string;
-    const key = JSON.stringify([sec, category]);
-    if (!allPairs.has(key)) allPairs.set(key, { section: sec, category });
-    (pairsOf.get(pane) as Set<string>).add(key);
     if (compareSeries) {
       const s = (r[series as string] as string) ?? "";
-      if (s === "") continue;
       if (!allSeries.includes(s)) allSeries.push(s);
       (seriesOf.get(pane) as Set<string>).add(s);
     }
+    const category = r[cols.x] as string;
+    if (category == null || category === "") continue;
+    const sec = section ? ((r[section] as string) ?? "") : null;
+    const key = JSON.stringify([sec, category]);
+    if (!allPairs.has(key)) allPairs.set(key, { section: sec, category });
+    (pairsOf.get(pane) as Set<string>).add(key);
   }
   for (const pane of paneSet) {
     const held = pairsOf.get(pane) as Set<string>;
