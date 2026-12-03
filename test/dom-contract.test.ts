@@ -499,3 +499,83 @@ describe("DOM contract: table classes", () => {
     for (const tb of tables) expect(tb.querySelector("th.tbl-table-stub")).not.toBeNull();
   });
 });
+
+describe("DOM contract: conditions on the documented classes", () => {
+  const FOOTER_SPEC = {
+    title: "Collapsible", data: "inline", stub: ["country", { label: "scenario" }], header: ["metric"],
+    value: "value", collapsible: { control: "footer" },
+  } as TableSpec;
+  const FOOTER_ROWS: TidyRow[] = [
+    { country: "China", scenario: "base", metric: "rate", value: "10" },
+    { country: "Canada", scenario: "base", metric: "rate", value: "6" },
+  ];
+  it("a collapsible.control footer table keeps div.figure-downloads with a figure-download-btn Collapse-all under screenChrome downloads:false", () => {
+    const c = host();
+    mountTable(c, { spec: FOOTER_SPEC, rows: FOOTER_ROWS, width: 700, screenChrome: { downloads: false } } as never);
+    const dl = el(c, "div", "figure-downloads")!;
+    const btns = dl.querySelectorAll(".figure-download-btn");
+    expect(btns.length).toBe(1);
+    expect(btns[0]!.textContent!.toLowerCase()).not.toContain("data");
+    expect(btns[0]!.textContent!.toLowerCase()).not.toContain("image");
+  });
+  it("figure-meta and figure-meta-text are absent when note, source and downloads are all hidden", () => {
+    const c = mountLine({ screenChrome: { note: false, source: false, downloads: false } });
+    expect(c.querySelector(".figure-meta")).toBeNull();
+    expect(c.querySelector(".figure-meta-text")).toBeNull();
+  });
+  it("figure-subtitle is absent without a subtitle", () => {
+    const c = mountLine({}, { subtitle: undefined });
+    expect(c.querySelector(".figure-subtitle")).toBeNull();
+    expect(c.querySelector("h3.figure-title")).not.toBeNull();
+  });
+  it("with legendPosition right, figure-legend-slot stays but is empty and the legend is in figure-legend-slot--right", () => {
+    const c = mountLine({}, { legendPosition: "right" });
+    const slot = el(c, "div", "figure-legend-slot")!;
+    expect(slot.children.length).toBe(0);
+    expect(slot.querySelector(".tbl-legend")).toBeNull();
+    expect(el(c, "div", "figure-legend-slot--right")!.querySelector("div.tbl-legend")).not.toBeNull();
+  });
+  it("tbl-legend-swatch is absent from a row whose hooks.legendKey returns markup", () => {
+    const c = mountLine({ hooks: { legendKey: () => "<b>K</b>" } });
+    expect(c.querySelectorAll("button.tbl-legend-item").length).toBe(2);
+    expect(c.querySelector(".tbl-legend-swatch")).toBeNull();
+  });
+  it("hooks.tooltip returning markup replaces the card: none of the tbl-tooltip-* parts remain", () => {
+    const m = mountHover(LINE_SPEC, LINE_ROWS, false, { hooks: { tooltip: () => "<i>custom</i>" } });
+    hoverPlotAt(m.svgs[0]!, 0.5);
+    expect(cardShown()).toBe(true);
+    const tip = document.body.querySelector<HTMLElement>("div.tbl-tooltip")!;
+    expect(tip.textContent).toBe("custom");
+    for (const k of ["head", "row", "swatch", "label", "value"]) expect(tip.querySelector(`.tbl-tooltip-${k}`), k).toBeNull();
+  });
+  it("tbl-tooltip-label is absent for an unnamed single series", () => {
+    const rows = LINE_ROWS.filter((r) => r.series === "A").map((r) => ({ ...r, series: "" }));
+    const m = mountHover(LINE_SPEC, rows, false, { noHooks: true });
+    hoverPlotAt(m.svgs[0]!, 0.5);
+    expect(cardShown()).toBe(true);
+    const tip = document.body.querySelector<HTMLElement>("div.tbl-tooltip")!;
+    expect(tip.querySelector(".tbl-tooltip-row .tbl-tooltip-value")).not.toBeNull();
+    expect(tip.querySelector(".tbl-tooltip-label")).toBeNull();
+  });
+  it("spanner_rules false leaves a banner th without is-spanner and tbl-table-spanner", () => {
+    const c = host();
+    const spec = { ...TABLE_SPEC, header: ["group", "metric"], spanner_rules: false } as TableSpec;
+    mountTable(c, { spec, rows: TABLE_ROWS.map((r) => ({ ...r, group: "Year" })), width: 700 } as never);
+    expect(c.querySelector(".is-spanner")).toBeNull();
+    expect(c.querySelector(".tbl-table-spanner")).toBeNull();
+  });
+  it("tbl-y-tick-label is one g wrapping every y tick label text", () => {
+    const c = mountLine();
+    expect(c.querySelectorAll("svg g.tbl-y-tick-label").length).toBe(1);
+    expect(c.querySelectorAll("svg g.tbl-y-tick-label text").length).toBeGreaterThan(1);
+  });
+  it("a pinned legend item gets is-pinned; button.tbl-legend-reset holds span.tbl-legend-reset-icon", () => {
+    const c = mountLine();
+    const items = c.querySelectorAll<HTMLElement>("button.tbl-legend-item");
+    expect(items[0]!.classList.contains("is-pinned")).toBe(false);
+    items[0]!.click();
+    expect(items[0]!.classList.contains("is-pinned")).toBe(true);
+    expect(items[1]!.classList.contains("is-pinned")).toBe(false);
+    expect(c.querySelector("button.tbl-legend-reset > span.tbl-legend-reset-icon")).not.toBeNull();
+  });
+});

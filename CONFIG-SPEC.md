@@ -1730,32 +1730,33 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `figure-card` | the card root `<div>` | chart and table |
 | `figure-titlebar` | `<div>` holding the title and the logo | chart and table |
 | `figure-title` | the title `<h3>` | chart and table |
-| `figure-subtitle` | the subtitle `<p>` | chart and table |
+| `figure-subtitle` | the subtitle `<p>` | chart and table with a subtitle |
 | `figure-logo` | `<div>` holding the logo `<svg>` | chart and table; absent when `MountOptions.screenChrome.logo` is `false` |
-| `figure-meta` | `<div>` holding the note, source and downloads | chart and table |
-| `figure-meta-text` | `<div>` holding the note and source | chart and table |
+| `figure-meta` | `<div>` holding the note, source and downloads | chart and table; absent when there is no note, source or downloads to draw (for instance `screenChrome` setting `note`, `source` and `downloads` all `false`) |
+| `figure-meta-text` | `<div>` holding the note and source | wherever `figure-meta` is |
 | `figure-note` | the note `<p>` | chart and table with a note; absent when `screenChrome.note` is `false` |
 | `figure-source` | the source `<p>` | chart and table with a source; absent when `screenChrome.source` is `false` |
 | `figure-source-prefix` | the `Source: ` `<span>` inside `figure-source` | wherever `figure-source` is |
-| `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false` |
-| `figure-download-btn` | each download `<button>` | wherever `figure-downloads` is |
-| `figure-legend-slot` | `<div>` above the plot that holds the legend | standalone chart |
+| `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false`, except on a table with `collapsible.control: footer`, where it stays and holds only the Collapse-all button |
+| `figure-download-btn` | each download `<button>`, and the footer Collapse-all `<button>` of a table with `collapsible.control: footer` | wherever `figure-downloads` is |
+| `figure-legend-slot` | `<div>` above the plot that holds the legend; with `legendPosition: "right"` it stays but is empty, and the legend is in `figure-legend-slot--right` | standalone chart |
 | `figure-canvas-scroll` | the scroll-wrapper `<div>` around the plot (chart) or the table | standalone chart and table |
 | `figure-canvas` | the `<div>` holding the re-rendered `<svg>`, inside `figure-canvas-scroll` | standalone chart |
 | `figure-x-axis-title`, `figure-y-axis-title` | `<div>`s holding the axis titles | standalone chart with `x_axis_title` / `y_axis_title` |
 | `figure-y-axis-overlay` | `<div>` of `<span>`s mirroring the y tick labels, inside `figure-canvas-scroll` | standalone line chart |
 | `figure-error` | `<div>` holding a failed draw's message as text | standalone chart |
 | `tblchart` | the plot `<svg>` (`svg.tblchart`) | line and bar charts |
-| `tbl-y-tick-label` | the `<g>` wrapping each y tick label `<text>` | line chart |
+| `tbl-y-tick-label` | the one `<g>` wrapping all the y tick label `<text>`s | line chart |
 | `tbl-legend` | the legend `<div>` | multi-series line chart |
 | `tbl-legend--vertical` | added to `tbl-legend` | a legend drawn at the right (`legendPosition: "right"`) |
 | `tbl-legend-item` | each legend `<button>` | wherever `tbl-legend` is |
-| `tbl-legend-swatch` | the key `<span>` inside a legend item | wherever `tbl-legend-item` is |
-| `tbl-legend-reset` | the reset `<button>` | line chart legend; always present, `hidden` until a legend item is pinned |
+| `tbl-legend-swatch` | the key `<span>` inside a legend item | wherever `tbl-legend-item` is, except a row whose `hooks.legendKey` returns markup |
+| `tbl-legend-reset` | the reset `<button>`, holding a `span.tbl-legend-reset-icon` | line chart legend; always present, `hidden` until a legend item is pinned |
+| `is-pinned` | added to a `tbl-legend-item` while it is pinned | line chart legend |
 | `tbl-dimmed` | added to a plot element with `data-series` while a legend item is pinned and its series is not | line chart |
 | `tbl-tooltip` | the floating card `<div>`, a child of `document.body` unless `tooltipContainer` is given | shown on hover over a line chart |
-| `tbl-tooltip-head`, `tbl-tooltip-row` | `<div>`s: the card header, and one per series | line chart |
-| `tbl-tooltip-swatch`, `tbl-tooltip-label`, `tbl-tooltip-value` | the parts of a `tbl-tooltip-row` | line chart |
+| `tbl-tooltip-head`, `tbl-tooltip-row` | `<div>`s: the card header, and one per series | line chart; absent when `hooks.tooltip` returns markup, which replaces the whole card |
+| `tbl-tooltip-swatch`, `tbl-tooltip-label`, `tbl-tooltip-value` | the parts of a `tbl-tooltip-row` | line chart, with the same `hooks.tooltip` exception; `tbl-tooltip-label` is also absent for an unnamed single series |
 | `tbl-crosshair`, `tbl-crosshair-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a temporal x axis |
 | `tbl-catline-guide`, `tbl-catline-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a categorical x axis |
 | `inline-select-wrap`, `inline-select`, `inline-select-label`, `inline-select-caret`, `inline-select-popover` | the title-selector widget: a wrapper, its `<button>`, the label and caret `<span>`s, and the option `<ul>` (its `<li>`s take `is-active`) | the `figure-title` of a chart with `title_selectors` |
@@ -1763,8 +1764,8 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `tbl-table--sticky-first` | added to `tbl-table` | a table with `sticky.firstColumn` |
 | `tbl-table-stub-header` | the corner `<th>` | table |
 | `tbl-table-stub` | each row-label `<th>` | table |
-| `is-spanner` | a multi-column banner `<th>` | a table with a banner header level |
-| `tbl-table-spanner` | the element inside an `is-spanner` cell | wherever `is-spanner` is |
+| `is-spanner` | a multi-column banner `<th>` | a table with a banner header level, unless `spanner_rules` is `false` |
+| `tbl-table-spanner` | the element inside an `is-spanner` cell | wherever `is-spanner` is (so absent under `spanner_rules: false`) |
 | `tbl-table-header-clamp` | the element inside a leaf-column header | a table with `header_max_lines` |
 | `is-emphasis` | added to the row-label `<th>` and the `<td>`s of an emphasised row | a table with `emphasis_rows` |
 
@@ -1773,10 +1774,11 @@ A paned table carries the table classes in each pane.
 #### Two acceptance criteria this deliberately does not ship
 
 Issue #30 also asked for CONFIG-SPEC to publish a **stable-hooks list**, and for a stable hook's
-retirement or rename to be called out under an Upgrading heading. Neither is shipped here — this
-is a deliberate scope decision ("classes only, no policy"), not an oversight, and it means a future
-rework of any hook, event, class, or option named on this page can still break a consumer silently,
-the way `.tbl-legend-swatch.is-dot`'s retirement did in 1.11.0.
+retirement or rename to be called out under an Upgrading heading. The class table above now lists
+the classes host tools use and `test/dom-contract.test.ts` gates them, so an accidental rename fails
+the engine's build; there is still no retirement policy and no Upgrading commitment, so a deliberate
+rework of any hook, event, class, or option named on this page can still break a consumer, the way
+`.tbl-legend-swatch.is-dot`'s retirement did in 1.11.0.
 
 ---
 
