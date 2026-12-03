@@ -94,6 +94,20 @@ interface FyScale {
   paddingInner: number;
 }
 
+/** Each sectioned svg's opened gaps, by the row origin (`fy.apply`) a row moves down past: a row
+ *  whose origin is beyond `k` of the `thresholds` moved down `k × gapPx`. Recorded for the live
+ *  `onRender` geometry (live/plot-geometry.ts), which converts on Plot's own fy scale and so must
+ *  add the move spreadSections made after it. Nothing is drawn from it. */
+const sectionSpreads = new WeakMap<SVGSVGElement, { thresholds: number[]; gapPx: number }>();
+
+/** How far spreadSections moved the row whose `fy` origin is `fyOrigin` on `svg`: 0 on an svg it
+ *  opened no gaps on. The same threshold rule it moves the facet groups by. */
+export function sectionShiftAt(svg: SVGSVGElement, fyOrigin: number): number {
+  const spread = sectionSpreads.get(svg);
+  if (!spread) return 0;
+  return spread.thresholds.filter((th) => fyOrigin > th).length * spread.gapPx;
+}
+
 /**
  * Open the fixed section gaps of a sectioned `fy` plot in place: every facet group at or below the
  * first row of the k-th non-first section moves down by k × `gapPx`, and the SVG grows by the
@@ -121,6 +135,7 @@ export function spreadSections(svg: SVGSVGElement, { before, gapPx }: { before: 
   if (!starts.length) return [];
   // Half a step of tolerance: a facet origin is a whole-px band start, so this cannot misplace one.
   const thresholds = starts.map((s) => s - origin - fy.step / 2);
+  sectionSpreads.set(svg, { thresholds: thresholds.map((th) => th + origin), gapPx });
   for (const mark of Array.from(svg.children)) {
     if (mark.tagName.toLowerCase() !== "g") continue;
     for (const facet of Array.from(mark.children)) {

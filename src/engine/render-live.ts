@@ -41,6 +41,7 @@ import { type OverlayEl, appendAxisTitleEl, appendXAxisTitle, attachYAxisOverlay
 import { CLICK_TO_PIN_SVGS, resolveRugAnnotationAtPoint, rugStripTop, wireClickToPin } from "./live/hit-test.js";
 import { createRestackController } from "./live/area-restack.js";
 import { createLegendSlots } from "./live/legend-layout-dom.js";
+import { readPlotGeometry, type PlotRect, type ToPx } from "./live/plot-geometry.js";
 import {
   attachPlanPills,
   attachPrimaryHover,
@@ -55,6 +56,32 @@ import {
 export { formatValue } from "./live/hover-options.js";
 // Moved to live/title-select.ts; re-exported so existing importers keep working.
 export { buildFigureHeader, type TitleSelectorWiring } from "./live/title-select.js";
+export type { PlotRect, ToPx } from "./live/plot-geometry.js";
+
+/** `MountOptions.onRender`'s context (and the `tbl-render` event's detail). Live only: the PNG
+ *  export re-renders and has `hooks.afterRender` instead.
+ *
+ *  `plot` is the plot area in the svg's own coordinates, and `xToPx` / `yToPx` map a data value to
+ *  an svg coordinate on the drawn scales, for a host placing its own overlay on the chart. A
+ *  continuous axis takes a number (epoch ms on a date axis) or, on the x-axis, a string in the
+ *  axis' own format; a category axis takes the category (the raw value `onHover` reports) and
+ *  returns the centre of its band, the first section's row where a category repeats across
+ *  sections. Coordinates are those of the finished svg, section gaps included. A value outside the
+ *  axis domain (past a pinned `xAxisPolicy` bound included), a category not drawn or a string that
+ *  does not parse returns null. A timeline or treemap has no plot scales: all three are null.
+ *  Read once, from the svg this context reports: the converters keep returning that svg's
+ *  coordinates after a redraw replaces it or the teardown runs.
+ *
+ *  `facet` is the pane's facet value on a small-multiples figure, which reports once per pane; a
+ *  single chart's context has no `facet` key. */
+export interface RenderCtx {
+  svg: SVGSVGElement;
+  phase: "mount" | "resize" | "reselect" | "restack";
+  facet?: string;
+  plot: PlotRect | null;
+  xToPx: ToPx | null;
+  yToPx: ToPx | null;
+}
 
 export interface MountOptions {
   spec: ChartSpec;
@@ -103,8 +130,8 @@ export interface MountOptions {
    *  fires once PER PANE (each call's `svg` is that pane's own), rather than once for the figure —
    *  there is no single wrapping SVG to report; small multiples has no restack feature, so
    *  `"restack"` never reaches that path. A bubbling `tbl-render` CustomEvent (same detail) also dispatches from the card
-   *  root. */
-  onRender?: (ctx: { svg: SVGSVGElement; phase: "mount" | "resize" | "reselect" | "restack" }) => void;
+   *  root. The context carries the reported svg's plot geometry too: see `RenderCtx`. */
+  onRender?: (ctx: RenderCtx) => void;
   /** Fires whenever the legend's active highlight set changes — a pin (click), a hover, focus/
    *  blur, or the reset button — with the full active series set. A bubbling `tbl-legend-select`
    *  CustomEvent (same detail) also dispatches from the card root. Distinct from `onSelect`,
@@ -484,6 +511,10 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
   // ChartHandle.setHover: the current draw's primary hover drive (none on a chart whose hover a host
   // cannot drive, and between a failed draw and the next good one).
   let hoverDrive: HoverDrive | null = null;
+  // onRender's geometry (RenderCtx) is read from the svg the call reports, which for the deferred
+  // "mount" call can be a later draw's: each svg's x parser is kept beside it.
+  const xParseOf = new WeakMap<SVGSVGElement, (v: string) => number>();
+  const renderGeometry = (s: SVGSVGElement) => readPlotGeometry(s, spec.chartType, xParseOf.get(s));
 
   // Area click-to-restack (live/area-restack.ts). Non-area charts never touch any of this.
   const restack = createRestackController({
@@ -617,6 +648,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
     // overflows into the scroll wrapper below the floor instead of being CSS-scaled down.
     canvas.replaceChildren(svg);
     life.setSvgs([svg]);
+    if (tooltipXParse) xParseOf.set(svg, tooltipXParse);
 
     if (spec.chartType === "timeline") {
       // A timeline's title follows its ticks, which a resize can remove (a narrow vertical render
@@ -796,9 +828,9 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
           // would need threading and keeping in step to say no more than the live reference does.
           // Deliberately NOT `svg.isConnected`: a mount into a detached container reports false on a
           // perfectly current svg (most of the test suite mounts exactly that way).
-          life.deferMountRender(0, () => opts.onRender);
+          life.deferMountRender(0, () => opts.onRender, renderGeometry);
         } else {
-          life.notify("tbl-render", { svg, phase: renderPhase }, opts.onRender);
+          life.notify("tbl-render", { svg, phase: renderPhase, ...renderGeometry(svg) }, opts.onRender);
         }
       }
     };
@@ -1059,6 +1091,16 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
   const life = new LiveLifecycle<string>(card);
   // onHover: same notifier shape as mountChart's, forwarded per pane through wireFigureSvg's ctx.
   const hoverNotifier = life.hoverNotifier(opts.onHover);
+  // onRender's per-pane context: each pane svg's facet value and x parser, read back for the svg the
+  // call reports (as mountChart's `xParseOf`).
+  const paneOf = new WeakMap<SVGSVGElement, { facet: string; xParse?: (v: string) => number }>();
+  const renderExtra = (s: SVGSVGElement) => {
+    const pane = paneOf.get(s);
+    return {
+      ...(pane ? { facet: pane.facet } : {}),
+      ...readPlotGeometry(s, spec.chartType, pane?.xParse),
+    };
+  };
   // Inline title selectors — same single shared selections object discipline as mountChart.
   // `afterChange` re-renders the pane grid so a colored option's accent recolors every pane's bars
   // live (parity with mountChart's requestAccentRedraw). Forward-declared: assigned once draw()
@@ -1278,6 +1320,9 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
       grid.appendChild(cell);
     }
     life.setSvgs(fig.panes.map((p) => (p.svg as SVGSVGElement | undefined) ?? undefined));
+    for (const p of fig.panes) {
+      if (p.svg) paneOf.set(p.svg, { facet: p.value, ...(p.tooltipXParse ? { xParse: p.tooltipXParse } : {}) });
+    }
     // Read before the old legend leaves the DOM: focus falls to <body> once it does.
     const carried = life.carryLegend();
     const legendState = life.legendStartState(carried);
@@ -1404,9 +1449,9 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
           if (renderPhase === "mount") {
             // Guarded on `life.disposed`, and RE-READING the pane's live svg by index instead of
             // capturing this render's -- see mountChart's identical dispatch comment for both.
-            life.deferMountRender(i, () => opts.onRender);
+            life.deferMountRender(i, () => opts.onRender, renderExtra);
           } else if (!life.disposed) { // a consumer may tear down from an earlier pane's onRender
-            life.notify("tbl-render", { svg: pane.svg, phase: renderPhase }, opts.onRender);
+            life.notify("tbl-render", { svg: pane.svg, phase: renderPhase, ...renderExtra(pane.svg) }, opts.onRender);
           }
         });
       }

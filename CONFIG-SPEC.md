@@ -1509,7 +1509,7 @@ no callback wired through JavaScript at mount time.
 | event | callback | fires | frequency note |
 |---|---|---|---|
 | Hover | `onHover` | Every chart type that hovers — all but `timeline` — standalone and faceted, whether or not a card is drawn (a coordinated small-multiples pane, `chrome.tooltip: false`). `ctx.kind` names the hover; see the payloads below. | Fires on every `pointermove` (on a scatter point or a treemap tile, once, when the pointer enters it), and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, or a title-selector reselect) or the mount's teardown ends the hovered chart's wiring under a still pointer. Consumers wanting less than that should debounce/throttle themselves. |
-| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
+| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
 | Legend select | `onLegendSelect` | Any chart with a legend. Reports the full active/dimmed series set. | Fires on a pin (click), **and also on hover, focus, blur, and the reset button** — issue #30's own gloss for this is "pin/**dim**", so hover-firing is intended, not a bug. A consumer that only cares about pins should debounce or de-duplicate. Pins survive the mount's own redraws (a resize, a title-selector reselect), except that moving a selector with `column` to another option clears them (see **Filtering rows**). A redraw whose legend no longer has a pinned row drops that pin and fires once with the active set that remains, even when that redraw's `onRender` throws, unless that `onRender` tore the mount down. |
 
 **`onHover`'s payload** carries a `kind` naming the hover, and per kind:
@@ -1531,6 +1531,26 @@ no callback wired through JavaScript at mount time.
 
 Every kind but `treemap` adds `facet` in a small-multiples pane. `test/hover-onhover-all.test.ts`
 gates each payload.
+
+**`onRender`'s context** is `{ svg, phase, plot, xToPx, yToPx }`, plus `facet`, the pane's facet
+value, on each call a small-multiples figure makes per pane. It is for a host placing its own
+overlay on the chart:
+
+- `plot` is the plot area, `{ x, y, width, height }` in the svg's own coordinates.
+- `xToPx(value)` and `yToPx(value)` return the svg coordinate a data value is drawn at. A continuous
+  axis takes a number (epoch ms on a date axis) or, on the x-axis, a string in the axis' own format
+  (`"2025-03-01"`). A categorical axis takes the category, the raw data value `onHover` reports, and
+  returns the centre of its band; where a category repeats across sections, the first section's
+  row. Section gaps are included.
+- A value outside the axis domain (past a pinned `xAxisPolicy` bound too), a category the chart
+  does not draw, or a string that does not parse returns `null`.
+- On a `timeline` or `treemap`, `plot`, `xToPx` and `yToPx` are `null`.
+
+The geometry is that of the svg the call reports: the `"mount"` call that follows a reselect describes
+the new svg, and under `cardHeight` the refitted one. The converters are read when the call is made
+and keep returning that svg's coordinates after a redraw replaces it or the teardown runs; the next
+`onRender` hands over new ones. `test/onrender-geometry.test.ts` gates this paragraph and the list
+above.
 
 **All three CustomEvents dispatch unconditionally, whether or not a host callback was passed to
 `mountChart`.** A published figure has no host callback to gate on, so this is what lets a page

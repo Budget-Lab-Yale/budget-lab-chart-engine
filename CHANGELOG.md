@@ -61,6 +61,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   to nothing (a histogram x outside every bin included), or after teardown. A redraw clears it, and
   the pointer takes over from it. A small-multiples figure draws every pane, or the `facet` pane.
   Calling the teardown is unchanged; live only.
+- `onRender` / `tbl-render` carry the plot geometry (type `RenderCtx`): `plot`, the plot area in
+  the svg's coordinates, and `xToPx` / `yToPx`, which map a data value to the svg coordinate it is
+  drawn at (a category to its band's centre, section gaps included; `null` off the domain), for a
+  host placing its own overlay. A small-multiples pane's call adds `facet`. `null` on a timeline or
+  treemap. `svg`, `phase` and when `onRender` fires are unchanged; live only.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains

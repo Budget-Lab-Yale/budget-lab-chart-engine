@@ -212,15 +212,17 @@ export class LiveLifecycle<K> {
    *  or has no svg there by then, and handed the svg on screen THEN rather than the one this draw
    *  made (a reselect can land in the gap). See mountChart's dispatch comment. The callback is
    *  looked up THEN too (`getOnRender`), so a host that swaps or clears `opts.onRender` right after
-   *  mounting is obeyed. */
-  deferMountRender(
+   *  mounting is obeyed. The rest of the context is built from that svg too (`extra`), so it
+   *  describes the svg the call reports. */
+  deferMountRender<E extends object>(
     index: number,
-    getOnRender: () => ((ctx: { svg: SVGSVGElement; phase: "mount" }) => void) | undefined,
+    getOnRender: () => ((ctx: { svg: SVGSVGElement; phase: "mount" } & E) => void) | undefined,
+    extra: (svg: SVGSVGElement) => E,
   ): void {
     queueMicrotask(() => {
       const live = this.svgs[index];
       if (this.disposedFlag || !live) return;
-      this.notify("tbl-render", { svg: live, phase: "mount" as const }, getOnRender());
+      this.notify("tbl-render", { svg: live, phase: "mount" as const, ...extra(live) }, getOnRender());
     });
   }
 
