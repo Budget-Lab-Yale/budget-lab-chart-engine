@@ -173,6 +173,62 @@ describe("CONFIG-SPEC Value units: x_value_suffix in the crosshair header and th
   });
 });
 
+describe("CONFIG-SPEC Value units: the small-multiples hover x reading takes the x affixes", () => {
+  // On a multi-pane line or area figure the coordinated cursor is on by default, and the hovered
+  // pane's only x reading is the echo drawn at its axis (the primary crosshair builds no card).
+  const FACETED = with_(LINE, {
+    columns: { x: "x", value: "y", facet: "f" },
+    small_multiples: { mode: "shared", columns: 2 },
+  });
+  const paneRows = (xs: number[]) => [...rowsAt(xs, "P"), ...rowsAt(xs, "Q")];
+
+  /** Mount, hover pane 0 at data x `x` over the drawn domain [xMin, xMax], return its x echo text. */
+  function echoAt(spec: ChartSpec, rows: TidyRow[], x: number, xMin: number, xMax: number): string[] {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    mountChart(container, { spec, rows, width: 838, height: 420 } as never);
+    const pane0 = container.querySelector<SVGSVGElement>(".figure-pane svg")!;
+    const vb = pane0.viewBox.baseVal;
+    Object.defineProperty(pane0, "getBoundingClientRect", {
+      value: () => ({ width: vb.width, height: vb.height, top: 0, left: 0, right: vb.width, bottom: vb.height, x: 0, y: 0 }),
+      configurable: true,
+    });
+    // jsdom lays out no text, and the echo sits on the x-axis tick rows it finds by measuring the
+    // labels below the plot: give them a box there (dom-contract.test.ts' mockAxisLabelLayout).
+    for (const t of Array.from(pane0.querySelectorAll("text"))) {
+      if (t.closest(".tbl-y-tick-label")) continue;
+      Object.defineProperty(t, "getBoundingClientRect", {
+        value: () => ({ width: 24, height: 12, top: 1000, bottom: 1012, left: 100, right: 124, x: 100, y: 1000 }),
+        configurable: true,
+      });
+    }
+    const ml = +(pane0.dataset.marginLeft ?? "") || 0;
+    const mr = +(pane0.dataset.marginRight ?? "") || 8;
+    const px = ml + ((x - xMin) / (xMax - xMin)) * (vb.width - ml - mr);
+    pane0
+      .querySelector(".tbl-crosshair-hit")!
+      .dispatchEvent(new PointerEvent("pointermove", { clientX: px, clientY: vb.height / 2, bubbles: true }));
+    return Array.from(pane0.querySelectorAll(".tbl-coord-axis-label-text")).map((t) => t.textContent ?? "");
+  }
+
+  it('x_value_suffix "%": the hovered pane x reading is "20%" on a line and an area figure', () => {
+    for (const chartType of ["line", "area"]) {
+      const spec = with_(FACETED, { chartType, x_value_suffix: "%" });
+      expect(echoAt(spec, paneRows([0, 20, 40, 60]), 20, 0, 60)).toEqual(["20%"]);
+    }
+  });
+
+  it('x_value_prefix "$" keeps the grouping: "$1,500"', () => {
+    const spec = with_(FACETED, { x_value_prefix: "$" });
+    expect(echoAt(spec, paneRows([0, 1500, 3000]), 1500, 0, 3000)).toEqual(["$1,500"]);
+  });
+
+  it("control: without affixes the reading is unchanged (the plain number, ungrouped)", () => {
+    expect(echoAt(FACETED, paneRows([0, 1500, 3000]), 1500, 0, 3000)).toEqual(["1500"]);
+    expect(echoAt(FACETED, paneRows([0, 20, 40, 60]), 20, 0, 60)).toEqual(["20"]);
+  });
+});
+
 describe("CONFIG-SPEC Annotations row tokens: {x} carries x_value_suffix, live and export", () => {
   const spec = with_(PCT, { annotations: { points: [{ x: "20", y: 2, label: "at {x}" }] } });
 

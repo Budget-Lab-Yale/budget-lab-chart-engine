@@ -824,6 +824,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 // spec field is the signal.
                 xFormatExplicit: spec.tooltip_x_format != null,
                 xAxisType: spec.xAxisType,
+                xAffixes: resolveXValueAffixes(spec),
                 yFormat,
                 colors: i.colors,
                 seriesLabels: i.seriesLabels,

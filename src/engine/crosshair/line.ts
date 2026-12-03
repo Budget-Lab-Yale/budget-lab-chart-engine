@@ -2,10 +2,10 @@
 import { d3 } from "../vendor";
 import { TBL } from "../theme";
 import { readScaleDomain } from "../plot-scale";
-import { isAnnualSeries } from "../util";
+import { isAnnualSeries, formatNumericX } from "../util";
 import type { IconSpec } from "../icon";
 import type { OverlayTooltipLine } from "../overlays";
-import type { XAxisType } from "../../spec/types";
+import type { XAxisType, ValueAffixes } from "../../spec/types";
 import { getSharedTooltip, tooltipOwnership, buildLineTooltipHtml } from "./card";
 import { spreadLabelYs } from "./layout-math";
 import {
@@ -47,6 +47,10 @@ export interface CrosshairOptions {
   /** The spec's `xAxisType`. Read ONLY by `attachSecondaryLineCursor`, to choose its x echo's form
    *  from the axis rather than from the raw cell — see the fallback there for callers without it. */
   xAxisType?: XAxisType;
+  /** The spec's `x_value_prefix` / `x_value_suffix` (`resolveXValueAffixes`). Read ONLY by
+   *  `attachSecondaryLineCursor`'s plain (numeric) x echo, and only when one is non-empty: without
+   *  them the echo keeps the plain `String(x)` it has always drawn. */
+  xAffixes?: ValueAffixes;
   yFormat?: (v: number) => string;
   /** Series → colour, for the COORDINATED cursor's echo dots and value pills
    *  (attachSecondaryLineCursor, which shares this options type). NOT the tooltip key's colour —
@@ -349,7 +353,10 @@ export function attachSecondaryLineCursor(
           const dt = new Date(nx);
           lines = [{ text: `${dt.getFullYear()}Q${Math.floor(dt.getMonth() / 3) + 1}`, cy: ys[0]! }];
         } else {
-          lines = [{ text: String(nx), cy: ys[0]! }];
+          // With x affixes set, the echo reads as the ticks do (`20%`, `$1,500`). Without them it
+          // stays the ungrouped `String(nx)`, so no published figure's hover text moves.
+          const affixed = opts.xAffixes && (opts.xAffixes.prefix || opts.xAffixes.suffix);
+          lines = [{ text: affixed ? formatNumericX(nx, opts.xAffixes) : String(nx), cy: ys[0]! }];
         }
         addCoordAxisLabel(g, doc, gx, lines);
       }
