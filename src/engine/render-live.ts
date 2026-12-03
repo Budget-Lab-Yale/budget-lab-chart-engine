@@ -275,7 +275,7 @@ const FIXED_CHART_HEIGHT = 400;
  *  the width drawn: renderPane raises it there (`heightFromModel`). */
 export function computeChartHeight(spec: ChartSpec, rows: TidyRow[]): number {
   spec = normalizeSpec(spec);
-  // Horizontal panes: one pane's rows, the height every pane takes side by side.
+  // Horizontal panes: the height every pane takes side by side (figure.ts horizontalPanesHeight).
   if (horizontalPanes(spec)) return figurePaneHeight(spec, rows);
   // Timeline height is content-derived (label rows, or the stacked vertical column); renderChart
   // computes it again at the real width, so this is only the pre-draw estimate.

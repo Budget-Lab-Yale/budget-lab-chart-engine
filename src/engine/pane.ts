@@ -341,7 +341,7 @@ export function renderPane(
     monoStack && opts.monoBasisRows
       ? prepareRows({ ...spec, section_order: undefined }, opts.monoBasisRows, cols, adapter)
       : allSections;
-  const monoBasis = monoStack && monoRows ? scopeToSeries(spec, monoRows) : undefined;
+  const monoBasis = monoStack && monoRows ? inSharedSeriesOrder(scopeToSeries(spec, monoRows), opts.sharedSeries) : undefined;
   // In the row order the full render sums them (assemblePaneResult sorts its rows the same way): a
   // series' sign is a float sum, so a different order can flip a near-cancelling one and swap shades.
   if (monoBasis) {
@@ -685,6 +685,19 @@ function sortByCategoryOrder(spec: ChartSpec, dataInScope: PreparedRow[]): void 
   dataInScope.sort((a, b) => rankOf(a) - rankOf(b));
 }
 
+/** Horizontal panes: a pane's series list in the figure's series order (`shared`), the pane's own
+ *  series the figure does not list after them in their own order. Everything that reads a pane's
+ *  series order (a stack's segment order, mono shades and legend order, the colour scale's domain)
+ *  then agrees across panes whatever order each pane's rows reach the series in. No `shared` (every
+ *  other chart): returned as is. */
+function inSharedSeriesOrder<T extends { seriesNames: string[] }>(scoped: T, shared: string[] | undefined): T {
+  if (!shared) return scoped;
+  const own = new Set(scoped.seriesNames);
+  const listed = new Set(shared);
+  const seriesNames = [...shared.filter((s) => own.has(s)), ...scoped.seriesNames.filter((s) => !listed.has(s))];
+  return { ...scoped, seriesNames };
+}
+
 /** Horizontal panes: `dataInScope` IN PLACE in the figure's row order (`rows`, category keys), and
  *  within a row in the figure's series order (`series`), so every pane's band, stacks and DOM order
  *  follow one order whatever order its own data arrives in. Stable: rows the orders do not name keep
@@ -794,7 +807,7 @@ function assemblePaneResult(
   data: PreparedRow[],
   monoBasis?: MarkContext["monoBasis"],
 ): PaneResult {
-  const { seriesNames, dataInScope } = scopeToSeries(spec, data);
+  const { seriesNames, dataInScope } = inSharedSeriesOrder(scopeToSeries(spec, data), opts.sharedSeries);
   // Groups resolved over the figure's list too: a member this pane lacks must still give up its
   // palette position, or the pane's colours would shift against the figure legend's.
   const groups = seriesGroupColors(spec, opts.paletteSeries ? [...opts.paletteSeries, ...seriesNames] : seriesNames);

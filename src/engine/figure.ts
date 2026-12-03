@@ -248,8 +248,10 @@ export function horizontalBarChartHeight(spec: ChartSpec, rows: TidyRow[], opts:
 /** The height (px) of every pane of a horizontal-panes figure (renderFigure, and the live mount and
  *  PNG export through figurePaneHeight): a row-sized chart of ONE pane's rows, the figure's shared rows
  *  (`order`, horizontal-panes.ts sharedPaneRowOrder) at that chart's pitch. Not multiplied by the
- *  panes: they sit side by side. A row holds one bar per series of `sharedPaneSeries`, so a figure whose
- *  panes are coloured by their facet sizes one bar a row, never one per pane. The spec's
+ *  panes: they sit side by side. A grouped row holds one bar per series of `sharedPaneSeries` (a blank
+ *  series cell's series "" included, as the panes draw it, where horizontalBarChartHeight counts only
+ *  named series), so a figure whose panes are coloured by their facet sizes one bar a row, never one
+ *  per pane. The spec's
  *  `min_plot_height` floors each pane's plot area (horizontalBarChartHeight's floor), and `maxHeight`
  *  fits the rows as it does there. */
 export function horizontalPanesHeight(
@@ -913,7 +915,8 @@ export function renderFigure(
 
   // Horizontal panes (horizontal-panes.ts): ONE row order, label column and series list for the whole
   // figure, so every pane draws the same rows in the same places. Without a caller's height the panes
-  // take the height of one pane's rows (horizontalPanesHeight), the engine's own (heightFromModel).
+  // take the height of a single chart of one pane's rows with a bar slot for each of the figure's
+  // series (horizontalPanesHeight), the engine's own (heightFromModel).
   const hp = horizontalPanes(spec) ? horizontalPanesLayout(spec, rows) : undefined;
   if (hp && opts.height == null) {
     opts = { ...opts, height: horizontalPanesHeight(spec, rows, hp.order), heightFromModel: true };
@@ -965,17 +968,17 @@ export function renderFigure(
   // default — which is a SINGLE ROW when pane_widths is set (variable widths are per-column across
   // one row of panes), and the ≈ceil(sqrt(n)) grid otherwise. Clamp to [1, paneValues.length].
   const variableWidths = sm.pane_widths != null && sm.pane_widths !== "equal";
-  // Horizontal panes default to one row of all their panes.
-  const requestedColumns =
-    opts.columns && opts.columns > 0
+  // Horizontal panes are always one row of all their panes, whatever a caller's `columns` (a live
+  // reflow) or the spec asks: a second row's first pane would draw a second label column.
+  const requestedColumns = hp
+    ? horizontalPaneCount(spec, rows)
+    : opts.columns && opts.columns > 0
       ? opts.columns
       : sm.columns && sm.columns > 0
         ? sm.columns
-        : hp
-          ? horizontalPaneCount(spec, rows)
-          : variableWidths
-            ? paneValues.length
-            : defaultColumns(paneValues.length);
+        : variableWidths
+          ? paneValues.length
+          : defaultColumns(paneValues.length);
   const columns = Math.max(1, Math.min(requestedColumns, paneValues.length));
   const gridRows = Math.ceil(paneValues.length / columns);
 

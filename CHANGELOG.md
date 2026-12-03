@@ -75,12 +75,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   archived consumer-prices specs (`mode: shared, columns: 2`) are valid. A horizontal dumbbell still
   rejects `columns.facet` (1.19.0 **Newly rejected**, which this narrows for bar and stacked). No
   existing figure changes: every such spec was a validation error. `renderFigure` draws them: one
-  row (the `small_multiples.columns` default), category labels in a column left of the first pane
-  only, equal plots 20px apart, one row order for every pane (so a pane whose data lists its rows in
-  another order still puts each bar on its label's row), one shared value axis, the height of one
-  pane's rows, facet-scoped `annotations.xAxis` per pane. `FigurePane` gains `rowOrder` and
-  `titleDx`, `FigureRenderResult` gains `paneHeights`, and `figurePaneHeight` takes the rows. The
-  live mount and the PNG export do not draw them yet and throw.
+  row (whatever `columns` a caller passes), category labels in a column left of the first pane
+  only, equal plots 20px apart, one row order and series order for every pane (so a pane whose data
+  lists its rows in another order still puts each bar on its label's row, and a series keeps its
+  slot and shade), one shared value axis, the height of a single chart of one pane's rows (with
+  room in a grouped row for each of the figure's series), facet-scoped `annotations.xAxis` per
+  pane. `FigurePane` gains `rowOrder` and `titleDx`, `FigureRenderResult` gains `paneHeights`, and
+  `figurePaneHeight` takes the rows. The live mount and the PNG export do not draw them yet and
+  throw.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains

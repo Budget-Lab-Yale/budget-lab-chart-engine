@@ -364,7 +364,7 @@ describe("CONFIG-SPEC Horizontal panes: a blank value cell draws nothing and kee
 });
 
 describe("CONFIG-SPEC Horizontal panes: height", () => {
-  it("facet = series: the figure is as tall as one pane's rows, not doubled", () => {
+  it("facet = series: a single chart of one pane's rows with one bar a row, not doubled", () => {
     const rows = byFacetRows();
     const fig = render(BY_FACET, rows);
     const onePane = horizontalBarChartHeight(BY_FACET, rows.filter((r) => r.substitution === "presub"));
@@ -377,12 +377,36 @@ describe("CONFIG-SPEC Horizontal panes: height", () => {
     expect(computeChartHeight(BY_FACET, rows)).toBe(onePane);
   });
 
-  it("facet != series: one pane's rows, its series grouped", () => {
+  it("facet != series: a single chart of one pane's rows, a bar's room for each of the figure's series", () => {
     const rows = groupedRows();
     const fig = render(GROUPED, rows);
     const onePane = horizontalBarChartHeight(GROUPED, rows.filter((r) => r.substitution === "presub"));
     expect(fig.paneHeights).toEqual([onePane, onePane]);
     expect(Number(svgOf(fig.panes[1]!).getAttribute("height"))).toBe(onePane);
+  });
+
+  it("a blank series cell's series takes a bar's room in every row, as it draws a bar there", () => {
+    const rows = rowsOf(
+      ["presub", "postsub"].flatMap((substitution) =>
+        CATS.flatMap((category, ci) =>
+          ["named", ""].map((scenario, si) => ({ category, substitution, scenario, value: String(1 + ci + si / 2) })),
+        ),
+      ),
+    );
+    expect(validateChart(GROUPED, rows).errors).toEqual([]);
+    const fig = render(GROUPED, rows);
+    // Two bars a row in every pane: the blank series draws one.
+    for (const p of fig.panes) {
+      const painted = [...svgOf(p).querySelectorAll('g[aria-label="bar"] rect')].filter((r) => Number(r.getAttribute("width")) > 0);
+      expect(painted.length).toBe(2 * CATS.length);
+    }
+    const paneRows = rows.filter((r) => r.substitution === "presub");
+    // The panes are sized as a single chart whose blank series had a name; horizontalBarChartHeight
+    // (published single charts) counts only named series, so a bare single chart of these rows is shorter.
+    const named = paneRows.map((r) => (r.scenario === "" ? { ...r, scenario: "(blank)" } : r));
+    const asNamed = horizontalBarChartHeight(GROUPED, named);
+    expect(fig.paneHeights).toEqual([asNamed, asNamed]);
+    expect(horizontalBarChartHeight(GROUPED, paneRows)).toBeLessThan(asNamed);
   });
 
   it("a host height wins", () => {
@@ -444,6 +468,58 @@ describe("CONFIG-SPEC Horizontal panes: bars", () => {
   });
 });
 
+describe("horizontal panes: a series keeps its colour in every pane whatever order its rows arrive in", () => {
+  const fillsBySeries = (p: FigurePane): Map<string, Set<string>> => {
+    const out = new Map<string, Set<string>>();
+    for (const r of svgOf(p).querySelectorAll('g[aria-label="bar"] rect')) {
+      const s = r.getAttribute("data-series") ?? "";
+      if (!out.has(s)) out.set(s, new Set());
+      out.get(s)!.add(r.getAttribute("fill") ?? "");
+    }
+    return out;
+  };
+  const oneFill = (m: Map<string, Set<string>>): Record<string, string> =>
+    Object.fromEntries([...m].map(([s, f]) => {
+      expect(f.size).toBe(1);
+      return [s, [...f][0]!];
+    }));
+
+  it("mono stack: each series takes the same shade, and stack position, in every pane, as the legend keys it", () => {
+    const spec = {
+      chartType: "stacked",
+      orientation: "horizontal",
+      title: "Mono",
+      xAxisType: "categorical",
+      data: "data.csv",
+      columns: { x: "category", facet: "pane", series: "part", value: "value" },
+      barStack: { mono: { base: "blue" } },
+    } as ChartSpec;
+    const rows = rowsOf([
+      { category: "Only", pane: "A", part: "Low", value: "2" },
+      { category: "Only", pane: "A", part: "High", value: "3" },
+      { category: "Only", pane: "B", part: "High", value: "3" },
+      { category: "Only", pane: "B", part: "Low", value: "2" },
+    ]);
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    const fig = render(spec, rows);
+    const [a, b] = fig.panes.map((p) => oneFill(fillsBySeries(p)));
+    expect(a!.Low).not.toBe(a!.High);
+    expect(b).toEqual(a);
+    expect(Object.fromEntries((fig.legendItems ?? []).map((l) => [l.series, l.color]))).toEqual(a);
+    expect(fig.panes[1]!.legendVisualOrder).toEqual(fig.panes[0]!.legendVisualOrder);
+    expect(fig.panes[1]!.seriesOrder).toEqual(fig.panes[0]!.seriesOrder);
+  });
+
+  it("grouped bars: each series takes the same colour in every pane, as the legend keys it", () => {
+    const fig = render(GROUPED, groupedRows({ reversePane2: true }));
+    const [a, b] = fig.panes.map((p) => oneFill(fillsBySeries(p)));
+    expect(a!.Low).not.toBe(a!.High);
+    expect(b).toEqual(a);
+    expect(Object.fromEntries((fig.legendItems ?? []).map((l) => [l.series, l.color]))).toEqual(a);
+    expect(fig.panes[1]!.seriesOrder).toEqual(SCENARIOS);
+  });
+});
+
 describe("CONFIG-SPEC Horizontal panes: annotations.xAxis", () => {
   it("a facet-scoped line draws only in its pane; an unscoped one in every pane", () => {
     const spec = {
@@ -482,10 +558,22 @@ describe("CONFIG-SPEC Small multiples: columns defaults to one row on horizontal
 
   it("small_multiples omitted: 3 columns in one row", () => {
     const fig = render(spec, rows);
+    // A stack takes one bar's room a row: a single chart of one pane's rows.
+    expect(fig.paneHeights![0]).toBe(horizontalBarChartHeight(spec, rows.filter((r) => r.pane === "a")));
     expect(fig.panes.length).toBe(3);
     expect(fig.columns).toBe(3);
     expect(fig.rows).toBe(1);
     expect(fig.columnWidths?.length).toBe(3);
+  });
+
+  it("a caller's columns (a live reflow) cannot wrap the panes into a second row", () => {
+    for (const columns of [1, 2]) {
+      const fig = renderFigure(spec, rows, { width: 720, columns, document });
+      expect(fig.columns).toBe(3);
+      expect(fig.rows).toBe(1);
+      expect(fig.panes.map((p) => svgOf(p).querySelectorAll("g.tbl-cat-label text").length)).toEqual([CATS.length, 0, 0]);
+      expect(fig.panes.map((p) => p.titleDx)).toEqual([fig.panes[0]!.titleDx, SHARED_LABELLESS_MARGIN_LEFT, SHARED_LABELLESS_MARGIN_LEFT]);
+    }
   });
 
   it("pane_order naming a value absent from the data: the 2 drawn panes in one 2-column row", () => {

@@ -1351,8 +1351,10 @@ The panes sit side by side in one row, in `pane_order`:
   value's colour. Otherwise each row holds one bar per series (or one stack), each series in the
   same place in every pane: in `series_order`, else in the order the rows first reach the series. A
   blank value cell draws nothing, and its row keeps its place.
-- **Height.** As tall as one pane's rows would be as a single chart, not multiplied by the number of
-  panes. `min_plot_height` floors each pane's plot area.
+- **Height.** Sized like a single chart of one pane's rows, with a bar's room in each row for every
+  bar a pane draws there: one per series of the figure on a grouped bar (a blank series cell's
+  series counts, as it draws a bar), one on a stack or a pane coloured by its facet. Not multiplied
+  by the number of panes. `min_plot_height` floors each pane's plot area.
 - **Annotations.** An `annotations.xAxis` line with `facet` draws only in that pane; one without
   draws in every pane.
 
