@@ -44,9 +44,10 @@ export function pointerHoverDetach(
 /** A hover drawn from outside (render-live's `ChartHandle.setHover`) rather than by the pointer. It
  *  never reports to the host: no `onHover`, and no card hook runs unless `card` asks for the card. */
 export interface HoverDrive {
-  /** The key the pointer would resolve at `target` on this frame (the snapped x, the category, a
-   *  histogram bin's centre), or null where it resolves nothing: outside the axis domain, past a
-   *  pinned x bound, a category not drawn, a value that does not parse. */
+  /** The key `target` resolves to on this frame — the snapped x, the category, or the centre of the
+   *  histogram bin holding it (`[x0, x1)`, the last bin closed) — or null where it resolves nothing:
+   *  outside the axis domain or every bin, past a pinned x bound, a category not drawn, a value that
+   *  does not parse. */
   resolve(target: number | string): number | string | null;
   /** Draw the hover at `target` as the pointer there would, without `onHover`. `card`: show the card
    *  too, where the pointer would show one. `emit`: send the key to `onResolve` (the coordinated

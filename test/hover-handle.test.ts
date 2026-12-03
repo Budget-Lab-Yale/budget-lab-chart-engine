@@ -221,6 +221,8 @@ describe("CONFIG-SPEC Handle: setHover draws the crosshair where the pointer at 
     m.handle.setHover("2025-03-01");
     pointerAt(svg, +guide(svg)!.getAttribute("x1")!, 200);
     expect(m.hovers).toHaveLength(1);
+    m.handle.clearHover();
+    expect(guideShown(svg), "clearHover leaves the pointer's hover").toBe(true);
     leave(svg);
     expect(m.hovers.at(-1)).toBeNull();
     expect(guideShown(svg)).toBe(false);
@@ -360,6 +362,133 @@ describe("CONFIG-SPEC Handle: targets and the card", () => {
     expect(m.hovers).toEqual([]);
     m.handle.clearHover();
     for (const p of panes) expect(coordShown(p)).toBe(false);
+  });
+});
+
+describe("CONFIG-SPEC Handle: a histogram target shades the bin holding it, read in data x", () => {
+  const histHl = (svg: SVGSVGElement): SVGRectElement => svg.querySelector<SVGRectElement>(".tbl-hist-hover-hl")!;
+  /** The bin the pointer at the middle of what setHover shaded resolves. */
+  const binUnderShade = (m: Mounted, svg: SVGSVGElement, shade: Element): unknown => {
+    const midX = +shade.getAttribute("x")! + +shade.getAttribute("width")! / 2;
+    m.handle.clearHover();
+    pointerAt(svg, midX, 200);
+    return (m.hovers.at(-1) as { bin?: unknown } | null)?.bin;
+  };
+
+  it("numeric: an x outside every bin draws nothing; a shared edge goes to the later bin; the last bin is closed", () => {
+    const m = mount(HIST, HIST_ROWS);
+    const svg = m.svgs()[0]!;
+    for (const x of [1000, -50, 20.5]) {
+      m.handle.setHover(x);
+      expect(anyHoverDrawn(svg), `x ${x}`).toBe(false);
+    }
+    m.handle.setHover(5);
+    expect(binUnderShade(m, svg, histHl(svg))).toEqual([5, 10]);
+    m.handle.setHover(20);
+    expect(binUnderShade(m, svg, histHl(svg))).toEqual([15, 20]);
+    m.handle.setHover(0);
+    expect(binUnderShade(m, svg, histHl(svg))).toEqual([0, 5]);
+  });
+
+  it("temporal: a date outside every bin draws nothing; a month's first day is that month's bin", () => {
+    const s = spec({ chartType: "histogram", xAxisType: "temporal", histogram: { binWidth: "month" }, columns: { x: "date" } });
+    const rows = ["2023-07-03", "2023-07-15", "2023-08-02", "2023-09-20"].map((d) => ({ date: d })) as unknown as TidyRow[];
+    const m = mount(s, rows);
+    const svg = m.svgs()[0]!;
+    for (const d of ["2031-01-01", "1990-01-01"]) {
+      m.handle.setHover(d, { card: true });
+      expect(anyHoverDrawn(svg), d).toBe(false);
+      expect(cardShown(), d).toBe(false);
+    }
+    m.handle.setHover("2023-08-01", { card: true });
+    expect(document.querySelector(".tbl-tooltip-head")!.textContent).toBe("August 2023");
+  });
+
+  it("a histogram figure: the same bin on every pane, and nothing outside every bin", () => {
+    const s = spec({
+      chartType: "histogram", xAxisType: "numeric", histogram: { bins: 4, domain: [0, 20] },
+      columns: { x: "amount", facet: "pane" }, small_multiples: { columns: 2, mode: "shared" },
+    });
+    const rows = ["P1", "P2"].flatMap((pane) => HIST_ROWS.map((r) => ({ ...r, pane }))) as unknown as TidyRow[];
+    const m = mount(s, rows);
+    const panes = m.svgs();
+    m.handle.setHover(1000);
+    for (const p of panes) expect(anyHoverDrawn(p)).toBe(false);
+    m.handle.setHover(5);
+    for (const p of panes) expect(coordShown(p)).toBe(true);
+    const shade = panes[1]!.querySelector("g.tbl-coord rect")!;
+    expect(binUnderShade(m, panes[1]!, shade)).toEqual([5, 10]);
+  });
+});
+
+describe("CONFIG-SPEC Handle: the pointer takes over on a figure", () => {
+  const STACK_FIG = spec({
+    chartType: "stacked", xAxisType: "categorical", series_order: ["Up", "Down"],
+    columns: { x: "time", value: "value", series: "series", facet: "pane" },
+    small_multiples: { columns: 2, mode: "shared" },
+  });
+  const STACK_FIG_ROWS = ["P1", "P2"].flatMap((pane) => STACK_ROWS.map((r) => ({ ...r, pane }))) as unknown as TidyRow[];
+
+  it("coordinated line figure: after the pointer resolves on a pane, clearHover leaves its cursor", () => {
+    const m = mount(FIG(), FIG_ROWS);
+    const panes = m.svgs();
+    m.handle.setHover("2025-03-01");
+    const x = +panes[0]!.querySelector(".tbl-coord-guide")!.getAttribute("x1")!;
+    pointerAt(panes[0]!, x, 200);
+    expect(m.hovers).toHaveLength(1);
+    m.handle.clearHover();
+    for (const p of panes) expect(coordShown(p)).toBe(true);
+    expect(m.hovers).toHaveLength(1);
+  });
+
+  it("a pane hover drawn under { facet } goes when the pointer resolves on another pane", () => {
+    const m = mount(STACK_FIG, STACK_FIG_ROWS);
+    const [p1, p2] = m.svgs() as [SVGSVGElement, SVGSVGElement];
+    const hl = (svg: SVGSVGElement): SVGRectElement => svg.querySelector<SVGRectElement>(".tbl-band-crosshair-hl")!;
+    m.handle.setHover("Food", { facet: "P2" });
+    const midX = +hl(p2).getAttribute("x")! + +hl(p2).getAttribute("width")! / 2;
+    m.handle.setHover("Food", { facet: "P1" });
+    expect(hl(p1).getAttribute("opacity")).toBe("0.12");
+    pointerAt(p2, midX, 200);
+    expect(m.hovers.at(-1)).toMatchObject({ kind: "band", category: "Food", facet: "P2" });
+    expect(hl(p1).getAttribute("opacity"), "P1's own highlight is the pointer's now: off").toBe("0");
+    expect(coordShown(p1), "P1 echoes the pointer's category").toBe(true);
+    m.handle.clearHover();
+    expect(coordShown(p1), "clearHover leaves the pointer's echo").toBe(true);
+    expect(hl(p2).getAttribute("opacity")).toBe("0.12");
+  });
+
+  it("a card hook that redraws the figure during setHover: the old panes are not touched after it", () => {
+    const s = {
+      ...STACK_FIG,
+      title: "t {view}",
+      title_selectors: { view: { options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], default: "a" } },
+    } as unknown as ChartSpec;
+    let container: HTMLElement | null = null;
+    let observer: MutationObserver | null = null;
+    let fired = false;
+    const m = mount(s, STACK_FIG_ROWS, {
+      hooks: {
+        tooltip: () => {
+          if (fired) return null;
+          fired = true;
+          const old = container!.querySelector<SVGSVGElement>(".figure-pane svg")!;
+          container!.querySelector<HTMLButtonElement>("button.inline-select")!.click();
+          container!.querySelector<HTMLLIElement>('ul.inline-select-popover li[data-id="b"]')!.click();
+          // Watch the replaced pane from here on: nothing should draw on it again.
+          observer = new MutationObserver(() => {});
+          observer.observe(old, { attributes: true, childList: true, subtree: true });
+          return null;
+        },
+      },
+    });
+    container = m.container;
+    const before = m.svgs()[0]!;
+    expect(() => m.handle.setHover("Food", { facet: "P1", card: true })).not.toThrow();
+    expect(fired, "precondition: the card hook ran").toBe(true);
+    expect(m.svgs()[0], "precondition: the hook redrew the figure").not.toBe(before);
+    expect(observer!.takeRecords()).toEqual([]);
+    for (const p of m.svgs()) expect(anyHoverDrawn(p)).toBe(false);
   });
 });
 

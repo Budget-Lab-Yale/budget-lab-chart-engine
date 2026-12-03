@@ -104,7 +104,7 @@ export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverO
 
   const geom = buildHistogramGeom(svgEl, opts.rows);
   if (!geom) return NO_DETACH;
-  const { bins, W, H, mt, mb, spans, renderedFills, xToPx } = geom;
+  const { bins, W, H, mt, mb, spans, renderedFills } = geom;
   const emitOnly = opts.emitOnly ?? false;
 
   const yFormat = opts.yFormat ?? defaultYFormat;
@@ -228,11 +228,16 @@ export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverO
     pointerleave: () => hide(),
     pointerdown: update as EventListener,
   });
-  /** The bin holding a host's x target, as the coordinated cursor resolves a key; null outside every
-   *  bin. */
+  /** The bin holding a host's x target, read in DATA x: the bin with x0 <= x < x1, the last bin
+   *  closed at its x1; null for an x outside every bin. Not the pointer's pixel resolver
+   *  (`resolveHistogramBinIndex`), which gives a shared edge to the earlier bin and snaps an x
+   *  outside the bins to the nearest one. */
   const binOf = (target: number | string): number | null => {
     const x = targetX(target, opts.xParse ?? Number);
-    return x == null ? null : resolveHistogramBinIndex(spans, xToPx(x));
+    if (x == null) return null;
+    const last = bins.length - 1;
+    const idx = bins.findIndex((b, k) => x >= b.x0 && (x < b.x1 || (k === last && x === b.x1)));
+    return idx < 0 ? null : idx;
   };
   const clearDriven = (emit: boolean): void => {
     if (!driven) return;

@@ -55,11 +55,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   card (`Month 12`). Screen-only, JavaScript only. Without these hooks the hover cards are unchanged.
 - `mountChart` returns its teardown with `setHover(target, { card?, facet? })` and `clearHover()`
   on it (type `ChartHandle`), so a host can draw a chart's crosshair, guide or band highlight from
-  outside: an x value on a continuous axis, a category on a categorical one, a bin's x on a
-  histogram. It fires no `onHover`, shows the card only with `card: true`, and does nothing on a
-  timeline, scatter or treemap, on a target that resolves to nothing, or after teardown. A redraw
-  clears it. A small-multiples figure draws every pane, or the `facet` pane. Calling the teardown
-  is unchanged; live only.
+  outside: an x value on a continuous axis, a category on a categorical one, an x on a histogram
+  (the bin `[x0, x1)` holding it, the last bin closed). It fires no `onHover`, shows the card only
+  with `card: true`, and does nothing on a timeline, scatter or treemap, on a target that resolves
+  to nothing (a histogram x outside every bin included), or after teardown. A redraw clears it, and
+  the pointer takes over from it. A small-multiples figure draws every pane, or the `facet` pane.
+  Calling the teardown is unchanged; live only.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains

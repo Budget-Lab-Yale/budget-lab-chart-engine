@@ -1562,18 +1562,21 @@ separate charts:
   string in the axis' own format, and the crosshair snaps to the nearest data x as the pointer's
   does. On a categorical x-axis it is a category, the raw data value `onHover` reports; where a
   category repeats across sections, the first section's row is drawn. A histogram takes an x value
-  and shades the bin holding it.
+  and shades the bin holding it: a bin holds its lower edge and not its upper one, except the last
+  bin, which holds both.
 - `clearHover()` takes it down. `setHover(null)` does the same.
 
 Neither fires `onHover` or `tbl-hover`, so two charts linked through `onHover` → `setHover` cannot
 loop. No card is shown unless `opts.card` is `true`, and then only where the pointer would show one:
 not under `chrome.tooltip: false`, nor on a bar chart that hovers with value pills. A later
-`setHover` replaces an earlier one. A target that resolves to nothing (outside the axis domain, past
-a pinned `xAxisPolicy` bound, a category the chart does not draw, a value that does not parse) draws
-nothing and clears an earlier hover. On a `timeline`, `scatter` or `treemap` both methods do
+`setHover` replaces an earlier one. A target that resolves to nothing (outside the axis domain or,
+on a histogram, outside every bin, past a pinned `xAxisPolicy` bound, a category the chart does not
+draw, a value that does not parse) draws nothing and clears an earlier hover. On a `timeline`, `scatter` or `treemap` both methods do
 nothing, as they do after the teardown, which also takes down a hover drawn this way. A redraw, such
 as a title-selector reselect, clears it without `onHover`, and the next `setHover` draws on the new
-chart. The pointer hovers as before and takes over from it, firing `onHover` as usual.
+chart. The pointer hovers as before and takes over from it, firing `onHover` as usual; once it
+has, `clearHover()` leaves the pointer's hover alone. On a figure, the pointer on any pane takes over
+every pane.
 
 On a small-multiples figure `setHover` draws every pane: as the coordinated cursor draws the panes
 beside the one under the pointer or, under `coordinated_cursor: false`, with each pane's own

@@ -1174,9 +1174,18 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
   };
   const shownPanes = (): SVGSVGElement[] => [...grid.querySelectorAll<SVGSVGElement>(":scope > .figure-pane > svg")];
   // ChartHandle.setHover: the current draw's panes (none between a failed draw and the next good
-  // one), and whether a programmatic hover is drawn.
+  // one), a count of the draws that replaced them, and whether a programmatic hover is drawn.
   let hoverPanes: FigureHoverPane[] = [];
+  let hoverDraw = 0;
   let driven = false;
+  /** The pointer has resolved on a pane, so the figure's hover is the pointer's from here: forget the
+   *  programmatic one and take down the panes' own hovers it drew. The bus that called this redraws
+   *  every cursor and the pills' suppression itself, so a later clearHover() leaves them alone. */
+  const yieldToPointer = (): void => {
+    if (!driven) return;
+    driven = false;
+    for (const p of hoverPanes) p.drive?.clear({ emit: false });
+  };
 
   const drawGrid = (outerWidth: number, renderPhase?: "mount" | "resize" | "reselect"): void => {
     const baseCols = sm.columns && sm.columns > 0 ? sm.columns : 0; // 0 → reflow-driven
@@ -1209,6 +1218,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     if (life.disposed) return;
     // As mountChart's draw(): the old panes' programmatic hover went with them.
     hoverPanes = [];
+    hoverDraw++;
     driven = false;
     // Inline-selector accent (parity with mountChart's draw()): recolor every pane's bars to the
     // active option's color. renderFigure forwards accentColor to each pane's renderChart, which
@@ -1316,6 +1326,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     // Render EVERY pane at the hovered x: the source (hovered) pane gets active styling (heavier
     // labels + the x-axis value above); the rest get passive styling. null clears all.
     const emit = (sourceIdx: number, key: unknown): void => {
+      yieldToPointer();
       for (let i = 0; i < drivers.length; i++) drivers[i]!(key, i === sourceIdx);
       // Hovering a category surfaces its per-category value pills (coordinated cursor) on every
       // pane; suppress that same category in the series-highlight pills so they don't double up.
@@ -1479,14 +1490,18 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     // Before drawing: a card hook that throws part way still leaves what was drawn to clear.
     driven = true;
     const card = one && o.card === true;
+    // A card hook runs inside show() and can tear the mount down, or redraw it (a title-selector
+    // change): either way `panes` are gone, and what they drew was taken down with them.
+    const draw = hoverDraw;
+    const stale = (): boolean => life.disposed || draw !== hoverDraw;
     for (const p of panes) {
       if (!p.cursor) {
         p.drive?.show(target, { card, emit: false });
+        if (stale()) return;
         continue;
       }
       if (one) p.drive?.show(target, { card, emit: false });
-      // A card hook can tear the mount down; the teardown has cleared what was drawn.
-      if (life.disposed) return;
+      if (stale()) return;
       p.cursor(key, one);
       // As the figure bus: the cursor's own category pill stands in for that category's legend pill.
       p.pills?.setSuppressedCategory(typeof key === "string" ? key : null);
