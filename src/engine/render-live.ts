@@ -31,7 +31,7 @@ import type { LegendHandle } from "./legend.js";
 import { CROSSHAIR_HIT_SELECTOR } from "./hover-classes.js";
 import { resolveAccentColor } from "./palette.js";
 import { resolveTooltipIcons } from "./icon.js";
-import type { HighlightPillsHandle, HoverDetach } from "./crosshair.js";
+import type { DrivableDetach, HighlightPillsHandle, HoverDrive } from "./crosshair.js";
 import { renderSourceLine, type ScreenChrome } from "./source-line.js";
 import { LiveLifecycle } from "./live/lifecycle.js";
 import { buildFigureHeader, type SelectorChange } from "./live/title-select.js";
@@ -290,9 +290,42 @@ function appendCardFooter(
   });
 }
 
+/** `ChartHandle.setHover`'s options. */
+export interface SetHoverOptions {
+  /** Show the floating card too, where a pointer hover there would show one (not under
+   *  `chrome.tooltip: false`, nor on a hover that draws pills instead). Default false. */
+  card?: boolean;
+  /** Small multiples: drive only the pane with this facet value. A value no pane has draws nothing.
+   *  A chart without panes ignores it. */
+  facet?: string;
+}
+
+/** What `mountChart` returns: the teardown, called as before, carrying two methods that draw the
+ *  chart's hover from outside, for a cursor kept in step across separate charts.
+ *
+ *  `setHover(target)` draws the crosshair, guide or band highlight where the pointer at `target`
+ *  would: a number or an x string on a continuous axis (snapped to the nearest data x, as the pointer
+ *  snaps), a category on a categorical one (the raw value, or the text `onHover` reports for it). It
+ *  never fires `onHover` or `tbl-hover`, so `onHover` → `setHover` between two charts cannot loop,
+ *  and shows no card unless `opts.card`. A target that resolves nothing (outside the axis domain,
+ *  past a pinned x bound, a category not drawn, a value that does not parse) clears any earlier one
+ *  and draws nothing. `null` is `clearHover()`. On a chart with no crosshair or band hover (timeline,
+ *  scatter, treemap) both are no-ops, as they are once the teardown has run. A redraw (a resize, a
+ *  reselect, a restack) clears it without `onHover`, as it ends a pointer hover; the next `setHover`
+ *  drives the new svg. The pointer still hovers as before, and takes over from it.
+ *
+ *  A small-multiples figure: every pane is driven, each as its coordinated cursor draws it for a
+ *  pointer on a sibling pane, or with its own crosshair when the figure does not coordinate.
+ *  `opts.facet` drives one pane only, as the pointer on that pane would draw it there. The card
+ *  shows only with `opts.facet`: one card cannot sit on every pane. */
+export type ChartHandle = (() => void) & {
+  setHover(target: number | string | null, opts?: SetHoverOptions): void;
+  clearHover(): void;
+};
+
 /**
  * Mount a fully interactive chart card into `container`. Returns a teardown() that
- * disconnects the resize/scroll observers.
+ * disconnects the resize/scroll observers, carrying `setHover` / `clearHover` (see ChartHandle).
  *
  * Card structure (top-legend variant — default for line/bar and stacked with <5 series):
  *   div.figure-card
@@ -321,7 +354,7 @@ function appendCardFooter(
  *   there is no resize feedback loop. (Same discipline as the existing canvasScroll
  *   observer for the SVG-widening case.)
  */
-export function mountChart(container: HTMLElement, opts: MountOptions): () => void {
+export function mountChart(container: HTMLElement, opts: MountOptions): ChartHandle {
   const unique = normalizeSpec(opts.spec);
   if (unique !== opts.spec) opts = { ...opts, spec: unique };
   const cardHeight = resolveCardHeight(opts);
@@ -448,6 +481,9 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   let xTitleAdded = false;
   // Track the current effective legendPosition so we can rebuild layout on first call.
   let currentLegendPos: "top" | "right" | null = null;
+  // ChartHandle.setHover: the current draw's primary hover drive (none on a chart whose hover a host
+  // cannot drive, and between a failed draw and the next good one).
+  let hoverDrive: HoverDrive | null = null;
 
   // Area click-to-restack (live/area-restack.ts). Non-area charts never touch any of this.
   const restack = createRestackController({
@@ -495,6 +531,8 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
     // The detach can end a hover, and a consumer may unmount from that onHover(null) / tbl-hover,
     // synchronously. Drawing on would wire fresh hover onto a disposed mount.
     if (life.disposed) return;
+    // The detach took a programmatic hover down with the old svg, silently.
+    hoverDrive = null;
 
     // Fresh on every draw() so a selection change picks it up immediately.
     const accentColor = currentAccent();
@@ -653,7 +691,11 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
         secondaryDriver?.(cat, true);
       },
     });
-    if (hover.primary) life.addDetach(attachPrimaryHover(svg, hover.primary));
+    if (hover.primary) {
+      const detach = attachPrimaryHover(svg, hover.primary);
+      life.addDetach(detach);
+      hoverDrive = detach.drive ?? null;
+    }
     pillDriver = attachPlanPills(svg, hover);
     if (hover.secondary) secondaryDriver = attachSecondaryHover(svg, hover.secondary);
 
@@ -912,7 +954,23 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
     ro.observe(card);
   }
 
-  return () => {
+  // ChartHandle. `emit`: the drive tells the coordinated cursor too, which on a band chart in pills
+  // hover mode is what draws the highlight (the plan's `onResolve` above). The drive keeps its own
+  // drawn state, so a clear with nothing drawn does nothing.
+  const clearHover = (): void => {
+    hoverDrive?.clear({ emit: true });
+  };
+  const setHover = (target: number | string | null, o: SetHoverOptions = {}): void => {
+    if (life.disposed) return;
+    clearHover();
+    if (target == null) return;
+    hoverDrive?.show(target, { card: o.card === true, emit: true });
+  };
+
+  const teardown = (): void => {
+    // Teardown leaves the card on the page: take a programmatic hover down first, as the detach
+    // takes the pointer's.
+    clearHover();
     life.dispose();
     ro?.disconnect();
     if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
@@ -921,6 +979,7 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
     currentOverlay?._ro?.disconnect();
     closeTitleSelectors();
   };
+  return Object.assign(teardown, { setHover, clearHover });
 }
 
 /** True when a title-selector change moves the rows drawn: the selector filters (`column`) and its
@@ -951,9 +1010,10 @@ function wireFigureSvg(
      *  legend can fire every pane's pills on highlight, and the coordinated cursor can suppress the
      *  hovered category's pills. */
     onPillDriver?: (handle: HighlightPillsHandle) => void;
-    /** Receives this pane's hover detach handle (crosshair.ts `HoverDetach`); mountFigure runs every
-     *  pane's before each redraw and on teardown, as mountChart does its own. */
-    onHoverDetach: (detach: HoverDetach) => void;
+    /** Receives this pane's hover detach handle (crosshair.ts `HoverDetach`, with the pane's `drive`
+     *  where it has one); mountFigure runs every pane's before each redraw and on teardown, as
+     *  mountChart does its own. */
+    onHoverDetach: (detach: DrivableDetach) => void;
   },
 ): CursorDriver | undefined {
   const hover = buildHoverPlan("pane", inputs);
@@ -977,7 +1037,7 @@ function wireFigureSvg(
  * (on by default, `coordinated_cursor: false` to disable) echoes a secondary cursor on sibling
  * panes at the hovered x.
  */
-function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: number | undefined): () => void {
+function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: number | undefined): ChartHandle {
   const { spec, rows } = opts;
   const sm = spec.small_multiples!;
   const doc = container.ownerDocument;
@@ -1113,6 +1173,10 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     return typeof next === "number" ? next : null;
   };
   const shownPanes = (): SVGSVGElement[] => [...grid.querySelectorAll<SVGSVGElement>(":scope > .figure-pane > svg")];
+  // ChartHandle.setHover: the current draw's panes (none between a failed draw and the next good
+  // one), and whether a programmatic hover is drawn.
+  let hoverPanes: FigureHoverPane[] = [];
+  let driven = false;
 
   const drawGrid = (outerWidth: number, renderPhase?: "mount" | "resize" | "reselect"): void => {
     const baseCols = sm.columns && sm.columns > 0 ? sm.columns : 0; // 0 → reflow-driven
@@ -1143,6 +1207,9 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     life.runDetaches();
     // As mountChart's draw(): a consumer may unmount from the onHover(null) the detach just sent.
     if (life.disposed) return;
+    // As mountChart's draw(): the old panes' programmatic hover went with them.
+    hoverPanes = [];
+    driven = false;
     // Inline-selector accent (parity with mountChart's draw()): recolor every pane's bars to the
     // active option's color. renderFigure forwards accentColor to each pane's renderChart, which
     // applies it to single/no-series bars (category_colors still overrides; multi-series unchanged).
@@ -1257,8 +1324,11 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
       for (const d of pillDrivers) d.setSuppressedCategory(cat);
     };
 
+    const panesForHover: FigureHoverPane[] = [];
     fig.panes.forEach((pane, idx) => {
       if (!pane.svg) { drivers.push(() => {}); return; }
+      let drive: HoverDrive | null = null;
+      let pills: HighlightPillsHandle | null = null;
       const driver = wireFigureSvg(pane.svg, handle, {
         spec,
         tooltipContainer,
@@ -1287,11 +1357,13 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
         onHover: hoverNotifier,
         ...(coordinated ? { onResolve: (key: unknown) => emit(idx, key) } : {}),
       }, {
-        onPillDriver: (d) => pillDrivers.push(d),
-        onHoverDetach: (d) => life.addDetach(d),
+        onPillDriver: (d) => { pillDrivers.push(d); pills = d; },
+        onHoverDetach: (d) => { life.addDetach(d); drive = d.drive ?? null; },
       });
       drivers.push(driver ?? (() => {}));
+      panesForHover.push({ facet: pane.value, drive, cursor: driver ?? null, pills });
     });
+    hoverPanes = panesForHover;
     // Not `handle != null`: dot-plot and scatter panes get no click wiring (nor do their standalone
     // charts), so a legend alone would advertise a click that does nothing.
     card.classList.toggle(
@@ -1378,10 +1450,65 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     ro.observe(card);
   }
 
-  return () => {
+  // ChartHandle (see there). A pane with a coordinated cursor is drawn by it, passive, as for a
+  // pointer on a sibling pane, at the key the first pane that resolves the target gives (the
+  // pointer's own pane sends its one key to every cursor the same way). Under `facet` the one pane
+  // is drawn as the pointer on it would: its own hover (a card, where it has one), then its cursor,
+  // active. A pane with no cursor draws its own hover.
+  const clearHover = (): void => {
+    if (!driven) return;
+    driven = false;
+    for (const p of hoverPanes) {
+      p.drive?.clear({ emit: false });
+      p.cursor?.(null);
+      p.pills?.setSuppressedCategory(null);
+    }
+  };
+  const setHover = (target: number | string | null, o: SetHoverOptions = {}): void => {
+    if (life.disposed) return;
+    clearHover();
+    if (target == null) return;
+    const one = o.facet != null;
+    const panes = one ? hoverPanes.filter((p) => p.facet === o.facet) : hoverPanes;
+    let key: number | string | null = null;
+    for (const p of panes) {
+      key = p.drive?.resolve(target) ?? null;
+      if (key != null) break;
+    }
+    if (key == null) return;
+    // Before drawing: a card hook that throws part way still leaves what was drawn to clear.
+    driven = true;
+    const card = one && o.card === true;
+    for (const p of panes) {
+      if (!p.cursor) {
+        p.drive?.show(target, { card, emit: false });
+        continue;
+      }
+      if (one) p.drive?.show(target, { card, emit: false });
+      // A card hook can tear the mount down; the teardown has cleared what was drawn.
+      if (life.disposed) return;
+      p.cursor(key, one);
+      // As the figure bus: the cursor's own category pill stands in for that category's legend pill.
+      p.pills?.setSuppressedCategory(typeof key === "string" ? key : null);
+    }
+  };
+
+  const teardown = (): void => {
+    // As mountChart's: the panes stay on the page, so a programmatic hover is taken down first.
+    clearHover();
     life.dispose();
     ro?.disconnect();
     if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
     closeTitleSelectors();
   };
+  return Object.assign(teardown, { setHover, clearHover });
+}
+
+/** One small-multiples pane as `ChartHandle.setHover` drives it: its facet value, its primary
+ *  hover's drive, its coordinated cursor and its legend-highlight pills. */
+interface FigureHoverPane {
+  facet: string;
+  drive: HoverDrive | null;
+  cursor: CursorDriver | null;
+  pills: HighlightPillsHandle | null;
 }

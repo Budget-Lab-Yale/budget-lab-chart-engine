@@ -25,7 +25,19 @@ import {
   restoreAxisLabels,
   readFrame,
 } from "./dom-geometry";
-import { type HoverDetach, NO_DETACH, listen, pointerHoverDetach, placeCard, defaultYFormat, appendHitRect } from "./attach";
+import {
+  type CardAnchor,
+  type DrivableDetach,
+  NO_DETACH,
+  listen,
+  pointerHoverDetach,
+  placeCard,
+  defaultYFormat,
+  appendHitRect,
+  svgPointToClient,
+  targetX,
+  withDrive,
+} from "./attach";
 
 type Row = Record<string, unknown>;
 
@@ -105,7 +117,7 @@ export interface CrosshairOptions extends CardHooks {
   showPills?: boolean;
 }
 
-export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): HoverDetach {
+export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): DrivableDetach {
   const {
     rows,
     xField = "time",
@@ -172,11 +184,16 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
   const tip = emitOnly || opts.showTooltip === false ? null : getSharedTooltip(svgEl.ownerDocument, opts.tooltipContainer);
   const card = tooltipOwnership(tip);
   let active = false;
+  let driven = false; // a programmatic hover (the drive below) is drawn
   let detached = false; // set by the detach; a host callback mid-update may run it
 
   function snapX(svgX: number): number | null {
     if (svgX < ml || svgX > ml + plotW) return null;
-    const xVal = pxToX(svgX);
+    return nearestX(pxToX(svgX));
+  }
+
+  /** The data x nearest `xVal`, as the pointer snaps. */
+  function nearestX(xVal: number): number | null {
     const i = bisect(xs, xVal);
     const cand = [xs[i - 1], xs[i]].filter((v) => v != null) as number[];
     if (!cand.length) return null;
@@ -199,6 +216,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
       return;
     }
     active = true;
+    driven = false;
     opts.onResolve?.(snap);
     // From the card's own resolver, ahead of the emitOnly/tip gates (see BandCrosshairOptions.onHover).
     if (opts.onHover) {
@@ -213,12 +231,18 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
       if (detached) return; // the host tore the chart down from inside onHover
     }
     if (emitOnly) return;
+    present(snap, true, evt);
+  }
+
+  /** Draw the guide at `snap`, and the card beside `at` when `withCard` (else let it go). */
+  function present(snap: number, withCard: boolean, at: CardAnchor): void {
     const gx = xToPx(snap);
     guide!.setAttribute("x1", String(gx));
     guide!.setAttribute("x2", String(gx));
     guide!.setAttribute("opacity", "1");
 
     if (!tip) return; // chrome.tooltip: false — guide shown, no card.
+    if (!withCard) { card.release(); return; }
 
     const html = buildLineTooltipHtml(snap, bySeries, {
       xFormat,
@@ -240,12 +264,13 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
     const vw = win.innerWidth;
     const vh = win.innerHeight;
     card.show();
-    placeCard(tip!, evt, vw, vh);
+    placeCard(tip!, at, vw, vh);
   }
 
   /** `detaching`: release the card rather than hide it, so another chart's card is left alone. */
   function hide(detaching = false): void {
     active = false;
+    driven = false;
     if (guide) guide.setAttribute("opacity", "0");
     if (detaching) card.release();
     else if (tip) tip.style.opacity = "0";
@@ -259,7 +284,36 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
     pointerleave: () => hide(),
     pointerdown: update as EventListener,
   });
-  return pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card);
+  // The x domain Plot drew, either way round: a target outside it is a no-op, as the pointer
+  // outside the plot is. Past a pinned bound is outside it too, and `rows` hold nothing there.
+  const lo = Math.min(xMin, xMax);
+  const hi = Math.max(xMin, xMax);
+  const resolve = (target: number | string): number | null => {
+    const x = targetX(target, xParse as (v: string) => number);
+    return x == null || x < lo || x > hi ? null : nearestX(x);
+  };
+  const clearDriven = (emit: boolean): void => {
+    if (!driven) return;
+    driven = false;
+    if (guide) guide.setAttribute("opacity", "0");
+    card.release();
+    if (emit) opts.onResolve?.(null);
+  };
+  return withDrive(
+    pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card, () => clearDriven(false)),
+    {
+      resolve,
+      show(target, o) {
+        const snap = resolve(target);
+        if (snap == null || detached) return null;
+        driven = true;
+        if (o.emit) opts.onResolve?.(snap);
+        if (!emitOnly) present(snap, o.card, svgPointToClient(svgEl, xToPx(snap), mt + plotH / 2, W, H));
+        return snap;
+      },
+      clear: (o) => clearDriven(o.emit),
+    },
+  );
 }
 
 /**

@@ -45,7 +45,18 @@ import {
   buildRectsByCategory,
   readFrame,
 } from "./dom-geometry";
-import { type HoverDetach, NO_DETACH, listen, pointerHoverDetach, placeCard, defaultYFormat, appendHitRect } from "./attach";
+import {
+  type CardAnchor,
+  type DrivableDetach,
+  NO_DETACH,
+  listen,
+  pointerHoverDetach,
+  placeCard,
+  defaultYFormat,
+  appendHitRect,
+  svgPointToClient,
+  withDrive,
+} from "./attach";
 
 // ---------------------------------------------------------------------------
 // Band-axis (categorical) hover tooltip — bar / stacked charts
@@ -158,7 +169,7 @@ export interface BandCrosshairOptions {
  * rect geometry, shows a tooltip with per-series values and (for stacked) a Total
  * row, and draws a translucent area highlight over the hovered category's band.
  */
-export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOptions): HoverDetach {
+export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOptions): DrivableDetach {
   if (!svgEl || !opts.rows?.length) return NO_DETACH;
 
   const horizontal = opts.orientation === "horizontal";
@@ -191,6 +202,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
   const tip = emitOnly || opts.showTooltip === false ? null : getSharedTooltip(svgEl.ownerDocument, opts.tooltipContainer);
   const card = tooltipOwnership(tip);
   let active = false;
+  let driven = false; // a programmatic hover (the drive below) is drawn
   let detached = false; // set by the detach; a host callback mid-update may run it
 
   // Bar tooltips: colour each series' swatch from the bar's ACTUAL rendered fill (bar_color /
@@ -304,6 +316,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     if (!category) { hide(); return; }
 
     active = true;
+    driven = false;
     opts.onResolve?.(category);
     // Fires from the SAME resolver the tooltip card below reads (resolveCategorySeriesValues) —
     // BEFORE the emitOnly/tip gates, so a coordinated small-multiples pane and `chrome.tooltip:
@@ -324,11 +337,17 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
       if (detached) return;
     }
     if (emitOnly) return;
+    present(category, hlMin, hlMax, true, evt);
+  }
 
+  /** Highlight `category` over `hlMin`..`hlMax`, and show the card beside `at` when `withCard` (else
+   *  let it go). */
+  function present(category: string, hlMin: number, hlMax: number, withCard: boolean, at: CardAnchor): void {
     showHighlight(hlMin, hlMax);
     accenter?.accent(category);
 
     if (!tip) return; // chrome.tooltip: false — highlight shown, no card.
+    if (!withCard) { card.release(); return; }
 
     // The key set for THIS category (see iconsByCategory). Falling back to `opts.icons` keeps a
     // category with no rect of its own on the palette colour rather than on a neighbour's.
@@ -357,12 +376,13 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     const vw = win.innerWidth;
     const vh = win.innerHeight;
     card.show();
-    placeCard(tip!, evt, vw, vh);
+    placeCard(tip!, at, vw, vh);
   }
 
   /** `detaching`: release the card rather than hide it, so another chart's card is left alone. */
   function hide(detaching = false): void {
     active = false;
+    driven = false;
     if (hl) hl.setAttribute("opacity", "0");
     accenter?.restore();
     if (detaching) card.release();
@@ -377,7 +397,54 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     pointerleave: () => hide(),
     pointerdown: update as EventListener,
   });
-  return pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card);
+  /** The drawn band of a host's category target — matched on the raw category or on the text
+   *  onHover reports for it (`categoryText`) — with the highlight's extent along the category axis,
+   *  as the pointer resolving it would draw: the row strip (horizontal) or the band widened to the
+   *  midpoints (vertical). Null for a category this frame does not draw. */
+  function locate(target: number | string): { category: string; min: number; max: number } | null {
+    const want = String(target);
+    if (horizontal) {
+      const { bands } = readCategoryBandsH(svgEl, opts);
+      const idx = bands.findIndex((b) => b.category === want || categoryText(b.category) === want);
+      if (idx < 0) return null;
+      const s = rowStrip(bands, idx, mt, H - mb);
+      return { category: bands[idx]!.category, min: s.min, max: s.max };
+    }
+    const raw = readCategoryBands(svgEl, opts);
+    const idx = raw.findIndex((b) => b.category === want || categoryText(b.category) === want);
+    if (idx < 0) return null;
+    const wide = widenBandsToMidpoints(raw.map((b) => ({ min: b.xMin, max: b.xMax })), ml, W - mr)[idx]!;
+    return { category: raw[idx]!.category, min: wide.min, max: wide.max };
+  }
+  const clearDriven = (emit: boolean): void => {
+    if (!driven) return;
+    driven = false;
+    if (hl) hl.setAttribute("opacity", "0");
+    accenter?.restore();
+    card.release();
+    if (emit) opts.onResolve?.(null);
+  };
+  return withDrive(
+    pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card, () => clearDriven(false)),
+    {
+      resolve: (target) => locate(target)?.category ?? null,
+      show(target, o) {
+        const at = locate(target);
+        if (!at || detached) return null;
+        driven = true;
+        if (o.emit) opts.onResolve?.(at.category);
+        if (!emitOnly) {
+          const mid = (at.min + at.max) / 2;
+          const anchor = horizontal
+            ? svgPointToClient(svgEl, (ml + W - mr) / 2, mid, W, H)
+            : svgPointToClient(svgEl, mid, (mt + H - mb) / 2, W, H);
+          present(at.category, at.min, at.max, o.card, anchor);
+        }
+        return at.category;
+      },
+      clear: (o) => clearDriven(o.emit),
+    },
+  );
 }
 
 export interface SecondaryBandOptions {

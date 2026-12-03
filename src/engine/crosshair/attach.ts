@@ -22,26 +22,79 @@ export function listen(target: EventTarget, listeners: Record<string, EventListe
 
 /** The detach of a pointer-tracking hover attach (crosshair, band, histogram, categorical line):
  *  `stop` its listeners (and mark it detached, where it keeps that flag), then end a hover in
- *  progress (`hide(true)` releases the card and reports the end) or, with none, only release the
- *  card. */
+ *  progress (`hide(true)` releases the card and reports the end) or, with none, take down a
+ *  programmatic one silently (`endDriven`) and release the card. */
 export function pointerHoverDetach(
   stop: () => void,
   isActive: () => boolean,
   hide: (detaching: boolean) => void,
   card: { release: () => void },
+  endDriven?: () => void,
 ): HoverDetach {
   return () => {
     stop();
     if (isActive()) hide(true);
-    else card.release();
+    else {
+      endDriven?.();
+      card.release();
+    }
   };
 }
+
+/** A hover drawn from outside (render-live's `ChartHandle.setHover`) rather than by the pointer. It
+ *  never reports to the host: no `onHover`, and no card hook runs unless `card` asks for the card. */
+export interface HoverDrive {
+  /** The key the pointer would resolve at `target` on this frame (the snapped x, the category, a
+   *  histogram bin's centre), or null where it resolves nothing: outside the axis domain, past a
+   *  pinned x bound, a category not drawn, a value that does not parse. */
+  resolve(target: number | string): number | string | null;
+  /** Draw the hover at `target` as the pointer there would, without `onHover`. `card`: show the card
+   *  too, where the pointer would show one. `emit`: send the key to `onResolve` (the coordinated
+   *  cursor). Returns the key, or null when `target` resolves nothing and nothing was drawn. */
+  show(target: number | string, o: { card: boolean; emit: boolean }): number | string | null;
+  /** Take down what `show` drew (the card only if this hover owns it); `emit` sends `onResolve(null)`. */
+  clear(o: { emit: boolean }): void;
+}
+
+/** A primary hover's detach handle, carrying its `HoverDrive` when the hover is one a host can drive
+ *  (crosshair, band, categorical line, histogram). Point and treemap hovers carry none. */
+export type DrivableDetach = HoverDetach & { drive?: HoverDrive };
+
+export function withDrive(detach: HoverDetach, drive: HoverDrive): DrivableDetach {
+  return Object.assign(detach, { drive });
+}
+
+/** A host's x target as this frame's data x, or null: a number as given, a string through the axis'
+ *  own parser. The temporal and quarterly parsers throw on a malformed value; to a host that is a
+ *  target resolving nothing, so it reads as null rather than reaching the caller. */
+export function targetX(target: number | string, xParse: (v: string) => number): number | null {
+  if (typeof target === "number") return Number.isFinite(target) ? target : null;
+  if (target.trim() === "") return null;
+  try {
+    const x = xParse(target);
+    return Number.isFinite(x) ? x : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where a programmatic hover places the card: the viewport point of `(x, y)` in the svg's own
+ *  coordinates, scaled as the pointer's position is read the other way. */
+export function svgPointToClient(svgEl: SVGSVGElement, x: number, y: number, W: number, H: number): CardAnchor {
+  const rect = svgEl.getBoundingClientRect();
+  const sx = W && rect.width ? rect.width / W : 1;
+  const sy = H && rect.height ? rect.height / H : 1;
+  return { clientX: rect.left + x * sx, clientY: rect.top + y * sy };
+}
+
+/** The point the card is placed beside: a pointer event, or a programmatic hover's anchor. */
+export type CardAnchor = { clientX: number; clientY: number };
 
 /** Position the floating card beside the pointer: `offset` (14px) below and right of it, flipped to
  *  the pointer's other side on an axis where it would cross the viewport's `vw` × `vh`, then kept at
  *  least 4px inside the viewport's top-left. Reads the card's size, so call it after the card's
  *  content is set and it is shown. */
-export function placeCard(tip: HTMLElement, evt: PointerEvent, vw: number, vh: number): void {
+export function placeCard(tip: HTMLElement, evt: CardAnchor, vw: number, vh: number): void {
   const offset = 14;
   let left = evt.clientX + offset;
   let top = evt.clientY + offset;

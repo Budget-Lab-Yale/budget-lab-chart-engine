@@ -64,7 +64,7 @@ import type {
   HighlightPillsHandle,
   HighlightPillsOptions,
   HistogramHoverOptions,
-  HoverDetach,
+  DrivableDetach,
   PointHoverOptions,
   SecondaryBandOptions,
 } from "../crosshair.js";
@@ -763,6 +763,8 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             seriesOrder: i.seriesOrder,
             yFormat,
             label: histogramBinLabelOpts(spec),
+            // Reads a host's date-string target (ChartHandle.setHover) on a temporal histogram.
+            ...(i.tooltipXParse ? { xParse: i.tooltipXParse } : {}),
             showTooltip: chromeTooltip,
             ...cardHooks,
             ...(coordinated ? { emitOnly: true, onResolve: i.onResolve } : {}),
@@ -858,8 +860,9 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
   }
 }
 
-/** Attach a plan's primary hover; returns its detach handle. */
-export function attachPrimaryHover(svg: SVGSVGElement, p: PrimaryHover): HoverDetach {
+/** Attach a plan's primary hover; returns its detach handle, carrying the hover's `drive`
+ *  (ChartHandle.setHover) on the kinds a host can drive: line, band, catline, histogram. */
+export function attachPrimaryHover(svg: SVGSVGElement, p: PrimaryHover): DrivableDetach {
   switch (p.kind) {
     case "treemap": return attachTreemapHover(svg, p.opts);
     case "point": return attachPointHover(svg, p.opts);

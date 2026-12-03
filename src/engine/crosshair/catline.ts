@@ -33,7 +33,18 @@ import {
   readCategoryCentersFromMarks,
   readFrame,
 } from "./dom-geometry";
-import { type HoverDetach, NO_DETACH, listen, pointerHoverDetach, placeCard, defaultYFormat, appendHitRect } from "./attach";
+import {
+  type CardAnchor,
+  type DrivableDetach,
+  NO_DETACH,
+  listen,
+  pointerHoverDetach,
+  placeCard,
+  defaultYFormat,
+  appendHitRect,
+  svgPointToClient,
+  withDrive,
+} from "./attach";
 
 // ---------------------------------------------------------------------------
 // Categorical-x LINE charts — crosshair + coordinated cursor
@@ -146,7 +157,7 @@ export interface CategoricalLineOptions {
  * single charts get a guide + tooltip, coordinated figure panes pass `emitOnly` (hit-test + emit
  * only, the secondary renderer draws). No bar rects required.
  */
-export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: CategoricalLineOptions): HoverDetach {
+export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: CategoricalLineOptions): DrivableDetach {
   if (!svgEl || !opts.rows?.length) return NO_DETACH;
   const emitOnly = opts.emitOnly ?? false;
   const yFormat = opts.yFormat ?? defaultYFormat;
@@ -195,20 +206,29 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
   const tip = emitOnly || opts.showTooltip === false ? null : getSharedTooltip(svgEl.ownerDocument, opts.tooltipContainer);
   const card = tooltipOwnership(tip);
   let active = false;
+  let driven = false; // a programmatic hover (the drive below) is drawn
   let detached = false; // set by the detach; hooks.tooltip mid-update may run it
   const accenter = opts.accentLabel && horizontal && hl ? labelAccenter(svgEl) : null;
-  let centers: Array<{ category: string; cx: number }> | null = null;
+  let centersCache: Array<{ category: string; cx: number }> | null = null;
   // Re-coloured ONCE, not per pointermove: `opts.renderedFills` is handed in already resolved and
   // `resolveHatch` is a module function, so nothing here varies with the cursor.
   const tooltipIcons = opts.icons ? recolourIcons(opts.icons, opts.renderedFills, resolveHatch) : undefined;
 
+  /** The category centres, read from the drawn chart once they measure. They are measured from laid
+   *  out boxes, and a programmatic hover can ask before the chart has layout: an empty read is not
+   *  kept, so the pointer's first hover reads them again. */
+  function readCenters(): Array<{ category: string; cx: number }> {
+    if (!centersCache?.length)
+      centersCache = opts.centersFromMarks
+        ? readCategoryCentersFromMarks(svgEl, horizontal ? "y" : "x")
+        : readCategoryCentersFromAxis(svgEl, plotBottom, opts.rows.map((r) => r._xc));
+    return centersCache;
+  }
+
   function update(evt: PointerEvent): void {
     const rect = svgEl.getBoundingClientRect();
     if (!rect.width) return;
-    if (!centers)
-      centers = opts.centersFromMarks
-        ? readCategoryCentersFromMarks(svgEl, horizontal ? "y" : "x")
-        : readCategoryCentersFromAxis(svgEl, plotBottom, opts.rows.map((r) => r._xc));
+    const centers = readCenters();
     if (!centers.length) return;
     // Resolve the category by the cursor's position ALONG the category axis (y for horizontal).
     const svgCoord = horizontal
@@ -217,6 +237,7 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     const category = nearestCategory(centers, svgCoord);
     if (!category) { hide(); return; }
     active = true;
+    driven = false;
     opts.onResolve?.(category);
     // As the band crosshair's: from the card's own resolver, ahead of the emitOnly/tip gates.
     if (opts.onHover) {
@@ -233,6 +254,13 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
       if (detached) return; // the host tore the chart down from inside onHover
     }
     if (emitOnly) return;
+    present(category, true, evt);
+  }
+
+  /** Draw the hover at `category` (its band or its guide), and the card beside `at` when `withCard`
+   *  (else let it go). */
+  function present(category: string, withCard: boolean, at: CardAnchor): void {
+    const centers = readCenters();
     const idx = centers.findIndex((c) => c.category === category);
     const cx = centers[idx]!.cx;
     if (bandHighlight && hl) {
@@ -255,6 +283,7 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     }
 
     if (!tip) return; // chrome.tooltip: false — guide/highlight shown, no card.
+    if (!withCard) { card.release(); return; }
 
     const html = buildBandTooltipHtml(category, opts.rows, {
       seriesLabels: opts.seriesLabels,
@@ -273,11 +302,12 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     tip!.innerHTML = html;
     const win = svgEl.ownerDocument.defaultView!;
     card.show();
-    placeCard(tip!, evt, win.innerWidth, win.innerHeight);
+    placeCard(tip!, at, win.innerWidth, win.innerHeight);
   }
   /** `detaching`: release the card rather than hide it, so another chart's card is left alone. */
   function hide(detaching = false): void {
     active = false;
+    driven = false;
     if (guide) guide.setAttribute("opacity", "0");
     if (hl) hl.setAttribute("opacity", "0");
     accenter?.restore();
@@ -292,7 +322,42 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     pointerleave: () => hide(),
     pointerdown: update as EventListener,
   });
-  return pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card);
+  /** The drawn category a host's target names — the raw category or the text onHover reports for it
+   *  (`categoryText`) — or null. */
+  const resolve = (target: number | string): string | null => {
+    const want = String(target);
+    return readCenters().find((c) => c.category === want || categoryText(c.category) === want)?.category ?? null;
+  };
+  const clearDriven = (emit: boolean): void => {
+    if (!driven) return;
+    driven = false;
+    if (guide) guide.setAttribute("opacity", "0");
+    if (hl) hl.setAttribute("opacity", "0");
+    accenter?.restore();
+    card.release();
+    if (emit) opts.onResolve?.(null);
+  };
+  return withDrive(
+    pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card, () => clearDriven(false)),
+    {
+      resolve,
+      show(target, o) {
+        const category = resolve(target);
+        if (category == null || detached) return null;
+        driven = true;
+        if (o.emit) opts.onResolve?.(category);
+        if (!emitOnly) {
+          const c = readCenters().find((x) => x.category === category)!.cx;
+          const anchor = horizontal
+            ? svgPointToClient(svgEl, (ml + plotRight) / 2, c, W, H)
+            : svgPointToClient(svgEl, c, (mt + plotBottom) / 2, W, H);
+          present(category, o.card, anchor);
+        }
+        return category;
+      },
+      clear: (o) => clearDriven(o.emit),
+    },
+  );
 }
 
 /**
