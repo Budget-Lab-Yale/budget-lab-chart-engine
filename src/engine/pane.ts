@@ -204,6 +204,15 @@ export interface RenderOptions {
    *  data reaches them, so every bar sits on the row the leftmost pane labels (the A38 defect). Absent
    *  → the pane's own order. */
   sharedRowOrder?: string[];
+  /** Horizontal panes with sections: whether rows are keyed by section and category, decided ONCE for
+   *  the figure (horizontal-panes.ts sharedPaneRowOrder.sectionKeyed). The pane keys its rows by it, not
+   *  by whether its own rows repeat a label, so its keys are the ones `sharedRowOrder` holds. Absent →
+   *  the pane decides over its own rows. */
+  sharedSectionKeyed?: boolean;
+  /** Horizontal panes with sections: each `sharedRowOrder` key's section (sharedPaneRowOrder.sectionOf).
+   *  The bar and stack builders group the rows into sections by it, so every pane opens its section
+   *  gaps before the same rows. Absent → each category's section is read off the pane's own rows. */
+  sharedSectionOf?: Map<string, string>;
   /** Horizontal panes: the series every pane lays its rows out for (horizontal-panes.ts
    *  sharedPaneSeries), so a grouped row's sub-row slots and the grouped-or-single decision are the
    *  same in every pane. Absent → the pane's own series. */
@@ -329,17 +338,18 @@ export function renderPane(
     resolveXValueAffixes(spec),
     opts.hooks?.positionTickLabel,
   );
-  const data = prepareRows(spec, rows, cols, adapter);
+  const data = prepareRows(spec, rows, cols, adapter, opts.sharedSectionKeyed);
 
   if (!data.length) throw new Error("No data.");
 
   const monoStack = spec.chartType === "stacked" && spec.barStack?.mono?.base != null;
-  const allSections = !opts.paletteSeries || monoStack ? rowsWithEverySection(spec, rows, cols, adapter, data) : undefined;
+  const allSections =
+    !opts.paletteSeries || monoStack ? rowsWithEverySection(spec, rows, cols, adapter, data, opts.sharedSectionKeyed) : undefined;
   const paletteSeries = opts.paletteSeries ?? seriesBeforeSectionScope(spec, allSections, data);
   const paneOpts = paletteSeries ? { ...opts, paletteSeries } : opts;
   const monoRows =
     monoStack && opts.monoBasisRows
-      ? prepareRows({ ...spec, section_order: undefined }, opts.monoBasisRows, cols, adapter)
+      ? prepareRows({ ...spec, section_order: undefined }, opts.monoBasisRows, cols, adapter, opts.sharedSectionKeyed)
       : allSections;
   const monoBasis = monoStack && monoRows ? inSharedSeriesOrder(scopeToSeries(spec, monoRows), opts.sharedSeries) : undefined;
   // In the row order the full render sums them (assemblePaneResult sorts its rows the same way): a
@@ -396,9 +406,10 @@ function rowsWithEverySection(
   cols: ResolvedColumns,
   adapter: XAdapter,
   data: PreparedRow[],
+  sectionKeyed?: boolean,
 ): PreparedRow[] | undefined {
   if (!cols.section || !spec.section_order?.length) return undefined;
-  const all = prepareRows({ ...spec, section_order: undefined }, rows, cols, adapter);
+  const all = prepareRows({ ...spec, section_order: undefined }, rows, cols, adapter, sectionKeyed);
   // section_order only removes rows, so an equal count means it removed none.
   return all.length === data.length ? undefined : all;
 }
@@ -421,6 +432,7 @@ function prepareRows(
   rows: TidyRow[],
   cols: ResolvedColumns,
   adapter: XAdapter,
+  sectionKeyed?: boolean,
 ): PreparedRow[] {
   // `overlays[].column` names an author-chosen data column, so no canonical PreparedRow field can
   // hold it — carry the ones this spec actually asks for, keyed by name. No overlays ⇒ no field ⇒
@@ -434,12 +446,13 @@ function prepareRows(
   // series column ⇒ a single implicit series.
   // Sectioned axis: a row's category is its section + category key (spec/section-key.ts), so a
   // label repeated across sections stays two rows. Bare category when nothing repeats (in the
-  // figure, when a small-multiples figure has decided for all its panes).
+  // figure, when a small-multiples figure has decided for all its panes: `sectionKeyed`, from
+  // RenderOptions.sharedSectionKeyed on horizontal panes).
   const sectionField = cols.section;
   rows = rowsInSectionOrder(rows, spec.section_order, sectionField ? (r) => r[sectionField] : null);
   const keyOf =
     sectionField && adapter.xField === "_xc"
-      ? sectionKeyer(rows, (r) => r[cols.x] ?? "", (r) => r[sectionField] ?? "")
+      ? sectionKeyer(rows, (r) => r[cols.x] ?? "", (r) => r[sectionField] ?? "", sectionKeyed)
       : null;
   return rows
     .map((r) => {
@@ -714,14 +727,19 @@ function sortToSharedRows(dataInScope: PreparedRow[], rows: string[], series: st
  *  (`_xc`): renderPane's own row prep, series scope and category order, then the band's grouping
  *  (sections in `section_order`, else as reached; within one, as sorted). `sectionOf` maps each key to
  *  its section (the section of its first row, as the marks read it), null when no row has one.
- *  horizontal-panes.ts sharedPaneRowOrder runs it over every drawn pane's rows. Pure, no DOM. */
-export function drawnRowOrder(spec: ChartSpec, rows: TidyRow[]): { categories: string[]; sectionOf: Map<string, string> | null } {
+ *  `sectionKeyed` as prepareRows. horizontal-panes.ts sharedPaneRowOrder runs it over every drawn pane's
+ *  rows, with the figure's keying. Pure, no DOM. */
+export function drawnRowOrder(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  sectionKeyed?: boolean,
+): { categories: string[]; sectionOf: Map<string, string> | null } {
   spec = normalizeSpec(spec);
   const xType = spec.xAxisType;
   if (!xType) throw new Error("No xAxisType.");
   const cols = resolveColumns(spec, rows);
   const adapter = makeXAdapter(xType, spec.xAxisPolicy, undefined, spec.tooltip_x_format);
-  const { dataInScope } = scopeToSeries(spec, prepareRows(spec, rows, cols, adapter));
+  const { dataInScope } = scopeToSeries(spec, prepareRows(spec, rows, cols, adapter, sectionKeyed));
   sortByCategoryOrder(spec, dataInScope);
   const sectioned = isSectionedAxis(spec, dataInScope);
   const categories = sectioned
@@ -1291,6 +1309,7 @@ function assemblePaneResult(
     ...(opts.hideCategoryLabels ? { hideCategoryLabels: true } : {}),
     ...(opts.categoryGutter != null ? { categoryGutter: opts.categoryGutter } : {}),
     ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
+    ...(opts.sharedSectionOf ? { sharedSectionOf: opts.sharedSectionOf } : {}),
     ...(opts.sharedSeries ? { sharedSeries: opts.sharedSeries } : {}),
     // Programmatic render hooks (spec/hooks.ts) — only `valueLabel` is consumed by mark builders.
     ...(opts.hooks ? { hooks: opts.hooks } : {}),

@@ -80,7 +80,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   lists its rows in another order still puts each bar on its label's row, and a series keeps its
   slot and shade), one shared value axis, the height of a single chart of one pane's rows (with
   room in a grouped row for each of the figure's series), facet-scoped `annotations.xAxis` per
-  pane. `FigurePane` gains `rowOrder` and `titleDx`, `FigureRenderResult` gains `paneHeights`, and
+  pane. With `columns.section`, the headers are drawn in the label column only, and every pane
+  keys, groups and gaps its rows as the figure decides once (a label repeated across sections in any
+  pane's rows is one row per section in every pane), so a pane whose rows reach the sections in
+  another order still puts each bar beside its own section header and label. `FigurePane` gains
+  `rowOrder` and `titleDx`, `FigureRenderResult` gains `paneHeights`, and
   `figurePaneHeight` takes the rows. The live mount and the PNG export do not draw them yet and
   throw.
 

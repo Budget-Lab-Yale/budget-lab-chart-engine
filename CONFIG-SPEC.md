@@ -1345,6 +1345,13 @@ The panes sit side by side in one row, in `pane_order`:
 - **One row order.** Every pane draws the same rows in the same order, so a bar always sits on the
   row its label names: `x_order`, then the order in which the leftmost pane's rows reach the
   categories, whatever order another pane's rows arrive in.
+- **Sections.** The section headers sit in the label column, each section's labels indented 14px
+  under its header as on the [section axis](#section-axis-horizontal-charts); the other panes draw
+  no headers. Every pane groups the same rows into the same sections, in `section_order`, else in
+  the order the leftmost pane's rows reach them, and opens the same gap before each section (33px,
+  or the smaller one a `renderFigure` height too small for the rows gives), so a section's rows sit at
+  the same height in every pane, beside their header. A label that repeats across sections in any
+  pane's rows is one row per section in every pane.
 - **One value axis.** Every pane draws its own value-axis ticks on one shared range, the union of
   the ranges the panes would take alone.
 - **Bars.** When `columns.series` is the facet column, each pane draws one bar per row, in its facet

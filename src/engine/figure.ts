@@ -1339,6 +1339,9 @@ export function renderFigure(
         categoryGutter: col === 0 ? hp.gutter : SHARED_LABELLESS_MARGIN_LEFT,
         ...(col > 0 ? { hideCategoryLabels: true } : {}),
         sharedRowOrder: hp.order.categories,
+        // Sections: keyed and grouped as the figure decided, so every pane opens the same gaps.
+        sharedSectionKeyed: hp.order.sectionKeyed,
+        ...(hp.order.sectionOf ? { sharedSectionOf: hp.order.sectionOf } : {}),
         sharedSeries: series,
         // What the pane draws: a pane coloured by its facet is one series, whatever the figure's count.
         chartSeriesCount: series.length,

@@ -100,22 +100,28 @@ export function encounterCategories(data: readonly PreparedRow[], catField: stri
 
 /** Group `categories` (encounter order) into sections. Section order: `section_order` (filter +
  *  order), else encounter order; within a section, encounter order. A category belongs to the
- *  section of its first row. Unsectioned: the band is just `categories`. */
+ *  section of its first row. Unsectioned: the band is just `categories`.
+ *  Horizontal panes pass the figure's row order as `categories` and its sections as `sharedSectionOf`
+ *  (MarkContext.sharedSectionOf), so every pane groups the same rows into the same sections, and opens
+ *  its section gaps before the same rows, whatever its own rows hold. */
 export function categoryBand(
   data: PreparedRow[],
   catField: string,
   categories: string[],
   spec: ChartSpec,
   horizontal: boolean,
+  sharedSectionOf?: ReadonlyMap<string, string>,
 ): CategoryBand {
-  const sectioned = horizontal && data.some((r) => r._section != null);
+  const sectioned = horizontal && (sharedSectionOf != null || data.some((r) => r._section != null));
   if (!sectioned) {
     return { sectioned, categories, bandDomain: categories, drawnOrder: categories, sectionHeaders: [], topSectionHeader: null };
   }
-  const sectionOf = new Map<string, string>();
-  for (const r of data) {
-    const cat = (r as unknown as Record<string, unknown>)[catField] as string | undefined;
-    if (cat && r._section != null && !sectionOf.has(cat)) sectionOf.set(cat, r._section);
+  const sectionOf = new Map<string, string>(sharedSectionOf ?? []);
+  if (!sharedSectionOf) {
+    for (const r of data) {
+      const cat = (r as unknown as Record<string, unknown>)[catField] as string | undefined;
+      if (cat && r._section != null && !sectionOf.has(cat)) sectionOf.set(cat, r._section);
+    }
   }
   const encountered: string[] = [];
   const seenSec = new Set<string>();

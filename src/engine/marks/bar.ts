@@ -69,7 +69,7 @@ export function buildBarMarks(
 
   // Sectioned horizontal category axis (columns.section): categories grouped by section, with a
   // fixed gap for each header (see category-band.ts). Vertical / unsectioned: the plain band.
-  const band = categoryBand(data, catField, categories, spec, horizontal);
+  const band = categoryBand(data, catField, categories, spec, horizontal, ctx.sharedSectionOf);
   const { sectioned, bandDomain } = band;
 
   // Render-order category list for the hover-accent label hook (data-category tagging, below):

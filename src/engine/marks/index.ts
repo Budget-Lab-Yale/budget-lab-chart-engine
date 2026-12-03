@@ -132,6 +132,9 @@ export interface MarkContext {
   /** Horizontal panes: the figure's row order, category keys (RenderOptions.sharedRowOrder). The bar
    *  and stack builders take it as their category band. */
   sharedRowOrder?: string[];
+  /** Horizontal panes with sections: each `sharedRowOrder` key's section (RenderOptions.sharedSectionOf).
+   *  The bar and stack builders group the band into sections by it (category-band.ts categoryBand). */
+  sharedSectionOf?: Map<string, string>;
   /** Horizontal panes: the series every pane lays its rows out for (RenderOptions.sharedSeries). A
    *  grouped bar's inner series band takes it as its domain, and a bar decides grouped or single from
    *  it, so both are the same in every pane. */

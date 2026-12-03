@@ -2112,4 +2112,30 @@ describe("golden figure — horizontal panes", () => {
     expect(fig.columns).toBe(3);
     await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-stacked-3.golden.svg");
   });
+
+  it("two-pane bar with sections, a label repeated across them, pane 2's rows reaching them in reverse", async () => {
+    const spec: ChartSpec = {
+      chartType: "bar",
+      orientation: "horizontal",
+      title: "Prices by sector",
+      xAxisType: "categorical",
+      data: "data.csv",
+      columns: { x: "category", facet: "substitution", series: "substitution", section: "sector", value: "value" },
+      series_colors: { presub: "blue", postsub: "amber" },
+      section_labels: { Goods: "Goods (all)" },
+      small_multiples: { pane_titles: { presub: "Pre-substitution", postsub: "Post-substitution" } },
+    };
+    const SECTIONS: Array<[string, string[]]> = [
+      ["Goods", ["Food", "Apparel", "Total"]],
+      ["Services", ["Shelter", "Medical", "Total"]],
+    ];
+    const pane = (substitution: string, base: number): TidyRow[] =>
+      SECTIONS.flatMap(([sector, cats], si) =>
+        cats.map((category, ci) => ({ category, substitution, sector, value: String(base + si * 3 + ci) })),
+      ) as unknown as TidyRow[];
+    const rows = [...pane("presub", 1), ...pane("postsub", 1.5).reverse()];
+    const fig = renderFigure(spec, rows, { width: 720, document });
+    expect(fig.panes.map((p) => p.value)).toEqual(["presub", "postsub"]);
+    await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-sections.golden.svg");
+  });
 });

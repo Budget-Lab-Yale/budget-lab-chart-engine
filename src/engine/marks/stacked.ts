@@ -148,7 +148,7 @@ export function buildStackedMarks(
   // sectioned bar's layout — the section-grouped category band (with its section gaps) on `fy`,
   // one inner `y` slot — and every mark placed on a category row binds to that fy row. Plot stacks
   // within each facet, so each row is still one stack. See category-band.ts.
-  const band = categoryBand(data, catField, categories, spec, horizontal);
+  const band = categoryBand(data, catField, categories, spec, horizontal, ctx.sharedSectionOf);
   const sectioned = band.sectioned;
   /** Channels that put a mark on its category row; `field` names the category in the mark's data. */
   const rowChannels = (field: string): Record<string, unknown> =>

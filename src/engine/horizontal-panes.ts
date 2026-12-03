@@ -46,9 +46,11 @@ function drawnPaneRows(spec: ChartSpec, rows: TidyRow[]): TidyRow[] {
 export function sharedPaneRowOrder(spec: ChartSpec, rows: TidyRow[]): PaneRowOrder {
   spec = normalizeSpec(spec);
   const drawn = drawnPaneRows(spec, rows);
-  const { categories, sectionOf } = drawnRowOrder(spec, drawn);
   const cols = resolveColumns(spec, rows);
   const section = cols.section;
+  // Keyed when a label repeats across sections in ANY drawn pane's rows (as a pane's row prep reads
+  // them, before series_order scopes them), and then in every pane alike: a pane deciding over its own
+  // rows alone could key them where another did not, and draw under keys this order does not hold.
   const sectionKeyed = section
     ? labelsRepeatAcrossSections(
         rowsInSectionOrder(drawn, spec.section_order, (r) => r[section] as string),
@@ -56,6 +58,7 @@ export function sharedPaneRowOrder(spec: ChartSpec, rows: TidyRow[]): PaneRowOrd
         (r) => r[section] as string,
       )
     : false;
+  const { categories, sectionOf } = drawnRowOrder(spec, drawn, sectionKeyed);
   return { categories, sectionOf, sectionKeyed };
 }
 
