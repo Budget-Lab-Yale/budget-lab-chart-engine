@@ -32,6 +32,7 @@ import {
   formatAnnotationValue,
   type RowTokenValues,
   xMarkerLabel,
+  xMarkerPastPinnedBound,
   yMarkerLabel,
 } from "../spec/annotations";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
@@ -530,6 +531,7 @@ export function assemblePlot({
     xAxisAnn.forEach((m, i) => {
       // Only "top" labels live in the top band and auto-stagger; middle/bottom sit elsewhere.
       if (!m.label || keyedInLegend(m) || (m.labelPosition ?? "top") !== "top") return;
+      if (xMarkerPastPinnedBound(spec, m)) return;
       const px = toPx(xOpts.markerToX(m));
       if (px == null) return;
       const side = m.labelSide ?? "right";
@@ -784,6 +786,8 @@ export function assemblePlot({
         // Vertical reference LINES stay a no-op on a categorical band scale (mx is the category
         // string there). Point callouts DO resolve a category to the band center — see 6c below.
         if (mx == null || typeof mx === "string") return;
+        // Past a pinned xAxisPolicy bound: the bound is hard, so the marker would sit off the frame.
+        if (xMarkerPastPinnedBound(spec, m)) return;
         let keyedClass: string | undefined;
         if (keyedInLegend(m)) {
           keyedClass = `${X_ANNOTATION_LINE_CLASS}-${markerIdx}`;

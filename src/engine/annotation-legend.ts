@@ -9,7 +9,7 @@
 // here is declared in the spec, so renderChart and renderFigure both get the same rows.
 import { TBL } from "./theme";
 import { resolveColor, resolveColorOr, parseCssColor } from "./palette";
-import { resolveAnnotations, xMarkerLabel, yMarkerLabel } from "../spec/annotations";
+import { resolveAnnotations, xMarkerLabel, xMarkerPastPinnedBound, yMarkerLabel } from "../spec/annotations";
 import { resolveRugTracks } from "../spec/rug";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import { overlayDashed, overlayKind, overlayPerSeries } from "../spec/overlays";
@@ -222,8 +222,9 @@ export function buildAnnotationLegendItems(
   // A `{value}` token resolves through the SAME helpers assemble-plot uses for the in-frame text, so
   // moving a label to the legend can neither print the raw brace token nor format it differently.
   const fallbackFormat = formatValue ?? ((v: number) => String(v));
+  // A marker past a pinned xAxisPolicy bound is not drawn, so it keys nothing.
   ann.xAxis.forEach((m) => {
-    if (wantsRow(m)) rows.push(ruleRow(m, xMarkerLabel(m)));
+    if (wantsRow(m) && !xMarkerPastPinnedBound(spec, m)) rows.push(ruleRow(m, xMarkerLabel(m)));
   });
   // On a horizontal bar / stack / dumbbell a yAxis marker sits on the categorical y scale and draws
   // nothing (Ruling 78: validation rejects it, renderPane does not fold it), so it keys no row either

@@ -1131,9 +1131,23 @@ function assemblePaneResult(
   const drawnExtent = computeDrawnValueExtent(dataInScope, spec, chartType);
   const [clipLo, clipHi] = domainBounds(yDomain);
   const domainEps = Math.abs(clipHi - clipLo) * 1e-9;
+  // A pinned numeric x bound (`xAxisPolicy.min`/`max`) narrower than the data clips the same way.
+  // Gated on the pin: an unpinned numeric x domain always holds the data, and the gate keeps every
+  // spec without one off this path entirely.
+  const xPinned =
+    spec.xAxisType === "numeric" &&
+    chartType !== "histogram" &&
+    (spec.xAxisPolicy?.min != null || spec.xAxisPolicy?.max != null);
+  const xEps = xAxisDomain ? Math.abs(xAxisDomain[1] - xAxisDomain[0]) * 1e-9 : 0;
+  const clipX =
+    xPinned &&
+    xExtent != null &&
+    xAxisDomain != null &&
+    (xExtent[0] < xAxisDomain[0] - xEps || xExtent[1] > xAxisDomain[1] + xEps);
   const clipMarks =
-    drawnExtent != null &&
-    (drawnExtent.min < clipLo - domainEps || drawnExtent.max > clipHi + domainEps);
+    (drawnExtent != null &&
+      (drawnExtent.min < clipLo - domainEps || drawnExtent.max > clipHi + domainEps)) ||
+    clipX;
 
   // Chart-type-specific marks, then assemble the Plot.
   const layers = markBuilderFor(spec.chartType)(dataInScope, spec, {

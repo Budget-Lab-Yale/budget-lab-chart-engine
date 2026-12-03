@@ -18,6 +18,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   the PNG export is unchanged. Absent, the card is byte-identical.
 - `MountOptions.downloadRows`: rows, or a function returning rows or a CSV string, served by the
   chart card's Data button in place of the mounted rows. The Image button is unaffected.
+- `xAxisPolicy.min`, `max` and `tickCount` on a numeric x-axis (`line`, `area`, `scatter`). The
+  bounds are exact (not nice'd) and hard: data past one is clipped at the frame, and an
+  `annotations.xAxis` marker past one is not drawn or keyed. A lone bound past all of the data still
+  gives an ascending axis. Never reversed: `min` >= `max` is a validation error, as are the fields on
+  any other x-axis or a histogram, and `tickCount` with `x_ticks`. Specs without them are unchanged.
 
 ## [1.21.0] - 2026-12-01
 

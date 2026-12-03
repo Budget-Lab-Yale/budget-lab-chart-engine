@@ -126,19 +126,23 @@ const ANNOTATIONS = {
   },
 } as const;
 
+/** The largest |yAxisPolicy.min| / |max| accepted — see spec/defaults.ts. Re-exported here, where
+ *  it has always been exported from. It bounds `xAxisPolicy.min` / `max` too. */
+export { Y_BOUND_LIMIT };
+
 const X_AXIS_POLICY = {
   type: "object",
   additionalProperties: false,
   properties: {
+    // Numeric x only, never reversed (validate.ts xAxisBoundsErrors); limits as yAxisPolicy's.
+    min: { type: "number", minimum: -Y_BOUND_LIMIT, maximum: Y_BOUND_LIMIT },
+    max: { type: "number", minimum: -Y_BOUND_LIMIT, maximum: Y_BOUND_LIMIT },
+    tickCount: { type: "integer", minimum: 1 },
     anchorAtZero: { type: "boolean" },
     markers: X_MARKER_ARRAY,
     bands: X_BAND_ARRAY,
   },
 } as const;
-
-/** The largest |yAxisPolicy.min| / |max| accepted — see spec/defaults.ts. Re-exported here, where
- *  it has always been exported from. */
-export { Y_BOUND_LIMIT };
 
 const Y_AXIS_POLICY = {
   type: "object",

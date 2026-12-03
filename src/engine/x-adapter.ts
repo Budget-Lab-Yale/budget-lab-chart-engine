@@ -9,6 +9,7 @@ import {
 } from "./axes";
 import { parseXValue, parseDate, parseQuarter, formatQuarter } from "../spec/parse-time";
 import { formatNumericX, formatNumericTick, isAnnualSeries } from "./util";
+import { resolveHardDomain } from "./scales";
 import type { XAxisType, XAxisPolicy } from "../spec/types";
 
 type Mark = unknown;
@@ -247,12 +248,28 @@ export function makeXAdapter(
         // whichever end is short of 0: the maximum too when every x is negative.
         const anchorAtZero = xAxisPolicy?.anchorAtZero === true;
         const dataMax = d3.max(data, (d: any) => d._xn) as number;
-        const xMax = sharedX ? sharedX.scale[1] : anchorAtZero && dataMax != null ? Math.max(0, dataMax) : dataMax;
-        const xMin = sharedX
+        let xMax = sharedX ? sharedX.scale[1] : anchorAtZero && dataMax != null ? Math.max(0, dataMax) : dataMax;
+        let xMin = sharedX
           ? sharedX.scale[0]
           : anchorAtZero
             ? Math.min(0, d3.min(data, (d: any) => d._xn) as number)
             : (d3.min(data, (d: any) => d._xn) as number);
+        // `xAxisPolicy.min` / `max`: the y axis' hard-domain rule without its nice step, so a pinned
+        // end is exact. The fitted extent above (anchorAtZero included) fills only an end left open,
+        // and a lone bound past all of the data takes resolveHardDomain's ascending fallback rather
+        // than pairing with the data's far end (Ruling 74). Nothing folds in: a marker past a pinned
+        // end does not widen it (assemble-plot leaves such a marker undrawn). A small-multiples pane
+        // takes the figure's `sharedX`, the union of its probes' domains, each resolved here.
+        const pinned = xAxisPolicy?.min != null || xAxisPolicy?.max != null;
+        if (pinned && !sharedX) {
+          const hard = resolveHardDomain({
+            ...(xAxisPolicy?.min != null ? { min: xAxisPolicy.min } : {}),
+            ...(xAxisPolicy?.max != null ? { max: xAxisPolicy.max } : {}),
+            ...(Number.isFinite(xMin) && Number.isFinite(xMax) ? { auto: { min: xMin, max: xMax } } : {}),
+            ...(xAxisPolicy?.tickCount != null ? { tickCount: xAxisPolicy.tickCount } : {}),
+          });
+          if (hard) [xMin, xMax] = hard;
+        }
         // `x_ticks`: the candidates inside the domain, every k-th until their labels clear.
         let ticks: number[] | undefined;
         if (tickValues) {
@@ -280,7 +297,11 @@ export function makeXAdapter(
           // arbitrary data. Years are no longer a special case here — a bare `YYYY` belongs on a
           // TEMPORAL axis, which parses and labels it correctly (see `parseDate`).
           axisMarks: tblXAxis(
-            { xTickFormat: (d: unknown) => formatNumericTick(+(d as number)), ...(ticks ? { ticks } : {}) },
+            {
+              xTickFormat: (d: unknown) => formatNumericTick(+(d as number)),
+              // `x_ticks` and `xAxisPolicy.tickCount` are exclusive (validation); a count is Plot's.
+              ...(ticks ? { ticks } : xAxisPolicy?.tickCount != null ? { ticks: xAxisPolicy.tickCount } : {}),
+            },
             bottomGutter,
           ),
           markerToX: (m) => +m.x,

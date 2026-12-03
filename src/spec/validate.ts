@@ -590,6 +590,46 @@ function tooltipXFormatError(spec: { xAxisType?: unknown; tooltip_x_format?: unk
   );
 }
 
+/** `xAxisPolicy.min` / `max` / `tickCount` pin a NUMERIC x-axis (engine/x-adapter.ts). On a date or
+ *  categorical axis they would be silently dropped, and on a histogram the axis is its bin edges, so
+ *  both are rejected. The x-axis is never reversed (a reversed x would have to reach the crosshair,
+ *  point hover, overlay `domain`, `x_ticks`, the rug, shading and markers), so `min` must be below
+ *  `max`. `tickCount` and `x_ticks` both set the ticks, so not both. */
+function xAxisBoundsErrors(spec: {
+  xAxisType?: unknown;
+  chartType?: unknown;
+  x_ticks?: unknown;
+  xAxisPolicy?: { min?: number; max?: number; tickCount?: number };
+}): string[] {
+  const policy = spec.xAxisPolicy;
+  if (!policy) return [];
+  const set = (["min", "max", "tickCount"] as const).filter((f) => policy[f] != null);
+  if (!set.length) return [];
+  if (spec.xAxisType !== "numeric") {
+    return set.map(
+      (f) => `xAxisPolicy.${f} applies only to xAxisType "numeric" (got ${JSON.stringify(spec.xAxisType)})`,
+    );
+  }
+  if (spec.chartType === "histogram") {
+    return set.map((f) => `xAxisPolicy.${f} is not supported on a histogram (its x-axis spans the bin edges)`);
+  }
+  const errors: string[] = [];
+  const { min, max } = policy;
+  if (min != null && max != null) {
+    if (min > max) {
+      errors.push(
+        `xAxisPolicy.min (${min}) is greater than xAxisPolicy.max (${max}) — the x-axis cannot be reversed`,
+      );
+    } else if (min === max) {
+      errors.push(`xAxisPolicy.min equals xAxisPolicy.max (${min}) — the x-axis would have no width`);
+    }
+  }
+  if (policy.tickCount != null && spec.x_ticks != null) {
+    errors.push("xAxisPolicy.tickCount and x_ticks both set the x-axis ticks — use one");
+  }
+  return errors;
+}
+
 /** `x_ticks` places ticks on a continuous axis, so it needs one: temporal, quarterly or numeric. Not
  *  supported on a histogram, and a timeline draws its own axis (TIMELINE_REJECTED_FIELDS).
  *  A listed value must read in the axis' own grammar — a bare number is a year on a temporal axis. */
@@ -1227,6 +1267,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(shadingSpecError),
   single(tooltipXFormatError),
   single(xTicksError),
+  xAxisBoundsErrors,
   single(seriesPatternsError),
   colorErrors,
   // Before the rug rule, which leaves a band or shading bound on a date axis to this one.

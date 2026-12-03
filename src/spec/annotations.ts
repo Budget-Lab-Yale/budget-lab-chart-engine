@@ -21,6 +21,19 @@ export function resolveAnnotations(spec: ChartSpec): ResolvedAnnotations {
   };
 }
 
+/** Whether an `annotations.xAxis` marker lies past a pinned `xAxisPolicy.min` / `max` on a numeric
+ *  x-axis. Such a marker is not drawn (assemble-plot) and keys no legend row (annotation-legend): the
+ *  bounds are hard, so it cannot widen the axis, and drawn it would sit outside the frame. False
+ *  everywhere else, so every chart without a pinned x bound draws its markers as it always has. */
+export function xMarkerPastPinnedBound(spec: ChartSpec, marker: XAxisMarker): boolean {
+  if (spec.xAxisType !== "numeric" || spec.chartType === "histogram") return false;
+  const min = spec.xAxisPolicy?.min;
+  const max = spec.xAxisPolicy?.max;
+  if (min == null && max == null) return false;
+  const x = +marker.x;
+  return (min != null && x < min) || (max != null && x > max);
+}
+
 /** Small multiples: scope `xAxis`/`yAxis` markers and `points` to the pane whose facet value is
  *  `facetValue`. An annotation with no `facet` key always passes through (all-panes behavior); one
  *  WITH a `facet` key is kept only when it equals `facetValue`. `bands` are unaffected (all-panes).

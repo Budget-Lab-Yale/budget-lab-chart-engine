@@ -148,8 +148,19 @@ export interface XAxisBand {
 }
 
 export interface XAxisPolicy {
+  /** Numeric `line`, `area` and `scatter` only: a hard left end for the x-axis, exact (not niced).
+   *  Set alone, the right end still fits the data. Never reversed: `min` > `max` is a validation
+   *  error. A lone bound past all of the data still gives an ascending axis (scales.ts
+   *  `resolveHardDomain`). Data past it is clipped at the frame; a marker past it is not drawn. */
+  min?: number;
+  /** As `min`, for the right end. */
+  max?: number;
+  /** Numeric `line`, `area` and `scatter` only: approximate target number of x-ticks. Default: Plot
+   *  picks by width. Not with `x_ticks`. */
+  tickCount?: number;
   /** Numeric axis only: extend the visible domain to include 0. Default FALSE (the axis fits its
-   *  data range) — anchoring at zero is surprising for a year axis. */
+   *  data range) — anchoring at zero is surprising for a year axis. With `min` or `max` set, it
+   *  moves only an end left open. */
   anchorAtZero?: boolean;
   /** Vertical reference lines (e.g. a treatment date). */
   markers?: XAxisMarker[];
@@ -355,12 +366,11 @@ export interface Overlay {
    *  `[min, max]` states it explicitly (numeric x only, min < max). Omitted ⇒ the extent of the
    *  group's OBSERVATIONS for `method`/`column` (matching Stata `lfit`'s own default) — a row with a
    *  blank value cell is not one, so a fit stops at the last point it was fitted from — and the
-   *  resolved x-domain for `fun` and `slope`+`intercept`. An overlay NEVER widens the axis, and
-   *  `xAxisPolicy` carries only `anchorAtZero`, which extends the domain to include 0 and nothing
-   *  more. (On a temporal or quarterly axis an `annotations.xAxis` marker, a `bands` entry or a
-   *  `points` callout past the data does widen it, and `"axis"` then spans the wider axis.) There
-   *  is no x counterpart to `yAxisPolicy.min`/`.max`, so a `[min, max]` reaching past the data is
-   *  CLIPPED rather than expanding the frame. */
+   *  resolved x-domain for `fun` and `slope`+`intercept`. An overlay NEVER widens the axis. (On a
+   *  temporal or quarterly axis an `annotations.xAxis` marker, a `bands` entry or a `points`
+   *  callout past the data does widen it, and `"axis"` then spans the wider axis.) A `[min, max]`
+   *  reaching past the drawn x-axis is CLIPPED rather than expanding the frame; to widen a numeric
+   *  x-axis, set `xAxisPolicy.min`/`max`. */
   domain?: "axis" | [number, number];
   /** What this line MEANS. Drawn in-frame at the line's `labelPosition` end unless `legend: true`
    *  moves it to a legend row (the convention `annotations.yAxis` follows). */
