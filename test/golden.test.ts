@@ -8,6 +8,8 @@
 // This is the headless engine path (engine/index.ts → assemblePlot) running under jsdom,
 // so it also proves the render is deterministic and DOM-document-injectable for SSR.
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { renderChart, renderFigure, TOTAL_SERIES_KEY } from "../src/engine/index";
 import { mountChart } from "../src/engine/render-live";
 import type { FigureRenderResult, FigurePane } from "../src/engine/index";
@@ -35,6 +37,9 @@ import { translateOf } from "./helpers/geometry";
 // Minimal CSV → TidyRow[]. The real data layer (engine step 5) handles quoting/remote
 // sources; these fixtures are deliberately comma-free so a plain split suffices.
 const parseCsv = csvFixtureReader(import.meta.url);
+// A fixture's text, named relative to this file. The path is a parameter on purpose: Vite rewrites a
+// literal `new URL("./…", import.meta.url)` to a dev-server URL, which is not a file.
+const readFixture = (path: string): string => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
 // Absolute x of an SVG element, accumulating every `transform="translate(x,y)"` up the
 // ancestor chain to the root <svg>. jsdom has no layout engine, so we read the transforms
@@ -1664,10 +1669,15 @@ const PERPANE_SPEC: ChartSpec = {
   },
 };
 
-// Serialize every pane SVG into one deterministic string for the golden snapshot.
+// Serialize every pane SVG into one deterministic string for the golden snapshot. A horizontal pane's
+// title offset (FigurePane.titleDx) joins its comment; every other figure leaves it undefined, so its
+// golden is unchanged.
 function serializePanes(fig: FigureRenderResult): string {
   return fig.panes
-    .map((p) => `<!-- pane: ${p.value} (${p.title}) -->\n${(p.svg as SVGSVGElement).outerHTML}`)
+    .map((p) => {
+      const dx = p.titleDx != null ? ` titleDx=${p.titleDx}` : "";
+      return `<!-- pane: ${p.value} (${p.title})${dx} -->\n${(p.svg as SVGSVGElement).outerHTML}`;
+    })
     .join("\n\n");
 }
 
@@ -2042,5 +2052,64 @@ describe("golden: textured + gapped stack", () => {
     }
 
     await expect(svg.outerHTML).toMatchFileSnapshot("./fixtures/stack-textured-gapped.golden.svg");
+  });
+});
+
+// --- Horizontal panes (1.22.0): one row of panes, labels in the leftmost, one row order ---
+//
+// The static render (renderFigure at the engine's own height). Row alignment, layout and height are
+// asserted in test/horizontal-panes-render.test.ts; these lock the drawing.
+describe("golden figure — horizontal panes", () => {
+  const CATS = ["Alpha", "Beta", "Gamma", "Delta"];
+
+  it("two-pane bar, facet = series (the State of Tariffs archive spec)", async () => {
+    const spec = JSON.parse(readFixture("./fixtures/sot-consumer-prices-2026072409/spec.json")) as ChartSpec;
+    const rows = parseCsv("./fixtures/sot-consumer-prices-2026072409/data.csv");
+    const fig = renderFigure(spec, rows, { width: 720, document });
+    expect(fig.panes.map((p) => p.value)).toEqual(["presub", "postsub"]);
+    await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-bar-facet-series.golden.svg");
+  });
+
+  it("two-pane grouped bar, facet != series: pane 2's data reversed, one blank value", async () => {
+    const spec: ChartSpec = {
+      chartType: "bar",
+      orientation: "horizontal",
+      title: "Consumer prices by scenario",
+      xAxisType: "categorical",
+      data: "data.csv",
+      columns: { x: "category", facet: "substitution", series: "scenario", value: "value" },
+      small_multiples: { pane_titles: { presub: "Pre-substitution", postsub: "Post-substitution" } },
+    };
+    const pane = (substitution: string, base: number): TidyRow[] =>
+      CATS.flatMap((category, ci) =>
+        ["Low", "High"].map((scenario, si) => ({
+          category,
+          substitution,
+          scenario,
+          value: substitution === "postsub" && category === "Beta" && scenario === "High" ? "" : String(base + ci + si / 4),
+        })),
+      ) as unknown as TidyRow[];
+    const rows = [...pane("presub", 1), ...pane("postsub", 1.5).reverse()];
+    const fig = renderFigure(spec, rows, { width: 720, document });
+    await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-grouped.golden.svg");
+  });
+
+  it("three-pane stacked, small_multiples omitted", async () => {
+    const spec: ChartSpec = {
+      chartType: "stacked",
+      orientation: "horizontal",
+      title: "Three plans",
+      xAxisType: "categorical",
+      data: "data.csv",
+      columns: { x: "category", facet: "plan", series: "part", value: "value" },
+    };
+    const rows = ["a", "b", "c"].flatMap((plan, pi) =>
+      (pi === 1 ? [...CATS].reverse() : CATS).flatMap((category) =>
+        ["Labor", "Capital"].map((part, j) => ({ category, plan, part, value: String(1 + CATS.indexOf(category) + j + pi) })),
+      ),
+    ) as unknown as TidyRow[];
+    const fig = renderFigure(spec, rows, { width: 720, document });
+    expect(fig.columns).toBe(3);
+    await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-stacked-3.golden.svg");
   });
 });

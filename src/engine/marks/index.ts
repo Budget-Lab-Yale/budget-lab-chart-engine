@@ -123,6 +123,19 @@ export interface MarkContext {
    *  the bars match the selector's tinted label (`category_colors` still overrides per-category).
    *  Absent → bars keep bar_color/palette. Set from RenderOptions.accentColor. */
   accentColor?: string;
+  /** Horizontal panes, every pane but the leftmost: draw no category labels (RenderOptions
+   *  .hideCategoryLabels). The rows still align: every pane draws `sharedRowOrder`. */
+  hideCategoryLabels?: boolean;
+  /** Horizontal panes: the left gutter (px) the bar and stack builders use instead of sizing their own
+   *  (RenderOptions.categoryGutter). */
+  categoryGutter?: number;
+  /** Horizontal panes: the figure's row order, category keys (RenderOptions.sharedRowOrder). The bar
+   *  and stack builders take it as their category band. */
+  sharedRowOrder?: string[];
+  /** Horizontal panes: the series every pane lays its rows out for (RenderOptions.sharedSeries). A
+   *  grouped bar's inner series band takes it as its domain, and a bar decides grouped or single from
+   *  it, so both are the same in every pane. */
+  sharedSeries?: string[];
   /** The x-adapter's `parseX` — turns a spec x STRING into the value the x scale uses (number,
    *  Date, or the category itself), honoring the chart's xAxisType including quarterly. Threaded so
    *  a builder can resolve author-supplied x bounds (line `shading` from/to) without reaching for

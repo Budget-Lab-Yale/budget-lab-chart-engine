@@ -38,7 +38,7 @@ import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
 import { assemblePlot, withTickLabelHook, sidewaysLeaderDx, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
-import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax, assertHorizontalPanesRendered } from "./util";
+import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { type SeriesHatch } from "./hatch";
 import { rugAllowance } from "../spec/rug";
 import {
@@ -191,6 +191,23 @@ export interface RenderOptions {
    *  `width` (TimelineLayoutInput.budgetWidth). Set by the PNG export's portrait frame
    *  (timelineExportFrame); absent everywhere else. */
   timelineBudgetWidth?: number;
+  /** Horizontal panes (figure.ts), every pane but the leftmost: omit the category labels, which the
+   *  leftmost pane's label column carries for the row. Threaded into MarkContext.hideCategoryLabels.
+   *  Absent → labels drawn. */
+  hideCategoryLabels?: boolean;
+  /** Horizontal panes: the left gutter (px) this pane's plot starts at, the figure's shared label column
+   *  in the leftmost pane (horizontal-panes.ts horizontalPanesGutter) and the label-less margin in the
+   *  others. Threaded into MarkContext.categoryGutter. Absent → the builder sizes its own. */
+  categoryGutter?: number;
+  /** Horizontal panes: the FIGURE's row order (category keys, horizontal-panes.ts sharedPaneRowOrder),
+   *  computed once over every drawn pane's rows. The pane draws its rows in it whatever order its own
+   *  data reaches them, so every bar sits on the row the leftmost pane labels (the A38 defect). Absent
+   *  → the pane's own order. */
+  sharedRowOrder?: string[];
+  /** Horizontal panes: the series every pane lays its rows out for (horizontal-panes.ts
+   *  sharedPaneSeries), so a grouped row's sub-row slots and the grouped-or-single decision are the
+   *  same in every pane. Absent → the pane's own series. */
+  sharedSeries?: string[];
 }
 
 function uniqueSeries(rows: PreparedRow[]): string[] {
@@ -293,7 +310,6 @@ export function renderPane(
   opts: RenderOptions = {},
   classNameSuffix?: string,
 ): PaneResult {
-  assertHorizontalPanesRendered(spec);
   spec = normalizeSpec(spec);
   const xType = spec.xAxisType;
   if (!xType) throw new Error("No xAxisType.");
@@ -328,7 +344,10 @@ export function renderPane(
   const monoBasis = monoStack && monoRows ? scopeToSeries(spec, monoRows) : undefined;
   // In the row order the full render sums them (assemblePaneResult sorts its rows the same way): a
   // series' sign is a float sum, so a different order can flip a near-cancelling one and swap shades.
-  if (monoBasis) sortByCategoryOrder(spec, monoBasis.dataInScope);
+  if (monoBasis) {
+    sortByCategoryOrder(spec, monoBasis.dataInScope);
+    if (opts.sharedRowOrder) sortToSharedRows(monoBasis.dataInScope, opts.sharedRowOrder, opts.sharedSeries);
+  }
   return assemblePaneResult(spec, paneOpts, classNameSuffix, adapter, cols, data, monoBasis);
 }
 
@@ -666,6 +685,41 @@ function sortByCategoryOrder(spec: ChartSpec, dataInScope: PreparedRow[]): void 
   dataInScope.sort((a, b) => rankOf(a) - rankOf(b));
 }
 
+/** Horizontal panes: `dataInScope` IN PLACE in the figure's row order (`rows`, category keys), and
+ *  within a row in the figure's series order (`series`), so every pane's band, stacks and DOM order
+ *  follow one order whatever order its own data arrives in. Stable: rows the orders do not name keep
+ *  their place after the named ones. */
+function sortToSharedRows(dataInScope: PreparedRow[], rows: string[], series: string[] | undefined): void {
+  const rowRank = new Map(rows.map((c, i) => [c, i] as const));
+  const seriesRank = new Map((series ?? []).map((s, i) => [s, i] as const));
+  const rank = (r: PreparedRow): number => rowRank.get(r._xc ?? "") ?? rows.length;
+  const sRank = (r: PreparedRow): number => seriesRank.get(r.series) ?? seriesRank.size;
+  dataInScope.sort((a, b) => rank(a) - rank(b) || sRank(a) - sRank(b));
+}
+
+/** The rows a horizontal bar, stack or dumbbell draws over `rows`, in drawn order, as category keys
+ *  (`_xc`): renderPane's own row prep, series scope and category order, then the band's grouping
+ *  (sections in `section_order`, else as reached; within one, as sorted). `sectionOf` maps each key to
+ *  its section (the section of its first row, as the marks read it), null when no row has one.
+ *  horizontal-panes.ts sharedPaneRowOrder runs it over every drawn pane's rows. Pure, no DOM. */
+export function drawnRowOrder(spec: ChartSpec, rows: TidyRow[]): { categories: string[]; sectionOf: Map<string, string> | null } {
+  spec = normalizeSpec(spec);
+  const xType = spec.xAxisType;
+  if (!xType) throw new Error("No xAxisType.");
+  const cols = resolveColumns(spec, rows);
+  const adapter = makeXAdapter(xType, spec.xAxisPolicy, undefined, spec.tooltip_x_format);
+  const { dataInScope } = scopeToSeries(spec, prepareRows(spec, rows, cols, adapter));
+  sortByCategoryOrder(spec, dataInScope);
+  const sectioned = isSectionedAxis(spec, dataInScope);
+  const categories = sectioned
+    ? sectionedRowOrder(spec, dataInScope, false)
+    : [...new Set(dataInScope.map((r) => r._xc).filter((c): c is string => !!c))];
+  if (!sectioned) return { categories, sectionOf: null };
+  const sectionOf = new Map<string, string>();
+  for (const r of dataInScope) if (r._xc && !sectionOf.has(r._xc)) sectionOf.set(r._xc, r._section ?? "");
+  return { categories, sectionOf };
+}
+
 /** Whether these rows draw a sectioned category axis: a horizontal bar, stack or dumbbell (the
  *  charts whose marks group rows into sections — marks/category-band.ts, marks/dumbbell.ts) with a
  *  section on some row. */
@@ -754,6 +808,7 @@ function assemblePaneResult(
   }
 
   sortByCategoryOrder(spec, dataInScope);
+  if (opts.sharedRowOrder) sortToSharedRows(dataInScope, opts.sharedRowOrder, opts.sharedSeries);
 
   // Y-axis: fold CI band bounds into the computed range when present, plus any horizontal
   // reference-line (yAxisPolicy.markers) values so a marker at/beyond the data extent gets a
@@ -1219,6 +1274,11 @@ function assemblePaneResult(
     ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
     // This pane's facet identity (per-pane small multiples) — for hooks.valueLabel's ctx.facet.
     ...(opts.paneFacetValue != null ? { facet: opts.paneFacetValue } : {}),
+    // Horizontal panes: the figure's label column, row order and series (see RenderOptions).
+    ...(opts.hideCategoryLabels ? { hideCategoryLabels: true } : {}),
+    ...(opts.categoryGutter != null ? { categoryGutter: opts.categoryGutter } : {}),
+    ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
+    ...(opts.sharedSeries ? { sharedSeries: opts.sharedSeries } : {}),
     // Programmatic render hooks (spec/hooks.ts) — only `valueLabel` is consumed by mark builders.
     ...(opts.hooks ? { hooks: opts.hooks } : {}),
   });

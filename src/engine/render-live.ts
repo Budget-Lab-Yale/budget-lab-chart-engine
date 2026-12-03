@@ -24,8 +24,9 @@ import { resolveTimelineOrientation, timelineHeight, timelineLegendRowCount } fr
 import { TL_GEOM } from "./timeline-layout.js";
 import { treemapHeight } from "./marks/treemap.js";
 import { TM_GEOM } from "./treemap-layout.js";
-import { normalizeSpec, assertHorizontalPanesRendered } from "./util.js";
+import { normalizeSpec, assertHorizontalPanesDrawnBy } from "./util.js";
 import { renderFigure, horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "./figure.js";
+import { horizontalPanes } from "../spec/facet-groups.js";
 import { renderLegend } from "./legend.js";
 import type { LegendHandle } from "./legend.js";
 import { CROSSHAIR_HIT_SELECTOR } from "./hover-classes.js";
@@ -267,13 +268,15 @@ const FIXED_CHART_HEIGHT = 400;
 /** Compute the live-mount height for a chart. Horizontal bars scale with the number of category
  *  band slots (grouped → nSeries bars per category; stacked/single → one), plus the fixed section
  *  gaps and taller rows for wrapped labels — via the shared engine helper `horizontalBarChartHeight`,
- *  so the single-chart and faceted-figure heights agree. Vertical / non-bar charts return the
+ *  so the single-chart and faceted-figure heights agree. Horizontal panes take one pane's height
+ *  (figurePaneHeight → horizontalPanesHeight): they sit side by side. Vertical / non-bar charts return the
  *  fixed default; a horizontal chart with few rows is shorter than it. A row-sized height includes
  *  the spec's `min_plot_height`; the fixed default does not, since its plot's bottom margin follows
  *  the width drawn: renderPane raises it there (`heightFromModel`). */
 export function computeChartHeight(spec: ChartSpec, rows: TidyRow[]): number {
-  assertHorizontalPanesRendered(spec);
   spec = normalizeSpec(spec);
+  // Horizontal panes: one pane's rows, the height every pane takes side by side.
+  if (horizontalPanes(spec)) return figurePaneHeight(spec, rows);
   // Timeline height is content-derived (label rows, or the stacked vertical column); renderChart
   // computes it again at the real width, so this is only the pre-draw estimate.
   if (spec.chartType === "timeline") return timelineHeight(spec, rows, 720);
@@ -383,7 +386,7 @@ export type ChartHandle = (() => void) & {
  *   observer for the SVG-widening case.)
  */
 export function mountChart(container: HTMLElement, opts: MountOptions): ChartHandle {
-  assertHorizontalPanesRendered(opts.spec);
+  assertHorizontalPanesDrawnBy(opts.spec, "live mount");
   const unique = normalizeSpec(opts.spec);
   if (unique !== opts.spec) opts = { ...opts, spec: unique };
   const cardHeight = resolveCardHeight(opts);

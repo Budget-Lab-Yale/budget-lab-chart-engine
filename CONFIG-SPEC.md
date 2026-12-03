@@ -1289,7 +1289,7 @@ horizontal `dumbbell` makes no panes: see **Facets on a horizontal dumbbell** be
 
 | field | type | notes |
 |---|---|---|
-| `small_multiples.columns` | integer | Grid column **count** (distinct from the `columns` role map). Default derived (≈ ceil(√n), capped). On [horizontal panes](#horizontal-panes) a value other than the number of panes drawn is a validation error. |
+| `small_multiples.columns` | integer | Grid column **count** (distinct from the `columns` role map). Default derived (≈ ceil(√n), capped). On [horizontal panes](#horizontal-panes) the default is the number of panes drawn, so they sit in one row, and any other value is a validation error. |
 | `small_multiples.mode` | enum | `shared` (one y-scale, y-labels in the left column only — default) \| `per-pane` (each pane its own y-scale/units). **In either mode, panes on a `temporal`, `quarterly` or `numeric` x-axis share one x range**: the union of every pane's own (on a `temporal` or `quarterly` axis that includes any marker, band or callout reaching past a pane's data; a `numeric` axis fits its data), so the panes' axes line up even when one pane's data starts later. A `categorical` x-axis keeps each pane's own categories (to align panes with a category missing, add rows with a blank value for it, plus `x_order`), and a `histogram` keeps its own binning rules. On [horizontal panes](#horizontal-panes) only `shared` is accepted: `per-pane` is a validation error. |
 | `small_multiples.pane_order` | array | Pane render order + inclusion filter. A series whose rows sit only in panes it leaves out is drawn nowhere and gets no legend row. Colours and point markers still count that series, so every drawn series keeps the colour and marker it has with those panes included. A `columns.shape` value (a shape column that is not the series) found only in those panes gets no shape-legend row and, unlike a series, takes no marker position: shapes are numbered over the drawn panes only, as each pane numbers its own. |
 | `small_multiples.pane_titles` | object | `{ <facetValue>: "Display title" }`. Falls back to the raw facet value. |
@@ -1336,6 +1336,28 @@ Validation adds these rules:
   `section_order` leaves out and a series `series_order` leaves out are not compared.
 - `annotations.yAxis` and `yAxisPolicy.markers` stay errors, as on every horizontal chart: a
   value-axis reference line is an `annotations.xAxis` entry, which takes `facet`.
+
+The panes sit side by side in one row, in `pane_order`:
+
+- **One label column.** The leftmost pane carries the category labels, in a column to its left as
+  wide as a single chart of its rows would make it; the other panes draw none. Every pane's plot is
+  the same width, with a 20px gap between one pane and the next.
+- **One row order.** Every pane draws the same rows in the same order, so a bar always sits on the
+  row its label names: `x_order`, then the order in which the leftmost pane's rows reach the
+  categories, whatever order another pane's rows arrive in.
+- **One value axis.** Every pane draws its own value-axis ticks on one shared range, the union of
+  the ranges the panes would take alone.
+- **Bars.** When `columns.series` is the facet column, each pane draws one bar per row, in its facet
+  value's colour. Otherwise each row holds one bar per series (or one stack), each series in the
+  same place in every pane: in `series_order`, else in the order the rows first reach the series. A
+  blank value cell draws nothing, and its row keeps its place.
+- **Height.** As tall as one pane's rows would be as a single chart, not multiplied by the number of
+  panes. `min_plot_height` floors each pane's plot area.
+- **Annotations.** An `annotations.xAxis` line with `facet` draws only in that pane; one without
+  draws in every pane.
+
+`renderFigure` draws horizontal panes. `mountChart` and the PNG export do not draw them yet: they
+throw an error naming the live mount or the PNG export.
 
 ### Section axis (horizontal charts)
 

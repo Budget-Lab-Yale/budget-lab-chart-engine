@@ -16,6 +16,7 @@ import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
 import { isHorizontalDumbbell as isHorizontalDumbbellSpec } from "../spec/dumbbell-orientation";
 import { figurePaneValues } from "../spec/panes";
+import { horizontalPanes, horizontalPaneCount } from "../spec/facet-groups";
 import { hasRowFilter, filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "../spec/title";
 import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
@@ -27,7 +28,15 @@ import { buildColorMap, seriesGroupColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
 import type { LegendItem, ShapeLegendItem } from "./legend-items";
 import type { SharedXDomain } from "./x-adapter";
-import { resolveValueAffixes, normalizeSpec, assertHorizontalPanesRendered } from "./util";
+import { resolveValueAffixes, normalizeSpec } from "./util";
+import {
+  sharedPaneRowOrder,
+  sharedPaneSeries,
+  horizontalPanesGutter,
+  horizontalPaneTitleDx,
+  HPANE_GAP,
+  type PaneRowOrder,
+} from "./horizontal-panes";
 import { dumbbellRowExtent } from "./marks/dumbbell";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
 import { rowBandGeometry, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
@@ -198,8 +207,9 @@ function fitRowsUnder(
 
 /** Whether a chart's height grows with its category rows: horizontal bar/stacked, and a horizontal
  *  dumbbell (orientation omitted included). The one predicate the live mount (computeChartHeight)
- *  and the PNG export (buildExportSvg) both ask, so the two cannot drift apart. Such a chart is
- *  never a small-multiples figure: `columns.facet` is rejected on it (spec/facet-groups.ts). */
+ *  and the PNG export (buildExportSvg) both ask, so the two cannot drift apart. With `columns.facet`
+ *  a horizontal bar or stack is horizontal panes, each pane sized by horizontalPanesHeight; a
+ *  horizontal dumbbell rejects `columns.facet` (spec/facet-groups.ts). */
 export function growsWithRows(spec: ChartSpec): boolean {
   return (
     ((spec.chartType === "bar" || spec.chartType === "stacked") && spec.orientation === "horizontal") ||
@@ -224,7 +234,6 @@ export function horizontalBarChartHeight(spec: ChartSpec, rows: TidyRow[], opts:
   rows = inSectionOrder(spec, cols, rows);
   const keyOf = rowCategoryKey(rows, cols);
   const categories = orderedCategories(rows, keyOf, spec);
-  const nCats = Math.max(1, categories.length);
   const series = new Set<string>();
   for (const r of rows) {
     const s = cols.series ? (r[cols.series] as string) : "";
@@ -232,10 +241,57 @@ export function horizontalBarChartHeight(spec: ChartSpec, rows: TidyRow[], opts:
   }
   const nSeries =
     spec.series_order && spec.series_order.length ? spec.series_order.length : Math.max(1, series.size);
-  const grouped = spec.chartType === "bar" && nSeries > 1;
   const nSections = cols.section ? countSections(rows, keyOf, cols.section, spec, categories) : 0;
+  return rowSizedHeight(spec, rows, { categories, nSeries, nSections, indented: Boolean(cols.section) }, opts);
+}
+
+/** The height (px) of every pane of a horizontal-panes figure (renderFigure, and the live mount and
+ *  PNG export through figurePaneHeight): a row-sized chart of ONE pane's rows, the figure's shared rows
+ *  (`order`, horizontal-panes.ts sharedPaneRowOrder) at that chart's pitch. Not multiplied by the
+ *  panes: they sit side by side. A row holds one bar per series of `sharedPaneSeries`, so a figure whose
+ *  panes are coloured by their facet sizes one bar a row, never one per pane. The spec's
+ *  `min_plot_height` floors each pane's plot area (horizontalBarChartHeight's floor), and `maxHeight`
+ *  fits the rows as it does there. */
+export function horizontalPanesHeight(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  order: PaneRowOrder,
+  opts: { maxHeight?: number } = {},
+): number {
+  spec = normalizeSpec(spec);
+  const cols = resolveColumns(spec, rows);
+  const facet = cols.facet as string;
+  const first = figurePaneValues(spec, rows, facet)[0] ?? "";
+  const paneRows = inSectionOrder(spec, cols, rows.filter((r) => (r[facet] as string) === first));
+  const sectionOf = order.sectionOf;
+  const nSections = sectionOf ? new Set(order.categories.map((c) => sectionOf.get(c))).size : 0;
+  return rowSizedHeight(
+    spec,
+    paneRows,
+    {
+      categories: order.categories,
+      nSeries: Math.max(1, sharedPaneSeries(spec, rows, first).length),
+      nSections,
+      indented: Boolean(cols.section),
+    },
+    opts,
+  );
+}
+
+/** The row-sized height model over a chart's drawn rows (`categories`, in order), `nSeries` bars to a
+ *  grouped bar's row and `nSections` sections; `indented` when its labels sit under section headers.
+ *  `rows` are the chart's own, read only for the fitted floor of its row marks (rowMarksPx). */
+function rowSizedHeight(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  shape: { categories: string[]; nSeries: number; nSections: number; indented: boolean },
+  opts: { maxHeight?: number },
+): number {
+  const { categories, nSeries, nSections } = shape;
+  const nCats = Math.max(1, categories.length);
+  const grouped = spec.chartType === "bar" && nSeries > 1;
   // Sectioned labels are indented; the gutter grows by the indent, so the text width is unchanged.
-  const indent = cols.section ? SECTION_LABEL_INDENT : 0;
+  const indent = shape.indented ? SECTION_LABEL_INDENT : 0;
   const gutter = horizontalLeftGutter(categories, { fontSize: FACETED_CAT_LABEL_PX, indent });
   const maxLabelLines = categories.reduce(
     (m, c) => Math.max(m, labelLineCount(categoryText(c), gutter - GUTTER_TEXT_PAD - indent, FACETED_CAT_LABEL_PX)),
@@ -262,12 +318,16 @@ export function horizontalBarChartHeight(spec: ChartSpec, rows: TidyRow[], opts:
   return floored(fitRowsUnder(natural, opts.maxHeight, nCats, minRowSlotPx(barsPerCat, maxLabelLines, marksPx), gapsPx, band));
 }
 
-/** Fixed per-pane px height for a small-multiples figure, by chart type — the single source of
- *  truth shared by the live figure mount (render-live) and the PNG export (export-png), so the
- *  two can't drift (the export previously omitted waterfall's taller pane, squashing it to 240).
- *  A horizontal bar, stack or dumbbell is never a figure (`columns.facet` is rejected on it), so a dumbbell
- *  pane here is a vertical one. */
-export function figurePaneHeight(spec: ChartSpec): number {
+/** Per-pane px height for a small-multiples figure — the single source of truth shared by the live
+ *  figure mount (render-live) and the PNG export (export-png), so the two can't drift (the export
+ *  previously omitted waterfall's taller pane, squashing it to 240). Fixed by chart type, except that
+ *  horizontal panes are row-sized (horizontalPanesHeight) and need the `rows`. A horizontal dumbbell is
+ *  never a figure (`columns.facet` is rejected on it), so a dumbbell pane here is a vertical one. */
+export function figurePaneHeight(spec: ChartSpec, rows?: TidyRow[]): number {
+  if (horizontalPanes(spec)) {
+    if (!rows) throw new Error("figurePaneHeight: horizontal panes are sized to their rows; pass the rows.");
+    return horizontalPanesHeight(spec, rows, sharedPaneRowOrder(spec, rows));
+  }
   if (spec.chartType === "waterfall") return 420;
   if (spec.chartType === "dotplot" || spec.chartType === "bar" || spec.chartType === "stacked" || spec.chartType === "dumbbell") return 320;
   return 240;
@@ -449,6 +509,13 @@ export interface FigurePane {
    *  single-series figure draws no legend but still tooltips. Per-pane, not figure-level, because
    *  per-pane mode resolves colours independently. See legend-items.ts buildSeriesKeyRows. */
   seriesKeyRows?: LegendItem[];
+  /** Horizontal panes only: the figure's row order (category keys, top to bottom), the same in every
+   *  pane (horizontal-panes.ts sharedPaneRowOrder). Undefined on every other figure. */
+  rowOrder?: string[];
+  /** Horizontal panes only: the x (px) within the pane's cell where its title starts, the pane's plot
+   *  edge: the label column's width in the leftmost pane, the label-less margin in the others.
+   *  Undefined on every other figure. */
+  titleDx?: number;
 }
 
 export interface FigureRenderResult {
@@ -465,6 +532,10 @@ export interface FigureRenderResult {
    *  `1fr` columns). The live grid sets `grid-template-columns` to these px widths and the PNG
    *  export places each pane in a cell of this width. */
   columnWidths?: number[];
+  /** Horizontal panes only: each pane's px height (length === panes.length), one value for every
+   *  pane, since they sit side by side: horizontalPanesHeight, or the caller's `height`. Undefined on
+   *  every other figure, whose panes take the caller's height. */
+  paneHeights?: number[];
   legendItems: LegendItem[] | null;
   /** Point-chart figures with dual color/shape encoding: the SHAPE legend rows (else null). */
   shapeLegendItems?: ShapeLegendItem[] | null;
@@ -491,6 +562,16 @@ export interface FigureRenderResult {
 function seriesPresentIn(series: string[], rows: TidyRow[], seriesCol: string | null | undefined): string[] {
   const present = new Set(rows.map((r) => (seriesCol ? (r[seriesCol] ?? "") : SINGLE_SERIES_KEY)));
   return series.filter((s) => present.has(s));
+}
+
+/** A horizontal-panes figure's layout, decided once over the rows it draws: the one row order, the
+ *  label column's width and each pane's series (horizontal-panes.ts). */
+function horizontalPanesLayout(
+  spec: ChartSpec,
+  rows: TidyRow[],
+): { order: PaneRowOrder; gutter: number; series: (paneValue: string) => string[] } {
+  const order = sharedPaneRowOrder(spec, rows);
+  return { order, gutter: horizontalPanesGutter(spec, order), series: (v) => sharedPaneSeries(spec, rows, v) };
 }
 
 /** Whether a figure's panes share one x range: every continuous axis, in both modes. A categorical
@@ -751,7 +832,6 @@ export function renderFigure(
   rows: TidyRow[],
   opts: RenderOptions = {},
 ): FigureRenderResult {
-  assertHorizontalPanesRendered(spec);
   // Throws for a horizontal dumbbell's columns.facet (spec/facet-groups.ts).
   spec = normalizeSpec(spec);
   const sm = spec.small_multiples;
@@ -820,17 +900,25 @@ export function renderFigure(
   // every pane's renderPane via opts.binThresholds.
   const binThresholds = figureBinThresholds(spec, allRows, cols, mode);
 
-  // A horizontal bar, stacked or dumbbell chart never reaches here: on a dumbbell `columns.facet` is
-  // rejected (spec/facet-groups.ts) and normalizeSpec at the top throws, and horizontal panes are
-  // refused at the top until they render (assertHorizontalPanesRendered). So every figure is a
-  // vertical (or non-categorical) grid, with no category gutter, row-sized height or sections.
+  // A horizontal dumbbell never reaches here: `columns.facet` is rejected on it (spec/facet-groups.ts)
+  // and normalizeSpec at the top throws. A horizontal bar or stack is horizontal panes (`hp`, below);
+  // every other figure is a vertical (or non-categorical) grid, with no category gutter, row-sized
+  // height or sections.
   const keyOf = rowCategoryKey(rows, cols);
-  const effHeight = opts.height;
 
   // 1. Partition + order panes (see figurePaneValues).
   const paneValues = figurePaneValues(spec, rows, facetField);
 
   if (!paneValues.length) throw new Error("No panes: facet_field produced no values in scope.");
+
+  // Horizontal panes (horizontal-panes.ts): ONE row order, label column and series list for the whole
+  // figure, so every pane draws the same rows in the same places. Without a caller's height the panes
+  // take the height of one pane's rows (horizontalPanesHeight), the engine's own (heightFromModel).
+  const hp = horizontalPanes(spec) ? horizontalPanesLayout(spec, rows) : undefined;
+  if (hp && opts.height == null) {
+    opts = { ...opts, height: horizontalPanesHeight(spec, rows, hp.order), heightFromModel: true };
+  }
+  const effHeight = opts.height;
   // The panes the axes are probed over: every pane of the unfiltered figure, so a pane an option
   // empties still holds the shared axes where they were.
   const allPaneValues = filtering ? figurePaneValues(spec, allRows, facetField) : paneValues;
@@ -877,14 +965,17 @@ export function renderFigure(
   // default — which is a SINGLE ROW when pane_widths is set (variable widths are per-column across
   // one row of panes), and the ≈ceil(sqrt(n)) grid otherwise. Clamp to [1, paneValues.length].
   const variableWidths = sm.pane_widths != null && sm.pane_widths !== "equal";
+  // Horizontal panes default to one row of all their panes.
   const requestedColumns =
     opts.columns && opts.columns > 0
       ? opts.columns
       : sm.columns && sm.columns > 0
         ? sm.columns
-        : variableWidths
-          ? paneValues.length
-          : defaultColumns(paneValues.length);
+        : hp
+          ? horizontalPaneCount(spec, rows)
+          : variableWidths
+            ? paneValues.length
+            : defaultColumns(paneValues.length);
   const columns = Math.max(1, Math.min(requestedColumns, paneValues.length));
   const gridRows = Math.ceil(paneValues.length / columns);
 
@@ -1158,7 +1249,9 @@ export function renderFigure(
   // mini-SVGs instead of one faceted SVG). Each pane gets a distinct deterministic
   // classNameSuffix ("p0", "p1", …) so clip-path ids stay unique across the composed DOM, and
   // `pane: true` thins its line stroke.
-  if (mode === "per-pane") {
+  // Horizontal panes always share their value axis (validation rejects per-pane), so they take the
+  // shared path below whatever the mode says.
+  if (mode === "per-pane" && !hp) {
     // Variable pane widths in per-pane mode: distribute the inner data width by the resolved
     // weights, but EVERY column keeps its own full y-label gutter (independent axes). Absent
     // (equal) ⇒ leave widths undefined so the live grid uses equal `1fr` columns as before.
@@ -1229,6 +1322,36 @@ export function renderFigure(
     (filtering
       ? selectionYDomains({ ...(binThresholds ? { binThresholds } : {}), ...(sharedX ? { sharedX } : {}) }).shared
       : undefined) ?? unionValueDomain(probes);
+
+  // Horizontal panes: one row, the label column left of the first pane and HPANE_GAP between panes,
+  // every plot the same width (sharedColumnWidths with the label column as col 0's margin). Each pane
+  // draws the figure's rows and series on the shared value axis; only the leftmost labels the rows.
+  if (hp) {
+    const { colWidths: hpWidths } = sharedColumnWidths(availW, columns, HPANE_GAP, hp.gutter);
+    const rendered = renderPanes((col, value) => {
+      const series = hp.series(value);
+      return {
+        yDomain: sharedYDomain,
+        width: hpWidths[col],
+        categoryGutter: col === 0 ? hp.gutter : SHARED_LABELLESS_MARGIN_LEFT,
+        ...(col > 0 ? { hideCategoryLabels: true } : {}),
+        sharedRowOrder: hp.order.categories,
+        sharedSeries: series,
+        // What the pane draws: a pane coloured by its facet is one series, whatever the figure's count.
+        chartSeriesCount: series.length,
+      };
+    });
+    const result = figureResult("shared", rendered, hpWidths);
+    return {
+      ...result,
+      panes: result.panes.map((p, i) => ({
+        ...p,
+        rowOrder: hp.order.categories,
+        titleDx: horizontalPaneTitleDx(i % columns, hp.gutter),
+      })),
+      paneHeights: result.panes.map(() => effHeight as number),
+    };
+  }
 
   // 3. Per-row width math (single source: sharedColumnWidths). The label-less (non-leftmost)
   //    columns drop the label gutter for a small left margin; column OUTER widths are made unequal

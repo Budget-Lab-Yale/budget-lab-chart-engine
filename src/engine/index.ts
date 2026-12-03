@@ -9,7 +9,7 @@ import type { ChartSpec, ValueAffixes } from "../spec/types";
 import type { NetMode } from "../spec/bar-stack";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow } from "./marks/index";
-import { normalizeSpec, assertHorizontalPanesRendered } from "./util";
+import { normalizeSpec } from "./util";
 import type { OverlayTooltipLine } from "./overlays";
 import { renderPane } from "./pane";
 import type { RenderOptions } from "./pane";
@@ -88,7 +88,6 @@ export function renderChart(
   rows: TidyRow[],
   opts: RenderOptions = {},
 ): RenderResult {
-  assertHorizontalPanesRendered(spec);
   spec = normalizeSpec(spec);
   // Timeline draws its own SVG (no Plot frame, no value axis): branch before renderPane so no
   // existing chart type's path runs any timeline code.

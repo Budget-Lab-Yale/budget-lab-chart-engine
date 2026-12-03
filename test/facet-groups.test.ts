@@ -14,7 +14,6 @@ import { buildExportSvg } from "../src/embed/export-png";
 import { INNER_W } from "../src/embed/figure-chrome";
 import { validateChart, validateSpec } from "../src/spec/validate";
 import { HORIZONTAL_DUMBBELL_FACET_ERROR } from "../src/spec/facet-groups";
-import { HORIZONTAL_PANES_NOT_RENDERED } from "../src/engine/util";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -107,28 +106,6 @@ describe("columns.facet on a horizontal dumbbell is rejected; columns.section is
           expect(host.querySelector("svg")).toBeNull();
         }
       });
-    });
-  }
-});
-
-// TEMPORARY (1.22.0 Task 13 replaces this with the panes' render tests; the state never ships): a
-// horizontal bar or stacked chart with columns.facet validates as horizontal panes, and every exported
-// render entry refuses it until they render.
-describe("horizontal panes: render entries refuse them until they render", () => {
-  for (const chartType of ["bar", "stacked"] as const) {
-    it(chartType, () => {
-      const faceted = make(FACETED, { chartType, orientation: "horizontal" });
-      for (const spec of [faceted, withoutSmallMultiples(faceted)]) {
-        expect(() => renderChart(spec, ROWS, { width: 720 })).toThrow(HORIZONTAL_PANES_NOT_RENDERED);
-        expect(() => renderPane(spec, ROWS, { width: 720 })).toThrow(HORIZONTAL_PANES_NOT_RENDERED);
-        expect(() => renderFigure(spec, ROWS, { width: 720 })).toThrow(HORIZONTAL_PANES_NOT_RENDERED);
-        expect(() => buildExportSvg(spec, ROWS)).toThrow(HORIZONTAL_PANES_NOT_RENDERED);
-        expect(() => computeChartHeight(spec, ROWS)).toThrow(HORIZONTAL_PANES_NOT_RENDERED);
-        const host = document.createElement("div");
-        document.body.appendChild(host);
-        expect(() => mountChart(host, { spec, rows: ROWS, width: INNER_W })).toThrow(HORIZONTAL_PANES_NOT_RENDERED);
-        expect(host.querySelector("svg")).toBeNull();
-      }
     });
   }
 });

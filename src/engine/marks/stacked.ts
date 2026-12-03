@@ -124,8 +124,9 @@ export function buildStackedMarks(
   const catFont = horizontal ? FACETED_CAT_LABEL_PX : TBL.size.axis;
   const normalize = spec.barStack?.normalize === true;
 
-  // Category domain in data-encounter order (declaration order is authoritative).
-  const categories = encounterCategories(data, catField);
+  // Category domain in data-encounter order (declaration order is authoritative). Horizontal panes
+  // take the figure's one row order instead (ctx.sharedRowOrder), so their rows align.
+  const categories = ctx.sharedRowOrder ?? encounterCategories(data, catField);
 
   // Visual stack order override (barStack.stackOrder): Plot stacks positives upward from zero in
   // DATA order, so reordering the rows sets the bottom→top order. Stable-sort by the configured
@@ -436,17 +437,19 @@ export function buildStackedMarks(
   if (horizontal) {
     // Responsive left gutter so the longest category label is not clipped (see bar.ts); sized to
     // the (now larger, faceted-matching) catFont so the wider glyphs still fit.
-    const gutter = bandGutter(categories, catFont, sectioned);
+    // A horizontal pane takes its figure's gutter, and only the leftmost pane draws the labels.
+    const gutter = bandGutter(categories, catFont, sectioned, ctx.categoryGutter);
+    const hideLabels = ctx.hideCategoryLabels === true;
     const bandLayer = sectioned
       ? {
           // One inner slot per fy row, padding 0: the bar fills its row (the inter-row padding lives
           // on fy), as on a sectioned single-series bar.
           yScaleOpts: { type: "band", domain: [SINGLE_SLOT], padding: 0, axis: null },
-          ...fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: spec.x_axis_ticks }),
+          ...fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: spec.x_axis_ticks, ...(hideLabels ? { hideLabels } : {}) }),
         }
       : {
           yScaleOpts: { type: "band", domain: categories, padding: HSTACK_BAND_PADDING, axis: null },
-          xAxisMarks: tblBandYAxis(categories, gutter, catFont),
+          xAxisMarks: hideLabels ? [] : tblBandYAxis(categories, gutter, catFont),
           marginLeft: gutter,
           // The value axis is at the bottom: a horizontal bar's margins, not the vertical category margin.
           ...horizontalValueAxisMargins(spec.x_axis_ticks),
@@ -458,7 +461,7 @@ export function buildStackedMarks(
         { selector: 'g[aria-label="bar"] rect', seriesOrder: rectSeriesOrder, fill: true },
         ...netTagging,
         // Hover-accent hook (task 17): labels are drawn in drawn order (fy facet order when sectioned).
-        { selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [], categoryOrder: band.drawnOrder },
+        ...(hideLabels ? [] : [{ selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [] as string[], categoryOrder: band.drawnOrder }]),
       ],
       dashedNames: new Set<string>(),
       ...bandLayer,

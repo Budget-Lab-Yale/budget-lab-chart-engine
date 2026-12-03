@@ -74,7 +74,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `mode: per-pane`, `pane_widths` and `coordinated_cursor` are errors there. State of Tariffs'
   archived consumer-prices specs (`mode: shared, columns: 2`) are valid. A horizontal dumbbell still
   rejects `columns.facet` (1.19.0 **Newly rejected**, which this narrows for bar and stacked). No
-  existing figure changes: every such spec was a validation error.
+  existing figure changes: every such spec was a validation error. `renderFigure` draws them: one
+  row (the `small_multiples.columns` default), category labels in a column left of the first pane
+  only, equal plots 20px apart, one row order for every pane (so a pane whose data lists its rows in
+  another order still puts each bar on its label's row), one shared value axis, the height of one
+  pane's rows, facet-scoped `annotations.xAxis` per pane. `FigurePane` gains `rowOrder` and
+  `titleDx`, `FigureRenderResult` gains `paneHeights`, and `figurePaneHeight` takes the rows. The
+  live mount and the PNG export do not draw them yet and throw.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains
