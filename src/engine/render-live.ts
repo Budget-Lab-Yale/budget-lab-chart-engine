@@ -143,7 +143,9 @@ const FIXED_CHART_HEIGHT = 400;
  *  band slots (grouped → nSeries bars per category; stacked/single → one), plus the fixed section
  *  gaps and taller rows for wrapped labels — via the shared engine helper `horizontalBarChartHeight`,
  *  so the single-chart and faceted-figure heights agree. Vertical / non-bar charts return the
- *  fixed default; a horizontal chart with few rows is shorter than it. */
+ *  fixed default; a horizontal chart with few rows is shorter than it. A row-sized height includes
+ *  the spec's `min_plot_height`; the fixed default does not, since its plot's bottom margin follows
+ *  the width drawn: renderPane raises it there (`heightFromModel`). */
 export function computeChartHeight(spec: ChartSpec, rows: TidyRow[]): number {
   spec = normalizeSpec(spec);
   // Timeline height is content-derived (label rows, or the stacked vertical column); renderChart
@@ -962,7 +964,8 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
   // Dot-plot AND bar/stacked panes render ~33% taller (320); waterfall panes taller still (420) to
   // clear rotated step labels; line/scatter keep the default (240). Single source of truth shared
   // with the PNG export (export-png.ts) so the two paths can't drift. (A horizontal bar, stack or
-  // dumbbell is never a figure: `columns.facet` is rejected on it, spec/facet-groups.ts.)
+  // dumbbell is never a figure: `columns.facet` is rejected on it, spec/facet-groups.ts.) It is the
+  // engine's height (`heightFromModel` below), so each pane raises it to its `min_plot_height`.
   const figHeight = figurePaneHeight(spec);
 
   const drawGrid = (outerWidth: number, renderPhase?: "mount" | "resize" | "reselect"): void => {
@@ -1000,6 +1003,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
             gridWidth: gridW,
             gridGap: GRID_GAP,
             height: figHeight,
+            heightFromModel: true,
             columns: cols,
             hooks: opts.hooks,
             ...(accentColor ? { accentColor } : {}),
@@ -1008,6 +1012,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
         : renderFigure(spec, rows, {
             width: paneW,
             height: figHeight,
+            heightFromModel: true,
             columns: cols,
             hooks: opts.hooks,
             ...(accentColor ? { accentColor } : {}),

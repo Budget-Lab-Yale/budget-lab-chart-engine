@@ -713,7 +713,7 @@ export function buildExportSvg(
     // The plot's own height. A right-hand legend never changes it: the live card keeps
     // computeChartHeight's height beside a taller legend column, so stretching the plot here moved
     // every row of the download away from the page (Ruling 71).
-    const plotHeight = contentHeight;
+    let plotHeight = contentHeight;
     // A right-hand legend column is laid out beside the plot but is NOT bounded by it: enough
     // series, or enough wrapped labels, and it runs past the plot's bottom — over the x-axis
     // title, note and source, and then off the frame. Measure it first (same routine that draws
@@ -756,13 +756,21 @@ export function buildExportSvg(
     const rendered = renderChart(spec, rows, {
       width: chartW,
       height: plotHeight,
-      // The download takes no host height: a row-sized chart's is horizontalBarChartHeight's.
-      ...(rowSized ? { heightFromModel: true } : {}),
+      // The download takes no host height: a row-sized chart's is horizontalBarChartHeight's, and
+      // renderPane raises a frame-filling chart's to its `min_plot_height`. The flag moves nothing
+      // else off a row-sized chart: the section gaps it also governs are only a row-sized chart's.
+      heightFromModel: true,
       ...finalPassOpts(finalInput, opts.hooks),
       ...(tlFrame?.budgetWidth !== undefined ? { timelineBudgetWidth: tlFrame.budgetWidth } : {}),
       ...(treemapCap !== undefined ? { treemapMaxHeight: treemapCap } : {}),
     });
     const chartSvg = rendered.svg;
+    // A `min_plot_height` the frame leaves short raised the plot: the chart region, and H_eff with
+    // it, grow to the height drawn. (A row-sized chart's floor is already in its height above.)
+    if (spec.min_plot_height != null && !rowSized && !isTimeline && !isTreemap) {
+      plotHeight = Math.max(plotHeight, Number(chartSvg.getAttribute("height")) || 0);
+      contentHeight = plotHeight;
+    }
     chartSvg.setAttribute("x", String(MARGIN));
     chartSvg.setAttribute("width", String(chartW));
     // A timeline keeps its own layout height (its `plotHeight` is only the pre-draw estimate). A
@@ -817,7 +825,8 @@ export function buildExportSvg(
     // Every pane of a figure takes this one height (row-sized chart types are never figures), so
     // fillPanes sizes all grid rows equally to fill the frame, growing or shrinking them, but never
     // below MIN_CHART_H: there the panes stop and the output comes out taller than the frame. Without
-    // a frame it is a no-op.
+    // a frame it is a no-op. A pane raises the height it is given to its `min_plot_height`
+    // (`heightFromModel`); the grid below lays out each pane at the height it drew.
     const paneChartH0 = figurePaneHeight(spec);
     const fillPanes = frame?.fillPanes === true;
     const isShared = (spec.small_multiples?.mode ?? "shared") === "shared";
@@ -828,11 +837,11 @@ export function buildExportSvg(
     const equalPaneW = Math.floor((FIW - COL_GAP * (cols - 1)) / cols);
     const renderAt = (paneChartH: number, hooks: RenderHooks | undefined): FigureRenderResult =>
       isShared
-        ? renderFigure(spec, rows, { gridWidth: FIW, gridGap: COL_GAP, height: paneChartH, columns: cols, ...finalPassOpts(finalInput, hooks) })
+        ? renderFigure(spec, rows, { gridWidth: FIW, gridGap: COL_GAP, height: paneChartH, heightFromModel: true, columns: cols, ...finalPassOpts(finalInput, hooks) })
         : // `width` is each equal pane's width; `gridWidth`/`gridGap` are the row a per-pane
           // `pane_widths` is split across (perPaneColumnWidths). Without pane_widths renderFigure
           // reads only `width`, so equal per-pane figures are unchanged.
-          renderFigure(spec, rows, { width: equalPaneW, gridWidth: FIW, gridGap: COL_GAP, height: paneChartH, columns: cols, ...finalPassOpts(finalInput, hooks) });
+          renderFigure(spec, rows, { width: equalPaneW, gridWidth: FIW, gridGap: COL_GAP, height: paneChartH, heightFromModel: true, columns: cols, ...finalPassOpts(finalInput, hooks) });
     // Pane titles wrap at word boundaries to their column, as the live grid's title block does; a
     // title that fits is drawn exactly as written. A grid row's title band is as tall as its
     // tallest title, so the panes of a row stay level. The column widths are the rendered figure's,
@@ -879,10 +888,10 @@ export function buildExportSvg(
       colX.push(acc);
       acc += colWidth(c) + COL_GAP;
     }
-    // Per-pane height: each pane's own rendered height (always set by renderFigure, to paneChartH).
+    // Per-pane height: each pane's own rendered height (paneChartH, or its `min_plot_height` floor).
     const paneH = (i: number): number =>
       Number((fig.panes[i]?.svg as SVGSVGElement | undefined)?.getAttribute("height")) || paneChartH;
-    // Each grid ROW's height = the tallest pane in that row (every pane is paneChartH tall).
+    // Each grid ROW's height = the tallest pane in that row.
     const rowHeights: number[] = [];
     for (let r = 0; r < gridRows; r++) {
       let h = 0;

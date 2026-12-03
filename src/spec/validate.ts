@@ -1146,6 +1146,8 @@ export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   "rug", "points", "projected_style", "valueLabels", "barStack", "waterfall", "histogram",
   "series_marker", "connector", "dot_radius", "gap_annotation", "value_axis_title", "value_format",
   "highlightSeries", "chrome", "small_multiples", "treemap", "series_groups",
+  // A timeline's height is its content's (label rows or the vertical column); no plot area to floor.
+  "min_plot_height",
   // Drawn only as a heading in the shape-legend layout, and a timeline has no shape legend.
   "color_legend_title",
 ];
@@ -1207,6 +1209,8 @@ export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
   "projected_style", "orientation", "valueLabels", "barStack", "waterfall", "histogram", "timeline",
   "series_marker", "connector", "dot_radius", "gap_annotation", "value_axis_title", "highlightSeries",
   "small_multiples", "series_groups",
+  // A treemap's height follows its width; no plot area to floor.
+  "min_plot_height",
   // A treemap shades each group's tiles within a band around the group's colour, so groups on
   // adjacent ramp tiers would share shades.
   "series_ramp",

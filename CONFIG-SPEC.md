@@ -218,6 +218,7 @@ combinations the spec is a validation error rather than left unchecked.
 | `yAxisPolicy.includeZero` | boolean | When `true`, extend the fitted y-domain to 0. A pinned `min` or `max` still sets its own end, so only an end left unpinned extends; with both pinned it has no effect. |
 | `yAxisPolicy.tickCount` | integer | Approximate target number of y-ticks. Default 5. |
 | `yAxisPolicy.autoWiden.step` | number | `line`, `scatter` and `dotplot` only; every other chart type ignores it. When the data, an `annotations.yAxis` marker or an `annotations.points` callout lies past `max` (above it on an ascending axis, below it on a reversed one, where `max` is the numeric floor), move `max` out to the next multiple of `step`; where the value divided by `step` is too large to represent (a `step` tiny beside the value, e.g. `1e-320`), `max` moves to the value itself. `step` must be greater than 0 (validation rejects 0 and below). `min` is never widened. |
+| `min_plot_height` | integer | A floor, in px, on the height of the **plot area**: the chart's height less its top and bottom margins, so the title, legend, note and source and the x-axis tick labels below the plot do not count toward it. At least 1. Wherever the engine picks the height (a live chart mounted without `height`, each pane of a small-multiples figure, and the PNG export), the chart is drawn taller until its plot area reaches the floor; a plot already that tall is unchanged, so it never shrinks a chart. On a horizontal `bar`, `stacked` or `dumbbell` chart it raises the height the rows give (a two-row stack can keep a 320px plot). In the PNG export, a floor taller than the plot the frame leaves grows the image past the frame, a `frame` with `fitRows` or `fillPanes` included. An explicit `MountOptions.height` wins: the chart is drawn at that height (see [`height`](#height)). A validation error on `timeline` and `treemap`, which size to their content. |
 
 **Truncating the axis below the data.** When `min`/`max` cut into the data, **every chart type**
 with a value axis (all but `timeline` and `treemap`, which reject `yAxisPolicy`) clips its marks to the plot frame: the geometry runs to its true crossing with the axis edge and
@@ -1401,7 +1402,8 @@ are drawn with or without the hook. `test/hooks-position-tick-label.test.ts` gat
 identical output.** The export re-renders into its own frame, chosen without reference to the card:
 the chart is drawn at the export's own chart width (920px, less the right-hand legend column where
 there is one, and 280–560px on a vertical `timeline` — see [Timeline options](#timeline-options)) and
-at a height the export computes (on most chart types, what the fixed frame leaves after its chrome;
+at a height the export computes (on most chart types, what the fixed frame leaves after its chrome,
+or more where `min_plot_height` asks for it;
 on a timeline or a treemap, its content's height, as on screen), where the live chart is sized to
 the card. So
 the SVG handed to the hook usually differs in size between the two paths, and a hook that positions
@@ -1533,6 +1535,8 @@ behind, invisible and unreachable.
 `MountOptions.height` sets a standalone chart's height in px, in place of the height the engine
 picks. A `timeline` or a `treemap` ignores it, each taking the height its content needs, as does a
 small-multiples figure, whose panes the engine sizes, and the PNG download, which is not handed it.
+It wins over the spec's `min_plot_height`: the chart is drawn at exactly this height even where its
+plot area comes out shorter than the floor, which applies only to a height the engine picks.
 
 #### `screenChrome`
 

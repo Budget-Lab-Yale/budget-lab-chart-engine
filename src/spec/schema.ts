@@ -432,6 +432,9 @@ export const CHART_SPEC_SCHEMA = {
     xAxisType: { type: "string", enum: ["numeric", "temporal", "quarterly", "categorical"] },
     xAxisPolicy: X_AXIS_POLICY,
     yAxisPolicy: Y_AXIS_POLICY,
+    // Floor on the plot area's height where the engine picks the height (engine/pane.ts
+    // applyMinPlotHeight). Timeline and treemap reject it (spec/validate.ts).
+    min_plot_height: { type: "integer", minimum: 1 },
     annotations: ANNOTATIONS,
 
     // Series (the series COLUMN is mapped via `columns.series`)

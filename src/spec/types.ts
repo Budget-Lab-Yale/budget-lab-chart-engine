@@ -660,6 +660,11 @@ export interface ChartSpec {
   xAxisType: XAxisType;
   xAxisPolicy?: XAxisPolicy;
   yAxisPolicy?: YAxisPolicy;
+  /** Floor (px, integer >= 1) on the plot area's height: the region inside the axes, between the
+   *  top and bottom margins. Applied only where the engine picks the height (the live mount without
+   *  `MountOptions.height`, every small-multiples pane, the PNG export); never shrinks a chart.
+   *  Rejected on `timeline` and `treemap`, which size to their content. */
+  min_plot_height?: number;
 
   /** Unified annotations (vertical/horizontal reference lines, shaded bands, point callouts).
    *  Takes precedence over the legacy xAxisPolicy/yAxisPolicy marker+band fields. */

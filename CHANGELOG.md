@@ -31,6 +31,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   and in the PNG export, with `ctx.ticks` (the drawn ticks), `ctx.affixes` and `ctx.rendered` (the
   default text). Separate from `tickLabel`, which is still never called for these ticks; temporal,
   quarterly and categorical x are out of its reach. JavaScript only, like every hook.
+- `min_plot_height`: a floor, in px, on the plot area's height wherever the engine picks the height
+  (the live chart without `MountOptions.height`, each small-multiples pane, the PNG export, which
+  grows past its frame when the floor needs it). Never shrinks a chart; an explicit `height` wins. A
+  validation error on `timeline` and `treemap`. Specs without it, or with a floor already met, are
+  unchanged.
 
 ## [1.21.0] - 2026-12-01
 

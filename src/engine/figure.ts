@@ -21,7 +21,7 @@ import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
-import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent, histogramXDomain } from "./pane";
+import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
 import { buildColorMap, seriesGroupColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
@@ -211,12 +211,13 @@ export function growsWithRows(spec: ChartSpec): boolean {
  *  horizontal bar/stacked or horizontal dumbbell — a dumbbell is never grouped, so it sizes like a
  *  single-series bar). Single source of truth shared by the live mount (computeChartHeight) and the
  *  PNG export (buildExportSvg), so per-row height, section-gap reservation and the export frame
- *  all agree. No floor: a chart with few rows is short, its rows at the slot pitch (fitRowsHeight).
- *  Caller must confirm `growsWithRows(spec)` before calling.
+ *  all agree. No floor but the spec's own: a chart with few rows is short, its rows at the slot
+ *  pitch (fitRowsHeight), unless `min_plot_height` raises its plot area. Caller must confirm
+ *  `growsWithRows(spec)` before calling.
  *
  *  `maxHeight` (a framed export's `fitRows`; the live mount never passes it) compresses the row
  *  pitch of a chart taller than it so the chart is exactly `maxHeight` tall, down to the floor of
- *  minRowSlotPx (fitRowsUnder). It never makes a chart taller. */
+ *  minRowSlotPx (fitRowsUnder). It never makes a chart taller; `min_plot_height` still can. */
 export function horizontalBarChartHeight(spec: ChartSpec, rows: TidyRow[], opts: { maxHeight?: number } = {}): number {
   spec = normalizeSpec(spec);
   const cols = resolveColumns(spec, rows);
@@ -253,9 +254,12 @@ export function horizontalBarChartHeight(spec: ChartSpec, rows: TidyRow[], opts:
   const gapsPx = nSectionBreaks * sectionGapPx();
   const band = rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0);
   const natural = fitRowsHeight(estimate, nCats, rowSlotPx(barsPerCat, maxLabelLines), gapsPx, band);
-  if (opts.maxHeight === undefined) return natural;
+  // `min_plot_height` (renderPane leaves a row-sized chart to this model): the plot area is the
+  // height less the band's margins, the ones its builder hands assemblePlot. It wins over `maxHeight`.
+  const floored = (h: number): number => applyMinPlotHeight(h, band.margins, 0, spec.min_plot_height);
+  if (opts.maxHeight === undefined) return floored(natural);
   const marksPx = rowMarksPx(spec, rows);
-  return fitRowsUnder(natural, opts.maxHeight, nCats, minRowSlotPx(barsPerCat, maxLabelLines, marksPx), gapsPx, band);
+  return floored(fitRowsUnder(natural, opts.maxHeight, nCats, minRowSlotPx(barsPerCat, maxLabelLines, marksPx), gapsPx, band));
 }
 
 /** Fixed per-pane px height for a small-multiples figure, by chart type — the single source of

@@ -277,6 +277,12 @@ export function paneXValues(rows: PreparedRow[]): number[] {
   return [...out];
 }
 
+/** `height` raised, if need be, so the plot area between `marginTop` and `marginBottom` is at least
+ *  `floor` px (`min_plot_height`). Never lowers a height; no floor, no change. */
+export function applyMinPlotHeight(height: number, marginTop: number, marginBottom: number, floor?: number): number {
+  return floor == null ? height : Math.max(height, floor + marginTop + marginBottom);
+}
+
 /** Render the single-frame pipeline: parse rows → series order/colors → y-axis (incl. the
  *  bar y-extent pre-pass) → x-adapter/xOpts → markBuilder → assemblePlot. No legend or
  *  RenderResult assembly — that stays in renderChart. `classNameSuffix` is threaded into
@@ -1082,6 +1088,15 @@ function assemblePaneResult(
   // pane's baseline lines up regardless of its own label length. Flows to plotHeight + assemblePlot.
   if (opts.marginBottom != null) xOpts.marginBottom = opts.marginBottom;
 
+  // `min_plot_height`, on a height the engine picked (a host's is never raised). Raised here, before
+  // the mark builders read plotHeight, from the margins assemblePlot will use: the default top and
+  // the adapter's bottom. A row-sized chart's builder sets its own margins, so its height model
+  // (figure.ts horizontalBarChartHeight) carries the floor instead.
+  const height =
+    opts.heightFromModel && opts.height != null && !valueAxisIsX(spec)
+      ? applyMinPlotHeight(opts.height, TBL_MARGIN_TOP, xOpts.marginBottom, spec.min_plot_height)
+      : opts.height;
+
   // Row-token VALUES for point-callout labels, computed HERE (the rows and the x formatter are
   // here) and applied by assemblePlot in one pass together with `{value}`, whose y-tick fallback
   // formatter lives there. `{x}` on a numeric axis goes through `formatNumericX` (util.ts) with the
@@ -1130,7 +1145,7 @@ function assemblePaneResult(
   // Approximation: uses TBL_MARGIN_TOP (matches tblPlotDefaults default) and the adapter's
   // marginBottom; bar builders should treat these as rough guidance, not pixel-perfect.
   const effWidth = opts.width ?? 720;
-  const effHeight = opts.height ?? 320;
+  const effHeight = height ?? 320;
   const plotWidth = effWidth - TBL_MARGIN_LEFT - TBL_MARGIN_RIGHT;
   const plotHeight = effHeight - TBL_MARGIN_TOP - xOpts.marginBottom;
 
@@ -1258,7 +1273,7 @@ function assemblePaneResult(
     points: pointsForPlot,
     ...(xAxisDomain ? { xAxisDomain } : {}),
     width: opts.width,
-    height: opts.height,
+    height,
     ...(opts.heightFromModel ? { heightFromModel: true } : {}),
     marginRight: opts.marginRight,
     document: opts.document,
