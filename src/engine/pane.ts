@@ -298,7 +298,14 @@ export function renderPane(
     return renderHistogramPane(spec, rows, opts, classNameSuffix, cols, xType);
   }
 
-  const adapter = makeXAdapter(xType, spec.xAxisPolicy, undefined, spec.tooltip_x_format, resolveXValueAffixes(spec));
+  const adapter = makeXAdapter(
+    xType,
+    spec.xAxisPolicy,
+    undefined,
+    spec.tooltip_x_format,
+    resolveXValueAffixes(spec),
+    opts.hooks?.positionTickLabel,
+  );
   const data = prepareRows(spec, rows, cols, adapter);
 
   if (!data.length) throw new Error("No data.");
@@ -495,6 +502,7 @@ function renderHistogramPane(
     opts.sharedX?.scale ?? histogramDomainOf(binned),
     spec.tooltip_x_format,
     resolveXValueAffixes(spec),
+    opts.hooks?.positionTickLabel,
   );
   return assemblePaneResult(spec, opts, classNameSuffix, adapter, cols, binned);
 }

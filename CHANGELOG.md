@@ -27,6 +27,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   crosshair header, the scatter hover card's x row and a callout's `{x}` token, live and in the PNG
   (`x_value_suffix: "%"` reads `20%`). A validation error on any other x-axis and on a histogram.
   Specs without them are unchanged.
+- `hooks.positionTickLabel(value, ctx)`: rewrites a numeric x-axis tick's text (`Month 12`), live
+  and in the PNG export, with `ctx.ticks` (the drawn ticks), `ctx.affixes` and `ctx.rendered` (the
+  default text). Separate from `tickLabel`, which is still never called for these ticks; temporal,
+  quarterly and categorical x are out of its reach. JavaScript only, like every hook.
 
 ## [1.21.0] - 2026-12-01
 

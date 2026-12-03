@@ -69,11 +69,24 @@ export interface LegendKeyHookCtx {
  *  screen's x direction (see assemble-plot.ts, where every `makeTickFormatter` call site formats
  *  `yTicks`/`valueAffixes` regardless of orientation). There is no genuine categorical/temporal
  *  "x tick" numeric formatter in the engine today; the "x" arm exists so this ctx does not need
- *  reshaping if one is added later. */
+ *  reshaping if one is added later. A numeric x-axis's ticks go to `positionTickLabel`, never here. */
 export interface TickLabelHookCtx {
   axis: "x" | "y";
   ticks: number[];
   affixes: ValueAffixes;
+}
+
+/** One numeric x-axis (position-axis) tick. `ticks` are the tick values the axis draws: the
+ *  `x_ticks` that remain after thinning, or the ones Plot picks from `xAxisPolicy.tickCount` or the
+ *  chart's width (a count is a target, so read them here rather than recomputing). `affixes` are the
+ *  chart's `x_value_prefix` / `x_value_suffix`, and `rendered` is the engine's own tick text, with
+ *  them applied. A temporal or quarterly axis (multi-row date labels) and a categorical one never
+ *  call this hook. */
+export interface PositionTickLabelHookCtx {
+  axis: "x";
+  ticks: number[];
+  affixes: ValueAffixes;
+  rendered: string;
 }
 
 /** One in-mark value label (e.g. a stacked-bar segment's in-bar number). `rendered` is the
@@ -117,6 +130,10 @@ export interface RenderHooks {
   legendKey?: (ctx: LegendKeyHookCtx) => string | null;
   /** Rewrites one axis tick's text (e.g. thousands separators). Identical on screen and export. */
   tickLabel?: (value: number, ctx: TickLabelHookCtx) => string | null;
+  /** Rewrites one numeric x-axis tick's text (e.g. `Month 12`). Identical on screen and export.
+   *  Separate from `tickLabel`, which is never called for these ticks. `x_ticks` thinning measures
+   *  `ctx.rendered`, not the returned text. */
+  positionTickLabel?: (value: number, ctx: PositionTickLabelHookCtx) => string | null;
   /** Replaces one in-mark value label's text. Identical on screen and export. */
   valueLabel?: (ctx: ValueLabelHookCtx) => string | null;
   /** Escape hatch: runs against the assembled SVG, on both the live and export paths (`ctx.phase`

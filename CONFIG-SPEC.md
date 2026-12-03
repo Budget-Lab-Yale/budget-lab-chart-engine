@@ -1375,6 +1375,7 @@ byte-identical to passing no `hooks` at all.
 | hook | fires for | identical in the PNG export? |
 |---|---|---|
 | `tickLabel` | one value-axis tick's text | Yes |
+| `positionTickLabel` | one numeric x-axis tick's text; **see below** | Yes |
 | `valueLabel` | one in-mark value label (stacked segment / net callout, waterfall running total) | Yes |
 | `legendKey` | one legend row's key markup | Yes — **but see `ctx.medium` below** |
 | `afterRender` | the assembled SVG itself, live and export alike (`ctx.phase` says which) | It runs on both, by construction — but see the note below: the two SVGs usually differ in size |
@@ -1385,6 +1386,16 @@ downloaded PNG**, because the export re-renders through the very same builders w
 `hooks` object — it does not serialise the live DOM. This is the guarantee
 `test/hooks-export-parity.test.ts` gates: it renders all four hooks together and asserts the export's
 marks and text match the live render's.
+
+**`positionTickLabel` rewrites the tick labels of a numeric x-axis**, a histogram's and each
+small-multiples pane's included, on screen and in the PNG export alike. It is called as
+`positionTickLabel(value, ctx)`: `ctx.ticks` holds the tick values the axis draws, including where
+the axis picks them itself from `xAxisPolicy.tickCount` or the chart's width; `ctx.affixes` holds
+`x_value_prefix` / `x_value_suffix`; and `ctx.rendered` is the default label, affixes applied, which
+`null` keeps. A temporal, quarterly or categorical x-axis never calls it. `tickLabel` is never called
+for these ticks, so an existing `tickLabel` hook does not start receiving them. With `x_ticks`, the
+axis thins its ticks against the width of the default labels, not the hook's text, so the same ticks
+are drawn with or without the hook. `test/hooks-position-tick-label.test.ts` gates each of these.
 
 **`afterRender` is guaranteed to RUN on both paths, with `ctx.phase` naming which — not to produce
 identical output.** The export re-renders into its own frame, chosen without reference to the card:
