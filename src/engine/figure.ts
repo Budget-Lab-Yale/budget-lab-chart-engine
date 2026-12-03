@@ -514,6 +514,9 @@ export interface FigurePane {
   /** Horizontal panes only: the figure's row order (category keys, top to bottom), the same in every
    *  pane (horizontal-panes.ts sharedPaneRowOrder). Undefined on every other figure. */
   rowOrder?: string[];
+  /** Horizontal panes with sections only: each `rowOrder` key's section (raw value), the figure's one
+   *  assignment (sharedPaneRowOrder.sectionOf), the same in every pane. Undefined otherwise. */
+  rowSectionOf?: Map<string, string>;
   /** Horizontal panes only: the x (px) within the pane's cell where its title starts, the pane's plot
    *  edge: the label column's width in the leftmost pane, the label-less margin in the others.
    *  Undefined on every other figure. */
@@ -1353,6 +1356,7 @@ export function renderFigure(
       panes: result.panes.map((p, i) => ({
         ...p,
         rowOrder: hp.order.categories,
+        ...(hp.order.sectionOf ? { rowSectionOf: hp.order.sectionOf } : {}),
         titleDx: horizontalPaneTitleDx(i % columns, hp.gutter),
       })),
       paneHeights: result.panes.map(() => effHeight as number),

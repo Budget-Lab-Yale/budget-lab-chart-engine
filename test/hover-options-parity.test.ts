@@ -28,6 +28,7 @@ import {
   type HoverPlan,
 } from "../src/engine/live/hover-options";
 import { mountChart } from "../src/engine/render-live";
+import { FACETED_CAT_LABEL_PX } from "../src/engine/axes";
 import type { PreparedRow } from "../src/engine/marks/index";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -162,6 +163,16 @@ const CASES: Case[] = [
     // The uncoordinated pane has no secondary, so only the pills' half of HORIZONTAL_CURSOR shows.
     vsPane: [...COORD_EMIT_ONLY, ...HORIZONTAL_CARD, "pills.horizontal"],
     vsCoordinatedPane: [...HORIZONTAL_CARD, ...HORIZONTAL_CURSOR] },
+  // Horizontal panes (a horizontal bar or stack with columns.facet): a pane is horizontal, as the
+  // standalone chart is, so only the coordination differs (PANE DIFFERENCES 1 and 2).
+  { name: "horizontal panes, bar", family: "band",
+    inputs: inputs(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", columns: { facet: "pane" } }), catRows()),
+    vsPane: COORD_EMIT_ONLY, vsCoordinatedPane: [] },
+  { name: "horizontal panes, total-dot stack, tooltip mode", family: "band",
+    inputs: inputs(spec({ chartType: "stacked", xAxisType: "categorical", orientation: "horizontal", columns: { facet: "pane" } }), catRows(), {
+      netMode: "dot" as NetMode,
+    }),
+    vsPane: [], vsCoordinatedPane: COORD_ECHO_WITH_CARD },
   { name: "stacked bar, pills mode", family: "band",
     inputs: inputs(spec({ chartType: "stacked", xAxisType: "categorical" }), catRows(), { netMode: "none" as NetMode }),
     vsPane: COORD_EMIT_ONLY, vsCoordinatedPane: [] },
@@ -229,6 +240,34 @@ describe("T4.3: hover options parity, family × standalone/pane", () => {
   it("the matrix covers every family a pane can reach", () => {
     const paneFamilies: HoverFamily[] = ["scatter", "dotplot", "dumbbell", "catline", "band", "histogram", "line"];
     expect([...new Set(CASES.map((c) => c.family))].sort()).toEqual([...paneFamilies].sort());
+  });
+
+  it("horizontal panes: the tooltip-mode echo strips the row under the label column, as the pills cursor", () => {
+    const c = buildHoverPlan("pane", {
+      ...inputs(spec({ chartType: "stacked", xAxisType: "categorical", orientation: "horizontal", columns: { facet: "pane" } }), catRows(), {
+        netMode: "dot" as NetMode,
+      }),
+      onResolve,
+    });
+    expect(c.secondary?.opts).toMatchObject({ echoOnly: true, horizontal: true, regionFromLeftEdge: true, accentLabel: { font: FACETED_CAT_LABEL_PX } });
+  });
+
+  it("horizontal panes: the band plan takes the figure's row order and sections, not the pane's own", () => {
+    // The pane's rows reach c3 first and carry no section; the figure's order and sections win.
+    const own = catRows().reverse();
+    const rowOrder = ["c1", "c2", "c3"];
+    const rowSectionOf = new Map([["c1", "S1"], ["c2", "S1"], ["c3", "S2"]]);
+    const p = buildHoverPlan("pane", {
+      ...inputs(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", columns: { facet: "pane" } }), own),
+      rowOrder,
+      rowSectionOf,
+      onResolve,
+    });
+    const band = p.primary!.opts as { categories: string[]; rows: Array<{ _xc?: string; _section?: string }> };
+    expect(band.categories).toEqual(rowOrder);
+    expect(band.rows.map((r) => `${r._xc}:${r._section}`)).toEqual(own.map((r) => `${r._xc}:${rowSectionOf.get(r._xc!)}`));
+    expect((p.secondary!.opts as { categories: string[] }).categories).toEqual(rowOrder);
+    expect(p.pills!.categories).toEqual(rowOrder);
   });
 
   // The diff must be able to see a difference, or every case above passes vacuously.

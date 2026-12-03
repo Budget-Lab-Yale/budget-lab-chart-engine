@@ -17,9 +17,11 @@
 //      cursor (`pillsHearCursor: false`). A histogram pane coordinates only in shared mode. A
 //      standalone chart never coordinates, with one exception: a band chart in pills hover mode
 //      drives its own coordinated cursor, a bus of one (`emitOnly` + the full secondary).
-//   2. Orientation. A pane is always vertical: `columns.facet` is rejected on a horizontal bar, stack
-//      or dumbbell (spec/facet-groups.ts), so it has no panes. A standalone band or dumbbell
-//      reads `orientation` (and, horizontal, the row strip from the left edge + the label accent).
+//   2. Orientation. A standalone band or dumbbell reads `orientation` (and, horizontal, the row strip
+//      from the left edge + the label accent). A pane is vertical, except a band pane of horizontal
+//      panes (spec/facet-groups.ts horizontalPanes: a horizontal bar or stack with `columns.facet`),
+//      which reads it as a standalone chart does; its tooltip-mode echo strips the row too. A
+//      horizontal dumbbell has no panes (`columns.facet` is rejected on it).
 //   3. Value-pill default: `resolveValuePills(spec, netMode, pane, segmentLabelsDropped)` — a pane
 //      paints no segment labels, so it passes `pane: true` and nothing dropped.
 //   4. Dot-plot dodge: a pane dodges at the pane gap (`pointDodgeOffsets(order, true)`).
@@ -37,6 +39,7 @@ import type { NetMode } from "../../spec/bar-stack.js";
 import { resolveHoverMode, resolveTotalRow, hasNetDots, resolveValuePills } from "../../spec/bar-stack.js";
 import { ownValue } from "../../spec/own-key.js";
 import { isHorizontalDumbbell } from "../../spec/dumbbell-orientation.js";
+import { horizontalPanes } from "../../spec/facet-groups.js";
 import type { PreparedRow } from "../marks/index.js";
 import { pointDodgeOffsets } from "../marks/point.js";
 import type { TreemapTileInfo } from "../marks/treemap.js";
@@ -250,6 +253,13 @@ export interface HoverInputs {
   symbolSeries?: string[];
   /** Standalone treemap: the tiles the render laid out. */
   treemapTiles?: TreemapTileInfo[];
+  /** Horizontal panes only (FigurePane.rowOrder): the figure's row order, category keys top to bottom,
+   *  the same in every pane. The band hover maps the drawn rows to categories by index, so every pane
+   *  reads this one list rather than one derived from its own data. */
+  rowOrder?: string[];
+  /** Horizontal panes with sections only (FigurePane.rowSectionOf): each row key's section, the
+   *  figure's one assignment, read for the card header and onHover's `section`. */
+  rowSectionOf?: Map<string, string>;
   /** Pane only: this pane's facet value, forwarded into the hook ctx and onHover's `facet`. */
   facet?: string;
   /** MountOptions.onHover's notifier, handed to every primary hover. */
@@ -600,11 +610,18 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
         const cat = r._xc;
         if (cat && !catsSeen.has(cat)) { catsSeen.add(cat); catsRaw.push(cat); }
       }
-      const categories = sectionOrderedCategories(spec, i.dataInScope, catsRaw);
+      // Horizontal panes: the figure's row order, the one every pane draws.
+      const categories = i.rowOrder ?? sectionOrderedCategories(spec, i.dataInScope, catsRaw);
       // `_section` is read by the card (its "<section> · <category>" header and onHover's
-      // `section`); the pills and the secondary ignore it.
-      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...(r._section != null ? { _section: r._section } : {}) }));
-      const horizontal = !pane && spec.orientation === "horizontal";
+      // `section`); the pills and the secondary ignore it. Horizontal panes read the figure's.
+      const sectionOf = (r: PreparedRow): string | undefined =>
+        (r._xc != null ? i.rowSectionOf?.get(r._xc) : undefined) ?? r._section;
+      const rows = i.dataInScope.map((r) => {
+        const section = sectionOf(r);
+        return { _xc: r._xc, series: r.series, _y: r._y, ...(section != null ? { _section: section } : {}) };
+      });
+      // PANE DIFFERENCES 2: a pane of horizontal panes is horizontal; any other pane is vertical.
+      const horizontal = spec.orientation === "horizontal" && (!pane || horizontalPanes(spec));
       // Waterfall: `delta` steps get a signed value pill CENTERED in the bar on hover; `total`/`skip`
       // steps shade only (their value is the always-on running-total label). Computed from THIS
       // frame's rows, so a step that is a delta in one facet and a skip in another is handled
@@ -730,7 +747,14 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 // Echo only: no colors/labels/formatter, because it draws no pills — just the band
                 // geometry inputs (`readCategoryBands` reads rows + the category list).
                 kind: "band",
-                opts: { rows, isFaceted, categories, echoOnly: true },
+                opts: {
+                  rows,
+                  isFaceted,
+                  categories,
+                  echoOnly: true,
+                  // Horizontal panes: the echo strips the row and bolds its label, as the pills cursor.
+                  ...(horizontal ? { horizontal: true, regionFromLeftEdge: true, accentLabel: { font: FACETED_CAT_LABEL_PX } } : {}),
+                },
               }
             : null,
         // Bars carry data-series on their rects → a click resolves directly (no fat hit-paths).

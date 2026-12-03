@@ -265,6 +265,17 @@ body {
   display: block;
   max-width: 100%;
 }
+/* Horizontal panes (columns.facet on a horizontal bar or stack): one row of panes, 20px apart
+   (HPANE_GAP, horizontal-panes.ts, which renderFigure leaves between their px columns). Each title is
+   section-header type, indented by the live mount to its pane's plot edge. */
+.figure-grid--hpanes {
+  column-gap: 20px;
+}
+.figure-pane-title--hpane {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--tbl-text-heading);
+}
 
 /* Scroll wrapper isolates horizontal overflow to the chart region, so the title/subtitle/
    source above and below keep wrapping to the card width. */

@@ -584,15 +584,14 @@ describe("CONFIG-SPEC Small multiples: columns defaults to one row on horizontal
   });
 });
 
-describe("CONFIG-SPEC Horizontal panes: the live mount and the PNG export do not draw them yet", () => {
-  // TEMPORARY until the live mount (Task 15) and the PNG export (Task 16) lay out horizontal panes.
-  it("mountChart and buildExportSvg refuse them with a clear message", () => {
+describe("CONFIG-SPEC Horizontal panes: mountChart draws them; the PNG export does not yet", () => {
+  // TEMPORARY until the PNG export (Task 16) lays out horizontal panes. The live mount's own tests are
+  // test/horizontal-panes-live.test.ts.
+  it("mountChart draws the panes; buildExportSvg refuses them with a clear message", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
-    expect(() => mountChart(host, { spec: BY_FACET, rows: byFacetRows(), width: INNER_W })).toThrow(
-      "horizontal panes are not yet drawn by the live mount",
-    );
-    expect(host.querySelector("svg")).toBeNull();
+    mountChart(host, { spec: BY_FACET, rows: byFacetRows(), width: INNER_W });
+    expect(host.querySelectorAll(".figure-pane svg")).toHaveLength(2);
     expect(() => buildExportSvg(BY_FACET, byFacetRows())).toThrow("horizontal panes are not yet drawn by the PNG export");
   });
 });

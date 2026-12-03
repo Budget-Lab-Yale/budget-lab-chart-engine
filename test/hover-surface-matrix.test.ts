@@ -165,11 +165,11 @@ function observe(svg: SVGSVGElement): Cell {
 //     sectioned stacks;
 //   - `orientation: horizontal` + `columns.section` on the two sectioned stacks. Layout, not hover
 //     dials: they decide where the rows are drawn (fy facets with header spacers), which is the
-//     thing those rows measure the hover against;
-//   - `orientation: vertical` on the second dumbbell fixture, also layout: a horizontal chart (the
-//     sectioned stacks, and a dumbbell, which is horizontal by default) rejects columns.facet
-//     (spec/facet-groups.ts), so it has no 2-pane cell, and the vertical dumbbell is the one
-//     that measures a dumbbell's panes.
+//     thing those rows measure the hover against. Their 2-pane variants are horizontal panes (1.22.0,
+//     spec/facet-groups.ts), side by side in one row;
+//   - `orientation: vertical` on the second dumbbell fixture, also layout: a horizontal dumbbell
+//     (the default orientation) rejects columns.facet (spec/facet-groups.ts), so it has no 2-pane
+//     cell, and the vertical dumbbell is the one that measures a dumbbell's panes.
 // Adding anything outside that inventory breaks the file's premise.
 //
 // Why `series_order` is there: it PINS the row order the `cardRows` column asserts instead of
@@ -308,7 +308,7 @@ const sectionedStack = (f: boolean, series: Array<[string, number, number, numbe
 
 type Mount = { spec: ChartSpec; rows: TidyRow[]; hover: (svg: SVGSVGElement) => void };
 
-/** `panes: false`: a horizontal chart, which rejects columns.facet, so it has no 2-pane cell. */
+/** `panes: false`: a horizontal dumbbell, which rejects columns.facet, so it has no 2-pane cell. */
 const TYPES: Array<{ name: string; mount: (f: boolean) => Mount; panes?: false }> = [
   {
     name: "bar (plain)",
@@ -353,12 +353,10 @@ const TYPES: Array<{ name: string; mount: (f: boolean) => Mount; panes?: false }
   {
     name: "stacked (horizontal, sectioned, all positive)",
     mount: (f) => sectionedStack(f, [["Up", 6, 5, 3], ["Down", 4, 2, 1]]),
-    panes: false,
   },
   {
     name: "stacked (horizontal, sectioned, with a negative)",
     mount: (f) => sectionedStack(f, [["Up", 6, 5, 3], ["Down", -4, -2, -1]]),
-    panes: false,
   },
   {
     name: "line (categorical x)",
@@ -464,6 +462,9 @@ const EXPECTED: Record<string, Cell> = {
   // label instead of echoing it. Measured equal to the same stacks without sections.
   "stacked (horizontal, sectioned, all positive) · standalone":    { card: false, cardRows: [], pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
   "stacked (horizontal, sectioned, with a negative) · standalone": { card: true,  cardRows: ["Up", "Down", "Total"], pills: false, guide: false, dot: false, region: false, axisLabel: false },
+  // Their 2-pane cells are horizontal panes (1.22.0): each pane hovers as the standalone stack does.
+  "stacked (horizontal, sectioned, all positive) · 2-pane":        { card: false, cardRows: [], pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
+  "stacked (horizontal, sectioned, with a negative) · 2-pane":     { card: true,  cardRows: ["Up", "Down", "Total"], pills: false, guide: false, dot: false, region: false, axisLabel: false },
   // Categorical-x line and dot plot: a card standalone, replaced by the in-place echo in a pane.
   // The two panes differ in their echo — the line pane draws a GUIDE, the dot pane shades the BAND.
   "line (categorical x) · standalone":    { card: true,  cardRows: ["A", "B"],                pills: false, guide: false, dot: false, region: false, axisLabel: false },
@@ -564,6 +565,9 @@ const SIBLING_ECHO: Record<string, PaneEcho> = {
   // pure band shade, no pills — the card is that pane's read-out, so a pill would double it up.
   // The same split as the dumbbell row below.
   "stacked (with a negative)": { pills: false, guide: false, dot: false, region: true,  axisLabel: false },
+  // Horizontal panes: the other pane strips the hovered row (the shade runs under the label column).
+  "stacked (horizontal, sectioned, all positive)":    { pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
+  "stacked (horizontal, sectioned, with a negative)": { pills: false, guide: false, dot: false, region: true,  axisLabel: false },
   "line (categorical x)":     { pills: true,  guide: true,  dot: true,  region: false, axisLabel: false },
   "dotplot":                  { pills: true,  guide: false, dot: true,  region: true,  axisLabel: false },
   // Dumbbell keeps its per-pane card AND coordinates: the sibling echo is a pure band shade, with
@@ -626,7 +630,9 @@ const ON_HOVER_KIND: Record<string, HoverKind | null> = {
   "stacked (with a negative) · standalone": "band",
   "stacked (with a negative) · 2-pane": "band",
   "stacked (horizontal, sectioned, all positive) · standalone": "band",
+  "stacked (horizontal, sectioned, all positive) · 2-pane": "band",
   "stacked (horizontal, sectioned, with a negative) · standalone": "band",
+  "stacked (horizontal, sectioned, with a negative) · 2-pane": "band",
   "line (categorical x) · standalone": "catline",
   "line (categorical x) · 2-pane": "catline",
   "dotplot · standalone": "catline",

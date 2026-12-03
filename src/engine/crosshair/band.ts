@@ -490,7 +490,9 @@ export interface SecondaryBandOptions {
  * `driver(category, active)` renders a shaded band region over the hovered category and a value
  * label per series — ABOVE each bar (centered) for bar/grouped, or WITHIN each segment for stacked
  * — each on a pill. When `active`, labels use heavier weight and the category value is shown above
- * the plot. `driver(null)` clears. No pointer handlers (externally driven). Vertical only.
+ * the plot. `driver(null)` clears. No pointer handlers (externally driven). `horizontal` puts the
+ * categories on Y: the row is shaded and each pill sits at its bar's tip (horizontal panes, and a
+ * standalone horizontal bar or stack driving its own cursor).
  */
 export function attachSecondaryBandCursor(
   svgEl: SVGSVGElement,

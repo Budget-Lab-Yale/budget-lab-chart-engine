@@ -24,9 +24,10 @@ import { resolveTimelineOrientation, timelineHeight, timelineLegendRowCount } fr
 import { TL_GEOM } from "./timeline-layout.js";
 import { treemapHeight } from "./marks/treemap.js";
 import { TM_GEOM } from "./treemap-layout.js";
-import { normalizeSpec, assertHorizontalPanesDrawnBy } from "./util.js";
+import { normalizeSpec } from "./util.js";
 import { renderFigure, horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "./figure.js";
 import { horizontalPanes } from "../spec/facet-groups.js";
+import { HPANE_GAP } from "./horizontal-panes.js";
 import { renderLegend } from "./legend.js";
 import type { LegendHandle } from "./legend.js";
 import { CROSSHAIR_HIT_SELECTOR } from "./hover-classes.js";
@@ -386,7 +387,6 @@ export type ChartHandle = (() => void) & {
  *   observer for the SVG-widening case.)
  */
 export function mountChart(container: HTMLElement, opts: MountOptions): ChartHandle {
-  assertHorizontalPanesDrawnBy(opts.spec, "live mount");
   const unique = normalizeSpec(opts.spec);
   if (unique !== opts.spec) opts = { ...opts, spec: unique };
   const cardHeight = resolveCardHeight(opts);
@@ -1073,6 +1073,11 @@ function wireFigureSvg(
  * identical for both. Both modes support line, bar, and stacked panes. A coordinated cursor
  * (on by default, `coordinated_cursor: false` to disable) echoes a secondary cursor on sibling
  * panes at the hovered x.
+ *
+ * Horizontal panes (spec/facet-groups.ts horizontalPanes) take the same grid, held at one row with
+ * HPANE_GAP between panes (no reflow), at the height renderFigure sizes to their rows, with each
+ * title at its pane's plot edge (FigurePane.titleDx). Their hover keys rows on the figure's row
+ * order (FigurePane.rowOrder), so the bus's category key names the same row in every pane.
  */
 function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: number | undefined): ChartHandle {
   const { spec, rows } = opts;
@@ -1146,7 +1151,10 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
   const variableWidths = smCfg.pane_widths != null && smCfg.pane_widths !== "equal";
   const noStack = variableWidths;
   const grid = doc.createElement("div");
-  grid.className = "figure-grid";
+  // Horizontal panes: one row whatever the width (the Task 17 fallback, not a reflow, answers a narrow
+  // card), with HPANE_GAP between panes, the gap renderFigure leaves between their px columns.
+  const hpanes = horizontalPanes(spec);
+  grid.className = hpanes ? "figure-grid figure-grid--hpanes" : "figure-grid";
   if (noStack) {
     const scroll = doc.createElement("div");
     scroll.className = "figure-grid-scroll";
@@ -1203,11 +1211,15 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
   const isCategoricalBarFig = spec.chartType === "bar" || spec.chartType === "stacked";
   // Dot-plot AND bar/stacked panes render ~33% taller (320); waterfall panes taller still (420) to
   // clear rotated step labels; line/scatter keep the default (240). Single source of truth shared
-  // with the PNG export (export-png.ts) so the two paths can't drift. (A horizontal bar, stack or
-  // dumbbell is never a figure: `columns.facet` is rejected on it, spec/facet-groups.ts.) It is the
-  // engine's height (`heightFromModel` below), so each pane raises it to its `min_plot_height`.
+  // with the PNG export (export-png.ts) so the two paths can't drift. (A horizontal dumbbell is never a
+  // figure: `columns.facet` is rejected on it, spec/facet-groups.ts.) It is the engine's height
+  // (`heightFromModel` below), so each pane raises it to its `min_plot_height`.
   // `cardHeight` fits it to the card instead, every pane alike, and wins over `min_plot_height`.
-  let figHeight = figurePaneHeight(spec);
+  // Horizontal panes size to their rows: renderFigure picks the height of the rows each draw keeps
+  // (a filtering selector changes them), so it is left unset until `cardHeight` fits one (`drawnHeight`).
+  let figHeight: number | undefined = hpanes ? undefined : figurePaneHeight(spec);
+  // The pane height the last successful draw used.
+  let drawnHeight = figHeight ?? 0;
   const heightFromModel = cardHeight == null;
   // As mountChart's: the one redraw a fit allows.
   let refitting = false;
@@ -1216,7 +1228,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
   /** The pane height to redraw at for `cardHeight`, or null when none is needed (or possible). */
   const cardRefit = (svgs: SVGSVGElement[]): number | null => {
     if (cardHeight == null) return null;
-    const next = cardFitHeight(card, svgs, figHeight, cardHeight, { stacked: paneRows });
+    const next = cardFitHeight(card, svgs, drawnHeight, cardHeight, { stacked: paneRows });
     return typeof next === "number" ? next : null;
   };
   const shownPanes = (): SVGSVGElement[] => [...grid.querySelectorAll<SVGSVGElement>(":scope > .figure-pane > svg")];
@@ -1241,9 +1253,11 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     // NO-STACK figures (variable widths) never reduce columns for width — they keep the configured
     // columns (else a single row) and scroll horizontally instead.
     const fitCols = Math.max(1, Math.floor((outerWidth + GRID_GAP) / (paneMinWidth + GRID_GAP)));
-    const cols = noStack
-      ? Math.max(1, Math.min(baseCols || paneCount(), paneCount()))
-      : Math.max(1, Math.min(baseCols || fitCols, fitCols, paneCount()));
+    const cols = hpanes
+      ? paneCount()
+      : noStack
+        ? Math.max(1, Math.min(baseCols || paneCount(), paneCount()))
+        : Math.max(1, Math.min(baseCols || fitCols, fitCols, paneCount()));
     // No-stack: keep panes at a readable minimum and let the row overflow into the scroll wrapper.
     const naturalW = cols * paneMinWidth + (cols - 1) * GRID_GAP;
     const gridW = noStack ? Math.max(outerWidth, naturalW) : outerWidth;
@@ -1274,7 +1288,18 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     const accentColor = resolveAccentColor(spec, selections);
     let fig: FigureRenderResult;
     try {
-      fig = useGridWidth
+      fig = hpanes
+        ? renderFigure(spec, rows, {
+            // No `columns`: horizontal panes are one row (renderFigure ignores a reflow for them).
+            gridWidth: gridW,
+            gridGap: HPANE_GAP,
+            ...(figHeight != null ? { height: figHeight } : {}),
+            ...(heightFromModel ? { heightFromModel: true } : {}),
+            hooks: opts.hooks,
+            ...(accentColor ? { accentColor } : {}),
+            ...(filters ? { selections } : {}),
+          })
+        : useGridWidth
         ? renderFigure(spec, rows, {
             gridWidth: gridW,
             gridGap: GRID_GAP,
@@ -1305,6 +1330,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     // down. Stop before touching the card again (as mountChart's draw(); also after renderLegend).
     if (life.disposed) return;
     life.commit(sig); // commit only after a successful render
+    drawnHeight = figHeight ?? fig.paneHeights?.[0] ?? drawnHeight;
     // Explicit per-column px widths (shared mode, or variable pane_widths in either mode): the
     // panes were rendered at those widths, so the grid template must match. Else equal 1fr columns.
     if (fig.columnWidths && fig.columnWidths.length) {
@@ -1319,6 +1345,12 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
       cell.className = "figure-pane";
       const title = doc.createElement("div");
       title.className = "figure-pane-title";
+      // Horizontal panes: section-header type, starting at the pane's plot edge (its svg sits at the
+      // cell's left edge, so the plot starts `titleDx` into the cell).
+      if (pane.titleDx != null) {
+        title.classList.add("figure-pane-title--hpane");
+        title.style.paddingLeft = `${pane.titleDx}px`;
+      }
       title.textContent = pane.title;
       cell.appendChild(title);
       if (pane.svg) cell.appendChild(pane.svg);
@@ -1400,6 +1432,8 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
         valueAffixes: pane.valueAffixes ?? fig.valueAffixes,
         tooltipXParse: pane.tooltipXParse,
         tooltipXFormat: pane.tooltipXFormat,
+        ...(pane.rowOrder ? { rowOrder: pane.rowOrder } : {}),
+        ...(pane.rowSectionOf ? { rowSectionOf: pane.rowSectionOf } : {}),
         overlayTooltips: pane.overlayTooltips,
         symbolScale: pane.symbolScale,
         shapeIsSeries: pane.shapeIsSeries,

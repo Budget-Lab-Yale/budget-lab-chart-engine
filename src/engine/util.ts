@@ -15,14 +15,14 @@ export function normalizeSpec(spec: ChartSpec): ChartSpec {
   return withDefaultPanes(withoutRepeatedOrderEntries(spec));
 }
 
-/** TEMPORARY (1.22.0; removed by the live mount's and the PNG export's own horizontal-panes layout,
- *  Tasks 15 and 16; this state never ships): renderFigure draws horizontal panes, but the live mount
- *  (mountChart) and the PNG export (buildExportSvg) still lay a figure out as a vertical grid, at a
- *  fixed pane height and grid gap. They refuse horizontal panes rather than draw them that way. */
-export function horizontalPanesNotYetDrawnBy(where: "live mount" | "PNG export"): string {
+/** TEMPORARY (1.22.0; removed by the PNG export's own horizontal-panes layout, Task 16; this state
+ *  never ships): renderFigure and the live mount draw horizontal panes, but the PNG export
+ *  (buildExportSvg) still lays a figure out as a vertical grid, at a fixed pane height and grid gap. It
+ *  refuses horizontal panes rather than draw them that way. */
+export function horizontalPanesNotYetDrawnBy(where: "PNG export"): string {
   return `horizontal panes are not yet drawn by the ${where}`;
 }
-export function assertHorizontalPanesDrawnBy(spec: ChartSpec, where: "live mount" | "PNG export"): void {
+export function assertHorizontalPanesDrawnBy(spec: ChartSpec, where: "PNG export"): void {
   if (horizontalPanes(spec)) throw new Error(horizontalPanesNotYetDrawnBy(where));
 }
 

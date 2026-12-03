@@ -1365,8 +1365,18 @@ The panes sit side by side in one row, in `pane_order`:
 - **Annotations.** An `annotations.xAxis` line with `facet` draws only in that pane; one without
   draws in every pane.
 
-`renderFigure` draws horizontal panes. `mountChart` and the PNG export do not draw them yet: they
-throw an error naming the live mount or the PNG export.
+`renderFigure` and `mountChart` draw horizontal panes. The PNG export does not draw them yet: it
+throws an error naming the PNG export. In the live mount:
+
+- **One row.** The panes stay in one row at any width; the grid does not reflow them into more rows.
+- **Pane titles.** Each pane's title (`small_multiples.pane_titles`, else the facet value) sits above
+  it in section-header type (13px bold, the heading colour), starting at its plot's left edge.
+- **Hover.** Hovering a row in any pane hovers that row in every pane, whatever order each pane's
+  data lists its rows in: every pane shades the row (in the leftmost pane the shade runs under the
+  label, which turns bold) and shows its value on that row as a single chart would, a value pill
+  on the bar, or, on a stack that hovers with its card, the hovered pane's card while the other
+  panes shade the row. A blank value cell draws no shade or pill in its pane. Pinning a legend
+  series dims the other series in every pane.
 
 ### Section axis (horizontal charts)
 
@@ -1595,7 +1605,9 @@ no callback wired through JavaScript at mount time.
   flat data).
 
 Every kind but `treemap` adds `facet` in a small-multiples pane. `test/hover-onhover-all.test.ts`
-gates each payload.
+gates each payload. On [horizontal panes](#horizontal-panes) a hover reports the hovered pane's
+`facet` and the row's `category` (and `section`, with `columns.section`), which are the same
+whichever pane the pointer is on.
 
 **`onRender`'s context** is `{ svg, phase, plot, xToPx, yToPx }`, plus `facet`, the pane's facet
 value, on each call a small-multiples figure makes per pane. It is for a host placing its own

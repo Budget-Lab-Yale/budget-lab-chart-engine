@@ -84,9 +84,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   keys, groups and gaps its rows as the figure decides once (a label repeated across sections in any
   pane's rows is one row per section in every pane), so a pane whose rows reach the sections in
   another order still puts each bar beside its own section header and label. `FigurePane` gains
-  `rowOrder` and `titleDx`, `FigureRenderResult` gains `paneHeights`, and
-  `figurePaneHeight` takes the rows. The live mount and the PNG export do not draw them yet and
-  throw.
+  `rowOrder`, `rowSectionOf` and `titleDx`, `FigureRenderResult` gains `paneHeights`, and
+  `figurePaneHeight` takes the rows. `mountChart` draws them in one row at any width (no column
+  reflow), each pane titled at its plot's left edge in section-header type (13px bold), and hovers
+  them as one figure: a row hovered in any pane is shaded in every pane, its label bolded, each pane
+  showing its own value on that row (a pill, or the card on a stack that hovers with one), and
+  `onHover` reports the pane's `facet` and the row's `category` and `section`. The PNG export does
+  not draw them yet and throws.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains
