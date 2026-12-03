@@ -32,9 +32,9 @@ import {
   formatAnnotationValue,
   type RowTokenValues,
   xMarkerLabel,
-  xMarkerPastPinnedBound,
   yMarkerLabel,
 } from "../spec/annotations";
+import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import { BAND_FILL_OPACITY, rugBlockColor } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey } from "./annotation-legend";
@@ -474,6 +474,16 @@ export function assemblePlot({
    *  edge, the gap at the marker, and a shaft long enough to read. */
   const LEADER_CLEARANCE = 2 + LEADER_END_INSET + LEADER_MIN_SHAFT;
   const staggerDy = new Map<string, number>();
+  // A band's [start, end] on the x scale. Under a pinned numeric xAxisPolicy bound it is cut at the
+  // bound, and null when it lies wholly past one (not drawn, labelled or keyed). Unpinned, the
+  // adapter's mapping as it always was.
+  const xPinned = pinnedXBounds(spec) != null;
+  const bandXs = (b: { start: string; end: string }): [ReturnType<XOpts["markerToX"]>, ReturnType<XOpts["markerToX"]>] | null => {
+    const x1 = xOpts.markerToX({ x: b.start });
+    const x2 = xOpts.markerToX({ x: b.end });
+    if (!xPinned || typeof x1 !== "number" || typeof x2 !== "number") return [x1, x2];
+    return clampSpanToPinnedX(spec, x1, x2);
+  };
   if (xAxisDomain && xAxisDomain[1] > xAxisDomain[0] && width != null) {
     const innerW = width - effMarginLeft - effMarginRight;
     const toPx = (v: number | Date | string | null): number | null => {
@@ -523,7 +533,9 @@ export function assemblePlot({
     const labels: L[] = [];
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
-      const px = toPx(xOpts.markerToX({ x: b.start }));
+      const bx = bandXs(b);
+      if (!bx) return;
+      const px = toPx(bx[0]);
       if (px == null) return;
       const w = b.label.length * LABEL_CHAR_PX;
       labels.push({ id: `b${i}`, iv: [px + 6, px + 6 + w] });
@@ -531,7 +543,7 @@ export function assemblePlot({
     xAxisAnn.forEach((m, i) => {
       // Only "top" labels live in the top band and auto-stagger; middle/bottom sit elsewhere.
       if (!m.label || keyedInLegend(m) || (m.labelPosition ?? "top") !== "top") return;
-      if (xMarkerPastPinnedBound(spec, m)) return;
+      if (xPastPinnedBound(spec, m.x)) return;
       const px = toPx(xOpts.markerToX(m));
       if (px == null) return;
       const side = m.labelSide ?? "right";
@@ -551,8 +563,9 @@ export function assemblePlot({
   }
 
   ann.bands.forEach((band, bandIdx) => {
-    const x1 = xOpts.markerToX({ x: band.start });
-    const x2 = xOpts.markerToX({ x: band.end });
+    const bx = bandXs(band);
+    if (!bx) return;
+    const [x1, x2] = bx;
     if (x1 == null || x2 == null) return;
     const bandClass = keyedInLegend(band) ? `${X_BAND_CLASS}-${bandIdx}` : undefined;
     if (bandClass) annotationGroups.push({ className: bandClass, key: annotationKey(band.label as string) });
@@ -787,7 +800,7 @@ export function assemblePlot({
         // string there). Point callouts DO resolve a category to the band center — see 6c below.
         if (mx == null || typeof mx === "string") return;
         // Past a pinned xAxisPolicy bound: the bound is hard, so the marker would sit off the frame.
-        if (xMarkerPastPinnedBound(spec, m)) return;
+        if (xPastPinnedBound(spec, m.x)) return;
         let keyedClass: string | undefined;
         if (keyedInLegend(m)) {
           keyedClass = `${X_ANNOTATION_LINE_CLASS}-${markerIdx}`;

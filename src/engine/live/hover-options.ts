@@ -72,6 +72,7 @@ import type {
 import type { OverlayTooltipLine } from "../overlays.js";
 import type { BinLabelOpts, CalendarInterval } from "../histogram-label.js";
 import { TBL, markerSymbolForSeries } from "../theme.js";
+import { xPastPinnedBound } from "../../spec/x-bounds.js";
 
 /** Format a numeric value for tooltip display. `decimals` (default 2) lets a tooltip be more
  *  precise than the axis — e.g. 4 for small magnitudes that round to 0.00 on a 2-decimal axis. */
@@ -775,7 +776,12 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
     case "line": {
       // Continuous x: the shared-x crosshair.
       const coordinated = pane && i.onResolve != null;
-      const rows = i.dataInScope.map((r) => ({ time: r.time, series: r.series, value: r._y }));
+      // Rows past a pinned xAxisPolicy bound are clipped out of the frame, so neither crosshair may
+      // snap to them (the guide would sit in the margin, the card read an undrawn row). Identity
+      // without a pinned bound.
+      const rows = i.dataInScope
+        .filter((r) => !xPastPinnedBound(spec, r._xn))
+        .map((r) => ({ time: r.time, series: r.series, value: r._y }));
       return plan({
         primary: {
           kind: "line",

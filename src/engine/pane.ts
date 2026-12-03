@@ -7,6 +7,7 @@ import type { RenderHooks } from "../spec/hooks";
 import { resolveColumns, isPreBinned, SINGLE_SERIES_KEY, categoryOrderFor } from "../spec/columns";
 import type { ResolvedColumns } from "../spec/columns";
 import { resolveAnnotations, filterAnnotationsByFacet } from "../spec/annotations";
+import { xPastPinnedBound } from "../spec/x-bounds";
 import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
@@ -766,9 +767,12 @@ function assemblePaneResult(
   // substitution below, which has to wait for xOpts (the `{x}` formatter lives there).
   const pointRows: Array<PreparedRow | undefined> = [];
   for (const p of ann.points) {
+    // Past a pinned xAxisPolicy bound a callout is dropped like an unmatched one: the bound is hard,
+    // so its dot, connector and label would sit off the frame (and it folds into no axis).
     if (p.point != null) {
       const row = dataInScope.find((r) => r._pointKey === p.point);
       if (!row || !Number.isFinite(row._y as number)) continue;
+      if (xPastPinnedBound(spec, row.time)) continue;
       // `series` rides along so the label can take its series' colour by default (assemblePlot).
       // Validation forbids an AUTHORED `series` beside `point:`; this is the resolved row's own,
       // set after that check, and nothing downstream re-snaps on it.
@@ -776,6 +780,7 @@ function assemblePaneResult(
       pointRows.push(row);
       continue;
     }
+    if (xPastPinnedBound(spec, p.x)) continue;
     if (Number.isFinite(p.y as number) || !p.series) {
       resolvedPoints.push(p);
       pointRows.push(undefined);

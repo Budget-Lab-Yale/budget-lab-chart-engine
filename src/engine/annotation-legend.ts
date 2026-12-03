@@ -9,7 +9,8 @@
 // here is declared in the spec, so renderChart and renderFigure both get the same rows.
 import { TBL } from "./theme";
 import { resolveColor, resolveColorOr, parseCssColor } from "./palette";
-import { resolveAnnotations, xMarkerLabel, xMarkerPastPinnedBound, yMarkerLabel } from "../spec/annotations";
+import { resolveAnnotations, xMarkerLabel, yMarkerLabel } from "../spec/annotations";
+import { clampSpanToPinnedX, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks } from "../spec/rug";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import { overlayDashed, overlayKind, overlayPerSeries } from "../spec/overlays";
@@ -175,6 +176,8 @@ export function buildAnnotationLegendItems(
 
   ann.bands.forEach((b: XAxisBand) => {
     if (!wantsRow(b)) return;
+    // Wholly past a pinned xAxisPolicy bound, the band is not drawn (assemble-plot), so keys nothing.
+    if (clampSpanToPinnedX(spec, +b.start, +b.end) == null) return;
     const color = resolveColorOr(b.color, TBL.color.annotationDim);
     const solid = b.rug === true;
     rows.push(fillRow(b.label as string, [solid ? color : flattenOverWhite(color, BAND_FILL_OPACITY)]));
@@ -224,7 +227,7 @@ export function buildAnnotationLegendItems(
   const fallbackFormat = formatValue ?? ((v: number) => String(v));
   // A marker past a pinned xAxisPolicy bound is not drawn, so it keys nothing.
   ann.xAxis.forEach((m) => {
-    if (wantsRow(m) && !xMarkerPastPinnedBound(spec, m)) rows.push(ruleRow(m, xMarkerLabel(m)));
+    if (wantsRow(m) && !xPastPinnedBound(spec, m.x)) rows.push(ruleRow(m, xMarkerLabel(m)));
   });
   // On a horizontal bar / stack / dumbbell a yAxis marker sits on the categorical y scale and draws
   // nothing (Ruling 78: validation rejects it, renderPane does not fold it), so it keys no row either
