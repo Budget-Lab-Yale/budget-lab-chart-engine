@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { validateSpec, validateChartData, validateChart } from "../src/spec/validate";
-import { HORIZONTAL_FACET_ERROR } from "../src/spec/facet-groups";
+import { HORIZONTAL_DUMBBELL_FACET_ERROR } from "../src/spec/facet-groups";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -891,16 +891,22 @@ describe("small_multiples config", () => {
     expect(r.errors.join("\n")).toMatch(/pane_widths has 3 proportions but the grid has 2 column/);
   });
 
-  // A horizontal chart groups its rows with columns.section; columns.facet there is rejected
-  // (spec/facet-groups.ts, test/facet-groups.test.ts).
+  // columns.facet on a horizontal bar or stacked chart makes horizontal panes; on a horizontal
+  // dumbbell it is rejected, with columns.section as the spelling (spec/facet-groups.ts,
+  // test/horizontal-panes-validate.test.ts, test/facet-groups.test.ts).
   for (const chartType of ["bar", "stacked"] as const) {
-    it(`rejects faceted horizontal ${chartType} charts, accepts the section spelling`, () => {
+    it(`accepts faceted horizontal ${chartType} charts (horizontal panes) and the section spelling`, () => {
       const base = { chartType, title: "t", xAxisType: "categorical", orientation: "horizontal", data: "d.csv" };
-      const r = validateSpec({ ...base, columns: { facet: "scenario" }, small_multiples: { mode: "shared" } });
-      expect(r.errors).toEqual([HORIZONTAL_FACET_ERROR]);
+      expect(validateSpec({ ...base, columns: { facet: "scenario" }, small_multiples: { mode: "shared" } })).toEqual({ valid: true, errors: [] });
+      expect(validateSpec({ ...base, columns: { facet: "scenario" } })).toEqual({ valid: true, errors: [] });
       expect(validateSpec({ ...base, columns: { section: "scenario" } }).valid).toBe(true);
     });
   }
+  it("rejects a faceted horizontal dumbbell, accepts the section spelling", () => {
+    const base = { chartType: "dumbbell", title: "t", xAxisType: "categorical", data: "d.csv" };
+    expect(validateSpec({ ...base, columns: { facet: "scenario" }, small_multiples: { mode: "shared" } }).errors).toEqual([HORIZONTAL_DUMBBELL_FACET_ERROR]);
+    expect(validateSpec({ ...base, columns: { section: "scenario" } }).valid).toBe(true);
+  });
 
   it("accepts a boolean points flag", () => {
     expect(validateSpec({ ...VALID, points: true }).valid).toBe(true);

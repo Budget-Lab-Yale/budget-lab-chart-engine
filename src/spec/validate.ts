@@ -18,7 +18,7 @@ import { POLY_DEFAULT_DEGREE, SHADE_FILL_OPACITY, Y_BOUND_LIMIT } from "./defaul
 // Imported, not re-exported: the renderer imports it from ./filled-chart-types directly.
 import { FILLED_CHART_TYPES } from "./filled-chart-types";
 import { isHorizontalDumbbell, valueAxisIsX } from "./dumbbell-orientation";
-import { horizontalFacetErrors } from "./facet-groups";
+import { horizontalPanesDataErrors, horizontalPanesErrors, horizontalPanes, withDefaultPanes } from "./facet-groups";
 import { colorRefError, monoBaseError } from "./color-ref";
 import type { ChartSpec, XAxisType } from "./types";
 import { resolveColumns, isPreBinned, SINGLE_SERIES_KEY } from "./columns";
@@ -1280,7 +1280,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(dumbbellAxisError),
   single(titleSelectorsError),
   single(sectionColumnError),
-  horizontalFacetErrors,
+  horizontalPanesErrors,
   single(horizontalYAxisMarkerError),
   single(xAxisTicksOrientationError),
   single(waterfallSpecError),
@@ -1526,6 +1526,10 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   if (!rows.length) {
     return { valid: false, errors: ["data has no rows"] };
   }
+  // Horizontal panes are a figure whether or not they set small_multiples, so every
+  // `spec.small_multiples` rule below (the facet column's existence, the pane domain and pane
+  // scopes, the title-selector drawn-row check, the texture grounds) reads them as one.
+  spec = withDefaultPanes(spec);
 
   const cols = resolveColumns(spec, rows);
   const columns = new Set(Object.keys(rows[0] as TidyRow));
@@ -1749,22 +1753,30 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   // repeat across sections — but one section + category carries one value per series. A second row
   // would be drawn on top of the first, or merged into it by the hover, unseen. Only the sections
   // section_order keeps: an excluded section's rows are never drawn.
+  // On horizontal panes the row's pane is part of its identity: each pane draws its own row for the
+  // section + category, so the same series in two panes is two rows. A pane the figure does not draw
+  // is skipped, as an excluded section is.
   if (cols.section && columns.has(cols.section) && spec.xAxisType === "categorical") {
     const secField = cols.section;
+    const paneField = horizontalPanes(spec) ? (cols.facet as string) : null;
+    const drawnPanes = paneField ? new Set(figurePaneValues(spec, rows, paneField)) : null;
     const seen = new Set<string>();
     const reported = new Set<string>();
     for (const r of rowsInSectionOrder(rows, spec.section_order, (r) => r[secField] as string)) {
       const cat = r[cols.x] as string;
       if (cat == null || cat === "") continue;
+      const pane = paneField ? (r[paneField] as string) : null;
+      if (drawnPanes && !drawnPanes.has(pane as string)) continue;
       const sec = (r[secField] as string) ?? "";
       const series = cols.series ? ((r[cols.series] as string) ?? "") : null;
-      const id = JSON.stringify([sec, cat, series]);
+      const id = JSON.stringify(pane != null ? [pane, sec, cat, series] : [sec, cat, series]);
       if (!seen.has(id)) { seen.add(id); continue; }
       if (reported.has(id)) continue;
       reported.add(id);
       const what = series != null ? `more than one ${JSON.stringify(series)} value` : "more than one value";
+      const where = `category ${JSON.stringify(cat)} in section ${JSON.stringify(sec)}${pane != null ? ` in pane ${JSON.stringify(pane)}` : ""}`;
       errors.push(
-        `category ${JSON.stringify(cat)} in section ${JSON.stringify(sec)} has ${what} — rows are identified by section + category, so each section's row carries one value per series`,
+        `${where} has ${what} — rows are identified by section + category${pane != null ? " within a pane" : ""}, so each section's row carries one value per series`,
       );
     }
   }
@@ -1839,6 +1851,10 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
       }
     }
   }
+
+  // Horizontal panes: at most HORIZONTAL_PANES_MAX of them, an explicit columns equal to their count,
+  // and the same categories (and, when the series is not the facet, the same series) in every pane.
+  errors.push(...horizontalPanesDataErrors(spec, rows));
 
   // Waterfall: the kind column (columns.kind) may only hold delta / total / skip / branch (empty ⇒ delta),
   // and a waterfall is single-series (one bar per step — no series channel). The value-axis reads

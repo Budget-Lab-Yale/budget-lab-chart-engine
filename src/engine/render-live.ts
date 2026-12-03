@@ -24,7 +24,7 @@ import { resolveTimelineOrientation, timelineHeight, timelineLegendRowCount } fr
 import { TL_GEOM } from "./timeline-layout.js";
 import { treemapHeight } from "./marks/treemap.js";
 import { TM_GEOM } from "./treemap-layout.js";
-import { normalizeSpec } from "./util.js";
+import { normalizeSpec, assertHorizontalPanesRendered } from "./util.js";
 import { renderFigure, horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "./figure.js";
 import { renderLegend } from "./legend.js";
 import type { LegendHandle } from "./legend.js";
@@ -272,6 +272,7 @@ const FIXED_CHART_HEIGHT = 400;
  *  the spec's `min_plot_height`; the fixed default does not, since its plot's bottom margin follows
  *  the width drawn: renderPane raises it there (`heightFromModel`). */
 export function computeChartHeight(spec: ChartSpec, rows: TidyRow[]): number {
+  assertHorizontalPanesRendered(spec);
   spec = normalizeSpec(spec);
   // Timeline height is content-derived (label rows, or the stacked vertical column); renderChart
   // computes it again at the real width, so this is only the pre-draw estimate.
@@ -382,6 +383,7 @@ export type ChartHandle = (() => void) & {
  *   observer for the SVG-widening case.)
  */
 export function mountChart(container: HTMLElement, opts: MountOptions): ChartHandle {
+  assertHorizontalPanesRendered(opts.spec);
   const unique = normalizeSpec(opts.spec);
   if (unique !== opts.spec) opts = { ...opts, spec: unique };
   const cardHeight = resolveCardHeight(opts);

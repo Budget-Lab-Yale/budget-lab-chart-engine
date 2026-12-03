@@ -27,7 +27,7 @@ import { buildColorMap, seriesGroupColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
 import type { LegendItem, ShapeLegendItem } from "./legend-items";
 import type { SharedXDomain } from "./x-adapter";
-import { resolveValueAffixes, normalizeSpec } from "./util";
+import { resolveValueAffixes, normalizeSpec, assertHorizontalPanesRendered } from "./util";
 import { dumbbellRowExtent } from "./marks/dumbbell";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
 import { rowBandGeometry, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
@@ -717,7 +717,8 @@ export function selectorFilterOptions(
  * or a lone `max` strictly below every value (Ruling 74): per pane on a small-multiples figure,
  * naming the pane. A statement about the DATA only (`paneValueExtent`), never about what the chart
  * shows, which also answers to headroom, markers, nice rounding, autoWiden and shared domains. A
- * value exactly on the bound is not past it. Both bounds or neither: none.
+ * value exactly on the bound is not past it. Both bounds or neither: none. Horizontal panes are a
+ * figure with `small_multiples` omitted too (normalizeSpec fills it), so they warn per pane.
  */
 export function loneBoundWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   spec = normalizeSpec(spec);
@@ -750,7 +751,8 @@ export function renderFigure(
   rows: TidyRow[],
   opts: RenderOptions = {},
 ): FigureRenderResult {
-  // Throws for a horizontal chart's columns.facet (spec/facet-groups.ts).
+  assertHorizontalPanesRendered(spec);
+  // Throws for a horizontal dumbbell's columns.facet (spec/facet-groups.ts).
   spec = normalizeSpec(spec);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
@@ -818,9 +820,10 @@ export function renderFigure(
   // every pane's renderPane via opts.binThresholds.
   const binThresholds = figureBinThresholds(spec, allRows, cols, mode);
 
-  // A horizontal bar, stacked or dumbbell chart never reaches here: `columns.facet` is rejected on it
-  // (spec/facet-groups.ts), and normalizeSpec at the top throws. So every figure is a vertical
-  // (or non-categorical) grid, with no category gutter, row-sized height or sections.
+  // A horizontal bar, stacked or dumbbell chart never reaches here: on a dumbbell `columns.facet` is
+  // rejected (spec/facet-groups.ts) and normalizeSpec at the top throws, and horizontal panes are
+  // refused at the top until they render (assertHorizontalPanesRendered). So every figure is a
+  // vertical (or non-categorical) grid, with no category gutter, row-sized height or sections.
   const keyOf = rowCategoryKey(rows, cols);
   const effHeight = opts.height;
 

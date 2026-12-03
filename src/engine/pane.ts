@@ -38,7 +38,7 @@ import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
 import { assemblePlot, withTickLabelHook, sidewaysLeaderDx, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
-import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
+import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax, assertHorizontalPanesRendered } from "./util";
 import { type SeriesHatch } from "./hatch";
 import { rugAllowance } from "../spec/rug";
 import {
@@ -293,6 +293,7 @@ export function renderPane(
   opts: RenderOptions = {},
   classNameSuffix?: string,
 ): PaneResult {
+  assertHorizontalPanesRendered(spec);
   spec = normalizeSpec(spec);
   const xType = spec.xAxisType;
   if (!xType) throw new Error("No xAxisType.");

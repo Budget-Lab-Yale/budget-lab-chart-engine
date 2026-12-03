@@ -1,17 +1,26 @@
 import type { ChartSpec, ValueAffixes } from "../spec/types";
 import type { RenderHooks, ValueLabelHookCtx } from "../spec/hooks";
 import { categoryText } from "../spec/section-key";
-import { assertNoHorizontalFacet } from "../spec/facet-groups";
+import { assertNoHorizontalDumbbellFacet, horizontalPanes, withDefaultPanes } from "../spec/facet-groups";
 
 /** `spec` as every exported entry that takes one renders it: renderChart, renderFigure, mountChart,
  *  buildExportSvg, and the renderers they dispatch to that are exported in their own right
  *  (renderPane, shapeDomainOver, renderTreemap, renderTimeline). Repeated order entries are dropped
- *  (withoutRepeatedOrderEntries), and a horizontal chart's `columns.facet`, which validation rejects,
- *  throws that validation message (spec/facet-groups.ts) rather than drawing. A spec with no repeat is
- *  returned as is, the same object. */
+ *  (withoutRepeatedOrderEntries); a horizontal dumbbell's `columns.facet`, which validation rejects,
+ *  throws that validation message (spec/facet-groups.ts) rather than drawing; and horizontal panes get
+ *  their `small_multiples` filled (withDefaultPanes), so every `spec.small_multiples` site downstream
+ *  sees a figure. Any other spec with no repeat is returned as is, the same object. */
 export function normalizeSpec(spec: ChartSpec): ChartSpec {
-  assertNoHorizontalFacet(spec);
-  return withoutRepeatedOrderEntries(spec);
+  assertNoHorizontalDumbbellFacet(spec);
+  return withDefaultPanes(withoutRepeatedOrderEntries(spec));
+}
+
+/** TEMPORARY, removed when horizontal panes render (1.22.0 Task 13; this state never ships): the
+ *  render entries (renderChart, renderPane, renderFigure, computeChartHeight, mountChart,
+ *  buildExportSvg) refuse horizontal panes rather than reach a path that does not draw them yet. */
+export const HORIZONTAL_PANES_NOT_RENDERED = "horizontal panes not yet rendered";
+export function assertHorizontalPanesRendered(spec: ChartSpec): void {
+  if (horizontalPanes(spec)) throw new Error(HORIZONTAL_PANES_NOT_RENDERED);
 }
 
 /** `spec` with each repeated `series_order` / `shape_order` entry dropped, the first kept. A repeat is

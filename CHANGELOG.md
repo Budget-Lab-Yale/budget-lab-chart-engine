@@ -67,6 +67,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   drawn at (a category to its band's centre, section gaps included; `null` off the domain), for a
   host placing its own overlay. A small-multiples pane's call adds `facet`. `null` on a timeline or
   treemap. `svg`, `phase` and when `onRender` fires are unchanged; live only.
+- Horizontal panes: `columns.facet` on a horizontal `bar` or `stacked` chart makes one row of at
+  most 3 side-by-side panes sharing their categories (and sections), `small_multiples` optional.
+  Validation: every pane carries the same categories, each in the same section, and when the series
+  is not the facet the same series; an explicit `small_multiples.columns` equals the pane count;
+  `mode: per-pane`, `pane_widths` and `coordinated_cursor` are errors there. State of Tariffs'
+  archived consumer-prices specs (`mode: shared, columns: 2`) are valid. A horizontal dumbbell still
+  rejects `columns.facet` (1.19.0 **Newly rejected**, which this narrows for bar and stacked). No
+  existing figure changes: every such spec was a validation error.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains

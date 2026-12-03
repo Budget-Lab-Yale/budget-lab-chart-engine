@@ -6,7 +6,7 @@ import type { RenderHooks } from "../spec/hooks.js";
 import { filterRowsBySelections, resolveSelections, resolveTitleText } from "../spec/title.js";
 import type { TidyRow } from "../data/index.js";
 import { renderChart, renderFigure } from "../engine/index.js";
-import { normalizeSpec } from "../engine/util.js";
+import { normalizeSpec, assertHorizontalPanesRendered } from "../engine/util.js";
 import type { FigureRenderResult, LegendItem } from "../engine/index.js";
 import { horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../engine/figure.js";
 import { timelineHeight, timelineExportFrame } from "../engine/marks/timeline.js";
@@ -538,6 +538,7 @@ export function buildExportSvg(
   rows: TidyRow[],
   opts: { selections?: Record<string, string>; hooks?: RenderHooks; frame?: ExportFrame } = {},
 ): SVGSVGElement {
+  assertHorizontalPanesRendered(spec);
   spec = normalizeSpec(spec);
   const frame = opts.frame;
   if (frame && (!(frame.width >= 320) || !(frame.height >= 240)))
