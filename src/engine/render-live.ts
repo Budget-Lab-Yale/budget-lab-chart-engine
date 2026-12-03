@@ -133,6 +133,56 @@ export interface MountOptions {
   /** What the Data button serves in place of the mounted rows: rows, or a function called on each
    *  click that returns rows or a CSV string (served verbatim). The Image button is unaffected. */
   downloadRows?: DownloadRows;
+  /** Live only: the height in px the whole card (header, legend, chart, footer) should come to.
+   *  After each draw the card is measured and, if it is more than 1px off, redrawn once with the
+   *  chart taller or shorter by the difference (a figure: every pane, by the difference over its
+   *  rows of panes), so a title that wraps at one width takes its space from the plot. The plot
+   *  area is never drawn shorter than CARD_HEIGHT_MIN_PLOT: past that the card exceeds the target.
+   *  Wins over the spec's `min_plot_height`. Ignored by `timeline` and `treemap`, which size to their
+   *  content. Throws at mount alongside `height`. The PNG export keeps its own frame. */
+  cardHeight?: number;
+}
+
+/** MountOptions.cardHeight never draws a plot area (the chart less its top and bottom margins)
+ *  shorter than this, in px: a target that leaves less makes the card taller than the target. */
+export const CARD_HEIGHT_MIN_PLOT = 120;
+
+/** MountOptions.cardHeight: the chart height to redraw at so `card` comes to `target` px, given it
+ *  was drawn at `height` and shows `svgs`. `stacked` is how many of them stand one above another
+ *  (a figure's rows of panes), so the card moves that many times the change to each. Measured, not
+ *  computed: the header, legend and footer heights depend on wrapping the engine cannot see.
+ *  "unmeasured" when the card or a chart has no layout (detached, or hidden); null when the card is
+ *  within 1px of the target with every plot at least CARD_HEIGHT_MIN_PLOT, or the change rounds to
+ *  nothing. */
+function cardFitHeight(
+  card: HTMLElement,
+  svgs: SVGSVGElement[],
+  height: number,
+  target: number,
+  stacked: number,
+): number | null | "unmeasured" {
+  const cardH = card.getBoundingClientRect().height;
+  if (!cardH || !svgs.length) return "unmeasured";
+  let plot = Infinity;
+  for (const svg of svgs) {
+    const svgH = svg.getBoundingClientRect().height;
+    if (!svgH) return "unmeasured";
+    plot = Math.min(plot, svgH - (Number(svg.dataset.marginTop) || 0) - (Number(svg.dataset.marginBottom) || 0));
+  }
+  if (Math.abs(target - cardH) <= 1 && plot >= CARD_HEIGHT_MIN_PLOT) return null;
+  const next = Math.round(Math.max(height + (target - cardH) / stacked, height + CARD_HEIGHT_MIN_PLOT - plot));
+  return next === height ? null : next;
+}
+
+/** `opts.cardHeight`, or undefined for a chart type that sizes to its content. Throws when the host
+ *  also passed `height`. */
+function resolveCardHeight(opts: MountOptions): number | undefined {
+  if (opts.cardHeight == null) return undefined;
+  if (opts.height != null) {
+    throw new Error("mountChart: height and cardHeight cannot both be set; pass one or the other");
+  }
+  const type = opts.spec.chartType;
+  return type === "timeline" || type === "treemap" ? undefined : opts.cardHeight;
 }
 
 // MIN_CHART_WIDTH (legend-layout.ts): below it the chart stops shrinking and the scroll wrapper
@@ -226,9 +276,10 @@ function appendCardFooter(
 export function mountChart(container: HTMLElement, opts: MountOptions): () => void {
   const unique = normalizeSpec(opts.spec);
   if (unique !== opts.spec) opts = { ...opts, spec: unique };
+  const cardHeight = resolveCardHeight(opts);
   // Small-multiples figures take a separate mount path (shared faceted SVG, or a responsive
   // per-pane grid) so the heavily-tuned single-chart controller below stays untouched.
-  if (opts.spec.small_multiples) return mountFigure(container, opts);
+  if (opts.spec.small_multiples) return mountFigure(container, opts, cardHeight);
 
   const { spec, rows, width: initialWidth } = opts;
   const doc = container.ownerDocument;
@@ -270,8 +321,21 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   const measureHeight = (): number =>
     opts.height ?? computeChartHeight(spec, growsWithRows(spec) ? drawnRows() : rows);
   let height = measureHeight();
-  // The engine chose the height, not the host (RenderOptions.heightFromModel).
-  const heightFromModel = opts.height == null;
+  // The engine chose the height, not the host (RenderOptions.heightFromModel). Not under
+  // `cardHeight`, which fits the height to the card and wins over `min_plot_height`.
+  const heightFromModel = opts.height == null && cardHeight == null;
+  // `cardHeight`: the last fit found no layout to measure (a detached or hidden card), so the next
+  // resize measures again even at the width already drawn. `refitting`: inside the one redraw a fit
+  // allows per draw, which therefore does not fit again (no feedback loop).
+  let fitPending = false;
+  let refitting = false;
+  /** The height to redraw `svg` at for `cardHeight`, or null when none is needed (or possible). */
+  const cardRefit = (svg: SVGSVGElement): number | null => {
+    if (cardHeight == null) return null;
+    const next = cardFitHeight(card, [svg], height, cardHeight, 1);
+    fitPending = next === "unmeasured";
+    return typeof next === "number" ? next : null;
+  };
 
   // Color accent feed: a single-series chart driven by a
   // colored title selector adopts the active option's resolved color as its line color, so it
@@ -372,7 +436,13 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
     renderPhase?: "mount" | "resize" | "reselect" | "restack",
   ): void => {
     const target = chartTarget(outerWidth, legendPos);
-    if (life.isCommitted(target) && legendPos === currentLegendPos) return;
+    if (life.isCommitted(target) && legendPos === currentLegendPos) {
+      // Drawn at this width already, but never fitted to `cardHeight`: fit it now if it measures.
+      const shown = fitPending ? canvas.querySelector<SVGSVGElement>(":scope > svg") : null;
+      const next = shown ? cardRefit(shown) : null;
+      if (next == null) return;
+      height = next;
+    }
     life.runDetaches();
     // The detach can end a hover, and a consumer may unmount from that onHover(null) / tbl-hover,
     // synchronously. Drawing on would wire fresh hover onto a disposed mount.
@@ -643,14 +713,28 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
       }
     };
 
+    // `cardHeight`: measured now that the legend, axis titles and overlay are in place. A draw the
+    // card does not fit is redrawn once, below, and reports no onRender of its own: the host sees one
+    // per occasion, with the svg that stays.
+    const refit = refitting ? null : cardRefit(svg);
+
     // The drop is reported after onRender, which must be handed THIS draw's svg: on an area chart a
     // dropped pin changes the stack order, and onHighlight restacks with a draw of its own.
     life.finishRedraw(
-      fireRender,
+      refit == null ? fireRender : () => {},
       dropped ? () => onHighlight(carriedActive) : null,
       // life.legend, not legendHandle: that restack may have replaced the legend again.
       () => { if (carried?.focus) life.legend?.focus(carried.focus); },
     );
+    if (refit == null || life.disposed) return;
+    height = refit;
+    life.invalidate();
+    refitting = true;
+    try {
+      draw(outerWidth, legendPos, renderPhase);
+    } finally {
+      refitting = false;
+    }
   };
 
   // Initial draw: we don't know the series count yet, so render first to get legendItems,
@@ -730,7 +814,8 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
     life.invalidate();
     const refiltered = changesRows(spec, change);
     if (refiltered) {
-      height = measureHeight();
+      // Under `cardHeight` the fitted height stays: the card, not the rows, sets it.
+      if (cardHeight == null) height = measureHeight();
       probeLegend();
       life.clearPins();
       restack.reset();
@@ -844,7 +929,7 @@ function wireFigureSvg(
  * (on by default, `coordinated_cursor: false` to disable) echoes a secondary cursor on sibling
  * panes at the hovered x.
  */
-function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
+function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: number | undefined): () => void {
   const { spec, rows } = opts;
   const sm = spec.small_multiples!;
   const doc = container.ownerDocument;
@@ -966,7 +1051,22 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
   // with the PNG export (export-png.ts) so the two paths can't drift. (A horizontal bar, stack or
   // dumbbell is never a figure: `columns.facet` is rejected on it, spec/facet-groups.ts.) It is the
   // engine's height (`heightFromModel` below), so each pane raises it to its `min_plot_height`.
-  const figHeight = figurePaneHeight(spec);
+  // `cardHeight` fits it to the card instead, every pane alike, and wins over `min_plot_height`.
+  let figHeight = figurePaneHeight(spec);
+  const heightFromModel = cardHeight == null;
+  // As mountChart's: the last fit found no layout to measure, and the one redraw a fit allows.
+  let fitPending = false;
+  let refitting = false;
+  // The rows of panes the last successful draw laid out.
+  let paneRows = 1;
+  /** The pane height to redraw at for `cardHeight`, or null when none is needed (or possible). */
+  const cardRefit = (svgs: SVGSVGElement[]): number | null => {
+    if (cardHeight == null) return null;
+    const next = cardFitHeight(card, svgs, figHeight, cardHeight, paneRows);
+    fitPending = next === "unmeasured";
+    return typeof next === "number" ? next : null;
+  };
+  const shownPanes = (): SVGSVGElement[] => [...grid.querySelectorAll<SVGSVGElement>(":scope > .figure-pane > svg")];
 
   const drawGrid = (outerWidth: number, renderPhase?: "mount" | "resize" | "reselect"): void => {
     const baseCols = sm.columns && sm.columns > 0 ? sm.columns : 0; // 0 → reflow-driven
@@ -987,7 +1087,13 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
     const useGridWidth = isShared || variableWidths;
     const paneW = Math.max(paneMinWidth, Math.floor((gridW - GRID_GAP * (cols - 1)) / cols));
     const sig = useGridWidth ? `s:${cols}:${gridW}` : `p:${cols}:${paneW}`;
-    if (life.isCommitted(sig)) return;
+    if (life.isCommitted(sig)) {
+      // As mountChart's draw(): drawn at this width already, but never fitted to `cardHeight`.
+      const shown = fitPending ? shownPanes() : [];
+      const next = shown.length ? cardRefit(shown) : null;
+      if (next == null) return;
+      figHeight = next;
+    }
     life.runDetaches();
     // As mountChart's draw(): a consumer may unmount from the onHover(null) the detach just sent.
     if (life.disposed) return;
@@ -1003,7 +1109,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
             gridWidth: gridW,
             gridGap: GRID_GAP,
             height: figHeight,
-            heightFromModel: true,
+            ...(heightFromModel ? { heightFromModel: true } : {}),
             columns: cols,
             hooks: opts.hooks,
             ...(accentColor ? { accentColor } : {}),
@@ -1012,7 +1118,7 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
         : renderFigure(spec, rows, {
             width: paneW,
             height: figHeight,
-            heightFromModel: true,
+            ...(heightFromModel ? { heightFromModel: true } : {}),
             columns: cols,
             hooks: opts.hooks,
             ...(accentColor ? { accentColor } : {}),
@@ -1177,11 +1283,24 @@ function mountFigure(container: HTMLElement, opts: MountOptions): () => void {
       }
     };
 
+    // As mountChart's draw(): a grid the card does not fit is redrawn once, without an onRender.
+    const paneSvgs = fig.panes.flatMap((p) => (p.svg ? [p.svg as SVGSVGElement] : []));
+    paneRows = Math.ceil(fig.panes.length / fig.columns);
+    const refit = refitting ? null : cardRefit(paneSvgs);
     life.finishRedraw(
-      fireRender,
+      refit == null ? fireRender : () => {},
       dropped ? () => onHighlight(carriedActive) : null,
       () => { if (carried?.focus) handle?.focus(carried.focus); },
     );
+    if (refit == null || life.disposed) return;
+    figHeight = refit;
+    life.invalidate();
+    refitting = true;
+    try {
+      drawGrid(outerWidth, renderPhase);
+    } finally {
+      refitting = false;
+    }
   };
 
   const draw = (w: number, phase?: "mount" | "resize" | "reselect"): void => { drawGrid(w, phase); };

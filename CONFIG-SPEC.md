@@ -218,7 +218,7 @@ combinations the spec is a validation error rather than left unchecked.
 | `yAxisPolicy.includeZero` | boolean | When `true`, extend the fitted y-domain to 0. A pinned `min` or `max` still sets its own end, so only an end left unpinned extends; with both pinned it has no effect. |
 | `yAxisPolicy.tickCount` | integer | Approximate target number of y-ticks. Default 5. |
 | `yAxisPolicy.autoWiden.step` | number | `line`, `scatter` and `dotplot` only; every other chart type ignores it. When the data, an `annotations.yAxis` marker or an `annotations.points` callout lies past `max` (above it on an ascending axis, below it on a reversed one, where `max` is the numeric floor), move `max` out to the next multiple of `step`; where the value divided by `step` is too large to represent (a `step` tiny beside the value, e.g. `1e-320`), `max` moves to the value itself. `step` must be greater than 0 (validation rejects 0 and below). `min` is never widened. |
-| `min_plot_height` | integer | A floor, in px, on the height of the **plot area**: the chart's height less its top and bottom margins, so the title, legend, note and source and the x-axis tick labels below the plot do not count toward it. At least 1. Wherever the engine picks the height (a live chart mounted without `height`, each pane of a small-multiples figure, and the PNG export), the chart is drawn taller until its plot area reaches the floor; a plot already that tall is unchanged, so it never shrinks a chart. On a horizontal `bar`, `stacked` or `dumbbell` chart it raises the height the rows give (a two-row stack can keep a 320px plot). In the PNG export, a floor taller than the plot the frame leaves grows the image past the frame, a `frame` with `fitRows` or `fillPanes` included. An explicit `MountOptions.height` wins: the chart is drawn at that height (see [`height`](#height)). A validation error on `timeline` and `treemap`, which size to their content. |
+| `min_plot_height` | integer | A floor, in px, on the height of the **plot area**: the chart's height less its top and bottom margins, so the title, legend, note and source and the x-axis tick labels below the plot do not count toward it. At least 1. Wherever the engine picks the height (a live chart mounted without `height`, each pane of a small-multiples figure, and the PNG export), the chart is drawn taller until its plot area reaches the floor; a plot already that tall is unchanged, so it never shrinks a chart. On a horizontal `bar`, `stacked` or `dumbbell` chart it raises the height the rows give (a two-row stack can keep a 320px plot). In the PNG export, a floor taller than the plot the frame leaves grows the image past the frame, a `frame` with `fitRows` or `fillPanes` included. An explicit `MountOptions.height` wins: the chart is drawn at that height (see [`height`](#height)). So does `MountOptions.cardHeight`, on a live chart or figure (see [`cardHeight`](#cardheight)). A validation error on `timeline` and `treemap`, which size to their content. |
 
 **Truncating the axis below the data.** When `min`/`max` cut into the data, **every chart type**
 with a value axis (all but `timeline` and `treemap`, which reject `yAxisPolicy`) clips its marks to the plot frame: the geometry runs to its true crossing with the axis edge and
@@ -1537,6 +1537,23 @@ picks. A `timeline` or a `treemap` ignores it, each taking the height its conten
 small-multiples figure, whose panes the engine sizes, and the PNG download, which is not handed it.
 It wins over the spec's `min_plot_height`: the chart is drawn at exactly this height even where its
 plot area comes out shorter than the floor, which applies only to a height the engine picks.
+
+#### `cardHeight`
+
+`MountOptions.cardHeight` is the height in px the whole live card should come to: header, legend,
+chart, note, source and download buttons together, for a grid of cards that should line up when one
+title wraps and another does not. The engine draws the chart, measures the card, and if the card is
+more than 1px off the target draws it once more with the chart taller or shorter by the difference,
+so a wrapped title or a second legend row takes its space from the plot. It measures again on every
+width-driven redraw, since wrapping changes with width. A redraw it makes for the fit fires no
+`onRender` of its own: the host still gets one per mount, resize or reselect, with the svg that
+stays. It wins over the spec's `min_plot_height`. The plot area is never drawn shorter than 120px;
+where the target would leave less, the plot keeps 120px and the card comes out taller than the
+target. A card with no layout when it is drawn (detached, or hidden) is fitted on the first resize
+that finds one. A small-multiples figure gives every pane the same height, chosen so the whole card
+comes to the target. A `timeline` or a `treemap` ignores it, each taking the height its content
+needs. Passing both `height` and `cardHeight` throws at mount. Live-only: the PNG export keeps its
+own frame and is unchanged by it. `test/card-height.test.ts` gates this section.
 
 #### `screenChrome`
 
