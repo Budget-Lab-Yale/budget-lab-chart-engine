@@ -133,3 +133,56 @@ describe("onHover reports the hovered row's section", () => {
     expect("section" in last()).toBe(false);
   });
 });
+
+// A blank `columns.section` cell is a row with no section: `tooltip_section: true` puts no prefix on
+// its card header, even when `section_labels` names "". (c13ae3f gated the prefix on `!= null` and
+// read " · A" / "X · A" here; the default header must be what it always was.)
+describe("CONFIG-SPEC tooltip_section: a blank section cell adds no header prefix", () => {
+  const blankRows = (sign = 1): TidyRow[] => [
+    { ranking: "", group: "A", measure: "Cash", rate: "3" },
+    { ranking: "", group: "A", measure: "Accrual", rate: String(sign * 4) },
+    { ranking: INCOME, group: "B", measure: "Cash", rate: "7" },
+    { ranking: INCOME, group: "B", measure: "Accrual", rate: String(sign * 9) },
+  ] as TidyRow[];
+  const cardHead = (): string => document.body.querySelector(".tbl-tooltip .tbl-tooltip-head")?.textContent ?? "";
+  const tipShown = (): boolean => document.body.querySelector<HTMLElement>(".tbl-tooltip")?.style.opacity === "1";
+  const DUMBBELL = { ...base, chartType: "dumbbell", columns: { category: "group", series: "measure", value: "rate", section: "ranking" } };
+
+  /** Mount with no hooks and no onHover, hover the row at `y` on the hit rect, return the header. */
+  function headerAt(spec: ChartSpec, rows: TidyRow[], pick: (svg: SVGSVGElement) => number): string {
+    const c = document.createElement("div");
+    document.body.appendChild(c);
+    mountChart(c, { spec, rows, width: 720 });
+    const svg = c.querySelector<SVGSVGElement>(".figure-canvas svg")!;
+    mockRect1to1(svg);
+    svg.querySelector(CROSSHAIR_HIT_SELECTOR)!.dispatchEvent(
+      new PointerEvent("pointermove", { clientX: 400, clientY: pick(svg), bubbles: true }),
+    );
+    expect(tipShown()).toBe(true);
+    return cardHead();
+  }
+  const dotRowY = (svg: SVGSVGElement): number => {
+    const ys = Array.from(svg.querySelectorAll('g[aria-label="dot"] circle'))
+      .map((d) => translateOf(d.parentElement!)[1] + Number(d.getAttribute("cy")));
+    return Math.min(...ys);
+  };
+  const firstRowY = (svg: SVGSVGElement): number => rowCentres(svg)[0]!;
+
+  for (const labels of [undefined, { "": "X" }]) {
+    const tag = labels ? ' with section_labels {"": "X"}' : "";
+    it(`horizontal dumbbell${tag}: header "A"`, () => {
+      const spec = { ...DUMBBELL, tooltip_section: true, ...(labels ? { section_labels: labels } : {}) } as ChartSpec;
+      expect(headerAt(spec, blankRows(), dotRowY)).toBe("A");
+    });
+    it(`stacked (net dot, card)${tag}: header "A"`, () => {
+      const spec = { ...STACKED, tooltip_section: true, ...(labels ? { section_labels: labels } : {}) } as ChartSpec;
+      expect(headerAt(spec, blankRows(-1), firstRowY)).toBe("A");
+    });
+  }
+
+  it("control: a non-blank section still prefixes the header", () => {
+    const spec = { ...STACKED, tooltip_section: true } as ChartSpec;
+    const ys = (svg: SVGSVGElement) => rowCentres(svg)[1]!;
+    expect(headerAt(spec, blankRows(-1), ys)).toBe(`${INCOME} · B`);
+  });
+});

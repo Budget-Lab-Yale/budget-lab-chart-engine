@@ -367,7 +367,8 @@ export function buildBandTooltipHtml(
     ? rows.find((r) => r._xc === category && r._section != null)?._section
     : undefined;
   const section = opts.tooltipSection ? rowSection : undefined;
-  const sectionLabel = section != null ? ownValue(opts.sectionLabels, section) ?? section : undefined;
+  // Truthy, not `!= null`: a blank section cell ("") puts no prefix on the header, as it never has.
+  const sectionLabel = section ? ownValue(opts.sectionLabels, section) ?? section : undefined;
   const head = sectionLabel != null ? `${escapeHtml(sectionLabel)} · ${catHead}` : catHead;
   const hookedHead = hookedHeader(opts.tooltipHeader, {
     kind,
