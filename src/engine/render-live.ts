@@ -134,12 +134,14 @@ export interface MountOptions {
    *  click that returns rows or a CSV string (served verbatim). The Image button is unaffected. */
   downloadRows?: DownloadRows;
   /** Live only: the height in px the whole card (header, legend, chart, footer) should come to.
-   *  After each draw the card is measured and, if it is more than 1px off, redrawn once with the
-   *  chart taller or shorter by the difference (a figure: every pane, by the difference over its
-   *  rows of panes), so a title that wraps at one width takes its space from the plot. The plot
-   *  area is never drawn shorter than CARD_HEIGHT_MIN_PLOT: past that the card exceeds the target.
+   *  After each draw, and whenever the card's size changes at the width drawn, the card's content
+   *  is measured and, if it is more than 1px off, the chart is redrawn once taller or shorter (a
+   *  figure: every pane alike), so a title that wraps takes its space from the plot. The plot area
+   *  is never drawn shorter than CARD_HEIGHT_MIN_PLOT: past that the card exceeds the target.
+   *  Beside a right legend taller than the chart, the chart is drawn no shorter than the legend.
    *  Wins over the spec's `min_plot_height`. Ignored by `timeline` and `treemap`, which size to their
-   *  content. Throws at mount alongside `height`. The PNG export keeps its own frame. */
+   *  content. Must be a finite number above 0, and throws at mount alongside `height`. The PNG export
+   *  keeps its own frame. */
   cardHeight?: number;
 }
 
@@ -147,42 +149,90 @@ export interface MountOptions {
  *  shorter than this, in px: a target that leaves less makes the card taller than the target. */
 export const CARD_HEIGHT_MIN_PLOT = 120;
 
-/** MountOptions.cardHeight: the chart height to redraw at so `card` comes to `target` px, given it
- *  was drawn at `height` and shows `svgs`. `stacked` is how many of them stand one above another
- *  (a figure's rows of panes), so the card moves that many times the change to each. Measured, not
- *  computed: the header, legend and footer heights depend on wrapping the engine cannot see.
+/** The height of the card's content: from its top to the bottom of its lowest in-flow child, with
+ *  that child's bottom margin and the card's bottom padding and border. Not the card's own box,
+ *  which a host's layout can stretch past its content (a grid row with `align-items: stretch`):
+ *  measured that way, a stretched card reads as too tall however short its chart is drawn, and
+ *  every fit would shrink the plot again. 0 when the card has no layout. */
+function cardContentHeight(card: HTMLElement): number {
+  const box = card.getBoundingClientRect();
+  const view = card.ownerDocument.defaultView;
+  if (!box.height || !view) return 0;
+  const px = (v: string): number => parseFloat(v) || 0;
+  let bottom = -Infinity;
+  for (const child of Array.from(card.children)) {
+    const r = child.getBoundingClientRect();
+    if (!r.width && !r.height) continue; // display: none
+    const style = view.getComputedStyle(child);
+    if (style.position === "absolute" || style.position === "fixed") continue;
+    bottom = Math.max(bottom, r.bottom + px(style.marginBottom));
+  }
+  if (bottom === -Infinity) return 0;
+  const own = view.getComputedStyle(card);
+  // Never more than the box: a bottom margin that collapses through the card lies outside it.
+  return Math.min(box.height, bottom - box.top + px(own.paddingBottom) + px(own.borderBottomWidth));
+}
+
+/** MountOptions.cardHeight: the chart height to redraw at so the card's content comes to `target`
+ *  px, given it was drawn at `height` and shows `svgs`. Measured, not computed: the header, legend
+ *  and footer heights depend on wrapping the engine cannot see. `layout` says how the card answers
+ *  a change to the chart's height:
+ *  - `stacked`: that many svgs stand one above another (a figure's rows of panes), so the card moves
+ *    that many times the change to each;
+ *  - `column`: the single chart's column (`.figure-canvas-scroll`). Beside a right legend it shares a
+ *    row with the legend column, as tall as the taller of the two, so the chart moves the card only
+ *    above the legend's height. The chart fills the room the target leaves, and is never drawn
+ *    shorter than the legend: a target the legend alone exceeds is out of reach, and a shorter
+ *    chart would leave the card as tall.
  *  "unmeasured" when the card or a chart has no layout (detached, or hidden); null when the card is
  *  within 1px of the target with every plot at least CARD_HEIGHT_MIN_PLOT, or the change rounds to
- *  nothing. */
+ *  nothing (a target out of reach, measured again, asks for nothing). */
 function cardFitHeight(
   card: HTMLElement,
   svgs: SVGSVGElement[],
   height: number,
   target: number,
-  stacked: number,
+  layout: { stacked: number } | { column: HTMLElement },
 ): number | null | "unmeasured" {
-  const cardH = card.getBoundingClientRect().height;
-  if (!cardH || !svgs.length) return "unmeasured";
+  const content = cardContentHeight(card);
+  if (!content || !svgs.length) return "unmeasured";
   let plot = Infinity;
   for (const svg of svgs) {
     const svgH = svg.getBoundingClientRect().height;
     if (!svgH) return "unmeasured";
     plot = Math.min(plot, svgH - (Number(svg.dataset.marginTop) || 0) - (Number(svg.dataset.marginBottom) || 0));
   }
-  if (Math.abs(target - cardH) <= 1 && plot >= CARD_HEIGHT_MIN_PLOT) return null;
-  const next = Math.round(Math.max(height + (target - cardH) / stacked, height + CARD_HEIGHT_MIN_PLOT - plot));
+  if (Math.abs(target - content) <= 1 && plot >= CARD_HEIGHT_MIN_PLOT) return null;
+  let change: number;
+  if ("stacked" in layout) {
+    change = (target - content) / layout.stacked;
+  } else {
+    const columnH = layout.column.getBoundingClientRect().height;
+    const row = layout.column.parentElement;
+    const beside = row && row !== card
+      ? row.querySelector<HTMLElement>(":scope > .figure-legend-slot--right")?.getBoundingClientRect().height ?? 0
+      : 0;
+    // The card less the row the chart sits in: what stays whatever height the chart is drawn.
+    const fixed = content - Math.max(columnH, beside);
+    change = Math.max(target - fixed, beside) - columnH;
+  }
+  const next = Math.round(Math.max(height + change, height + CARD_HEIGHT_MIN_PLOT - plot));
   return next === height ? null : next;
 }
 
-/** `opts.cardHeight`, or undefined for a chart type that sizes to its content. Throws when the host
- *  also passed `height`. */
+/** `opts.cardHeight`, or undefined for a chart type that sizes to its content. Throws when it is not
+ *  a finite number above 0, or when the host also passed `height`. */
 function resolveCardHeight(opts: MountOptions): number | undefined {
-  if (opts.cardHeight == null) return undefined;
+  const { cardHeight } = opts;
+  if (cardHeight == null) return undefined;
+  if (typeof cardHeight !== "number" || !Number.isFinite(cardHeight) || cardHeight <= 0) {
+    throw new Error(`mountChart: cardHeight must be a finite number greater than 0, not ${String(cardHeight)}`);
+  }
   if (opts.height != null) {
     throw new Error("mountChart: height and cardHeight cannot both be set; pass one or the other");
   }
   const type = opts.spec.chartType;
-  return type === "timeline" || type === "treemap" ? undefined : opts.cardHeight;
+  return type === "timeline" || type === "treemap" ? undefined : cardHeight;
 }
 
 // MIN_CHART_WIDTH (legend-layout.ts): below it the chart stops shrinking and the scroll wrapper
@@ -324,16 +374,12 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   // The engine chose the height, not the host (RenderOptions.heightFromModel). Not under
   // `cardHeight`, which fits the height to the card and wins over `min_plot_height`.
   const heightFromModel = opts.height == null && cardHeight == null;
-  // `cardHeight`: the last fit found no layout to measure (a detached or hidden card), so the next
-  // resize measures again even at the width already drawn. `refitting`: inside the one redraw a fit
-  // allows per draw, which therefore does not fit again (no feedback loop).
-  let fitPending = false;
+  // `cardHeight`: inside the one redraw a fit allows per draw, which therefore does not fit again.
   let refitting = false;
   /** The height to redraw `svg` at for `cardHeight`, or null when none is needed (or possible). */
   const cardRefit = (svg: SVGSVGElement): number | null => {
     if (cardHeight == null) return null;
-    const next = cardFitHeight(card, [svg], height, cardHeight, 1);
-    fitPending = next === "unmeasured";
+    const next = cardFitHeight(card, [svg], height, cardHeight, { column: canvasScroll });
     return typeof next === "number" ? next : null;
   };
 
@@ -437,8 +483,12 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   ): void => {
     const target = chartTarget(outerWidth, legendPos);
     if (life.isCommitted(target) && legendPos === currentLegendPos) {
-      // Drawn at this width already, but never fitted to `cardHeight`: fit it now if it measures.
-      const shown = fitPending ? canvas.querySelector<SVGSVGElement>(":scope > svg") : null;
+      // Drawn at this width already. Under `cardHeight` the card is measured anyway: its chrome can
+      // change at an unchanged width (a web font arriving, a title wrapping where the chart's width
+      // is held at its floor, a card first laid out after it was drawn). A fitted card measures
+      // within 1px and asks for nothing, so the observer's report of the fit's own height change
+      // draws nothing: no feedback loop.
+      const shown = cardHeight != null ? canvas.querySelector<SVGSVGElement>(":scope > svg") : null;
       const next = shown ? cardRefit(shown) : null;
       if (next == null) return;
       height = next;
@@ -1054,16 +1104,14 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
   // `cardHeight` fits it to the card instead, every pane alike, and wins over `min_plot_height`.
   let figHeight = figurePaneHeight(spec);
   const heightFromModel = cardHeight == null;
-  // As mountChart's: the last fit found no layout to measure, and the one redraw a fit allows.
-  let fitPending = false;
+  // As mountChart's: the one redraw a fit allows.
   let refitting = false;
   // The rows of panes the last successful draw laid out.
   let paneRows = 1;
   /** The pane height to redraw at for `cardHeight`, or null when none is needed (or possible). */
   const cardRefit = (svgs: SVGSVGElement[]): number | null => {
     if (cardHeight == null) return null;
-    const next = cardFitHeight(card, svgs, figHeight, cardHeight, paneRows);
-    fitPending = next === "unmeasured";
+    const next = cardFitHeight(card, svgs, figHeight, cardHeight, { stacked: paneRows });
     return typeof next === "number" ? next : null;
   };
   const shownPanes = (): SVGSVGElement[] => [...grid.querySelectorAll<SVGSVGElement>(":scope > .figure-pane > svg")];
@@ -1088,8 +1136,8 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     const paneW = Math.max(paneMinWidth, Math.floor((gridW - GRID_GAP * (cols - 1)) / cols));
     const sig = useGridWidth ? `s:${cols}:${gridW}` : `p:${cols}:${paneW}`;
     if (life.isCommitted(sig)) {
-      // As mountChart's draw(): drawn at this width already, but never fitted to `cardHeight`.
-      const shown = fitPending ? shownPanes() : [];
+      // As mountChart's draw(): under `cardHeight`, measured again at the grid already drawn.
+      const shown = cardHeight != null ? shownPanes() : [];
       const next = shown.length ? cardRefit(shown) : null;
       if (next == null) return;
       figHeight = next;

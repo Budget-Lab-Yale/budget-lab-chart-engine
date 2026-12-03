@@ -1543,17 +1543,24 @@ plot area comes out shorter than the floor, which applies only to a height the e
 `MountOptions.cardHeight` is the height in px the whole live card should come to: header, legend,
 chart, note, source and download buttons together, for a grid of cards that should line up when one
 title wraps and another does not. The engine draws the chart, measures the card, and if the card is
-more than 1px off the target draws it once more with the chart taller or shorter by the difference,
-so a wrapped title or a second legend row takes its space from the plot. It measures again on every
-width-driven redraw, since wrapping changes with width. A redraw it makes for the fit fires no
-`onRender` of its own: the host still gets one per mount, resize or reselect, with the svg that
-stays. It wins over the spec's `min_plot_height`. The plot area is never drawn shorter than 120px;
-where the target would leave less, the plot keeps 120px and the card comes out taller than the
-target. A card with no layout when it is drawn (detached, or hidden) is fitted on the first resize
-that finds one. A small-multiples figure gives every pane the same height, chosen so the whole card
-comes to the target. A `timeline` or a `treemap` ignores it, each taking the height its content
-needs. Passing both `height` and `cardHeight` throws at mount. Live-only: the PNG export keeps its
-own frame and is unchanged by it. `test/card-height.test.ts` gates this section.
+more than 1px off the target draws it once more with the chart taller or shorter, so a wrapped title
+or a second legend row takes its space from the plot. It measures again after every redraw, and
+whenever the card's size changes at the width already drawn (a web font arriving, or a title that
+wraps where the chart is held at its minimum width); a refit there reports `onRender` with phase
+`"resize"`. A redraw it makes for the fit fires no `onRender` of its own: the host still gets one per
+mount, resize or reselect, with the svg that stays. It measures the card's content, not its box, so
+a card the host's layout stretches past its content (a grid row's default `align-items: stretch`)
+still fits its content to the target. Beside a right legend, the chart and the legend share a row as
+tall as the taller of the two: the chart fills the room the target leaves, and where the legend
+alone takes the card past the target, the chart is drawn as tall as the legend and the card comes
+out taller than the target. It wins over the spec's `min_plot_height`. The plot area is never drawn
+shorter than 120px; where the target would leave less, the plot keeps 120px and the card comes out
+taller than the target. A card with no layout when it is drawn (detached, or hidden) is fitted when
+its size next changes. A small-multiples figure gives every pane the same height, chosen so the
+whole card comes to the target. A `timeline` or a `treemap` ignores it, each taking the height its
+content needs. It must be a finite number greater than 0: anything else throws at mount, as does
+passing both `height` and `cardHeight`. Live-only: the PNG export keeps its own frame and is
+unchanged by it. `test/card-height.test.ts` gates this section.
 
 #### `screenChrome`
 

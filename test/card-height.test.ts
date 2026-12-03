@@ -50,26 +50,45 @@ const TREEMAP_ROWS = [
 ] as unknown as TidyRow[];
 
 // --- mocked layout -----------------------------------------------------------------------------
-/** The card's height less its chart's, by card width: 180, or 210 below 500px (the title wraps). */
+/** The card's height less its chart's row, by card width: 180, or 210 below 500px (the title wraps).
+ *  A figure: less its grid of panes. */
 let chromeAt = (w: number): number => (w < 500 ? 210 : 180);
 /** False: the card has no layout yet (a detached or hidden card measures 0). */
 let laidOut = true;
-const rect = (h: number): DOMRect =>
-  ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: h, width: 0, height: h, toJSON: () => ({}) }) as DOMRect;
+/** The right legend column's height. The chart's row is as tall as the taller of it and the chart. */
+let legendColumn = 0;
+/** A host layout that stretches the card's box to this height (a taller card in the same grid row). */
+let stretchTo = 0;
+const rect = (h: number, top = 0, width = 1): DOMRect =>
+  ({ x: 0, y: top, top, left: 0, right: width, bottom: top + h, width, height: h, toJSON: () => ({}) }) as DOMRect;
+const NONE = rect(0, 0, 0);
 const cardWidth = (card: HTMLElement): number => card.clientWidth || 720;
+/** The card's content height in this model. */
+function contentOf(card: Element): number {
+  const chrome = chromeAt(cardWidth(card as HTMLElement));
+  const chart = card.querySelector(".figure-canvas > svg");
+  if (chart) {
+    const beside = card.querySelector(".figure-body--legend-right") ? legendColumn : 0;
+    return chrome + Math.max(heightOf(chart), beside);
+  }
+  const panes = [...card.querySelectorAll(".figure-pane > svg")];
+  const cols = Number(card.querySelector<HTMLElement>(".figure-grid")!.style.getPropertyValue("--figure-cols"));
+  return chrome + Math.ceil(panes.length / cols) * heightOf(panes[0]!);
+}
+/** The card's box is the content, or the stretched height; the chart's column is its svg; the last
+ *  child of the card (the footer) ends where the content does. */
 function mockLayout(): void {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (!laidOut) return rect(0);
+    if (!laidOut) return NONE;
     if (this instanceof SVGSVGElement && this.closest(".figure-canvas, .figure-pane")) return rect(heightOf(this));
-    if (this instanceof HTMLElement && this.classList.contains("figure-card")) {
-      const chrome = chromeAt(cardWidth(this));
-      const chart = this.querySelector(".figure-canvas > svg");
-      if (chart) return rect(chrome + heightOf(chart));
-      const panes = [...this.querySelectorAll(".figure-pane > svg")];
-      const cols = Number(this.querySelector<HTMLElement>(".figure-grid")!.style.getPropertyValue("--figure-cols"));
-      return rect(chrome + Math.ceil(panes.length / cols) * heightOf(panes[0]!));
+    if (this.classList.contains("figure-canvas-scroll")) return rect(heightOf(this.querySelector(".figure-canvas > svg")!));
+    if (this.classList.contains("figure-legend-slot--right")) return rect(legendColumn);
+    if (this.classList.contains("figure-card")) return rect(Math.max(contentOf(this), stretchTo));
+    const card = this.parentElement;
+    if (card?.classList.contains("figure-card")) {
+      return this === card.lastElementChild ? rect(contentOf(card)) : rect(0);
     }
-    return rect(0);
+    return NONE;
   });
 }
 
@@ -100,6 +119,8 @@ afterEach(() => {
   FakeResizeObserver.instances = [];
   chromeAt = (w) => (w < 500 ? 210 : 180);
   laidOut = true;
+  legendColumn = 0;
+  stretchTo = 0;
   document.body.innerHTML = "";
 });
 
@@ -231,6 +252,124 @@ describe("CONFIG-SPEC Customisation: cardHeight sizes the plot so the card comes
     expect(heightOf(chartSvg(host))).toBe(390);
     expect(phases).toEqual(["reselect"]);
     expect(reported).toBe(chartSvg(host));
+  });
+});
+
+describe("CONFIG-SPEC Customisation: cardHeight refits when the card changes at the width drawn", () => {
+  it("a chart whose chrome changes with no width change (a web font arriving) is refitted, with one onRender \"resize\"", async () => {
+    mockLayout();
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+    let draws = 0;
+    const phases: string[] = [];
+    const host = mount(LINE, LINE_ROWS, {
+      cardHeight: 600,
+      hooks: { afterRender: () => { draws++; } },
+      onRender: ({ phase }) => { phases.push(phase); },
+    });
+    await Promise.resolve();
+    expect(heightOf(chartSvg(host))).toBe(420);
+    draws = 0;
+    phases.length = 0;
+    chromeAt = () => 200;
+    await resizeTo(host, 720);
+    expect(heightOf(chartSvg(host))).toBe(400);
+    expect(cardOf(host).getBoundingClientRect().height).toBe(600);
+    expect(draws).toBeLessThanOrEqual(2);
+    expect(phases).toEqual(["resize"]);
+    // The observer reports the refit's own height change: the card fits, nothing is drawn.
+    draws = 0;
+    phases.length = 0;
+    await resizeTo(host, 720);
+    expect(draws).toBe(0);
+    expect(phases).toEqual([]);
+  });
+
+  it("narrowing below the chart's minimum width, where the svg's width holds, still refits a title that gains a line", async () => {
+    mockLayout();
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+    chromeAt = (w) => (w < 360 ? 240 : w < 500 ? 210 : 180);
+    const host = mount(LINE, LINE_ROWS, { cardHeight: 600 });
+    await resizeTo(host, 380);
+    expect(heightOf(chartSvg(host))).toBe(390);
+    const width = chartSvg(host).getAttribute("width");
+    await resizeTo(host, 340);
+    expect(chartSvg(host).getAttribute("width")).toBe(width);
+    expect(heightOf(chartSvg(host))).toBe(360);
+  });
+
+  it("a figure whose chrome changes with no width change is refitted", async () => {
+    mockLayout();
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+    chromeAt = () => 100;
+    const host = mount(FIGURE, FIGURE_ROWS, { cardHeight: 700 });
+    expect(paneSvgs(host).map(heightOf)).toEqual([300, 300, 300]);
+    chromeAt = () => 140;
+    await resizeTo(host, 720);
+    expect(paneSvgs(host).map(heightOf)).toEqual([280, 280, 280]);
+    expect(cardOf(host).getBoundingClientRect().height).toBe(700);
+  });
+});
+
+describe("CONFIG-SPEC Customisation: cardHeight where the card does not follow the chart", () => {
+  const RIGHT = {
+    ...LINE, xAxisType: "numeric", legendPosition: "right", columns: { x: "x", value: "y", series: "s" },
+  } as unknown as ChartSpec;
+  const RIGHT_ROWS = ["Alpha", "Beta"].flatMap((s, j) =>
+    [0, 10, 20, 30].map((x, i) => ({ x: String(x), y: String(i + j + 1), s })),
+  ) as unknown as TidyRow[];
+
+  it("beside a right legend taller than the chart, a reachable target is met", () => {
+    mockLayout();
+    chromeAt = () => 100;
+    legendColumn = 500;
+    const host = mount(RIGHT, RIGHT_ROWS, { cardHeight: 700 });
+    expect(host.querySelector(".figure-body--legend-right")).not.toBeNull();
+    expect(heightOf(chartSvg(host))).toBe(600);
+    expect(cardOf(host).getBoundingClientRect().height).toBe(700);
+  });
+
+  it("a target the right legend alone exceeds draws the chart as tall as the legend, and resizes do not shrink it further", async () => {
+    mockLayout();
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+    chromeAt = () => 100;
+    legendColumn = 500;
+    const host = mount(RIGHT, RIGHT_ROWS, { cardHeight: 550 });
+    expect(heightOf(chartSvg(host))).toBe(500);
+    expect(cardOf(host).getBoundingClientRect().height).toBe(600);
+    for (const w of [900, 1000, 800, 720]) {
+      await resizeTo(host, w);
+      expect(heightOf(chartSvg(host)), `width ${w}`).toBe(500);
+    }
+  });
+
+  it("a card the host stretches past its content (a taller card in its grid row) fits its content, and resizes do not shrink it", async () => {
+    mockLayout();
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+    stretchTo = 800;
+    const host = mount(LINE, LINE_ROWS, { cardHeight: 600 });
+    expect(heightOf(chartSvg(host))).toBe(420);
+    expect(cardOf(host).getBoundingClientRect().height).toBe(800);
+    for (const w of [900, 1000, 800, 720]) {
+      await resizeTo(host, w);
+      expect(heightOf(chartSvg(host)), `width ${w}`).toBe(420);
+    }
+  });
+});
+
+describe("CONFIG-SPEC Customisation: cardHeight must be a finite number above 0", () => {
+  it("anything else throws at mount", () => {
+    for (const bad of [Number.NaN, Infinity, -Infinity, 0, -5, "600", true]) {
+      const host = document.createElement("div");
+      expect(
+        () => mountChart(host, { spec: LINE, rows: LINE_ROWS, cardHeight: bad as unknown as number }),
+        String(bad),
+      ).toThrow(/cardHeight must be a finite number greater than 0/);
+      expect(
+        () => mountChart(host, { spec: FIGURE, rows: FIGURE_ROWS, cardHeight: bad as unknown as number }),
+        String(bad),
+      ).toThrow(/cardHeight must be a finite number greater than 0/);
+      expect(host.children).toHaveLength(0);
+    }
   });
 });
 

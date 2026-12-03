@@ -37,11 +37,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   validation error on `timeline` and `treemap`. Specs without it, or with a floor already met, are
   unchanged.
 - `MountOptions.cardHeight` (live only): the height the whole card should come to. The engine
-  measures the card after each draw and redraws once with the plot resized by the difference, so a
-  title that wraps at one width takes its space from the plot; a figure scales every pane alike. The
-  plot area keeps at least 120px, past which the card exceeds the target. Wins over
-  `min_plot_height`; throws alongside `height`; ignored by `timeline` and `treemap`. The PNG export
-  is unchanged. Absent, nothing changes.
+  measures the card's content after each draw, and when the card changes size at the width drawn,
+  and redraws once with the plot resized to fit, so a title that wraps takes its space from the
+  plot; a figure scales every pane alike. A card stretched by its host's layout still fits its
+  content; beside a taller right legend the chart is drawn no shorter than the legend. The plot area
+  keeps at least 120px, past which the card exceeds the target. Wins over `min_plot_height`; must be
+  a finite number above 0 and throws otherwise, or alongside `height`; ignored by `timeline` and
+  `treemap`. The PNG export is unchanged. Absent, nothing changes.
 
 ## [1.21.0] - 2026-12-01
 
