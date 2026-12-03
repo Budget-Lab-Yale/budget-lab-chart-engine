@@ -44,6 +44,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   keeps at least 120px, past which the card exceeds the target. Wins over `min_plot_height`; must be
   a finite number above 0 and throws otherwise, or alongside `height`; ignored by `timeline` and
   `treemap`. The PNG export is unchanged. Absent, nothing changes.
+- `onHover` / `tbl-hover` on every chart type that hovers (all but `timeline`), standalone and
+  faceted, with or without a card. The payload's `kind` says which hover sent it: `band`,
+  `catline` (dot plot, dumbbell, categorical-x line and area), `crosshair` (`x`, the number or the
+  data's own x string), `histogram` (`bin`), `point` (`x`, `y`, `series`, `point_label`) or
+  `treemap` (`path`, `value`). Types: `HoverCtx` / `HoverKind` in `src/spec/hooks.ts`.
+- `hooks.tooltip` reaches every hover card: continuous-x line and area, histogram, scatter and
+  treemap cards as well as the band and categorical ones, with `ctx.kind` and `ctx.x`.
+- `hooks.tooltipHeader(ctx)`: replaces a hover card's header with plain text (escaped), on every
+  card (`Month 12`). Screen-only, JavaScript only. Without these hooks the hover cards are unchanged.
+
+### Changed
+- For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains
+  `kind: "band"`; `onHover` and `tbl-hover` now also fire on the chart types listed above, so a host
+  that read `ctx.category` unconditionally should check `ctx.kind`; `MountOptions.onHover` takes a
+  `HoverCtx` (TypeScript hosts typed for `BandHoverCtx` narrow on `kind`); and an existing
+  `hooks.tooltip` is now called on the continuous-x, histogram, scatter and treemap cards too, where
+  `ctx.category` is the card's header text (the tile's name on a treemap). What any figure draws,
+  its hover card included, is unchanged, live and in the PNG.
 
 ## [1.21.0] - 2026-12-01
 

@@ -4,7 +4,8 @@ import { paintedFill } from "../painted-fill";
 import { resolveHatch } from "../hatch";
 import { recolourIcons, type IconSpec } from "../icon";
 import { formatBinLabel, type BinLabelOpts } from "../histogram-label";
-import { getSharedTooltip, tooltipOwnership, buildHistogramTooltipHtml } from "./card";
+import type { HistogramHoverCtx } from "../../spec/hooks";
+import { type CardHooks, getSharedTooltip, tooltipOwnership, buildHistogramTooltipHtml, resolveBinSeriesValues } from "./card";
 import { resolveHistogramBinIndex, staggerBarLabels } from "./layout-math";
 import {
   COORD_LABEL_DARK,
@@ -34,7 +35,7 @@ import { type HoverDetach, NO_DETACH, listen, pointerHoverDetach, placeCard, def
 // shades the hovered bin's full x-span across the plot height and shows a shared tooltip headed
 // by the bin RANGE `[x0, x1)` with one row per in-scope series' height in that bin.
 
-export interface HistogramHoverOptions {
+export interface HistogramHoverOptions extends CardHooks {
   /** Binned rows in scope (dataInScope). Each carries `_x0`/`_x1` (bin edges — numeric, or epoch-ms
    *  for a temporal x), `series`, and `_y` (bar height). Rows missing either edge are ignored. */
   rows: Array<{ _x0?: number; _x1?: number; _y: number | null; series: string }>;
@@ -64,6 +65,10 @@ export interface HistogramHoverOptions {
   tooltipContainer?: HTMLElement;
   /** Series → its resolved icon; see icon.ts resolveTooltipIcons. */
   icons?: Map<string, IconSpec>;
+  /** Fires with the hovered bin's edges and per-series heights on every pointer resolve, and with
+   *  `null` when the hover ends — as `BandCrosshairOptions.onHover`, and like it BEFORE the
+   *  `emitOnly` and `showTooltip` gates. Read by `attachHistogramHover` only. */
+  onHover?: (ctx: HistogramHoverCtx | null) => void;
   /** `chrome.valuePills: false` — consumed only by `attachSecondaryHistogramCursor` (the
    *  coordinated/echo cursor): suppress just its per-series value pills. The shaded bin region,
    *  the active-pane bin-range echo, and `onResolve`/hit-testing on the PRIMARY path above are
@@ -109,6 +114,7 @@ export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverO
   const tip = emitOnly || opts.showTooltip === false ? null : getSharedTooltip(svgEl.ownerDocument, opts.tooltipContainer);
   const card = tooltipOwnership(tip);
   let active = false;
+  let detached = false; // set by the detach; a host callback mid-update may run it
 
   // Re-coloured ONCE, not per pointermove: `renderedFills` is read from the bars at attach time, so
   // a `bar_color` histogram's key is settled before the first hover. (This is where that colour is
@@ -146,19 +152,34 @@ export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverO
     // resolveHistogramBinIndex is inclusive on both ends returning the FIRST match, so an edge value
     // would resolve to the PREVIOUS bin. When emitOnly, draw nothing here (the secondary renders all).
     opts.onResolve?.((bin.x0 + bin.x1) / 2);
+    // From the card's own resolver, ahead of the emitOnly/tip gates (see BandCrosshairOptions.onHover).
+    if (opts.onHover) {
+      opts.onHover({
+        kind: "histogram",
+        bin: [bin.x0, bin.x1],
+        values: resolveBinSeriesValues(bin, opts.seriesOrder).values,
+        ...(opts.facet != null ? { facet: opts.facet } : {}),
+      });
+      if (detached) return; // the host tore the chart down from inside onHover
+    }
     if (emitOnly) return;
 
     showHighlight(spans[idx]!.min, spans[idx]!.max);
 
     if (!tip) return; // chrome.tooltip: false — highlight shown, no card.
 
-    tip!.innerHTML = buildHistogramTooltipHtml(bin, {
+    const html = buildHistogramTooltipHtml(bin, {
       seriesLabels: opts.seriesLabels,
       seriesOrder: opts.seriesOrder,
       yFormat,
       label: opts.label,
       ...(tooltipIcons ? { icons: tooltipIcons } : {}),
+      tooltipHook: opts.tooltipHook,
+      tooltipHeader: opts.tooltipHeader,
+      facet: opts.facet,
     });
+    if (detached) return; // a card hook tore the chart down
+    tip!.innerHTML = html;
 
     const win = svgEl.ownerDocument.defaultView!;
     const vw = win.innerWidth;
@@ -174,6 +195,7 @@ export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverO
     if (detaching) card.release();
     else if (tip) tip.style.opacity = "0";
     opts.onResolve?.(null);
+    opts.onHover?.(null);
   }
 
   hit.style.pointerEvents = "all";
@@ -182,7 +204,7 @@ export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverO
     pointerleave: () => hide(),
     pointerdown: update as EventListener,
   });
-  return pointerHoverDetach(unlisten, () => active, hide, card);
+  return pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card);
 }
 
 /**

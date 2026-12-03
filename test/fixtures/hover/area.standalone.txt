@@ -50,4 +50,15 @@
 <line class="tbl-crosshair" stroke="#BBBBBB" stroke-dasharray="3 3" y1="18" y2="378" opacity="1" style="pointer-events: none;" x1="385.00000000000006" x2="385.00000000000006"/>
 <rect class="tbl-crosshair-hit" x="0" y="0" width="720" height="400" fill="transparent" style="cursor: pointer; pointer-events: all;"/>
 # onHover (last payload)
-(no onHover call)
+{
+  "kind": "crosshair",
+  "x": "2020-02-01",
+  "series": [
+    "A",
+    "B"
+  ],
+  "values": {
+    "A": 4,
+    "B": 4
+  }
+}

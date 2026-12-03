@@ -5,7 +5,7 @@
 // minimum width, below which a horizontal scroll wrapper takes over and a sticky y-axis
 // overlay keeps the value labels pinned at the left. No viewBox/CSS scaling.
 import type { ChartSpec } from "../spec/types.js";
-import type { RenderHooks } from "../spec/hooks.js";
+import type { HoverCtx, RenderHooks } from "../spec/hooks.js";
 import { resolveColumns } from "../spec/columns.js";
 import { rowsInSectionOrder } from "../spec/section-key.js";
 import {
@@ -31,7 +31,7 @@ import type { LegendHandle } from "./legend.js";
 import { CROSSHAIR_HIT_SELECTOR } from "./hover-classes.js";
 import { resolveAccentColor } from "./palette.js";
 import { resolveTooltipIcons } from "./icon.js";
-import type { HighlightPillsHandle, BandHoverCtx, HoverDetach } from "./crosshair.js";
+import type { HighlightPillsHandle, HoverDetach } from "./crosshair.js";
 import { renderSourceLine, type ScreenChrome } from "./source-line.js";
 import { LiveLifecycle } from "./live/lifecycle.js";
 import { buildFigureHeader, type SelectorChange } from "./live/title-select.js";
@@ -81,18 +81,16 @@ export interface MountOptions {
    *  in the mount + resize paths, and to the Image download's export — so a static hook's output
    *  cannot diverge between the screen and the downloaded PNG. */
   hooks?: RenderHooks;
-  /** Fires with the hovered category and its per-series values whenever a categorical bar/stacked
-   *  crosshair (standalone or a small-multiples pane) resolves one, and with `null` when the hover
-   *  ends — on pointer-leave, and when a redraw or teardown ends the hovered chart's wiring under a
-   *  still pointer — so a consumer drawing its own hover card knows when to clear it. Values come
-   *  straight from the crosshair's own resolver (`resolveCategorySeriesValues` in crosshair.ts) —
-   *  never re-derived here — and fire even when `chrome.tooltip: false` suppresses the engine's
-   *  own card, or the pane is a coordinated small-multiples pane with no card of its own: the
-   *  engine still hit-tests and this reports what it resolved either way. A bubbling `tbl-hover`
-   *  CustomEvent (same detail) also dispatches from the card root. Not yet wired for other chart
-   *  types (line, scatter, histogram, dotplot, dumbbell, categorical-line) — see crosshair.ts's
-   *  `attachBandCrosshair`, the only attach function this reaches. */
-  onHover?: (ctx: BandHoverCtx | null) => void;
+  /** Fires with what the hover resolved — a `HoverCtx` (spec/hooks.ts) whose `kind` names the hover
+   *  that produced it — on every chart type that hovers (every one but a timeline), standalone or a
+   *  small-multiples pane, and with `null` when the hover ends — on pointer-leave, and when a redraw
+   *  or teardown ends the hovered chart's wiring under a still pointer — so a consumer drawing its
+   *  own hover card knows when to clear it. Values come straight from each card's own resolver
+   *  (crosshair/card.ts) — never re-derived here — and fire even when `chrome.tooltip: false`
+   *  suppresses the engine's own card, or the pane is a coordinated small-multiples pane with no
+   *  card of its own: the engine still hit-tests and this reports what it resolved either way. A
+   *  bubbling `tbl-hover` CustomEvent (same detail) also dispatches from the card root. */
+  onHover?: (ctx: HoverCtx | null) => void;
   /** Fires after every (re-)render of the chart body: once at mount, once after each width-driven
    *  resize redraw, once after a title-selector change forces a redraw (for its color accent, and
    *  for a selector with `column` the rows it keeps),
@@ -341,9 +339,9 @@ export function mountChart(container: HTMLElement, opts: MountOptions): () => vo
   // styles.ts) to the axis type rather than the chart type — see .x-numeric there for why.
   card.className = `figure-card chart-${spec.chartType} x-${spec.xAxisType}`;
 
-  // onHover: forwarded into attachBandCrosshair below as the crosshair's own notifier — see
+  // onHover: forwarded into every primary hover below as its own notifier — see
   // BandCrosshairOptions.onHover. Fires the host callback then the bubbling `tbl-hover` event,
-  // from whatever the crosshair already resolved (never re-derived here).
+  // from whatever the hover already resolved (never re-derived here).
   // Its disposed flag is set by the returned teardown and checked by the deferred "mount" onRender
   // dispatch below — a synchronous mount-then-teardown (React StrictMode's dev double-invoke, or any
   // fast unmount) would otherwise fire onRender for a chart that has already been disposed.

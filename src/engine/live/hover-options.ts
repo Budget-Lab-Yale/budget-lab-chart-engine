@@ -32,7 +32,7 @@
 //   7. `treemap` and `timeline` are standalone-only families (a pane never dispatches to them).
 // `facet` is an input, not a mount difference: only a pane has one to pass.
 import type { ChartSpec, ValueAffixes } from "../../spec/types.js";
-import type { RenderHooks } from "../../spec/hooks.js";
+import type { HoverCtx, RenderHooks } from "../../spec/hooks.js";
 import type { NetMode } from "../../spec/bar-stack.js";
 import { resolveHoverMode, resolveTotalRow, hasNetDots, resolveValuePills } from "../../spec/bar-stack.js";
 import { ownValue } from "../../spec/own-key.js";
@@ -59,7 +59,6 @@ import {
 } from "../crosshair.js";
 import type {
   BandCrosshairOptions,
-  BandHoverCtx,
   CategoricalLineOptions,
   CrosshairOptions,
   HighlightPillsHandle,
@@ -105,6 +104,8 @@ function scatterPointHoverOptions(a: {
   overlayTooltips?: OverlayTooltipLine[];
   tooltipContainer: HTMLElement;
   chromeTooltip: boolean;
+  /** The card hooks, the pane's facet and the onHover notifier — see `HoverInputs`. */
+  card: Pick<PointHoverOptions, "tooltipHook" | "tooltipHeader" | "facet" | "onHover">;
 }): Parameters<typeof attachPointHover>[1] {
   const { spec, symbolScale } = a;
   const hasShape = !!spec.columns?.shape;
@@ -133,6 +134,7 @@ function scatterPointHoverOptions(a: {
     yFormat: (v: number) => formatValue(v, a.valueAffixes, spec.tooltip_decimals),
     ...(a.overlayTooltips ? { overlays: a.overlayTooltips } : {}),
     showTooltip: a.chromeTooltip,
+    ...a.card,
   };
 }
 
@@ -228,7 +230,7 @@ export interface HoverInputs {
   icons: Map<string, IconSpec>;
   /** MountOptions.tooltipContainer, resolved to its default. */
   tooltipContainer: HTMLElement;
-  /** Only `tooltip` is read: the screen-only card hook, forwarded to the band and categorical cards. */
+  /** Only `tooltip` and `tooltipHeader` are read: the screen-only card hooks, forwarded to every card. */
   hooks?: RenderHooks;
   tooltipXParse?: (v: string) => number;
   tooltipXFormat?: (v: number) => string;
@@ -248,10 +250,10 @@ export interface HoverInputs {
   symbolSeries?: string[];
   /** Standalone treemap: the tiles the render laid out. */
   treemapTiles?: TreemapTileInfo[];
-  /** Pane only: this pane's facet value, forwarded into TooltipHookCtx.facet. */
+  /** Pane only: this pane's facet value, forwarded into the hook ctx and onHover's `facet`. */
   facet?: string;
-  /** MountOptions.onHover's notifier; read by the band crosshair only. */
-  onHover?: (ctx: BandHoverCtx | null) => void;
+  /** MountOptions.onHover's notifier, handed to every primary hover. */
+  onHover?: (ctx: HoverCtx | null) => void;
   /** The coordinated cursor's sink: a pane's figure bus, or a standalone band chart's own driver.
    *  Read per PANE DIFFERENCES 1 above. */
   onResolve?: (key: unknown) => void;
@@ -334,6 +336,13 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
   const yFormat = (v: number): string => formatValue(v, i.valueAffixes, spec.tooltip_decimals);
   const tooltipHook = i.hooks?.tooltip;
   const facet = i.facet !== undefined ? { facet: i.facet } : {};
+  // What every primary hover takes for the host: the two card hooks, the pane's facet, the notifier.
+  const cardHooks = {
+    tooltipHook,
+    tooltipHeader: i.hooks?.tooltipHeader,
+    ...facet,
+    onHover: i.onHover,
+  };
   // Standalone (PANE DIFFERENCES 6): line strokes are thin, so fat hit-paths on a continuous-x
   // chart and on a categorical line or area; bars resolve directly off the rect geometry.
   const standaloneClick = {
@@ -368,7 +377,15 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       return plan({
         primary: {
           kind: "treemap",
-          opts: { tiles: i.treemapTiles ?? [], spec, showTooltip: chromeTooltip, tooltipContainer: i.tooltipContainer },
+          opts: {
+            tiles: i.treemapTiles ?? [],
+            spec,
+            showTooltip: chromeTooltip,
+            tooltipContainer: i.tooltipContainer,
+            tooltipHook,
+            tooltipHeader: i.hooks?.tooltipHeader,
+            onHover: i.onHover,
+          },
         },
         clickToPin: standaloneClick,
       });
@@ -390,6 +407,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             ...(i.overlayTooltips ? { overlayTooltips: i.overlayTooltips } : {}),
             tooltipContainer: i.tooltipContainer,
             chromeTooltip,
+            card: cardHooks,
           }),
         },
         clickToPin: null,
@@ -435,8 +453,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             bandHighlight: true,
             centersFromMarks: true,
             showTooltip: chromeTooltip,
-            tooltipHook,
-            ...facet,
+            ...cardHooks,
             ...(coordinated ? { emitOnly: true, onResolve: i.onResolve } : {}),
           },
         },
@@ -494,8 +511,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             orientation: horizontal ? "horizontal" : "vertical",
             renderedFills: dbFills,
             showTooltip: chromeTooltip,
-            tooltipHook,
-            ...facet,
+            ...cardHooks,
             // Horizontal: the row strip runs under the label, which accents — as on a horizontal bar.
             ...(horizontal ? { regionFromLeftEdge: true, accentLabel: true } : {}),
             ...(coordinated ? { onResolve: i.onResolve } : {}),
@@ -544,8 +560,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             yFormat,
             categoryLabels: spec.x_labels,
             showTooltip: chromeTooltip,
-            tooltipHook,
-            ...facet,
+            ...cardHooks,
             // Stacked area: a Total row, as the temporal crosshair's. Reaches only a frame that
             // hovers with a card (emitOnly builds none).
             ...(spec.chartType === "area" ? { showTotal: true } : {}),
@@ -660,9 +675,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             // Horizontal card hover: the same row strip + label accent as the pill hover.
             ...(horizontal ? { regionFromLeftEdge: true, accentLabel: true } : {}),
             showTooltip: chromeTooltip,
-            tooltipHook,
-            ...facet,
-            onHover: i.onHover,
+            ...cardHooks,
             ...(coord
               ? { emitOnly: true, onResolve: i.onResolve }
               : echoWithCard
@@ -751,6 +764,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             yFormat,
             label: histogramBinLabelOpts(spec),
             showTooltip: chromeTooltip,
+            ...cardHooks,
             ...(coordinated ? { emitOnly: true, onResolve: i.onResolve } : {}),
           },
         },
@@ -805,6 +819,9 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             showTotal: spec.chartType === "area",
             ...(i.overlayTooltips ? { overlays: i.overlayTooltips } : {}),
             showTooltip: chromeTooltip,
+            // onHover's `x`: the data's own x string unless the axis is numeric.
+            xAxisType: spec.xAxisType,
+            ...cardHooks,
             ...(coordinated ? { emitOnly: true, onResolve: i.onResolve } : {}),
           },
         },

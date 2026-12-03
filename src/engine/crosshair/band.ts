@@ -6,8 +6,9 @@ import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { resolveHatch } from "../hatch";
 import { recolourIcons, type IconSpec } from "../icon";
 import type { TotalRow } from "../../spec/bar-stack";
-import type { TooltipHookCtx } from "../../spec/hooks";
+import type { TooltipHookCtx, BandHoverCtx } from "../../spec/hooks";
 import {
+  type CardHooks,
   getSharedTooltip,
   tooltipOwnership,
   resolveCategorySeriesValues,
@@ -51,19 +52,12 @@ import { type HoverDetach, NO_DETACH, listen, pointerHoverDetach, placeCard, def
 // ---------------------------------------------------------------------------
 
 /** Resolved hover context for `BandCrosshairOptions.onHover` / render-live's `MountOptions.onHover`
- *  and the bubbling `tbl-hover` CustomEvent — the SAME category + per-series values the tooltip
- *  card is built from (see `resolveCategorySeriesValues`), never re-derived at a separate site.
- *  `null` reports pointer-leave (or no category resolved), so a consumer drawing its own card
- *  knows when to clear it. */
-export interface BandHoverCtx {
-  category: string;
-  series: string[];
-  values: Record<string, number>;
-  facet?: string;
-  /** The hovered row's raw `columns.section` value, as `category` is the raw category: two rows
-   *  can share a category across sections, and this says which one. Absent without sections. */
-  section?: string;
-}
+ *  and the bubbling `tbl-hover` CustomEvent — the `band` member of spec/hooks.ts's `HoverCtx`: the
+ *  SAME category + per-series values the tooltip card is built from (see
+ *  `resolveCategorySeriesValues`), never re-derived at a separate site. `null` reports
+ *  pointer-leave (or no category resolved), so a consumer drawing its own card knows when to clear
+ *  it. */
+export type { BandHoverCtx };
 
 export interface BandCrosshairOptions {
   /** All rows in scope (dataInScope from renderChart). Each must have `_xc` (the category
@@ -123,9 +117,8 @@ export interface BandCrosshairOptions {
   /** Screen-only hook (spec/hooks.ts's `RenderHooks.tooltip`) — replaces this band tooltip's
    *  CONTENT while the engine keeps doing the hit-testing, positioning and highlight around it.
    *  `null` (or no hook) keeps the engine's own card. Forwarded from render-live.ts through here
-   *  into `buildBandTooltipHtml`. NOT reached by `attachCrosshair` / `attachHistogramHover` /
-   *  `attachPointHover` — those build their card markup elsewhere; see
-   *  spec/hooks.ts's module note and CONFIG-SPEC.md for that boundary.
+   *  into `buildBandTooltipHtml`; every other card builder takes it too (crosshair/card.ts
+   *  `CardHooks`).
    *
    *  Being forwarded here is NOT the same as being reachable. `buildBandTooltipHtml` is called
    *  below the `emitOnly` return and below `if (!tip)`, so this hook is silently skipped on every
@@ -137,6 +130,8 @@ export interface BandCrosshairOptions {
    *  reports data, this one renders markup into a card that does not exist. The reachability table
    *  in CONFIG-SPEC.md is gated by test/hover-card-reach.test.ts. */
   tooltipHook?: (ctx: TooltipHookCtx) => string | null;
+  /** Screen-only `hooks.tooltipHeader` — see `CardHooks`. Reachable exactly where `tooltipHook` is. */
+  tooltipHeader?: CardHooks["tooltipHeader"];
   /** This pane facet value (small multiples only; FigurePane.value via wireFigureSvg -- the same
    *  value paneFacetValue threads into MarkContext for the static hooks, e.g. Task 4 valueLabel).
    *  Forwarded into TooltipHookCtx.facet. undefined on the standalone mountChart path -- there is
@@ -318,6 +313,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
       // A category's section is its first row's, as the band groups it (marks/category-band.ts).
       const section = opts.rows.find((r) => r._xc === category && r._section != null)?._section;
       opts.onHover({
+        kind: "band",
         category: categoryText(category),
         series,
         values,
@@ -349,6 +345,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
       yFormat,
       categoryLabels: opts.categoryLabels,
       tooltipHook: opts.tooltipHook,
+      tooltipHeader: opts.tooltipHeader,
       facet: opts.facet,
       ...(icons ? { icons } : {}),
       ...(opts.tooltipSection ? { tooltipSection: true, sectionLabels: opts.sectionLabels } : {}),

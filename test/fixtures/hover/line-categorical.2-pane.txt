@@ -35,4 +35,16 @@
   </text>
 </g>
 # onHover (last payload)
-(no onHover call)
+{
+  "kind": "catline",
+  "category": "A",
+  "series": [
+    "A",
+    "B"
+  ],
+  "values": {
+    "A": 10,
+    "B": 12
+  },
+  "facet": "P1"
+}

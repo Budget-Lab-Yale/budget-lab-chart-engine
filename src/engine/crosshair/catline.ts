@@ -4,8 +4,9 @@ import { TBL } from "../theme";
 import { readLinearScale } from "../plot-scale";
 import { resolveHatch } from "../hatch";
 import { recolourIcons, type IconSpec } from "../icon";
-import type { TooltipHookCtx } from "../../spec/hooks";
-import { getSharedTooltip, tooltipOwnership, buildBandTooltipHtml } from "./card";
+import type { TooltipHookCtx, CatlineHoverCtx } from "../../spec/hooks";
+import { categoryText } from "../../spec/section-key";
+import { type CardHooks, getSharedTooltip, tooltipOwnership, buildBandTooltipHtml, resolveCategorySeriesValues } from "./card";
 import {
   rowStripX,
   spreadLabelYs,
@@ -118,9 +119,15 @@ export interface CategoricalLineOptions {
    *  line charts); missing the forward here leaves the hook working on bar charts and silently
    *  not on these. */
   tooltipHook?: (ctx: TooltipHookCtx) => string | null;
+  /** Screen-only `hooks.tooltipHeader` — see `CardHooks`. */
+  tooltipHeader?: CardHooks["tooltipHeader"];
   /** This pane facet value -- see BandCrosshairOptions.facet. undefined on the standalone
    *  mountChart path. */
   facet?: string;
+  /** Fires with the resolved category and its per-series values on every pointer resolve, and with
+   *  `null` when the hover ends — as `BandCrosshairOptions.onHover`, and like it BEFORE the
+   *  `emitOnly` and `showTooltip` gates. Read by the primary crosshair only. */
+  onHover?: (ctx: CatlineHoverCtx | null) => void;
   /** Categorical-x stacked AREA: append the card's Total row, as `CrosshairOptions.showTotal` does
    *  on a temporal axis. Built by `buildBandTooltipHtml`'s own Total row, so it carries that
    *  builder's gate (more than one series with a value at the hovered category). Read by the
@@ -211,6 +218,20 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     if (!category) { hide(); return; }
     active = true;
     opts.onResolve?.(category);
+    // As the band crosshair's: from the card's own resolver, ahead of the emitOnly/tip gates.
+    if (opts.onHover) {
+      const { series, values } = resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder);
+      const section = opts.rows.find((r) => r._xc === category && r._section != null)?._section;
+      opts.onHover({
+        kind: "catline",
+        category: categoryText(category),
+        series,
+        values,
+        ...(opts.facet != null ? { facet: opts.facet } : {}),
+        ...(section != null ? { section } : {}),
+      });
+      if (detached) return; // the host tore the chart down from inside onHover
+    }
     if (emitOnly) return;
     const idx = centers.findIndex((c) => c.category === category);
     const cx = centers[idx]!.cx;
@@ -241,7 +262,9 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
       yFormat,
       categoryLabels: opts.categoryLabels,
       tooltipHook: opts.tooltipHook,
+      tooltipHeader: opts.tooltipHeader,
       facet: opts.facet,
+      kind: "catline",
       ...(tooltipIcons ? { icons: tooltipIcons } : {}),
       ...(opts.showTotal ? { isStacked: true, totalRow: "text" as const } : {}),
       ...(opts.tooltipSection ? { tooltipSection: true, sectionLabels: opts.sectionLabels } : {}),
@@ -261,6 +284,7 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     if (detaching) card.release();
     else if (tip) tip.style.opacity = "0";
     opts.onResolve?.(null);
+    opts.onHover?.(null);
   }
   hit.style.pointerEvents = "all";
   const unlisten = listen(hit, {

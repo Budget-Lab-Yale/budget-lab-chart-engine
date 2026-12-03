@@ -1246,8 +1246,9 @@ the rows `treemap.tooltip_values` selects, labelled by `treemap.value_label` and
 `treemap.share_label` — then the `treemap.tooltip` rows and, last, below a divider, the
 `treemap.tooltip_note` cell where it is not blank. `chrome.tooltip: false` removes the card; the
 outline and dimming stay. Like every tooltip, the hover is screen-only and absent from the PNG. A
-treemap's hover does not call `hooks.tooltip` and fires no `onHover` / `tbl-hover` (see
-[Customisation](#customisation)), and it is pointer-only: tiles are not keyboard-focusable.
+treemap's card calls `hooks.tooltip` and `hooks.tooltipHeader`, and entering a tile fires `onHover` /
+`tbl-hover` (see [Customisation](#customisation)). The hover is pointer-only: tiles are not
+keyboard-focusable.
 
 **Accessibility.** The chart's SVG is a `role="group"` labelled with the title. Each tile is a
 `role="img"` whose `aria-label` reads `[Group · ]Name, <share> of total, <value>` — `Housing, 33.4% of
@@ -1380,7 +1381,8 @@ byte-identical to passing no `hooks` at all.
 | `valueLabel` | one in-mark value label (stacked segment / net callout, waterfall running total) | Yes |
 | `legendKey` | one legend row's key markup | Yes — **but see `ctx.medium` below** |
 | `afterRender` | the assembled SVG itself, live and export alike (`ctx.phase` says which) | It runs on both, by construction — but see the note below: the two SVGs usually differ in size |
-| `tooltip` | a band tooltip's content — on the few chart types that draw one at default settings; **see the reach table below before relying on it** | **No — screen-only, see below** |
+| `tooltip` | a hover card's content — wherever a card is drawn, which several chart types do not at default settings; **see the reach table below before relying on it** | **No — screen-only, see below** |
+| `tooltipHeader` | a hover card's header text (plain text) — wherever `tooltip` reaches | **No — screen-only, see below** |
 
 **`tickLabel`, `valueLabel` and `legendKey` are guaranteed identical between the screen and the
 downloaded PNG**, because the export re-renders through the very same builders with the very same
@@ -1418,33 +1420,47 @@ that the hook fires once per path and both SVGs carry its mutation, that a chart
 hands it differently sized SVGs, and that the horizontal timeline and the treemap above hand it the
 same size.
 
-**`hooks.tooltip` is screen-only.** A static PNG export has no hover state, so there is nothing for
-a tooltip's content to be identical *to* — the hook is simply never invoked while building an
-export. It also has a **much** narrower reach than the other four, and the reach is not a list of
-chart types: it is wired at the two `buildBandTooltipHtml` call sites only —
-`attachBandCrosshair` (bar/stacked-bar/waterfall) and `attachCategoricalLineCrosshair` (dot-plot,
-dumbbell, categorical-x line and area) — and it fires **only where one of those actually draws a floating
-card**. Most of those chart types do not, at default settings: their hover is the in-place
-coordinated cursor (guide, per-series dot, value pill) instead, and a hook that replaces card
-content has no card to replace. Where the hook fires, at defaults:
+**`hooks.tooltip` and `hooks.tooltipHeader` are screen-only.** A static PNG export has no hover
+state, so there is nothing for a card's content to be identical *to* — neither hook is invoked
+while building an export. Every hover card calls them, on every chart type that draws one, but they
+fire **only where a floating card is actually drawn**. Several chart types do not draw one at
+default settings: their hover is the in-place coordinated cursor (guide, per-series dot, value
+pill) instead, and a hook that replaces card content has no card to replace. Where the hooks fire,
+at defaults:
 
-| chart type | hook fires? | why not |
+| chart type | hooks fire? | why not |
 |---|---|---|
-| `dumbbell` | **yes**, standalone and faceted | — |
-| `dotplot`, categorical-x `line` and `area` | **standalone**, or a faceted figure that resolves to a single pane | a multi-pane figure's coordinated cursor replaces each pane's card |
+| `dumbbell`, `scatter` | **yes**, standalone and faceted | — |
+| `dotplot`, `line` and `area` (on any x-axis), `histogram` | **standalone**, or a faceted figure that resolves to a single pane | a multi-pane figure's coordinated cursor replaces each pane's card |
 | `stacked` | **only where `barStack.netDisplay` resolves to a dot** — by default, a stack with a negative value, a single-series one included though it draws no dot — **or with an explicit `barStack.hover: "tooltip"`**; standalone and faceted alike | an all-positive stack hovers with per-segment value pills, not a card |
 | `bar` (plain or grouped), `waterfall` | **never at defaults**, except a faceted `waterfall` that resolves to a single pane, which is not coordinated and hovers with the band card; with `coordinated_cursor: false` every pane of either type does too | standalone and in a coordinated pane, `resolveHoverMode` returns `"pills"` whenever the chart is not a stack, ahead of reading `barStack.hover` at all — there these two have no card to hook |
-| temporal/numeric-x `line`, `area`, `histogram`, `scatter` | **never** | their cards are built by `attachCrosshair` / `attachHistogramHover` / `attachPointHover`, which do not call this hook |
-| `treemap` | **never** | its card is built by `attachTreemapHover`, which does not call this hook (a treemap has no small-multiples form, so it is gated standalone only) |
+| `treemap` | **yes** (it has no small-multiples form) | — |
 
 `test/hover-card-reach.test.ts` gates every row of that table by mounting each chart type at
 default settings, standalone and two-pane (plus the single-pane and `coordinated_cursor: false`
-cases a row names), and asserting both whether a card appears and whether the hook fires. If you
-need to intercept hover content on a chart type marked "never", the hook is the wrong tool — there
-is no card there to intercept, and `hooks.tooltip` will not create one. On the categorical
-bar/stacked types, the `onHover` **event** does report the resolved category and values whether or
-not a card is drawn (it fires ahead of the same gate that suppresses the card); see the events
-table below for the chart types it covers.
+cases a row names), and asserting both whether a card appears and whether the hook fires. Where no
+card is drawn the hooks are the wrong tool — there is no card to intercept, and neither hook creates
+one. The `onHover` **event** reports what the hover resolved whether or not a card is drawn (it
+fires ahead of the same gate that suppresses the card); see the events table below.
+
+**`tooltip`'s `ctx.kind` names the card:** `band` (bar, stacked, waterfall), `catline` (dot plot,
+dumbbell, categorical-x line and area), `crosshair` (line and area on any other x-axis),
+`histogram`, `point` (scatter) or `treemap`. On a `band` or `catline` card `ctx.category` is the
+hovered category. On a `crosshair`, `histogram` or `point` card it is the card's default header
+text, and `ctx.series` / `ctx.values` are the series the card lists and their values. On a
+`treemap` card `ctx.category` is the tile's name, and `ctx.series` / `ctx.values` hold its group
+(`""` on flat data) and its value. `ctx.x` is the hovered x on a `crosshair` card, as `onHover`
+reports it, and the point's x on a `point` card. The hook's return replaces the card's content.
+
+**`tooltipHeader(ctx)` replaces a card's header text and nothing else:** the rows below it stay, and
+so does the marker beside a scatter card's header. It returns plain text, which the engine escapes
+(a returned `"<b>"` reads as `<b>`); `null` keeps the default header. `ctx.kind` is as `tooltip`'s,
+and `ctx.rendered` is the default header as plain text. `ctx.x` is set on `crosshair` and `point`
+cards, `ctx.category` on `band` and `catline` cards and on a `treemap` card (the tile's name),
+`ctx.series` on `point` cards and on a grouped treemap's (the tile's group), `ctx.section` where the
+hovered row has a `columns.section` value, and `ctx.facet` in a small-multiples pane. It runs before
+`tooltip`, whose `ctx.rendered` carries the rewritten header. `test/hover-onhover-all.test.ts` gates
+both hooks' context and reach.
 
 **`legendKey`'s `ctx.medium` is `"html"` on the live legend and `"svg"` in the export — a returned
 string must be written in THAT vocabulary, not just `ctx.rendered` echoed back unconditionally.**
@@ -1492,19 +1508,34 @@ no callback wired through JavaScript at mount time.
 
 | event | callback | fires | frequency note |
 |---|---|---|---|
-| Hover | `onHover` | `attachBandCrosshair` only — categorical bar/stacked band crosshairs, standalone and faceted. **Not** wired for line, scatter, histogram, dot-plot, dumbbell, categorical-line, or treemap charts; those report nothing, which is not the same as "no hover occurred." | Fires on every `pointermove`, and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, or a title-selector reselect) or the mount's teardown ends the hovered chart's wiring under a still pointer. (The area click-to-restack also redraws, but an area chart has no `onHover`.) Consumers wanting less than that should debounce/throttle themselves. |
+| Hover | `onHover` | Every chart type that hovers — all but `timeline` — standalone and faceted, whether or not a card is drawn (a coordinated small-multiples pane, `chrome.tooltip: false`). `ctx.kind` names the hover; see the payloads below. | Fires on every `pointermove` (on a scatter point or a treemap tile, once, when the pointer enters it), and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, or a title-selector reselect) or the mount's teardown ends the hovered chart's wiring under a still pointer. Consumers wanting less than that should debounce/throttle themselves. |
 | Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
 | Legend select | `onLegendSelect` | Any chart with a legend. Reports the full active/dimmed series set. | Fires on a pin (click), **and also on hover, focus, blur, and the reset button** — issue #30's own gloss for this is "pin/**dim**", so hover-firing is intended, not a bug. A consumer that only cares about pins should debounce or de-duplicate. Pins survive the mount's own redraws (a resize, a title-selector reselect), except that moving a selector with `column` to another option clears them (see **Filtering rows**). A redraw whose legend no longer has a pinned row drops that pin and fires once with the active set that remains, even when that redraw's `onRender` throws, unless that `onRender` tore the mount down. |
 
-**`onHover`'s payload** is `{ category, series, values }`, plus `facet` in a small-multiples pane
-and `section` on a chart with `columns.section`: the hovered row's section, which tells apart two
-rows that share a category across sections. `category` and `section` are the raw data values, not
-their `x_labels` / `section_labels` display names. A chart without sections has no `section` field.
+**`onHover`'s payload** carries a `kind` naming the hover, and per kind:
+
+- `band` (bar, stacked, waterfall) and `catline` (dot plot, dumbbell, categorical-x line and area):
+  `{ kind, category, series, values }`, plus `section` on a chart with `columns.section`: the hovered
+  row's section, which tells apart two rows that share a category across sections. `category` and
+  `section` are the raw data values, not their `x_labels` / `section_labels` display names. A chart
+  without sections has no `section` field.
+- `crosshair` (line and area on a temporal, quarterly or numeric x-axis): `{ kind, x, series, values }`
+  at the x the crosshair snapped to. `x` is the number on a numeric axis and the data's own x string
+  on a temporal or quarterly one.
+- `histogram`: `{ kind, bin, values }`: `bin` is the hovered bin's `[x0, x1]` edges, and `values`
+  each series' height in it (keyed `""` on a single-series histogram).
+- `point` (scatter): `{ kind, x, y, series }`, plus `point_label` where the point has a
+  `columns.point_label` cell.
+- `treemap`: `{ kind, path, value }`: `path` is the tile's group then its name (its name alone on
+  flat data).
+
+Every kind but `treemap` adds `facet` in a small-multiples pane. `test/hover-onhover-all.test.ts`
+gates each payload.
 
 **All three CustomEvents dispatch unconditionally, whether or not a host callback was passed to
 `mountChart`.** A published figure has no host callback to gate on, so this is what lets a page
-observe it at all — but it is also a real behavioural change on every categorical-chart hover for
-an existing embedder that mounts charts today and has never looked at these events.
+observe it at all — but it is also a real behavioural change on every hover for an existing
+embedder that mounts charts today and has never looked at these events.
 
 **A torn-down mount fires nothing further.** Once the teardown `mountChart` returned has been
 called, from anywhere, including inside one of these callbacks or `onSelect`, the mount fires no

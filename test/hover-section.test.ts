@@ -69,7 +69,7 @@ function mount(spec: ChartSpec, rows: TidyRow[]) {
   const c = document.createElement("div");
   document.body.appendChild(c);
   c.addEventListener("tbl-hover", (e) => events.push((e as CustomEvent).detail));
-  mountChart(c, { spec, rows, width: 720, onHover: (x) => seen.push(x) });
+  mountChart(c, { spec, rows, width: 720, onHover: (x) => seen.push(x as BandHoverCtx | null) });
   const svgs = Array.from(c.querySelectorAll<SVGSVGElement>(".figure-canvas svg"));
   expect(svgs).toHaveLength(1);
   svgs.forEach(mockRect1to1);

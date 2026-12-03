@@ -38,4 +38,16 @@
   </text>
 </g>
 # onHover (last payload)
-(no onHover call)
+{
+  "kind": "crosshair",
+  "x": "2020-02-01",
+  "series": [
+    "A",
+    "B"
+  ],
+  "values": {
+    "A": 4,
+    "B": 4
+  },
+  "facet": "P1"
+}

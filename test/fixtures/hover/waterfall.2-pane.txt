@@ -26,6 +26,7 @@
 </g>
 # onHover (last payload)
 {
+  "kind": "band",
   "category": "Up",
   "series": [
     ""

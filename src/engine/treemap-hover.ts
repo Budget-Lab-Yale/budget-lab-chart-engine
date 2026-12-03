@@ -11,6 +11,11 @@ import { getSharedTooltip, tooltipOwnership, listen, LABEL_VALUE_GAP, type Hover
 import { formatTreemapShare, formatTreemapValue, resolveTreemapConfig } from "../spec/treemap";
 import type { TreemapTileInfo } from "./marks/treemap";
 import type { ChartSpec } from "../spec/types";
+import type { TreemapHoverCtx } from "../spec/hooks";
+import type { CardHooks } from "./crosshair/card";
+
+/** The screen-only card hooks (spec/hooks.ts); a treemap has no panes, so no `facet`. */
+type TreemapCardHooks = Pick<CardHooks, "tooltipHook" | "tooltipHeader">;
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const DIM_OPACITY = "0.85";
@@ -21,19 +26,23 @@ function rowHtml(label: string, value: string): string {
 }
 
 /** The card's HTML for one tile, in order:
- *  - the header `Name · Group`, or `Name` alone on flat data or with `tooltip_group: false`;
+ *  - the header `Name · Group`, or `Name` alone on flat data or with `tooltip_group: false`
+ *    (`hooks.tooltipHeader`'s text, escaped, in its place where it returns one);
  *  - the built-in Value and Share rows `treemap.tooltip_values` selects, labelled by `value_label`
  *    and `share_label`;
  *  - each configured `treemap.tooltip` row whose cell is not blank (a row with a `format` formats a
  *    numeric cell with it; every other cell, e.g. a Year, prints verbatim);
  *  - the `treemap.tooltip_note` cell below a divider, unless blank. */
-function cardHtml(t: TreemapTileInfo, spec: ChartSpec): string {
+function cardHtml(t: TreemapTileInfo, spec: ChartSpec, hooks: TreemapCardHooks = {}): string {
   const cfg = resolveTreemapConfig(spec);
   const valueFmt = spec.tooltip_decimals != null ? { ...spec.value_format, decimals: spec.tooltip_decimals } : spec.value_format;
   // Tile name first, then its group (Ruling 48); `tooltip_group: false` drops the group. The tile's
   // aria-label keeps its own group-first order.
   const head = t.groupLabel !== null && cfg.tooltipGroup ? `${t.name} · ${t.groupLabel}` : t.name;
-  let html = `<div class="tbl-tooltip-head">${escapeHtml(head)}</div>`;
+  const hooked = hooks.tooltipHeader?.({
+    kind: "treemap", rendered: head, category: t.name, ...(t.group !== null ? { series: t.group } : {}),
+  });
+  let html = `<div class="tbl-tooltip-head">${escapeHtml(hooked ?? head)}</div>`;
   const values = cfg.tooltipValues;
   if (values === "both" || values === "value") html += rowHtml(cfg.valueLabel, formatTreemapValue(t.value, valueFmt));
   if (values === "both" || values === "share") html += rowHtml(cfg.shareLabel, formatTreemapShare(t.share, cfg.shareDecimals));
@@ -51,7 +60,13 @@ function cardHtml(t: TreemapTileInfo, spec: ChartSpec): string {
     const note = cell == null ? "" : String(cell);
     if (note.trim() !== "") html += `<div class="tbl-tooltip-note">${escapeHtml(note)}</div>`;
   }
-  return html;
+  if (!hooks.tooltipHook) return html;
+  // The tile's group stands where a series would (`columns.series` is the group column); flat data
+  // has one implicit group, "", as a single-series chart has one implicit series.
+  const group = t.group ?? "";
+  const byGroup: Record<string, number> = {};
+  Object.defineProperty(byGroup, group, { value: t.value, enumerable: true, writable: true, configurable: true });
+  return hooks.tooltipHook({ kind: "treemap", category: t.name, series: [group], values: byGroup, rendered: html }) ?? html;
 }
 
 /** Wire hover on every `rect.tbl-treemap-tile`, paired by index with `tiles` (renderTreemap's
@@ -61,7 +76,15 @@ function cardHtml(t: TreemapTileInfo, spec: ChartSpec): string {
  *  (the card is shared, so another chart's is left alone). */
 export function attachTreemapHover(
   svg: SVGSVGElement,
-  opts: { tiles: TreemapTileInfo[]; spec: ChartSpec; showTooltip: boolean; tooltipContainer?: HTMLElement },
+  opts: {
+    tiles: TreemapTileInfo[];
+    spec: ChartSpec;
+    showTooltip: boolean;
+    tooltipContainer?: HTMLElement;
+    /** Fires with the tile's path and value when the pointer enters it (once per entry), and with
+     *  `null` when it leaves or the detach ends the hover. Ahead of the `showTooltip` gate. */
+    onHover?: (ctx: TreemapHoverCtx | null) => void;
+  } & TreemapCardHooks,
 ): HoverDetach {
   const doc = svg.ownerDocument;
   const rects = Array.from(svg.querySelectorAll<SVGRectElement>("rect.tbl-treemap-tile"));
@@ -72,6 +95,8 @@ export function attachTreemapHover(
   const targets = rects.map((r) => (r.parentElement ?? r) as unknown as SVGElement);
   const baseOpacity = targets.map((g) => g.getAttribute("opacity"));
   let outline: SVGRectElement | null = null;
+  let active = false;
+  let detached = false; // set by the detach; a host callback mid-show may run it
 
   const clear = (): void => {
     outline?.remove();
@@ -86,6 +111,10 @@ export function attachTreemapHover(
   const hide = (): void => {
     clear();
     card.release();
+    if (active) {
+      active = false;
+      opts.onHover?.(null);
+    }
   };
 
   const place = (evt: PointerEvent): void => {
@@ -123,8 +152,15 @@ export function attachTreemapHover(
       o.setAttribute("aria-hidden", "true");
       svg.append(o);
       outline = o;
+      active = true;
+      if (opts.onHover) {
+        opts.onHover({ kind: "treemap", path: t.group !== null ? [t.group, t.name] : [t.name], value: t.value });
+        if (detached) return; // the host tore the chart down from inside onHover
+      }
       if (!tip) return;
-      tip.innerHTML = cardHtml(t, opts.spec);
+      const html = cardHtml(t, opts.spec, opts);
+      if (detached) return; // a card hook tore the chart down
+      tip.innerHTML = html;
       card.show();
       place(evt);
     };
@@ -135,6 +171,7 @@ export function attachTreemapHover(
     }));
   });
   return () => {
+    detached = true;
     for (const off of unlisteners) off();
     hide();
   };

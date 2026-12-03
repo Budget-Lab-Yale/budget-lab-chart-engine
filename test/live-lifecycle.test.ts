@@ -303,7 +303,7 @@ describe("T2.8 item 1: a teardown inside a callback stops that callback's bubbli
     it(`${path}: onHover(ctx) -> no tbl-hover for that ctx; the teardown's own null still bubbles`, () => {
       const hovers: Array<BandHoverCtx | null> = [];
       const m = mountIn(faceted, {}, (td) => ({
-        onHover: (c) => { hovers.push(c); if (c) td(); },
+        onHover: (c) => { hovers.push(c as BandHoverCtx | null); if (c) td(); },
       }));
       const svg = m.host.querySelector<SVGSVGElement>(faceted ? ".figure-pane svg" : ".figure-canvas svg")!;
       mockRect1to1(svg);
@@ -315,7 +315,7 @@ describe("T2.8 item 1: a teardown inside a callback stops that callback's bubbli
 
     it(`${path}: a plain teardown under a hover sends onHover(null) and its tbl-hover null`, () => {
       const hovers: Array<BandHoverCtx | null> = [];
-      const m = mountIn(faceted, { onHover: (c) => { hovers.push(c); } }, () => ({}));
+      const m = mountIn(faceted, { onHover: (c) => { hovers.push(c as BandHoverCtx | null); } }, () => ({}));
       const svg = m.host.querySelector<SVGSVGElement>(faceted ? ".figure-pane svg" : ".figure-canvas svg")!;
       mockRect1to1(svg);
       hoverFirstMark(svg, BAR_MARK);
@@ -381,7 +381,7 @@ describe("T2.8 item 1: a teardown inside a callback stops that callback's bubbli
       let tearing = false;
       const m = mountIn(faceted, {
         onHover: (c) => {
-          hovers.push(c);
+          hovers.push(c as BandHoverCtx | null);
           if (c === null && tearing) { tearing = false; hoverFirstMark(svgs[svgs.length - 1]!, BAR_MARK); }
         },
       }, () => ({}));

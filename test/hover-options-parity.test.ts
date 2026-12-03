@@ -273,14 +273,14 @@ describe("T4.3: hover options parity, family × standalone/pane", () => {
     expect(p.coordinatedPane.primary?.opts).toHaveProperty("onResolve", onResolve);
   });
 
-  it("facet: an input forwarded into every card that feeds TooltipHookCtx, and only there", () => {
+  it("facet: an input forwarded into every pane card (each feeds TooltipHookCtx and onHover)", () => {
     const withFacet: Record<string, boolean> = {};
     for (const c of CASES) {
       const plan = buildHoverPlan("pane", { ...c.inputs, facet: "P1" });
       withFacet[c.family] = (plan.primary?.opts as { facet?: string }).facet === "P1";
     }
     expect(withFacet).toEqual({
-      line: false, catline: true, band: true, histogram: false, dotplot: true, dumbbell: true, scatter: false,
+      line: true, catline: true, band: true, histogram: true, dotplot: true, dumbbell: true, scatter: true,
     });
   });
 });

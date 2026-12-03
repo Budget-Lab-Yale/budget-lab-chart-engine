@@ -82,6 +82,7 @@ import {
   BAR_MARK, HIST_MARK, DOT_MARK, PLOT_MIDDLE,
 } from "./helpers/hover-harness";
 import type { ChartSpec } from "../src/spec/types";
+import type { HoverCtx, HoverKind } from "../src/spec/hooks";
 import type { TidyRow } from "../src/data/index";
 
 // The card is module-level singleton state (crosshair.ts's `activeTooltip`), reused across mounts
@@ -599,5 +600,68 @@ describe("what a 2-pane figure's OTHER pane echoes, at defaults", () => {
     for (const [name, echo] of Object.entries(SIBLING_ECHO)) {
       expect(echo.axisLabel, `${name}: a non-hovered pane must not echo the x value`).toBe(false);
     }
+  });
+});
+
+// ===========================================================================
+// THE SAME DEFAULTS: WHICH `onHover` KIND THE HOVERED PANE REPORTS.
+//
+// Still no dial: `onHover` is a mount option, not a spec field, and passing it changes nothing
+// drawn (hover-onhover-all.test.ts gates that the card is byte-identical with and without it).
+// Every cell fires, with or without a card, because each primary hover reports what it resolved
+// ahead of the `emitOnly` and `chrome.tooltip` gates. `null` would mean "the hover reported nothing".
+// ===========================================================================
+
+const ON_HOVER_KIND: Record<string, HoverKind | null> = {
+  "bar (plain) · standalone": "band",
+  "bar (plain) · 2-pane": "band",
+  "bar (grouped) · standalone": "band",
+  "bar (grouped) · 2-pane": "band",
+  "waterfall (total step) · standalone": "band",
+  "waterfall (total step) · 2-pane": "band",
+  "waterfall (delta step) · standalone": "band",
+  "waterfall (delta step) · 2-pane": "band",
+  "stacked (all positive) · standalone": "band",
+  "stacked (all positive) · 2-pane": "band",
+  "stacked (with a negative) · standalone": "band",
+  "stacked (with a negative) · 2-pane": "band",
+  "stacked (horizontal, sectioned, all positive) · standalone": "band",
+  "stacked (horizontal, sectioned, with a negative) · standalone": "band",
+  "line (categorical x) · standalone": "catline",
+  "line (categorical x) · 2-pane": "catline",
+  "dotplot · standalone": "catline",
+  "dotplot · 2-pane": "catline",
+  "dumbbell · standalone": "catline",
+  "dumbbell (vertical) · standalone": "catline",
+  "dumbbell (vertical) · 2-pane": "catline",
+  "line (temporal) · standalone": "crosshair",
+  "line (temporal) · 2-pane": "crosshair",
+  "area (temporal) · standalone": "crosshair",
+  "area (temporal) · 2-pane": "crosshair",
+  "histogram · standalone": "histogram",
+  "histogram · 2-pane": "histogram",
+  "scatter · standalone": "point",
+  "scatter · 2-pane": "point",
+};
+
+describe("the onHover kind the hovered pane reports, at defaults", () => {
+  for (const t of TYPES) {
+    for (const faceted of t.panes === false ? [false] : [false, true]) {
+      const key = `${t.name} · ${faceted ? "2-pane" : "standalone"}`;
+      it(key, () => {
+        const { spec: s, rows, hover } = t.mount(faceted);
+        const seen: Array<HoverCtx | null> = [];
+        const m = mountHover(s, rows, faceted, { onHover: (c) => { seen.push(c); } });
+        hover(m.svgs[0]!);
+        const last = seen.filter((c): c is HoverCtx => c != null).at(-1);
+        expect(last?.kind ?? null, key).toBe(ON_HOVER_KIND[key]);
+        // A pane reports its own facet; a standalone chart has none to report.
+        if (last && last.kind !== "treemap") expect(last.facet, key).toBe(faceted ? "P1" : undefined);
+      });
+    }
+  }
+
+  it("no stale rows — the onHover table names exactly the cells of the hover-surface table", () => {
+    expect(Object.keys(ON_HOVER_KIND).sort()).toEqual(Object.keys(EXPECTED).sort());
   });
 });

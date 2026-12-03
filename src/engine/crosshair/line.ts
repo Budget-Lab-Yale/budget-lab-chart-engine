@@ -6,7 +6,8 @@ import { isAnnualSeries, formatNumericX } from "../util";
 import type { IconSpec } from "../icon";
 import type { OverlayTooltipLine } from "../overlays";
 import type { XAxisType, ValueAffixes } from "../../spec/types";
-import { getSharedTooltip, tooltipOwnership, buildLineTooltipHtml } from "./card";
+import type { CrosshairHoverCtx } from "../../spec/hooks";
+import { type CardHooks, getSharedTooltip, tooltipOwnership, buildLineTooltipHtml, resolveLineSeriesValues } from "./card";
 import { spreadLabelYs } from "./layout-math";
 import {
   COORD_PILL_H,
@@ -28,7 +29,7 @@ import { type HoverDetach, NO_DETACH, listen, pointerHoverDetach, placeCard, def
 
 type Row = Record<string, unknown>;
 
-export interface CrosshairOptions {
+export interface CrosshairOptions extends CardHooks {
   rows: Row[];
   xField?: string;
   yField?: string;
@@ -44,8 +45,10 @@ export interface CrosshairOptions {
    *  the author asked for one and keeps the two-line `%b` / `%Y` (one line per axis tick row; the
    *  bare year on an annual series) when nobody did. `attachCrosshair`'s card has one line to fill either way and ignores this. */
   xFormatExplicit?: boolean;
-  /** The spec's `xAxisType`. Read ONLY by `attachSecondaryLineCursor`, to choose its x echo's form
-   *  from the axis rather than from the raw cell — see the fallback there for callers without it. */
+  /** The spec's `xAxisType`. Read by `attachSecondaryLineCursor`, to choose its x echo's form from
+   *  the axis rather than from the raw cell — see the fallback there for callers without it — and
+   *  by `attachCrosshair`, whose `onHover` / hook `x` is the data's own x string on any axis but a
+   *  numeric one (absent: the number). */
   xAxisType?: XAxisType;
   /** The spec's `x_value_prefix` / `x_value_suffix` (`resolveXValueAffixes`). Read ONLY by
    *  `attachSecondaryLineCursor`'s plain (numeric) x echo, and only when one is non-empty: without
@@ -90,6 +93,10 @@ export interface CrosshairOptions {
    *  `overlayTooltipLines`), each contributing ONE row at the snapped x. Read by `attachCrosshair`
    *  only — `attachSecondaryLineCursor` shares this options type and draws pills, not a card. */
   overlays?: OverlayTooltipLine[];
+  /** Fires with the snapped x and the series values there on every pointer resolve, and with `null`
+   *  when the hover ends — as `BandCrosshairOptions.onHover`, and like it BEFORE the `emitOnly` and
+   *  `showTooltip` gates. Read by `attachCrosshair` only. */
+  onHover?: (ctx: CrosshairHoverCtx | null) => void;
   /** `chrome.valuePills: false` — consumed only by `attachSecondaryLineCursor` (the
    *  coordinated/echo cursor): suppress just its per-series value pills. The guide line, the
    *  per-series highlight dot, and the active-pane x-value echo are untouched — same split as
@@ -125,6 +132,16 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
     if (!bySeries.has(k)) bySeries.set(k, new Map());
     bySeries.get(k)!.set(xParse(r[xField]), +(v as number));
   }
+  // The x the hooks and onHover report: the number on a numeric axis, else the data's own x string
+  // (the first row's, where two strings parse to one x).
+  const rawX = new Map<number, string>();
+  if (opts.xAxisType != null && opts.xAxisType !== "numeric") {
+    for (const r of rows) {
+      const n = xParse(r[xField]);
+      if (!rawX.has(n)) rawX.set(n, String(r[xField]));
+    }
+  }
+  const hoverX = (snap: number): number | string => rawX.get(snap) ?? snap;
   // The range Plot drew, which can be wider than these rows (see readScaleDomain).
   const [xMin, xMax] = readScaleDomain(svgEl, "x") ?? [xs[0]!, xs[xs.length - 1]!];
   // One x value is a zero-width domain; d3 (and so Plot) maps it to the middle of the range.
@@ -155,6 +172,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
   const tip = emitOnly || opts.showTooltip === false ? null : getSharedTooltip(svgEl.ownerDocument, opts.tooltipContainer);
   const card = tooltipOwnership(tip);
   let active = false;
+  let detached = false; // set by the detach; a host callback mid-update may run it
 
   function snapX(svgX: number): number | null {
     if (svgX < ml || svgX > ml + plotW) return null;
@@ -182,6 +200,18 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
     }
     active = true;
     opts.onResolve?.(snap);
+    // From the card's own resolver, ahead of the emitOnly/tip gates (see BandCrosshairOptions.onHover).
+    if (opts.onHover) {
+      const { series, values } = resolveLineSeriesValues(snap, bySeries, seriesOrder);
+      opts.onHover({
+        kind: "crosshair",
+        x: hoverX(snap),
+        series,
+        values,
+        ...(opts.facet != null ? { facet: opts.facet } : {}),
+      });
+      if (detached) return; // the host tore the chart down from inside onHover
+    }
     if (emitOnly) return;
     const gx = xToPx(snap);
     guide!.setAttribute("x1", String(gx));
@@ -190,7 +220,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
 
     if (!tip) return; // chrome.tooltip: false — guide shown, no card.
 
-    tip!.innerHTML = buildLineTooltipHtml(snap, bySeries, {
+    const html = buildLineTooltipHtml(snap, bySeries, {
       xFormat,
       yFormat,
       seriesLabels,
@@ -198,7 +228,13 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
       icons: opts.icons,
       showTotal: opts.showTotal,
       overlays: opts.overlays,
+      hoverX: hoverX(snap),
+      tooltipHook: opts.tooltipHook,
+      tooltipHeader: opts.tooltipHeader,
+      facet: opts.facet,
     });
+    if (detached) return; // a card hook tore the chart down
+    tip!.innerHTML = html;
 
     const win = svgEl.ownerDocument.defaultView!;
     const vw = win.innerWidth;
@@ -214,6 +250,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
     if (detaching) card.release();
     else if (tip) tip.style.opacity = "0";
     opts.onResolve?.(null);
+    opts.onHover?.(null);
   }
 
   hit.style.pointerEvents = "all";
@@ -222,7 +259,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): H
     pointerleave: () => hide(),
     pointerdown: update as EventListener,
   });
-  return pointerHoverDetach(unlisten, () => active, hide, card);
+  return pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card);
 }
 
 /**

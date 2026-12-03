@@ -3,7 +3,8 @@
 // the legend pins carried over a rebuild, the width a redraw last committed, and the failed-draw
 // cleanup. Type-only imports: this module adds no runtime edge to the engine graph.
 import type { LegendFocus, LegendHandle, LegendPins, LegendState } from "../legend.js";
-import type { BandHoverCtx, HoverDetach } from "../crosshair.js";
+import type { HoverDetach } from "../crosshair.js";
+import type { HoverCtx } from "../../spec/hooks.js";
 
 /** Fire `type`'s host callback (if any) then a bubbling CustomEvent of the same name from `card`,
  *  with the same `detail` — the `tbl-title-select` pattern (render-live.ts), generalised for `onHover` /
@@ -36,9 +37,9 @@ export function notify<T>(
  *  the callback (and the null its own detach then sends) must not reach the host. */
 function hoverNotifierFor(
   card: HTMLElement,
-  onHover: ((ctx: BandHoverCtx | null) => void) | undefined,
+  onHover: ((ctx: HoverCtx | null) => void) | undefined,
   isDisposed: () => boolean,
-): (ctx: BandHoverCtx | null) => void {
+): (ctx: HoverCtx | null) => void {
   let hostHovering = false;
   return (ctx) => {
     const teardownEnd = isDisposed() && ctx === null && hostHovering;
@@ -173,7 +174,7 @@ export class LiveLifecycle<K> {
     notify(this.card, type, detail, cb, this.isDisposed);
   }
 
-  hoverNotifier(onHover: ((ctx: BandHoverCtx | null) => void) | undefined): (ctx: BandHoverCtx | null) => void {
+  hoverNotifier(onHover: ((ctx: HoverCtx | null) => void) | undefined): (ctx: HoverCtx | null) => void {
     return hoverNotifierFor(this.card, onHover, this.isDisposed);
   }
 

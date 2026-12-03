@@ -23,4 +23,14 @@
   </text>
 </g>
 # onHover (last payload)
-(no onHover call)
+{
+  "kind": "histogram",
+  "bin": [
+    0,
+    5
+  ],
+  "values": {
+    "": 5
+  },
+  "facet": "P1"
+}

@@ -10,6 +10,7 @@
 import { mountChart, type MountOptions } from "../../src/engine/render-live";
 import { CROSSHAIR_HIT_SELECTOR } from "../../src/engine/crosshair";
 import type { ChartSpec } from "../../src/spec/types";
+import type { RenderHooks } from "../../src/spec/hooks";
 import type { TidyRow } from "../../src/data/index";
 
 /** The summed `translate(x, y)` of `el` and its ancestors up to (not including) `svg`. */
@@ -67,22 +68,24 @@ export type Mounted = {
 
 /** Mount `spec` exactly as given — the harness adds no spec field of its own — with a counting
  *  `hooks.tooltip`. `faceted` picks the pane selector only; the spec decides whether panes exist.
- *  `onHover` is a mount option, not a spec field, so passing it does not change what is drawn. */
+ *  `onHover` is a mount option, not a spec field, so passing it does not change what is drawn.
+ *  `hooks` replaces the counting hooks (`calls()` then stays 0); `noHooks` mounts with no `hooks`. */
 export function mountHover(
   spec: ChartSpec,
   rows: TidyRow[],
   faceted = false,
-  extra: { onHover?: MountOptions["onHover"] } = {},
+  extra: { onHover?: MountOptions["onHover"]; hooks?: RenderHooks; noHooks?: boolean } = {},
 ): Mounted {
   let calls = 0;
   const container = document.createElement("div");
   document.body.appendChild(container);
+  const hooks: RenderHooks = extra.hooks ?? { tooltip: () => { calls++; return null; } };
   const teardown = mountChart(container, {
     spec,
     rows,
     width: faceted ? 838 : 720,
     height: faceted ? 420 : 400,
-    hooks: { tooltip: () => { calls++; return null; } },
+    ...(extra.noHooks ? {} : { hooks }),
     ...(extra.onHover ? { onHover: extra.onHover } : {}),
   } as never);
   const svgs = Array.from(container.querySelectorAll<SVGSVGElement>(faceted ? ".figure-pane svg" : ".figure-canvas svg"));

@@ -13,7 +13,7 @@ import { formatBinLabel, type BinLabelOpts } from "../histogram-label";
 import { overlayValueAt } from "../overlays";
 import type { OverlayTooltipLine } from "../overlays";
 import type { TotalRow } from "../../spec/bar-stack";
-import type { TooltipHookCtx } from "../../spec/hooks";
+import type { TooltipHookCtx, TooltipHeaderHookCtx } from "../../spec/hooks";
 import type { HistogramBin } from "./layout-math";
 
 /** The separator between a card row's LABEL span and its VALUE span: a NON-BREAKING space.
@@ -198,6 +198,49 @@ export function tooltipSeriesRowHtml(
   return `<div class="tbl-tooltip-row">${swatch}<span>${label}<span class="tbl-tooltip-value">${escapeHtml(valueText)}</span></span></div>`;
 }
 
+/** The screen-only card hooks every card builder below takes (spec/hooks.ts), plus the pane's
+ *  facet they report. Forwarded from live/hover-options.ts through each attach function. */
+export interface CardHooks {
+  /** `hooks.tooltip`: replaces the built card's markup; `null` keeps it. */
+  tooltipHook?: (ctx: TooltipHookCtx) => string | null;
+  /** `hooks.tooltipHeader`: replaces the header's TEXT (escaped here); `null` keeps it. */
+  tooltipHeader?: (ctx: TooltipHeaderHookCtx) => string | null;
+  /** This pane's facet value (small multiples only), reported in both hooks' ctx. */
+  facet?: string;
+}
+
+/** `hooks.tooltipHeader` over one card's default header: the hook's text, ESCAPED (the return is
+ *  plain text, never markup), or null to keep the builder's own header markup. Absent hook: null,
+ *  and nothing is called. */
+function hookedHeader(
+  hook: CardHooks["tooltipHeader"],
+  ctx: TooltipHeaderHookCtx,
+): string | null {
+  if (!hook) return null;
+  const text = hook(ctx);
+  return text == null ? null : escapeHtml(text);
+}
+
+/** `hooks.tooltip` over one built card: the hook's markup, or the card's own `ctx.rendered`. */
+function hookedCard(hook: CardHooks["tooltipHook"], ctx: TooltipHookCtx): string {
+  if (!hook) return ctx.rendered;
+  return hook(ctx) ?? ctx.rendered;
+}
+
+/** `{ facet }` when there is one, else nothing, so a ctx without a pane carries no `facet` key. */
+const facetField = (facet: string | undefined): { facet?: string } => (facet != null ? { facet } : {});
+
+/** A series → value record built with defineProperty, not `values[s] =`: assigning to "__proto__"
+ *  hits the inherited setter and drops the series, which then read back as Object.prototype.
+ *  Defined, it is an own key. */
+function ownRecord(series: string[], valueOf: (s: string) => number): Record<string, number> {
+  const values: Record<string, number> = {};
+  for (const s of series) {
+    Object.defineProperty(values, s, { value: valueOf(s), enumerable: true, writable: true, configurable: true });
+  }
+  return values;
+}
+
 /**
  * Build the inner HTML for the band tooltip: header row + one row per series
  * present for `category`, ordered by `seriesOrder`, plus an optional Total row
@@ -225,15 +268,40 @@ export function resolveCategorySeriesValues(
   const series = seriesOrder && seriesOrder.length
     ? seriesOrder.filter((s) => valBySeries.has(s))
     : [...valBySeries.keys()];
-  // defineProperty, not `values[s] =`: assigning to "__proto__" hits the inherited setter and
-  // drops the series, which then read back as Object.prototype. Defined, it is an own key.
-  const values: Record<string, number> = {};
-  for (const s of series) {
-    Object.defineProperty(values, s, {
-      value: valBySeries.get(s)!, enumerable: true, writable: true, configurable: true,
-    });
-  }
-  return { series, values };
+  return { series, values: ownRecord(series, (s) => valBySeries.get(s)!) };
+}
+
+/** The continuous crosshair's analogue of `resolveCategorySeriesValues`: the series with a value at
+ *  the snapped x `snap` (in `seriesOrder` when given, else data-encounter order) and those values.
+ *  The ONE source both `buildLineTooltipHtml`'s rows and `attachCrosshair`'s `onHover` read. */
+export function resolveLineSeriesValues(
+  snap: number,
+  bySeries: Map<string, Map<number, number>>,
+  seriesOrder?: string[],
+): { series: string[]; values: Record<string, number> } {
+  const candidates =
+    seriesOrder && seriesOrder.length ? seriesOrder.filter((s) => bySeries.has(s)) : [...bySeries.keys()];
+  const series = candidates.filter((s) => {
+    const v = bySeries.get(s)!.get(snap);
+    return !(v == null || Number.isNaN(v));
+  });
+  return { series, values: ownRecord(series, (s) => bySeries.get(s)!.get(snap)!) };
+}
+
+/** The histogram's analogue: the series with a height in `bin` (in `seriesOrder` when given, else
+ *  the bin's own order) and those heights. Read by `buildHistogramTooltipHtml` and the histogram's
+ *  `onHover`. */
+export function resolveBinSeriesValues(
+  bin: HistogramBin,
+  seriesOrder?: string[],
+): { series: string[]; values: Record<string, number> } {
+  const candidates =
+    seriesOrder && seriesOrder.length ? seriesOrder.filter((s) => bin.bySeries.has(s)) : [...bin.bySeries.keys()];
+  const series = candidates.filter((s) => {
+    const v = bin.bySeries.get(s);
+    return !(v == null || Number.isNaN(v));
+  });
+  return { series, values: ownRecord(series, (s) => bin.bySeries.get(s)!) };
 }
 
 export function buildBandTooltipHtml(
@@ -273,9 +341,13 @@ export function buildBandTooltipHtml(
      *  keeps the engine's own `html` built below. Both callers (attachBandCrosshair,
      *  attachCategoricalLineCrosshair) forward their own `tooltipHook` option straight through. */
     tooltipHook?: (ctx: TooltipHookCtx) => string | null;
+    /** Screen-only `hooks.tooltipHeader` — see `CardHooks`. */
+    tooltipHeader?: CardHooks["tooltipHeader"];
     /** This pane facet value, threaded straight into TooltipHookCtx.facet -- see
      *  BandCrosshairOptions.facet. undefined outside small multiples. */
     facet?: string;
+    /** The hook ctx's `kind`: "catline" from attachCategoricalLineCrosshair, else "band". */
+    kind?: "band" | "catline";
   },
 ): string {
   const { isStacked, totalRow, seriesLabels, seriesOrder, yFormat, categoryLabels } = opts;
@@ -285,17 +357,26 @@ export function buildBandTooltipHtml(
     category, rows, seriesOrder,
   );
 
+  const kind = opts.kind ?? "band";
   // `category` may be a section key; the card, the hook and x_labels see the display text.
   const shown = categoryText(category);
-  const catHead = escapeHtml(ownValue(categoryLabels, shown) ?? shown);
+  const catLabel = ownValue(categoryLabels, shown) ?? shown;
+  const catHead = escapeHtml(catLabel);
   // The category's section is its first row's, as the band groups it (marks/category-band.ts).
-  const section = opts.tooltipSection
+  const rowSection = opts.tooltipSection || opts.tooltipHeader
     ? rows.find((r) => r._xc === category && r._section != null)?._section
     : undefined;
-  const head = section
-    ? `${escapeHtml(ownValue(opts.sectionLabels, section) ?? section)} · ${catHead}`
-    : catHead;
-  let html = `<div class="tbl-tooltip-head">${head}</div>`;
+  const section = opts.tooltipSection ? rowSection : undefined;
+  const sectionLabel = section != null ? ownValue(opts.sectionLabels, section) ?? section : undefined;
+  const head = sectionLabel != null ? `${escapeHtml(sectionLabel)} · ${catHead}` : catHead;
+  const hookedHead = hookedHeader(opts.tooltipHeader, {
+    kind,
+    rendered: sectionLabel != null ? `${sectionLabel} · ${catLabel}` : catLabel,
+    category: shown,
+    ...facetField(opts.facet),
+    ...(rowSection != null ? { section: rowSection } : {}),
+  });
+  let html = `<div class="tbl-tooltip-head">${hookedHead ?? head}</div>`;
   let seriesRows = "";
   let total = 0;
   for (const series of orderedSeries) {
@@ -351,11 +432,12 @@ export function buildBandTooltipHtml(
   // mislabel one for them.
   if (opts.tooltipHook) {
     const hooked = opts.tooltipHook({
+      kind,
       category: shown,
       series: orderedSeries,
       values: valuesBySeries,
       ...(hasTotalRow ? { total } : {}),
-      ...(opts.facet != null ? { facet: opts.facet } : {}),
+      ...facetField(opts.facet),
       rendered: html,
     });
     if (hooked != null) return hooked;
@@ -382,29 +464,27 @@ export function buildHistogramTooltipHtml(
      *  caller re-colours it from the DRAWN bin fill first (recolourIcons), so a `bar_color`
      *  histogram keys the colour it painted rather than its palette entry. */
     icons?: Map<string, IconSpec>;
-  },
+  } & CardHooks,
 ): string {
   const { seriesLabels, seriesOrder } = opts;
   const yFormat = opts.yFormat ?? ((v: number) => String(v));
 
   const header = formatBinLabel(bin.x0, bin.x1, opts.label ?? { xType: "numeric", interval: null });
-  let html = `<div class="tbl-tooltip-head">${escapeHtml(header)}</div>`;
+  const hookedHead = hookedHeader(opts.tooltipHeader, { kind: "histogram", rendered: header, ...facetField(opts.facet) });
+  let html = `<div class="tbl-tooltip-head">${hookedHead ?? escapeHtml(header)}</div>`;
 
-  const ordered =
-    seriesOrder && seriesOrder.length
-      ? seriesOrder.filter((s) => bin.bySeries.has(s))
-      : [...bin.bySeries.keys()];
-  for (const series of ordered) {
-    const v = bin.bySeries.get(series);
-    if (v == null || Number.isNaN(v)) continue;
+  const { series: shown, values } = resolveBinSeriesValues(bin, seriesOrder);
+  for (const series of shown) {
     // No name ⇒ no label and no colon — the rule and its reasoning live in tooltipSeriesRowHtml,
     // which every card builder here shares so they cannot diverge on it.
-    html += tooltipSeriesRowHtml(series, yFormat(v), {
+    html += tooltipSeriesRowHtml(series, yFormat(bin.bySeries.get(series)!), {
       ...(seriesLabels ? { seriesLabels } : {}),
       ...(opts.icons ? { icons: opts.icons } : {}),
     });
   }
-  return html;
+  return hookedCard(opts.tooltipHook, {
+    kind: "histogram", category: header, series: shown, values, ...facetField(opts.facet), rendered: html,
+  });
 }
 /** PURE — the continuous (line / area) crosshair's card at the snapped x: the x header, one row per
  *  series with a value there (in `seriesOrder` when given, else data-encounter order), the optional
@@ -420,20 +500,20 @@ export function buildLineTooltipHtml(
     icons?: Map<string, IconSpec>;
     showTotal?: boolean;
     overlays?: OverlayTooltipLine[];
-  },
+    /** The hovered x as the hooks report it (`CrosshairHoverCtx.x`); `snap` when absent. */
+    hoverX?: number | string;
+  } & CardHooks,
 ): string {
   const { xFormat, yFormat, seriesLabels, seriesOrder } = opts;
-  let html = `<div class="tbl-tooltip-head">${escapeHtml(xFormat!(snap))}</div>`;
-  const tipSeries =
-    seriesOrder && seriesOrder.length
-      ? seriesOrder.filter((s) => bySeries.has(s))
-      : [...bySeries.keys()];
+  const x = opts.hoverX ?? snap;
+  const header = xFormat!(snap);
+  const hookedHead = hookedHeader(opts.tooltipHeader, { kind: "crosshair", rendered: header, x, ...facetField(opts.facet) });
+  let html = `<div class="tbl-tooltip-head">${hookedHead ?? escapeHtml(header)}</div>`;
+  const { series: shown, values } = resolveLineSeriesValues(snap, bySeries, seriesOrder);
   let total = 0;
   let shownRows = 0;
-  for (const series of tipSeries) {
-    const m = bySeries.get(series)!;
-    const v = m.get(snap);
-    if (v == null || Number.isNaN(v)) continue;
+  for (const series of shown) {
+    const v = bySeries.get(series)!.get(snap)!;
     total += v;
     shownRows++;
     html += tooltipSeriesRowHtml(series, yFormat(v), {
@@ -448,7 +528,8 @@ export function buildLineTooltipHtml(
   // is of the rows this card actually DREW at the snapped x, not of the chart's series, which is
   // the same rule `buildBandTooltipHtml` applies with `orderedSeries.length > 1` (also a
   // per-hovered-category count). The two card builders have to agree: they are the same promise.
-  if (opts.showTotal && shownRows > 1) {
+  const hasTotalRow = !!opts.showTotal && shownRows > 1;
+  if (hasTotalRow) {
     // The Total of a cumulative stack names no series, so it draws no key — but it still occupies
     // the box, or its label hangs left of every row above it. `shape: "none"` IS that empty box.
     const blank = seriesSwatchHtml({ shape: "none" });
@@ -457,7 +538,16 @@ export function buildLineTooltipHtml(
   // `overlays[].tooltip: true` lines LAST — a fitted or asserted line is a third kind of claim,
   // after the observed series and the total OF those series, and its own separator rule says so.
   html += overlayTooltipRows(opts.overlays, snap, yFormat, seriesLabels);
-  return html;
+  return hookedCard(opts.tooltipHook, {
+    kind: "crosshair",
+    category: header,
+    series: shown,
+    values,
+    ...(hasTotalRow ? { total } : {}),
+    x,
+    ...facetField(opts.facet),
+    rendered: html,
+  });
 }
 
 /** PURE — the scatter card for ONE point: its marker and "series · shape · label" header, the x and
@@ -475,7 +565,7 @@ export function buildPointTooltipHtml(
     xLabel?: string;
     yLabel?: string;
     overlays?: OverlayTooltipLine[];
-  },
+  } & CardHooks,
   xFormat: (v: number) => string,
   yFormat: (v: number) => string,
 ): string {
@@ -507,7 +597,11 @@ export function buildPointTooltipHtml(
   if (opts.showShape && p.shape) tokens.push(ownValue(opts.shapeLabels, p.shape) ?? p.shape);
   if (p.pointLabel) tokens.push(p.pointLabel);
   const headText = tokens.filter((t) => t !== "").map(escapeHtml).join(" · ");
-  let html = `<div class="tbl-tooltip-head">${swatch}${headText}</div>`;
+  const header = tokens.filter((t) => t !== "").join(" · ");
+  const hookedHead = hookedHeader(opts.tooltipHeader, {
+    kind: "point", rendered: header, x: p.x, series: p.series, ...facetField(opts.facet),
+  });
+  let html = `<div class="tbl-tooltip-head">${swatch}${hookedHead ?? headText}</div>`;
   html += `<div class="tbl-tooltip-row"><span><span class="tbl-tooltip-label">${escapeHtml(opts.xLabel ?? "x")}:</span>${LABEL_VALUE_GAP}<span class="tbl-tooltip-value">${escapeHtml(xFormat(p.x))}</span></span></div>`;
   if (p.y != null && Number.isFinite(p.y)) {
     html += `<div class="tbl-tooltip-row"><span><span class="tbl-tooltip-label">${escapeHtml(opts.yLabel ?? "y")}:</span>${LABEL_VALUE_GAP}<span class="tbl-tooltip-value">${escapeHtml(yFormat(p.y))}</span></span></div>`;
@@ -520,5 +614,14 @@ export function buildPointTooltipHtml(
     p.x,
     yFormat,
   );
-  return html;
+  const hasY = p.y != null && Number.isFinite(p.y);
+  return hookedCard(opts.tooltipHook, {
+    kind: "point",
+    category: header,
+    series: [p.series],
+    values: hasY ? ownRecord([p.series], () => p.y!) : {},
+    x: p.x,
+    ...facetField(opts.facet),
+    rendered: html,
+  });
 }

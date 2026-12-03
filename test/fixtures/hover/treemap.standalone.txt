@@ -27,4 +27,11 @@
 # pane 0 (hovered)
 <rect x="303.27" y="1" width="176.82" height="358" class="tbl-treemap-hover-outline" fill="none" stroke="#1A1A2E" stroke-width="2" pointer-events="none" aria-hidden="true"/>
 # onHover (last payload)
-(no onHover call)
+{
+  "kind": "treemap",
+  "path": [
+    "Mandatory",
+    "Medicare"
+  ],
+  "value": 874
+}

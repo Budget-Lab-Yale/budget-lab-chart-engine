@@ -313,7 +313,7 @@ describe("sectioned horizontal stack: hover resolves the row under the pointer",
     const seen: Array<BandHoverCtx | null> = [];
     const c = document.createElement("div");
     document.body.appendChild(c);
-    mountChart(c, { spec, rows, width: 720, height: 500, onHover: (ctx) => seen.push(ctx) });
+    mountChart(c, { spec, rows, width: 720, height: 500, onHover: (ctx) => seen.push(ctx as BandHoverCtx | null) });
     const svg = c.querySelector(".figure-canvas svg") as SVGSVGElement;
     mockRect1to1(svg);
     return { svg, seen };

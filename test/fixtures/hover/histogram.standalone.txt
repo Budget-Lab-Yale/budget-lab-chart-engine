@@ -18,4 +18,13 @@
 <rect class="tbl-hist-hover-hl" fill="#BBBBBB" opacity="0.12" style="pointer-events: none;" x="44" y="18" width="165" height="360"/>
 <rect class="tbl-hist-hover-hit" x="0" y="0" width="720" height="400" fill="transparent" style="cursor: default; pointer-events: all;"/>
 # onHover (last payload)
-(no onHover call)
+{
+  "kind": "histogram",
+  "bin": [
+    0,
+    5
+  ],
+  "values": {
+    "": 5
+  }
+}

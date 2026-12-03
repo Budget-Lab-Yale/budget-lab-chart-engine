@@ -96,7 +96,7 @@ describe("onHover — default hover mode (pills, emitOnly — no floating toolti
       rows: STACKED_ROWS,
       width: 600,
       height: 360,
-      onHover: (ctx) => seen.push(ctx),
+      onHover: (ctx) => seen.push(ctx as BandHoverCtx | null),
     });
     const { svg, barCenterX } = mountAndFindHit(container);
     hoverAt(svg, barCenterX(0));
@@ -120,7 +120,7 @@ describe("onHover — default hover mode (pills, emitOnly — no floating toolti
       rows: STACKED_ROWS,
       width: 600,
       height: 360,
-      onHover: (ctx) => seen.push(ctx),
+      onHover: (ctx) => seen.push(ctx as BandHoverCtx | null),
     });
     const { svg, barCenterX } = mountAndFindHit(container);
     // Stacked bars: rects[0]/[1] are category A's two segments (Up, Down) at the same x; the
@@ -142,7 +142,7 @@ describe("onHover — default hover mode (pills, emitOnly — no floating toolti
       rows: STACKED_ROWS,
       width: 600,
       height: 360,
-      onHover: (ctx) => seen.push(ctx),
+      onHover: (ctx) => seen.push(ctx as BandHoverCtx | null),
     });
     const { svg, barCenterX } = mountAndFindHit(container);
     hoverAt(svg, barCenterX(0));
@@ -193,7 +193,7 @@ describe("onHover — tooltip hover mode", () => {
       rows: STACKED_ROWS,
       width: 600,
       height: 360,
-      onHover: (ctx) => seen.push(ctx),
+      onHover: (ctx) => seen.push(ctx as BandHoverCtx | null),
     });
     const { svg, barCenterX } = mountAndFindHit(container);
     hoverAt(svg, barCenterX(0));
@@ -212,7 +212,7 @@ describe("onHover — tooltip hover mode", () => {
       rows: STACKED_ROWS,
       width: 600,
       height: 360,
-      onHover: (ctx) => seen.push(ctx),
+      onHover: (ctx) => seen.push(ctx as BandHoverCtx | null),
     });
     const { svg, barCenterX } = mountAndFindHit(container);
     hoverAt(svg, barCenterX(0));
@@ -435,7 +435,7 @@ describe("onHover / onRender / onLegendSelect — small multiples (wireFigureSvg
       rows: FACETED_ROWS,
       width: 838,
       height: 420,
-      onHover: (ctx) => seen.push(ctx),
+      onHover: (ctx) => seen.push(ctx as BandHoverCtx | null),
     });
     document.body.appendChild(container);
     const panes = Array.from(container.querySelectorAll<SVGSVGElement>(".figure-pane svg"));

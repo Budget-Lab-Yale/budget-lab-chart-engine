@@ -32,7 +32,7 @@ import {
   mountHover, cardShown, hoverFirstMark,
   BAR_MARK, HIST_MARK, DOT_MARK, PLOT_MIDDLE,
 } from "./helpers/hover-harness";
-import type { BandHoverCtx } from "../src/engine/crosshair";
+import type { HoverCtx } from "../src/spec/hooks";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -94,7 +94,7 @@ function cardMarkup(): string[] {
   return Array.from(tip.childNodes).flatMap((c) => pretty(c));
 }
 
-function snapshotText(svgs: SVGSVGElement[], hovers: Array<BandHoverCtx | null>): string {
+function snapshotText(svgs: SVGSVGElement[], hovers: Array<HoverCtx | null>): string {
   const last = hovers.length ? hovers[hovers.length - 1] : undefined;
   return [
     "# card",
@@ -338,17 +338,20 @@ type Cell = (typeof cells)[number];
 function hoverCell({ fam, faceted, layout }: Cell) {
   const { spec: s0, rows, hover } = fam.mount(faceted);
   const s = layout === "2-pane-uncoordinated" ? uncoordinated(s0) : s0;
-  const hovers: Array<BandHoverCtx | null> = [];
+  const hovers: Array<HoverCtx | null> = [];
   const m = mountHover(s, rows, faceted, { onHover: (ctx) => { hovers.push(ctx); } });
   hover(m.svgs[0]!);
   return { m, hovers };
 }
 
-// `onHover` is wired through attachBandCrosshair only (MountOptions.onHover in render-live.ts:
-// "Not yet wired for other chart types"). These are the families that reach it; on the others the
-// snapshot records `(no onHover call)`, and the test below asserts that too, so a family gaining
-// or losing the callback is a visible change rather than a silent snapshot edit.
-const ON_HOVER_WIRED = new Set(["bar", "bar-grouped", "stacked-pills", "stacked-card", "waterfall"]);
+// `onHover` is wired on every family that hovers (since 1.22.0; before, the band families only).
+// The timeline does not hover, so its snapshot records `(no onHover call)`, and the test below
+// asserts that too, so a family gaining or losing the callback is a visible change rather than a
+// silent snapshot edit.
+const ON_HOVER_WIRED = new Set([
+  "line-temporal", "line-categorical", "area", "bar", "bar-grouped", "stacked-pills", "stacked-card",
+  "dumbbell", "dumbbell-vertical", "waterfall", "histogram", "treemap",
+]);
 
 describe("hover snapshots — every family, standalone and 2-pane, at one fixed hover", () => {
   for (const cell of cells) {
@@ -409,12 +412,16 @@ function teardownLeavesNothing(cell: Cell): void {
 }
 
 // Every cell where the hover shows a card or sends an onHover payload, so there is something for
-// teardown to clear. Cells with neither (a coordinated pane of a family onHover does not reach)
-// would pass vacuously and are left out. The last test below checks this list against the cells.
+// teardown to clear. Cells with neither would pass vacuously and are left out: since onHover
+// reaches every family that hovers, that is the timeline alone (the treemap has its own case
+// below). The last test below checks this list against the cells.
 const B2_CELLS = [
   "line (temporal) · standalone",
+  "line (temporal) · 2-pane",
   "line (categorical x) · standalone",
+  "line (categorical x) · 2-pane",
   "area (temporal) · standalone",
+  "area (temporal) · 2-pane",
   "bar (plain) · standalone",
   "bar (plain) · 2-pane",
   "bar (grouped) · standalone",
@@ -429,6 +436,7 @@ const B2_CELLS = [
   "waterfall · standalone",
   "waterfall · 2-pane",
   "histogram · standalone",
+  "histogram · 2-pane",
   // Every pane under coordinated_cursor: false hovers with its own card.
   "line (temporal) · 2-pane, coordinated_cursor: false",
   "line (categorical x) · 2-pane, coordinated_cursor: false",

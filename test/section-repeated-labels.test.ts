@@ -192,6 +192,22 @@ describe("dumbbell — a label repeated across sections is two rows", () => {
     hoverAt(svg, 400, dotRowsY(svg)[3]!);
     expect(seen).toEqual(["Top 1%"]);
   });
+
+  it("onHover and the tooltipHeader hook get the display category and the row's section", () => {
+    const hovers: unknown[] = [];
+    const headers: unknown[] = [];
+    const { svg } = mount(DUMBBELL, ROWS, {
+      onHover: (c: unknown) => { hovers.push(c); },
+      hooks: { tooltipHeader: (c: unknown) => { headers.push(c); return null; } },
+    });
+    hoverAt(svg, 400, dotRowsY(svg)[3]!);
+    expect(hovers.at(-1)).toEqual({
+      kind: "catline", category: "Top 1%", section: WEALTH,
+      series: ["Cash income", "Accrual income"], values: { "Cash income": 27.3, "Accrual income": 13.2 },
+    });
+    expect(headers.at(-1)).toEqual({ kind: "catline", rendered: "Top 1%", category: "Top 1%", section: WEALTH });
+    expect(cardHead()).toBe("Top 1%");
+  });
 });
 
 describe("horizontal bar — a label repeated across sections is two rows", () => {
