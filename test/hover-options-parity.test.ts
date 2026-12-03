@@ -130,6 +130,7 @@ const COORD_WITH_CARD = ["primary.opts.onResolve", "secondary"]; // 1: dumbbell
 const COORD_ECHO_WITH_CARD = ["pillsHearCursor", "primary.opts.onResolve", "secondary"]; // 1: tooltip-mode band
 const HORIZONTAL_CARD = ["primary.opts.accentLabel", "primary.opts.orientation", "primary.opts.regionFromLeftEdge"]; // 2
 const HORIZONTAL_CURSOR = ["pills.horizontal", "secondary.opts.accentLabel", "secondary.opts.horizontal", "secondary.opts.regionFromLeftEdge"]; // 2
+const HPANE_EMPTY_INERT = ["primary.opts.emptyRowsInert"]; // 2: a horizontal pane's blank row
 const VALUE_PILL_DEFAULT = ["pills", "secondary.opts.showPills"]; // 3
 const DOT_DODGE = ["pills.dodge"]; // 4
 const WATERFALL_PRECISION = ["pills.yFormat", "primary.opts.yFormat"]; // 5
@@ -167,12 +168,12 @@ const CASES: Case[] = [
   // standalone chart is, so only the coordination differs (PANE DIFFERENCES 1 and 2).
   { name: "horizontal panes, bar", family: "band",
     inputs: inputs(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", columns: { facet: "pane" } }), catRows()),
-    vsPane: COORD_EMIT_ONLY, vsCoordinatedPane: [] },
+    vsPane: [...COORD_EMIT_ONLY, ...HPANE_EMPTY_INERT], vsCoordinatedPane: HPANE_EMPTY_INERT },
   { name: "horizontal panes, total-dot stack, tooltip mode", family: "band",
     inputs: inputs(spec({ chartType: "stacked", xAxisType: "categorical", orientation: "horizontal", columns: { facet: "pane" } }), catRows(), {
       netMode: "dot" as NetMode,
     }),
-    vsPane: [], vsCoordinatedPane: COORD_ECHO_WITH_CARD },
+    vsPane: HPANE_EMPTY_INERT, vsCoordinatedPane: [...COORD_ECHO_WITH_CARD, ...HPANE_EMPTY_INERT] },
   { name: "stacked bar, pills mode", family: "band",
     inputs: inputs(spec({ chartType: "stacked", xAxisType: "categorical" }), catRows(), { netMode: "none" as NetMode }),
     vsPane: COORD_EMIT_ONLY, vsCoordinatedPane: [] },
@@ -249,7 +250,9 @@ describe("T4.3: hover options parity, family × standalone/pane", () => {
       }),
       onResolve,
     });
-    expect(c.secondary?.opts).toMatchObject({ echoOnly: true, horizontal: true, regionFromLeftEdge: true, accentLabel: { font: FACETED_CAT_LABEL_PX } });
+    expect(c.secondary?.opts).toMatchObject({
+      echoOnly: true, horizontal: true, regionFromLeftEdge: true, accentLabel: { font: FACETED_CAT_LABEL_PX }, emptyRowsInert: true,
+    });
   });
 
   it("horizontal panes: the band plan takes the figure's row order and sections, not the pane's own", () => {

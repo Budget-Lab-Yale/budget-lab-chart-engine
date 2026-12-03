@@ -81,12 +81,16 @@ const STACK_NEG: ChartSpec = {
   columns: { x: "category", facet: "substitution", series: "part", value: "value" },
   series_order: ["Up", "Down"],
 } as ChartSpec;
-function stackNegRows(): TidyRow[] {
+/** `blank` empties both of pane 2's cells in that row. */
+function stackNegRows({ blank }: { blank?: string } = {}): TidyRow[] {
   const pane = (substitution: string, base: number): Row[] =>
-    CATS.flatMap((category, ci) => [
-      { category, substitution, part: "Up", value: String(base + ci) },
-      { category, substitution, part: "Down", value: String(-(ci + 1) * 0.5) },
-    ]);
+    CATS.flatMap((category, ci) => {
+      const v = (s: string): string => (substitution === "postsub" && category === blank ? "" : s);
+      return [
+        { category, substitution, part: "Up", value: v(String(base + ci)) },
+        { category, substitution, part: "Down", value: v(String(-(ci + 1) * 0.5)) },
+      ];
+    });
   return rowsOf([...pane("presub", 2), ...pane("postsub", 3).reverse()]);
 }
 
@@ -276,17 +280,73 @@ describe("CONFIG-SPEC Events: onHover on horizontal panes — coordinated across
     const m = mount(BY_FACET, byFacetRows({ blank: "Energy" }));
     const ys = labelYs(m.svgs[0]!);
     hoverAtY(m.svgs[1]!, ys.get("Energy")!);
-    expect(lastHover(m)).toMatchObject({ kind: "band", category: "Energy", facet: "postsub" });
+    expect(lastHover(m)).toMatchObject({ kind: "band", category: "Energy", facet: "postsub", series: [], values: {} });
     expect(pillsOf(m.svgs[0]!).map((p) => p.text)).toEqual(["2.20"]);
     const strip = stripOf(m.svgs[0]!)!;
     expect(strip[0] < ys.get("Energy")! && strip[1] > ys.get("Energy")!).toBe(true);
     expect(pillsOf(m.svgs[1]!)).toEqual([]);
+    expect(stripOf(m.svgs[1]!)).toBeNull();
+    // The pointer on the other pane: the blank pane still draws nothing for the row.
+    hoverAtY(m.svgs[0]!, ys.get("Energy")!);
+    expect(pillsOf(m.svgs[0]!).map((p) => p.text)).toEqual(["2.20"]);
     expect(stripOf(m.svgs[1]!)).toBeNull();
     // The rows past it are untouched by the blank: Housing still pills on Housing in pane 2.
     hoverAtY(m.svgs[1]!, ys.get("Housing")!);
     const p = pillsOf(m.svgs[1]!);
     expect(p.map((x) => x.text)).toEqual(["3.80"]);
     expect(Math.abs(p[0]!.y - ys.get("Housing")!)).toBeLessThanOrEqual(0.5);
+  });
+
+  it("grouped panes, one series' cell blank: the row is still shaded in that pane and the other series pilled", () => {
+    const rows = groupedRows().map((r) =>
+      (r.substitution === "postsub" && r.category === "Energy" && r.scenario === "High" ? { ...r, value: "" } : r),
+    ) as TidyRow[];
+    const m = mount(GROUPED, rows);
+    const ys = labelYs(m.svgs[0]!);
+    hoverAtY(m.svgs[1]!, ys.get("Energy")!);
+    const strip = stripOf(m.svgs[1]!)!;
+    expect(strip[0] < ys.get("Energy")! && strip[1] > ys.get("Energy")!).toBe(true);
+    expect(pillsOf(m.svgs[1]!).map((p) => p.text)).toEqual(["2.50"]);
+    expect(pillsOf(m.svgs[0]!).map((p) => p.text).sort()).toEqual(["2.00", "2.25"]);
+  });
+
+  it("card hover, a row blank in one pane: that pane draws no highlight, card or echo for it; the row still reports", () => {
+    const m = mount(STACK_NEG, stackNegRows({ blank: "Energy" }));
+    const ys = labelYs(m.svgs[0]!);
+    const tipShown = (): boolean => document.querySelector<HTMLElement>(".tbl-tooltip")?.style.opacity === "1";
+    const hlShown = (svg: SVGSVGElement): boolean => svg.querySelector(".tbl-band-crosshair-hl")?.getAttribute("opacity") === "0.12";
+    // Pointer on the blank pane: nothing there, the other pane echoes the row, onHover reports it.
+    hoverAtY(m.svgs[1]!, ys.get("Food")!);
+    expect(tipShown()).toBe(true);
+    hoverAtY(m.svgs[1]!, ys.get("Energy")!);
+    expect(lastHover(m)).toMatchObject({ kind: "band", category: "Energy", facet: "postsub", series: [], values: {} });
+    expect(tipShown()).toBe(false);
+    expect(hlShown(m.svgs[1]!)).toBe(false);
+    const echo = stripOf(m.svgs[0]!)!;
+    expect(echo[0] < ys.get("Energy")! && echo[1] > ys.get("Energy")!).toBe(true);
+    // Pointer on the other pane: its card and highlight, and no echo on the blank pane.
+    hoverAtY(m.svgs[0]!, ys.get("Energy")!);
+    expect(tipShown()).toBe(true);
+    expect(hlShown(m.svgs[0]!)).toBe(true);
+    expect(stripOf(m.svgs[1]!)).toBeNull();
+  });
+
+  it("setHover on a row blank in one pane draws nothing in that pane, in pills and card hover alike", () => {
+    const card = mount(STACK_NEG, stackNegRows({ blank: "Energy" }));
+    card.teardown.setHover("Energy");
+    expect(stripOf(card.svgs[0]!)).not.toBeNull();
+    expect(stripOf(card.svgs[1]!)).toBeNull();
+    card.teardown.setHover("Energy", { facet: "postsub", card: true });
+    expect(document.querySelector<HTMLElement>(".tbl-tooltip")?.style.opacity).not.toBe("1");
+    expect(card.svgs[1]!.querySelector(".tbl-band-crosshair-hl")?.getAttribute("opacity")).not.toBe("0.12");
+    card.teardown();
+    document.body.innerHTML = "";
+    const pills = mount(BY_FACET, byFacetRows({ blank: "Energy" }));
+    pills.teardown.setHover("Energy");
+    expect(pillsOf(pills.svgs[0]!).map((p) => p.text)).toEqual(["2.20"]);
+    expect(Math.abs(pillsOf(pills.svgs[0]!)[0]!.y - labelYs(pills.svgs[0]!).get("Energy")!)).toBeLessThanOrEqual(0.5);
+    expect(stripOf(pills.svgs[1]!)).toBeNull();
+    expect(pillsOf(pills.svgs[1]!)).toEqual([]);
   });
 
   it("a stack that hovers with its card echoes a strip on the other pane, on the hovered row", () => {

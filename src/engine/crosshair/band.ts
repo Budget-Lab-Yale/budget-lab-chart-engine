@@ -161,6 +161,17 @@ export interface BandCrosshairOptions {
    *  label as drawn. */
   regionFromLeftEdge?: boolean;
   accentLabel?: boolean;
+  /** Horizontal panes: a row with no value in this frame (every cell blank, drawn as zero-width
+   *  rects) shows nothing here, no highlight, label accent or card, from the pointer or a drive. It
+   *  still resolves, so `onResolve` and `onHover` fire for it and the other panes show the row. */
+  emptyRowsInert?: boolean;
+}
+
+/** The categories that have a finite value in `rows`: the rows a frame draws something for. */
+function categoriesWithValues(rows: ReadonlyArray<{ _xc?: string; _y: number | null }>): Set<string> {
+  const out = new Set<string>();
+  for (const r of rows) if (r._xc && r._y != null && Number.isFinite(r._y)) out.add(r._xc);
+  return out;
 }
 
 /**
@@ -235,6 +246,9 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
       : undefined;
 
   const accenter = opts.accentLabel && horizontal && !emitOnly ? labelAccenter(svgEl) : null;
+  const valued = opts.emptyRowsInert ? categoriesWithValues(opts.rows) : null;
+  /** A row this frame draws nothing for, under `emptyRowsInert`. */
+  const inert = (category: string): boolean => valued != null && !valued.has(category);
 
   /** Show the highlight over the given band geometry, spanning the full plot axis. */
   function showHighlight(bandMin: number, bandMax: number): void {
@@ -337,7 +351,15 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
       if (detached) return;
     }
     if (emitOnly) return;
+    if (inert(category)) { clearShown(); return; }
     present(category, hlMin, hlMax, true, evt);
+  }
+
+  /** Take down the highlight, the accent and the card, reporting nothing (the row still resolved). */
+  function clearShown(): void {
+    if (hl) hl.setAttribute("opacity", "0");
+    accenter?.restore();
+    if (tip) card.release();
   }
 
   /** Highlight `category` over `hlMin`..`hlMax`, and show the card beside `at` when `withCard` (else
@@ -433,7 +455,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
         if (!at || detached) return null;
         driven = true;
         if (o.emit) opts.onResolve?.(at.category);
-        if (!emitOnly) {
+        if (!emitOnly && !inert(at.category)) {
           const mid = (at.min + at.max) / 2;
           const anchor = horizontal
             ? svgPointToClient(svgEl, (ml + W - mr) / 2, mid, W, H)
@@ -483,6 +505,9 @@ export interface SecondaryBandOptions {
    *  whose primary crosshair already highlights it. The stacked analogue of
    *  `CategoricalLineOptions.markerless`. */
   echoOnly?: boolean;
+  /** As BandCrosshairOptions.emptyRowsInert: an echo-only frame shades no row it has no value for.
+   *  (The pills cursor already draws nothing for one, in every frame.) */
+  emptyRowsInert?: boolean;
 }
 
 /**
@@ -583,7 +608,7 @@ export function attachSecondaryBandCursor(
     if (opts.echoOnly) {
       // Blank on the ACTIVE (hovered) pane: its own primary crosshair already draws that pane's
       // highlight rect and its card, so shading here too would read as a darker band on one pane.
-      const echo = active ? null : bandRegion(category);
+      const echo = active || (opts.emptyRowsInert && !valByCat.has(category)) ? null : bandRegion(category);
       if (!echo) {
         g.setAttribute("opacity", "0");
         return;

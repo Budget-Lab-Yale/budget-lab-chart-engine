@@ -270,6 +270,9 @@ body {
    section-header type, indented by the live mount to its pane's plot edge. */
 .figure-grid--hpanes {
   column-gap: 20px;
+  /* Every pane's svg is one height, so bottom-aligned cells start every plot at the same y however
+     many lines a title wraps to: the rows stay level across panes. */
+  align-items: end;
 }
 .figure-pane-title--hpane {
   font-size: 13px;

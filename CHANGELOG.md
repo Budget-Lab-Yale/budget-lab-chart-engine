@@ -86,9 +86,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   another order still puts each bar beside its own section header and label. `FigurePane` gains
   `rowOrder`, `rowSectionOf` and `titleDx`, `FigureRenderResult` gains `paneHeights`, and
   `figurePaneHeight` takes the rows. `mountChart` draws them in one row at any width (no column
-  reflow), each pane titled at its plot's left edge in section-header type (13px bold), and hovers
+  reflow), each pane titled at its plot's left edge in section-header type (13px bold), the plots
+  level however the titles wrap, and hovers
   them as one figure: a row hovered in any pane is shaded in every pane, its label bolded, each pane
-  showing its own value on that row (a pill, or the card on a stack that hovers with one), and
+  showing its own value on that row (a pill, or the card on a stack that hovers with one; a pane
+  whose cells in the row are all blank shows nothing there), and
   `onHover` reports the pane's `facet` and the row's `category` and `section`. The PNG export does
   not draw them yet and throws.
 

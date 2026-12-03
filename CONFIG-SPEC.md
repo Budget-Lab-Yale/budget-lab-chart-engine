@@ -1371,12 +1371,17 @@ throws an error naming the PNG export. In the live mount:
 - **One row.** The panes stay in one row at any width; the grid does not reflow them into more rows.
 - **Pane titles.** Each pane's title (`small_multiples.pane_titles`, else the facet value) sits above
   it in section-header type (13px bold, the heading colour), starting at its plot's left edge.
+  However many lines the titles wrap to, every pane's plot starts at the same height.
 - **Hover.** Hovering a row in any pane hovers that row in every pane, whatever order each pane's
   data lists its rows in: every pane shades the row (in the leftmost pane the shade runs under the
   label, which turns bold) and shows its value on that row as a single chart would, a value pill
   on the bar, or, on a stack that hovers with its card, the hovered pane's card while the other
-  panes shade the row. A blank value cell draws no shade or pill in its pane. Pinning a legend
-  series dims the other series in every pane.
+  panes shade the row. A blank value cell gets no pill. A row whose cells are all blank in a pane
+  draws no shade, pill or card in that pane, whether the pointer is on that pane or another, or
+  `setHover` draws it; the row still reports through `onHover` (with no series or values when the
+  pointer is on that pane), and the other panes show it. Where only some of a row's cells in a pane
+  are blank (a grouped bar missing one series), that pane still shades the row and pills the other
+  series. Pinning a legend series dims the other series in every pane.
 
 ### Section axis (horizontal charts)
 

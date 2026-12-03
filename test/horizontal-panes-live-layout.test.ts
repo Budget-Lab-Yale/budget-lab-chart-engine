@@ -28,7 +28,9 @@ const ROWS = ["a", "b", "c"].flatMap((pane, p) =>
 ) as unknown as TidyRow[];
 
 interface Measured {
-  titles: Array<{ textLeft: number; plotLeft: number; fontSize: string; fontWeight: string }>;
+  titles: Array<{ textLeft: number; plotLeft: number; fontSize: string; fontWeight: string; height: number }>;
+  /** Each pane's row centres (absolute), from its bar rects' screen boxes, top to bottom. */
+  rowCentres: number[][];
   svgTops: number[];
   gaps: number[];
 }
@@ -39,7 +41,7 @@ beforeAll(async () => {
 });
 afterAll(() => closeBrowser(browser), CLOSE_HOOK_TIMEOUT_MS);
 
-async function measure(width: number): Promise<Measured> {
+async function measure(width: number, spec: ChartSpec = SPEC): Promise<Measured> {
   const page = await browser.newPage();
   try {
     await page.setContent(
@@ -66,15 +68,21 @@ async function measure(width: number): Promise<Measured> {
           plotLeft: box.left + Number(svg.dataset.marginLeft) * scale,
           fontSize: style.fontSize,
           fontWeight: style.fontWeight,
+          height: title.getBoundingClientRect().height,
         };
       });
       const boxes = cells.map((c) => c.getBoundingClientRect());
       return {
         titles,
         svgTops: svgs.map((s) => s.getBoundingClientRect().top),
+        rowCentres: svgs.map((s) =>
+          [...s.querySelectorAll('g[aria-label="bar"] rect')]
+            .map((r) => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; })
+            .sort((a, b) => a - b),
+        ),
         gaps: boxes.slice(1).map((b, i) => b.left - boxes[i]!.right),
       };
-    }, { spec: SPEC, rows: ROWS, width });
+    }, { spec, rows: ROWS, width });
   } finally {
     await page.close();
   }
@@ -96,4 +104,21 @@ describe.skipIf(!HAS_BROWSER)("CONFIG-SPEC Horizontal panes: live layout in Chro
       expect(m.titles[0]!.plotLeft).toBeGreaterThan(40);
     });
   }
+
+  it("a title that wraps to more lines than its neighbours leaves every plot, and every row, level", async () => {
+    const spec = {
+      ...SPEC,
+      small_multiples: {
+        pane_titles: { a: "Prices before consumers substitute away from goods that tariffs make dearer", b: "After", c: "Long run" },
+      },
+    } as unknown as ChartSpec;
+    const m = await measure(520, spec);
+    // The measurement holds only if the titles really differ in height.
+    expect(m.titles[0]!.height).toBeGreaterThan(m.titles[1]!.height + 10);
+    for (const top of m.svgTops) expect(Math.abs(top - m.svgTops[0]!)).toBeLessThanOrEqual(0.5);
+    for (const rows of m.rowCentres) {
+      expect(rows).toHaveLength(4);
+      rows.forEach((y, k) => expect(Math.abs(y - m.rowCentres[0]![k]!)).toBeLessThanOrEqual(0.5));
+    }
+  });
 });

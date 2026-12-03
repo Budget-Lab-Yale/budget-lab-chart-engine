@@ -20,8 +20,10 @@
 //   2. Orientation. A standalone band or dumbbell reads `orientation` (and, horizontal, the row strip
 //      from the left edge + the label accent). A pane is vertical, except a band pane of horizontal
 //      panes (spec/facet-groups.ts horizontalPanes: a horizontal bar or stack with `columns.facet`),
-//      which reads it as a standalone chart does; its tooltip-mode echo strips the row too. A
-//      horizontal dumbbell has no panes (`columns.facet` is rejected on it).
+//      which reads it as a standalone chart does; its tooltip-mode echo strips the row too. Such a
+//      pane also draws nothing on a row it has no value for (`emptyRowsInert`, primary and echo): a
+//      pane whose cells are all blank there. A horizontal dumbbell has no panes (`columns.facet` is
+//      rejected on it).
 //   3. Value-pill default: `resolveValuePills(spec, netMode, pane, segmentLabelsDropped)` — a pane
 //      paints no segment labels, so it passes `pane: true` and nothing dropped.
 //   4. Dot-plot dodge: a pane dodges at the pane gap (`pointDodgeOffsets(order, true)`).
@@ -622,6 +624,8 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       });
       // PANE DIFFERENCES 2: a pane of horizontal panes is horizontal; any other pane is vertical.
       const horizontal = spec.orientation === "horizontal" && (!pane || horizontalPanes(spec));
+      // A pane of horizontal panes shows nothing on a row whose cells are all blank in it.
+      const inertEmpty = pane && horizontal ? { emptyRowsInert: true } : {};
       // Waterfall: `delta` steps get a signed value pill CENTERED in the bar on hover; `total`/`skip`
       // steps shade only (their value is the always-on running-total label). Computed from THIS
       // frame's rows, so a step that is a delta in one facet and a skip in another is handled
@@ -691,6 +695,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             orientation: horizontal ? "horizontal" : "vertical",
             // Horizontal card hover: the same row strip + label accent as the pill hover.
             ...(horizontal ? { regionFromLeftEdge: true, accentLabel: true } : {}),
+            ...inertEmpty,
             showTooltip: chromeTooltip,
             ...cardHooks,
             ...(coord
@@ -754,6 +759,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                   echoOnly: true,
                   // Horizontal panes: the echo strips the row and bolds its label, as the pills cursor.
                   ...(horizontal ? { horizontal: true, regionFromLeftEdge: true, accentLabel: { font: FACETED_CAT_LABEL_PX } } : {}),
+                  ...inertEmpty,
                 },
               }
             : null,
