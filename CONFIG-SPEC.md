@@ -1365,8 +1365,7 @@ The panes sit side by side in one row, in `pane_order`:
 - **Annotations.** An `annotations.xAxis` line with `facet` draws only in that pane; one without
   draws in every pane.
 
-`renderFigure` and `mountChart` draw horizontal panes. The PNG export does not draw them yet: it
-throws an error naming the PNG export. In the live mount:
+`renderFigure`, `mountChart` and the PNG export draw horizontal panes. In the live mount:
 
 - **One row.** The panes stay in one row at any width; the grid does not reflow them into more rows.
 - **Pane titles.** Each pane's title (`small_multiples.pane_titles`, else the facet value) sits above
@@ -1382,6 +1381,17 @@ throws an error naming the PNG export. In the live mount:
   pointer is on that pane), and the other panes show it. Where only some of a row's cells in a pane
   are blank (a grouped bar missing one series), that pane still shades the row and pills the other
   series. Pinning a legend series dims the other series in every pane.
+
+The PNG export draws them as the live mount does at full width:
+
+- **One row.** The panes sit side by side, 20px apart, across the frame's width, whatever that
+  width.
+- **Pane titles.** The same titles, in the same type, starting at each plot's left edge; every
+  pane's plot starts at the same height however many lines the titles wrap to.
+- **Height.** Each pane is drawn at the rows' height (with `min_plot_height`), so the image grows
+  with the rows. A `frame` with `fitRows` compresses the panes' rows to fit the frame, as on a single
+  horizontal chart, down to a floor that leaves room for each row's marks in every pane (a net dot
+  one pane draws counts even where another draws none). `fillPanes` has no effect on them.
 
 ### Section axis (horizontal charts)
 

@@ -242,18 +242,19 @@ export function horizontalBarChartHeight(spec: ChartSpec, rows: TidyRow[], opts:
   const nSeries =
     spec.series_order && spec.series_order.length ? spec.series_order.length : Math.max(1, series.size);
   const nSections = cols.section ? countSections(rows, keyOf, cols.section, spec, categories) : 0;
-  return rowSizedHeight(spec, rows, { categories, nSeries, nSections, indented: Boolean(cols.section) }, opts);
+  return rowSizedHeight(spec, [rows], { categories, nSeries, nSections, indented: Boolean(cols.section) }, opts);
 }
 
-/** The height (px) of every pane of a horizontal-panes figure (renderFigure, and the live mount and
- *  PNG export through figurePaneHeight): a row-sized chart of ONE pane's rows, the figure's shared rows
+/** The height (px) of every pane of a horizontal-panes figure (renderFigure, which the live mount and
+ *  the PNG export draw through): a row-sized chart of ONE pane's rows, the figure's shared rows
  *  (`order`, horizontal-panes.ts sharedPaneRowOrder) at that chart's pitch. Not multiplied by the
  *  panes: they sit side by side. A grouped row holds one bar per series of `sharedPaneSeries` (a blank
  *  series cell's series "" included, as the panes draw it, where horizontalBarChartHeight counts only
  *  named series), so a figure whose panes are coloured by their facet sizes one bar a row, never one
  *  per pane. The spec's
  *  `min_plot_height` floors each pane's plot area (horizontalBarChartHeight's floor), and `maxHeight`
- *  fits the rows as it does there. */
+ *  fits the rows as it does there, down to a floor that clears the row marks of EVERY drawn pane (a
+ *  pane with negatives may draw net dots where the leftmost draws none). */
 export function horizontalPanesHeight(
   spec: ChartSpec,
   rows: TidyRow[],
@@ -263,8 +264,9 @@ export function horizontalPanesHeight(
   spec = normalizeSpec(spec);
   const cols = resolveColumns(spec, rows);
   const facet = cols.facet as string;
-  const first = figurePaneValues(spec, rows, facet)[0] ?? "";
-  const paneRows = inSectionOrder(spec, cols, rows.filter((r) => (r[facet] as string) === first));
+  const paneValues = figurePaneValues(spec, rows, facet);
+  const first = paneValues[0] ?? "";
+  const paneRows = paneValues.map((v) => inSectionOrder(spec, cols, rows.filter((r) => (r[facet] as string) === v)));
   const sectionOf = order.sectionOf;
   const nSections = sectionOf ? new Set(order.categories.map((c) => sectionOf.get(c))).size : 0;
   return rowSizedHeight(
@@ -282,10 +284,11 @@ export function horizontalPanesHeight(
 
 /** The row-sized height model over a chart's drawn rows (`categories`, in order), `nSeries` bars to a
  *  grouped bar's row and `nSections` sections; `indented` when its labels sit under section headers.
- *  `rows` are the chart's own, read only for the fitted floor of its row marks (rowMarksPx). */
+ *  `rowSets` are the rows of each chart drawn at this height (one, or each horizontal pane's), read only
+ *  for the fitted floor, which clears the widest-reaching row marks among them (rowMarksPx). */
 function rowSizedHeight(
   spec: ChartSpec,
-  rows: TidyRow[],
+  rowSets: TidyRow[][],
   shape: { categories: string[]; nSeries: number; nSections: number; indented: boolean },
   opts: { maxHeight?: number },
 ): number {
@@ -316,7 +319,7 @@ function rowSizedHeight(
   // height less the band's margins, the ones its builder hands assemblePlot. It wins over `maxHeight`.
   const floored = (h: number): number => applyMinPlotHeight(h, band.margins, 0, spec.min_plot_height);
   if (opts.maxHeight === undefined) return floored(natural);
-  const marksPx = rowMarksPx(spec, rows);
+  const marksPx = Math.max(0, ...rowSets.map((rows) => rowMarksPx(spec, rows)));
   return floored(fitRowsUnder(natural, opts.maxHeight, nCats, minRowSlotPx(barsPerCat, maxLabelLines, marksPx), gapsPx, band));
 }
 
@@ -919,10 +922,12 @@ export function renderFigure(
   // Horizontal panes (horizontal-panes.ts): ONE row order, label column and series list for the whole
   // figure, so every pane draws the same rows in the same places. Without a caller's height the panes
   // take the height of a single chart of one pane's rows with a bar slot for each of the figure's
-  // series (horizontalPanesHeight), the engine's own (heightFromModel).
+  // series (horizontalPanesHeight), the engine's own (heightFromModel), fitted under `rowsMaxHeight`
+  // when a framed PNG export passes one.
   const hp = horizontalPanes(spec) ? horizontalPanesLayout(spec, rows) : undefined;
   if (hp && opts.height == null) {
-    opts = { ...opts, height: horizontalPanesHeight(spec, rows, hp.order), heightFromModel: true };
+    const fit = opts.rowsMaxHeight != null ? { maxHeight: opts.rowsMaxHeight } : {};
+    opts = { ...opts, height: horizontalPanesHeight(spec, rows, hp.order, fit), heightFromModel: true };
   }
   const effHeight = opts.height;
   // The panes the axes are probed over: every pane of the unfiltered figure, so a pane an option

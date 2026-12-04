@@ -6,7 +6,9 @@ import type { RenderHooks } from "../spec/hooks.js";
 import { filterRowsBySelections, resolveSelections, resolveTitleText } from "../spec/title.js";
 import type { TidyRow } from "../data/index.js";
 import { renderChart, renderFigure } from "../engine/index.js";
-import { normalizeSpec, assertHorizontalPanesDrawnBy } from "../engine/util.js";
+import { normalizeSpec } from "../engine/util.js";
+import { horizontalPanes } from "../spec/facet-groups.js";
+import { HPANE_GAP, HPANE_TITLE_FONT_PX } from "../engine/horizontal-panes.js";
 import type { FigureRenderResult, LegendItem } from "../engine/index.js";
 import { horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../engine/figure.js";
 import { timelineHeight, timelineExportFrame } from "../engine/marks/timeline.js";
@@ -77,22 +79,28 @@ function drawLines(
 // (engine/figure.ts) — the single source of truth shared with the live figure mount.
 const PANE_TITLE_H = 18; // per-pane title band height, for a title on one line
 const PANE_TITLE_LINE_H = 16; // a wrapped pane title's line pitch (live: 11px at line-height 1.5)
-/** Width in px of a pane title (Figtree 700 at 11px, as live and export draw it), from the committed
- *  Figtree advance table rather than canvas `measureText`: whether a title wraps decides the grid's
- *  geometry, so it must not depend on the measuring backend (without a canvas, `measureText` guesses
- *  8px a character and wrapped titles the browser fits on one line). */
-const paneTitleWidth = (text: string): number => timelineTextWidth(text, 11, 700);
+// Horizontal panes' titles: section-header type (HPANE_TITLE_FONT_PX, 13px bold), live at line-height
+// 1.5 (19.5px) with the pane title's 2px bottom margin, the same rounding as the 11px tokens above.
+const HPANE_TITLE_H = 21; // title band height, for a title on one line
+const HPANE_TITLE_LINE_H = 19; // a wrapped title's line pitch
+const HPANE_TITLE_BASELINE = 14; // first line's baseline below the top of its title block
+/** Width in px of a pane title (Figtree 700 at `size` px, as live and export draw it: 11px, or 13px
+ *  on horizontal panes), from the committed Figtree advance table rather than canvas `measureText`:
+ *  whether a title wraps decides the grid's geometry, so it must not depend on the measuring backend
+ *  (without a canvas, `measureText` guesses 8px a character and wrapped titles the browser fits on
+ *  one line). */
+const paneTitleWidth = (text: string, size: number): number => timelineTextWidth(text, size, 700);
 
-/** `title` broken at word boundaries into lines no wider than `maxWidth` by paneTitleWidth (a single
- *  word wider than that keeps its own line, as the live title does); a title that fits is returned
- *  whole, exactly as written. */
-function wrapPaneTitle(title: string, maxWidth: number): string[] {
-  if (paneTitleWidth(title) <= maxWidth) return [title];
+/** `title` broken at word boundaries into lines no wider than `maxWidth` by paneTitleWidth at `size`
+ *  px (a single word wider than that keeps its own line, as the live title does); a title that fits
+ *  is returned whole, exactly as written. */
+function wrapPaneTitle(title: string, maxWidth: number, size = 11): string[] {
+  if (paneTitleWidth(title, size) <= maxWidth) return [title];
   const lines: string[] = [];
   let line = "";
   for (const word of title.split(/\s+/).filter(Boolean)) {
     const trial = line ? `${line} ${word}` : word;
-    if (line && paneTitleWidth(trial) > maxWidth) {
+    if (line && paneTitleWidth(trial, size) > maxWidth) {
       lines.push(line);
       line = word;
     } else {
@@ -398,20 +406,23 @@ export interface ExportFrame {
    * Small-multiples figures only: size every pane row equally so the grid fills the frame's
    * remaining height exactly, growing the panes past their own height or shrinking them below it,
    * but never below 160px. When the frame leaves less than that, the panes stay at 160px and the
-   * output comes out taller than `height`. No effect on a single chart. `true`, `false` or absent;
-   * anything else throws.
+   * output comes out taller than `height`. No effect on a single chart or on horizontal panes, which
+   * are row-sized (see `fitRows`). `true`, `false` or absent; anything else throws.
    */
   fillPanes?: boolean;
   /**
-   * Row-sized single charts only (horizontal bar/stacked, horizontal dumbbell): when the chart is
-   * taller than the room the frame leaves it, compress its row pitch so it fits that room exactly
-   * (horizontalBarChartHeight's `maxHeight`). Margins and section gaps keep their size, and a chart
-   * that already fits is unchanged, never expanded. The pitch stops at a floor that keeps labels
+   * Row-sized charts only (a single horizontal bar/stacked or horizontal dumbbell, and horizontal
+   * panes, whose shared pane height is fitted below their title band): when the chart is taller than
+   * the room the frame leaves it, compress its row pitch so it fits that room exactly
+   * (horizontalBarChartHeight's and horizontalPanesHeight's `maxHeight`). Margins and section gaps
+   * keep their size, and a chart that already fits is unchanged, never expanded. The pitch stops at a floor that keeps labels
    * legible: 16px per category-label line (FIT_LABEL_LINE_PX), 15px per bar in the row
    * (FIT_MIN_PX_PER_BAR: a grouped row of three bars needs 45px), and the room the row's own marks
    * reach above and below it plus 3px clear (a dumbbell's dots, connector and gap label; a diverging
    * stack's net dot, 21px), whichever is largest. When the floor
-   * binds the output comes out taller than `height`. No effect on any other chart or a figure.
+   * binds the output comes out taller than `height`. On horizontal panes the marks of every pane count
+   * (a pane with negatives may draw net dots where another draws none). No effect on any other chart or
+   * figure.
    * `true`, `false` or absent; anything else throws.
    */
   fitRows?: boolean;
@@ -525,7 +536,8 @@ function finalPassOpts(
  * (ExportFrame) sets another width/height, logo padding and pane fill. The chart
  * fills the height left after the title/subtitle/legend chrome. A timeline's frame height is its
  * content's, and a vertical timeline's frame is portrait: as wide as the timeline needs, at most
- * 640px (timelineExportFrame, E3), with every piece of chrome laid out at that width.
+ * 640px (timelineExportFrame, E3), with every piece of chrome laid out at that width. Horizontal panes
+ * are always drawn side by side in one row, whatever the frame's width, at their rows' height.
  * NOTE: the eyebrow is intentionally NOT drawn in the export — the figure number belongs to
  * the publication context, not to the standalone image.
  *
@@ -538,7 +550,6 @@ export function buildExportSvg(
   rows: TidyRow[],
   opts: { selections?: Record<string, string>; hooks?: RenderHooks; frame?: ExportFrame } = {},
 ): SVGSVGElement {
-  assertHorizontalPanesDrawnBy(spec, "PNG export");
   spec = normalizeSpec(spec);
   const frame = opts.frame;
   if (frame && (!(frame.width >= 320) || !(frame.height >= 240)))
@@ -553,7 +564,9 @@ export function buildExportSvg(
   const FW = frame?.width ?? W;
   const FH = frame?.height ?? H;
   const FIW = FW - MARGIN * 2;
+  // After normalizeSpec, so horizontal panes, whose `small_multiples` may be omitted, are a figure.
   const isFigure = spec.small_multiples != null;
+  const hpanes = horizontalPanes(spec);
   // A single chart whose height grows with its category rows: horizontal bar/stacked, and a
   // horizontal dumbbell — the same predicate computeChartHeight (render-live) asks before sizing
   // from horizontalBarChartHeight, so the download's row pitch matches the page's.
@@ -813,6 +826,66 @@ export function buildExportSvg(
         );
       }
     }
+  } else if (hpanes) {
+    // Horizontal panes (engine/horizontal-panes.ts): ONE row of panes side by side whatever the frame,
+    // as the wide live mount lays them out (mountFigure's `figure-grid--hpanes`). renderFigure decides
+    // the columns (the label column in the leftmost, HPANE_GAP between panes), the figure's one row
+    // order, sections and series, and the pane height: the rows' (horizontalPanesHeight, with
+    // `min_plot_height`), not figurePaneHeight's fixed vertical-pane height, and no reflow `columns`.
+    // `fillPanes` does not apply: the panes are row-sized, like a single horizontal chart.
+    const render = (hooks: RenderHooks | undefined, rowsMaxHeight?: number): FigureRenderResult =>
+      renderFigure(spec, rows, {
+        gridWidth: FIW,
+        gridGap: HPANE_GAP,
+        ...(rowsMaxHeight !== undefined ? { rowsMaxHeight } : {}),
+        ...finalPassOpts(finalInput, hooks),
+      });
+    // Each title starts at its pane's plot edge (`titleDx`, live's padding-left) and wraps to the rest
+    // of its cell. The title band is as tall as the tallest title, and each title sits at its bottom,
+    // directly above its pane, as live's bottom-aligned cells put it: every plot starts at one height.
+    // The columns do not depend on the pane height or the hooks.
+    const titleLayout = (f: FigureRenderResult): { lines: string[][]; band: number } => {
+      const lines = f.panes.map((p, i) =>
+        wrapPaneTitle(p.title, (f.columnWidths?.[i] ?? 0) - (p.titleDx ?? 0), HPANE_TITLE_FONT_PX),
+      );
+      const n = Math.max(1, ...lines.map((l) => l.length));
+      return { lines, band: HPANE_TITLE_H + (n - 1) * HPANE_TITLE_LINE_H };
+    };
+    // `fitRows`: the panes' rows are fitted to the room the frame leaves below the title band, as a
+    // single row-sized chart's are (horizontalBarChartHeight's `maxHeight`), the floor covering every
+    // pane's own row marks. The band is known only from a render, so a layout probe with no hooks
+    // comes first (every hook must run once, on the panes returned).
+    let fig: FigureRenderResult;
+    let layout: { lines: string[][]; band: number };
+    if (frame?.fitRows === true) {
+      layout = titleLayout(render(undefined));
+      fig = render(opts.hooks, FH - chartTop - bottomH - layout.band);
+    } else {
+      fig = render(opts.hooks);
+      layout = titleLayout(fig);
+    }
+    const paneH = fig.paneHeights?.[0] ?? 0;
+    let x = MARGIN;
+    fig.panes.forEach((pane, i) => {
+      const w = fig.columnWidths?.[i] ?? 0;
+      const lines = layout.lines[i]!;
+      const top = chartTop + layout.band - (HPANE_TITLE_H + (lines.length - 1) * HPANE_TITLE_LINE_H);
+      drawLines(root, lines, x + (pane.titleDx ?? 0), top + HPANE_TITLE_BASELINE, HPANE_TITLE_LINE_H, {
+        size: HPANE_TITLE_FONT_PX,
+        weight: W_SEMI,
+        fill: HEADING,
+      });
+      if (pane.svg) {
+        const ps = pane.svg;
+        ps.setAttribute("x", String(x));
+        ps.setAttribute("y", String(chartTop + layout.band));
+        ps.setAttribute("width", String(w));
+        ps.setAttribute("height", String(paneH));
+        root.appendChild(ps);
+      }
+      x += w + HPANE_GAP;
+    });
+    contentHeight = layout.band + paneH;
   } else {
     // BOTH modes are per-pane compositions: lay the N mini-SVGs into a (cols × rows) grid,
     // each with a pane-title text above it. (Shared mode forces one y-domain across panes and
@@ -821,8 +894,9 @@ export function buildExportSvg(
     const figMeta = meta as FigureRenderResult;
     const cols = figMeta.columns;
     const gridRows = figMeta.rows;
-    // A horizontal bar, stack or dumbbell is never a figure (`columns.facet` is rejected on it,
-    // spec/facet-groups.ts), so every pane takes figurePaneHeight's fixed height.
+    // Horizontal panes take the branch above, and a horizontal dumbbell is never a figure
+    // (`columns.facet` is rejected on it, spec/facet-groups.ts), so every pane here takes
+    // figurePaneHeight's fixed height.
     // Every pane of a figure takes this one height (row-sized chart types are never figures), so
     // fillPanes sizes all grid rows equally to fill the frame, growing or shrinking them, but never
     // below MIN_CHART_H: there the panes stop and the output comes out taller than the frame. Without

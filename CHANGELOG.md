@@ -91,8 +91,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   them as one figure: a row hovered in any pane is shaded in every pane, its label bolded, each pane
   showing its own value on that row (a pill, or the card on a stack that hovers with one; a pane
   whose cells in the row are all blank shows nothing there), and
-  `onHover` reports the pane's `facet` and the row's `category` and `section`. The PNG export does
-  not draw them yet and throws.
+  `onHover` reports the pane's `facet` and the row's `category` and `section`. The PNG export draws
+  them as the wide live card does: side by side in one row at any frame width, the same pane titles
+  at each plot's left edge with the plots level, at the rows' height (growing the image with the
+  rows). A frame's `fitRows` fits the panes' rows to the frame as it does a single horizontal
+  chart's; `fillPanes` has no effect on them. `RenderOptions` gains `rowsMaxHeight` for this.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains

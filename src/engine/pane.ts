@@ -65,6 +65,10 @@ export interface RenderOptions {
    *  the tiles and their labels are laid out in the region the frame reserved. Absent → the default
    *  cap, as live. */
   treemapMaxHeight?: number;
+  /** Horizontal panes only (renderFigure), without a `height`: fit the engine-picked pane height under
+   *  this by compressing the row pitch (horizontalPanesHeight's `maxHeight`). Only a PNG export with
+   *  `frame.fitRows` passes it. Absent → the rows' own height, as live. */
+  rowsMaxHeight?: number;
   marginRight?: number;
   /** Headless rendering: the document Plot should build into (jsdom in tests/SSR). */
   document?: Document;

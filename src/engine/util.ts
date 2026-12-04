@@ -1,7 +1,7 @@
 import type { ChartSpec, ValueAffixes } from "../spec/types";
 import type { RenderHooks, ValueLabelHookCtx } from "../spec/hooks";
 import { categoryText } from "../spec/section-key";
-import { assertNoHorizontalDumbbellFacet, horizontalPanes, withDefaultPanes } from "../spec/facet-groups";
+import { assertNoHorizontalDumbbellFacet, withDefaultPanes } from "../spec/facet-groups";
 
 /** `spec` as every exported entry that takes one renders it: renderChart, renderFigure, mountChart,
  *  buildExportSvg, and the renderers they dispatch to that are exported in their own right
@@ -13,17 +13,6 @@ import { assertNoHorizontalDumbbellFacet, horizontalPanes, withDefaultPanes } fr
 export function normalizeSpec(spec: ChartSpec): ChartSpec {
   assertNoHorizontalDumbbellFacet(spec);
   return withDefaultPanes(withoutRepeatedOrderEntries(spec));
-}
-
-/** TEMPORARY (1.22.0; removed by the PNG export's own horizontal-panes layout, Task 16; this state
- *  never ships): renderFigure and the live mount draw horizontal panes, but the PNG export
- *  (buildExportSvg) still lays a figure out as a vertical grid, at a fixed pane height and grid gap. It
- *  refuses horizontal panes rather than draw them that way. */
-export function horizontalPanesNotYetDrawnBy(where: "PNG export"): string {
-  return `horizontal panes are not yet drawn by the ${where}`;
-}
-export function assertHorizontalPanesDrawnBy(spec: ChartSpec, where: "PNG export"): void {
-  if (horizontalPanes(spec)) throw new Error(horizontalPanesNotYetDrawnBy(where));
 }
 
 /** `spec` with each repeated `series_order` / `shape_order` entry dropped, the first kept. A repeat is

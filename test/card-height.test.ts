@@ -410,6 +410,32 @@ describe("CONFIG-SPEC Customisation: cardHeight scope", () => {
     expect(sha(buildExportSvg(spec, rows, opts).outerHTML)).toBe(sha(buildExportSvg(LINE, LINE_ROWS).outerHTML));
   });
 
+  it("horizontal panes: the Image button hands the export the same arguments, and they export the same bytes", async () => {
+    mockLayout();
+    const HP = {
+      chartType: "bar", orientation: "horizontal", title: "Prices", xAxisType: "categorical", data: "d.csv",
+      columns: { x: "c", facet: "p", value: "v" },
+    } as unknown as ChartSpec;
+    const HP_ROWS = ["a", "b"].flatMap((p) =>
+      ["Food", "Energy", "Housing"].map((c, i) => ({ c, p, v: String(i + 1) })),
+    ) as unknown as TidyRow[];
+    const click = async (host: HTMLElement): Promise<unknown[]> => {
+      host.querySelector<HTMLButtonElement>('.figure-download-btn[aria-label="Download image (PNG)"]')!.click();
+      await Promise.resolve();
+      const calls = vi.mocked(exportChartPng).mock.calls;
+      return calls[calls.length - 1]!;
+    };
+    const plainHost = mount(HP, HP_ROWS);
+    const plain = await click(plainHost);
+    const fitted = mount(HP, HP_ROWS, { cardHeight: 700 });
+    // The live panes were refitted to the card.
+    expect(paneSvgs(fitted).map(heightOf)).not.toEqual(paneSvgs(plainHost).map(heightOf));
+    const fittedArgs = await click(fitted);
+    expect(fittedArgs).toEqual(plain);
+    const [spec, rows, opts] = fittedArgs as Parameters<typeof exportChartPng>;
+    expect(sha(buildExportSvg(spec, rows, opts).outerHTML)).toBe(sha(buildExportSvg(HP, HP_ROWS).outerHTML));
+  });
+
   it("a small-multiples figure: every pane takes one height, chosen so the whole card comes to the target", async () => {
     mockLayout();
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
