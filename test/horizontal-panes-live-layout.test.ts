@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import type { Browser } from "playwright";
 import { EXPORT_BUNDLE_PATH } from "./setup/global-build";
 import { CHART_CSS } from "../src/embed/styles";
+import { FIGTREE_FONT_FACE } from "../src/embed/assets";
 import { HPANE_GAP } from "../src/engine/horizontal-panes";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -119,6 +120,66 @@ describe.skipIf(!HAS_BROWSER)("CONFIG-SPEC Horizontal panes: live layout in Chro
     for (const rows of m.rowCentres) {
       expect(rows).toHaveLength(4);
       rows.forEach((y, k) => expect(Math.abs(y - m.rowCentres[0]![k]!)).toBeLessThanOrEqual(0.5));
+    }
+  });
+
+  it("the PNG export breaks a hyphenated pane title into the lines the live title wraps to", async () => {
+    // Both in one page, in Figtree (the export's title widths are Figtree's advance table): the live
+    // title's lines are read off its characters' boxes, the export's from buildExportSvg's <text>s.
+    const titles = {
+      a: "Pre-substitution",
+      b: "Post-substitution-after-importers-shift-purchases",
+      c: "Long-run price-level effect after substitution",
+    };
+    const spec = { ...SPEC, small_multiples: { pane_titles: titles } } as unknown as ChartSpec;
+    const page = await browser.newPage();
+    try {
+      await page.setContent(
+        `<!doctype html><html><head><style>${FIGTREE_FONT_FACE} ${CHART_CSS}</style></head>` +
+          `<body style="margin:0;background:#fff"><div id="chart" style="width:920px"></div>` +
+          `<script>${readFileSync(EXPORT_BUNDLE_PATH, "utf8")}</script></body></html>`,
+        { waitUntil: "load" },
+      );
+      const out = await page.evaluate(async ({ spec, rows, titles }) => {
+        await document.fonts.load("700 13px Figtree");
+        await document.fonts.ready;
+        const w = window as unknown as {
+          BudgetLabExport: {
+            mountChart: (el: Element, opts: unknown) => void;
+            buildExportSvg: (spec: unknown, rows: unknown) => SVGSVGElement;
+          };
+        };
+        w.BudgetLabExport.mountChart(document.getElementById("chart")!, { spec, rows, width: 920 });
+        const live = [...document.querySelectorAll<HTMLElement>(".figure-pane-title")].map((el) => {
+          const text = el.firstChild as Text;
+          const lines: Array<{ top: number; s: string }> = [];
+          for (let i = 0; i < text.length; i++) {
+            const r = document.createRange();
+            r.setStart(text, i);
+            r.setEnd(text, i + 1);
+            const top = Math.round(r.getClientRects()[0]?.top ?? -1);
+            const last = lines[lines.length - 1];
+            if (last && last.top === top) last.s += text.data[i];
+            else lines.push({ top, s: text.data[i]! });
+          }
+          return lines.map((l) => l.s.trim()).filter(Boolean);
+        });
+        const root = w.BudgetLabExport.buildExportSvg(spec, rows);
+        const words = Object.values(titles).join(" ");
+        const exported = [...root.querySelectorAll("text")]
+          .filter((t) => t.closest("svg") === root && t.getAttribute("font-size") === "13")
+          .map((t) => ({ x: Number(t.getAttribute("x")), s: t.textContent ?? "" }))
+          // The legend keys the panes' facet values ("a", "b", "c") in the same type: not title lines.
+          .filter((t) => t.s.length > 1 && words.includes(t.s));
+        const xs = [...new Set(exported.map((t) => t.x))].sort((a, b) => a - b);
+        return { live, exported: xs.map((x) => exported.filter((t) => t.x === x).map((t) => t.s)) };
+      }, { spec, rows: ROWS, titles });
+      // Precondition: the live title wraps after a hyphen.
+      expect(out.live[1]!.length).toBeGreaterThan(1);
+      expect(out.live[1]![0]!.endsWith("-")).toBe(true);
+      expect(out.exported).toEqual(out.live);
+    } finally {
+      await page.close();
     }
   });
 });

@@ -1386,8 +1386,9 @@ The PNG export draws them as the live mount does at full width:
 
 - **One row.** The panes sit side by side, 20px apart, across the frame's width, whatever that
   width.
-- **Pane titles.** The same titles, in the same type, starting at each plot's left edge; every
-  pane's plot starts at the same height however many lines the titles wrap to.
+- **Pane titles.** The same titles, in the same type, starting at each plot's left edge, and
+  wrapped where the live title wraps: at spaces and after a hyphen inside a word. Every pane's plot
+  starts at the same height however many lines the titles wrap to.
 - **Height.** Each pane is drawn at the rows' height (with `min_plot_height`), so the image grows
   with the rows. A `frame` with `fitRows` compresses the panes' rows to fit the frame, as on a single
   horizontal chart, down to a floor that leaves room for each row's marks in every pane (a net dot

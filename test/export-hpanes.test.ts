@@ -406,3 +406,74 @@ describe("horizontal panes export: the panes are renderFigure's own", () => {
     });
   });
 });
+
+describe("CONFIG-SPEC Horizontal panes: export titles break where the live title does, after a hyphen", () => {
+  const HYPHENATED = "Post-substitution-after-importers-shift-purchases";
+
+  it("a hyphenated title wider than its column wraps after hyphens, every line inside the column, plots level", () => {
+    const spec = { ...STACK3, small_multiples: { pane_titles: { a: "Before", b: HYPHENATED, c: "Long run" } } } as ChartSpec;
+    const root = buildExportSvg(spec, stack3Rows());
+    const panes = panesOf(root);
+    const room = num(panes[1]!, "width") - Number(panes[1]!.dataset.marginLeft);
+    // Precondition: the title has no space and is wider than the room beside the plot edge.
+    expect(timelineTextWidth(HYPHENATED, 13, 700)).toBeGreaterThan(room);
+    const lines = rootTexts(root)
+      .filter((t) => num(t, "x") === num(panes[1]!, "x") + Number(panes[1]!.dataset.marginLeft))
+      .filter((t) => HYPHENATED.includes(t.textContent ?? "\u0000"));
+    expect(lines.length).toBeGreaterThanOrEqual(2);
+    // The lines are the title, split after hyphens, each hyphen kept on the earlier line.
+    expect(lines.map((t) => t.textContent).join("")).toBe(HYPHENATED);
+    for (const t of lines.slice(0, -1)) expect(t.textContent!.endsWith("-")).toBe(true);
+    for (const t of lines) expect(timelineTextWidth(t.textContent ?? "", 13, 700)).toBeLessThanOrEqual(room);
+    // The band grew by the extra lines, and every plot is level under it.
+    for (const p of panes) expect(num(p, "y")).toBe(num(panes[0]!, "y"));
+    const short = panesOf(buildExportSvg(STACK3, stack3Rows()));
+    const pitch = num(lines[1]!, "y") - num(lines[0]!, "y");
+    expect(pitch).toBe(19);
+    expect(num(panes[0]!, "y")).toBe(num(short[0]!, "y") + (lines.length - 1) * pitch);
+    // The one-line titles sit on the wrapped title's last line, directly above their plots.
+    const [before] = titleLines(root, "Before");
+    expect(num(before!, "y")).toBe(num(lines[lines.length - 1]!, "y"));
+  });
+
+  it("no break before a digit after a hyphen, after a leading hyphen, or between two hyphens", () => {
+    const linesOf = (title: string): string[] => {
+      const spec = { ...STACK3, small_multiples: { pane_titles: { a: "A", b: title, c: "C" } } } as ChartSpec;
+      const root = buildExportSvg(spec, stack3Rows());
+      const panes = panesOf(root);
+      expect(timelineTextWidth(title, 13, 700)).toBeGreaterThan(num(panes[1]!, "width") - Number(panes[1]!.dataset.marginLeft));
+      return rootTexts(root)
+        .map((t) => t.textContent ?? "")
+        .filter((s) => s.length > 1 && title.includes(s));
+    };
+    // One unbreakable run as the browser reads it: one (overflowing) line.
+    for (const title of ["Rate-1234567890123456789012345678901234567890", "-Substitutionaftershiftingpurchasestowarduntariffed"]) {
+      expect(linesOf(title)).toEqual([title]);
+    }
+    // "--" breaks after the second hyphen only.
+    expect(linesOf("Substitutionafter--shiftingpurchasestowarduntariffed")).toEqual([
+      "Substitutionafter--",
+      "shiftingpurchasestowarduntariffed",
+    ]);
+  });
+
+  it("a vertical figure's export keeps its whitespace-only title wrap: the same hyphenated title stays one line", () => {
+    const LONG = "Post-substitution-after-importers-shift-purchases-toward-untariffed-sources";
+    const spec = {
+      chartType: "line", title: "T", xAxisType: "numeric", data: "d.csv",
+      columns: { x: "x", value: "y", series: "s", facet: "f" },
+      small_multiples: { mode: "shared", columns: 3, pane_titles: { a: "Alpha", b: LONG, c: "Gamma" } },
+    } as unknown as ChartSpec;
+    const rows = rowsOf(["a", "b", "c"].flatMap((f) => [1, 2, 3].map((x) => ({ f, x: String(x), s: "A", y: String(x * 2) }))));
+    const root = buildExportSvg(spec, rows);
+    const panes = panesOf(root);
+    // Precondition: wider than its column at the vertical titles' 11px.
+    expect(timelineTextWidth(LONG, 11, 700)).toBeGreaterThan(num(panes[1]!, "width"));
+    const parts = rootTexts(root).filter((t) => (t.textContent ?? "").length > 1 && LONG.includes(t.textContent!));
+    expect(parts.map((t) => t.textContent)).toEqual([LONG]);
+    expect(parts[0]!.getAttribute("font-size")).toBe("11");
+    // Its band is the one-line band: the panes sit as they do with a short title.
+    const plain = buildExportSvg({ ...spec, small_multiples: { ...spec.small_multiples!, pane_titles: { a: "Alpha", b: "Beta", c: "Gamma" } } } as ChartSpec, rows);
+    expect(panesOf(plain).map((p) => num(p, "y"))).toEqual(panes.map((p) => num(p, "y")));
+  });
+});

@@ -91,21 +91,71 @@ const HPANE_TITLE_BASELINE = 14; // first line's baseline below the top of its t
  *  one line). */
 const paneTitleWidth = (text: string, size: number): number => timelineTextWidth(text, size, 700);
 
-/** `title` broken at word boundaries into lines no wider than `maxWidth` by paneTitleWidth at `size`
- *  px (a single word wider than that keeps its own line, as the live title does); a title that fits
- *  is returned whole, exactly as written. */
-function wrapPaneTitle(title: string, maxWidth: number, size = 11): string[] {
-  if (paneTitleWidth(title, size) <= maxWidth) return [title];
+/** `title` broken at word boundaries into lines no wider than `maxWidth` by paneTitleWidth at 11px (a
+ *  single word wider than that keeps its own line, as the live title does); a title that fits is
+ *  returned whole, exactly as written. Vertical figures' pane titles. */
+function wrapPaneTitle(title: string, maxWidth: number): string[] {
+  if (paneTitleWidth(title, 11) <= maxWidth) return [title];
   const lines: string[] = [];
   let line = "";
   for (const word of title.split(/\s+/).filter(Boolean)) {
     const trial = line ? `${line} ${word}` : word;
-    if (line && paneTitleWidth(trial, size) > maxWidth) {
+    if (line && paneTitleWidth(trial, 11) > maxWidth) {
       lines.push(line);
       line = word;
     } else {
       line = trial;
     }
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [title];
+}
+
+/** Characters a line may break AFTER inside a word, as a browser breaks them (UAX #14): the
+ *  hyphen-minus, U+2010 HYPHEN and the en dash. */
+const BREAK_AFTER = new Set(["-", "‐", "–"]);
+
+/** `word` split into the pieces a browser may break it into: after a BREAK_AFTER character that has
+ *  text on both sides, the character kept at the end of its piece. Not before another such character
+ *  (no break between "--"), and not between a hyphen-minus and a digit ("x-1" stays whole, as a minus
+ *  sign). A leading hyphen never breaks. */
+function hyphenPieces(word: string): string[] {
+  const pieces: string[] = [];
+  let start = 0;
+  for (let i = 1; i < word.length - 1; i++) {
+    const c = word[i]!;
+    const next = word[i + 1]!;
+    if (!BREAK_AFTER.has(c) || BREAK_AFTER.has(next) || (c === "-" && /[0-9]/.test(next))) continue;
+    pieces.push(word.slice(start, i + 1));
+    start = i + 1;
+  }
+  pieces.push(word.slice(start));
+  return pieces;
+}
+
+/** A horizontal pane's title broken into lines no wider than `maxWidth` (paneTitleWidth at 13px), where
+ *  the live `.figure-pane-title--hpane` title breaks: it inherits `white-space: normal` with the default
+ *  `overflow-wrap` and `word-break`, so the browser breaks at spaces and after a hyphen inside a word
+ *  (hyphenPieces), keeping the hyphen on the earlier line, and lets a piece with no break in it run past
+ *  the line rather than split it. Greedy, as the browser fills a line. A title that fits is returned
+ *  whole, exactly as written. Horizontal panes only: a vertical figure's 11px titles keep
+ *  wrapPaneTitle's whitespace-only breaks, so their published exports do not move. */
+function wrapHpaneTitle(title: string, maxWidth: number): string[] {
+  const width = (s: string): number => paneTitleWidth(s, HPANE_TITLE_FONT_PX);
+  if (width(title) <= maxWidth) return [title];
+  const lines: string[] = [];
+  let line = "";
+  for (const word of title.split(/\s+/).filter(Boolean)) {
+    hyphenPieces(word).forEach((piece, k) => {
+      // The first piece of a word follows a space; a later one continues the word.
+      const trial = line ? `${line}${k === 0 ? " " : ""}${piece}` : piece;
+      if (line && width(trial) > maxWidth) {
+        lines.push(line);
+        line = piece;
+      } else {
+        line = trial;
+      }
+    });
   }
   if (line) lines.push(line);
   return lines.length ? lines : [title];
@@ -841,12 +891,12 @@ export function buildExportSvg(
         ...finalPassOpts(finalInput, hooks),
       });
     // Each title starts at its pane's plot edge (`titleDx`, live's padding-left) and wraps to the rest
-    // of its cell. The title band is as tall as the tallest title, and each title sits at its bottom,
+    // of its cell where live's breaks (wrapHpaneTitle). The title band is as tall as the tallest title, and each title sits at its bottom,
     // directly above its pane, as live's bottom-aligned cells put it: every plot starts at one height.
     // The columns do not depend on the pane height or the hooks.
     const titleLayout = (f: FigureRenderResult): { lines: string[][]; band: number } => {
       const lines = f.panes.map((p, i) =>
-        wrapPaneTitle(p.title, (f.columnWidths?.[i] ?? 0) - (p.titleDx ?? 0), HPANE_TITLE_FONT_PX),
+        wrapHpaneTitle(p.title, (f.columnWidths?.[i] ?? 0) - (p.titleDx ?? 0)),
       );
       const n = Math.max(1, ...lines.map((l) => l.length));
       return { lines, band: HPANE_TITLE_H + (n - 1) * HPANE_TITLE_LINE_H };
