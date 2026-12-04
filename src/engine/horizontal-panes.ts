@@ -272,7 +272,7 @@ export function fallbackSpec(
  *  (or stacked) in each row as in the panes.
  *  - The blocks are `columns.section`: the facet column, in `section_order` = the panes drawn, in
  *    pane order, and `section_labels` = their titles. With a `columns.section` of its own, every row
- *    gets a block value `"<facet>\u0000<section>"` in a column of its own, the blocks ordered
+ *    gets a block value in a column of its own, one per (facet, section) pair, the blocks ordered
  *    facet-major (each pane's sections in the panes' section order), headed "<pane title> · <section
  *    label>": the engine draws one level of sections.
  *  - `rows` are the rows of every pane the figure can draw, pane by pane in pane order, each pane's
@@ -326,7 +326,10 @@ function blocksFallback(spec: ChartSpec, rows: TidyRow[], selections: Record<str
     // A column no row has, for the block value.
     blockCol = "__hpane_block";
     while (rows.some((r) => Object.prototype.hasOwnProperty.call(r, blockCol))) blockCol = `_${blockCol}`;
-    const blockOf = (v: string, s: string): string => `${v}\u0000${s}`;
+    // JSON-encoding the pair keeps distinct pairs distinct whatever characters the values hold (a
+    // joined "<facet><sep><section>" merged ("a", "b<sep>c") with ("a<sep>b", "c")). The value is
+    // opaque: `blocks` maps it back to its pair, and nothing parses it.
+    const blockOf = (v: string, s: string): string => JSON.stringify([v, s]);
     paneRows = panes.flatMap((v) =>
       inRowOrder(sectioned.filter((r) => (r[facet] as string) === v)).map(
         (r) => ({ ...r, [blockCol]: blockOf(v, (r[section] as string | undefined) ?? "") }) as TidyRow,
@@ -380,17 +383,6 @@ function blocksFallback(spec: ChartSpec, rows: TidyRow[], selections: Record<str
   if (spec.yAxisPolicy?.markers) out.yAxisPolicy = { ...spec.yAxisPolicy, markers: inScope(spec.yAxisPolicy.markers) };
   if (spec.overlays) out.overlays = inScope(spec.overlays);
   return { spec: out, rows: paneRows, paletteSeries: figureSeries, blocks, rowOrder: order.categories };
-}
-
-/** A hover context from the `"blocks"` fallback as the panes report it: the block's `section` value
- *  read back (`blocks`, by lookup, never by splitting the value) as the pane's `facet`, and the
- *  pane's own `section` with `columns.section` (absent without). Anything else is returned as is. */
-export function blockHoverCtx<T extends object>(blocks: ReadonlyMap<string, { facet: string; section?: string }>, ctx: T): T {
-  const value = (ctx as { section?: unknown }).section;
-  const block = typeof value === "string" ? blocks.get(value) : undefined;
-  if (!block) return ctx;
-  const { section: _section, ...rest } = ctx as T & { section?: string };
-  return { ...rest, facet: block.facet, ...(block.section != null ? { section: block.section } : {}) } as T;
 }
 
 /** The row `setHover(category, { facet })` draws on the `"blocks"` fallback `fb`: `category` in the

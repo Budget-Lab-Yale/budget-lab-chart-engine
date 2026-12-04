@@ -1422,9 +1422,11 @@ Otherwise (`columns.series` another column, or none), that chart draws each pane
   across the switch. A line whose pane a title selector leaves undrawn is not drawn. A line without
   `facet` runs the full height.
 - A hover reports the block's pane as `facet` and, with `columns.section`, the row's section as
-  `section`, as the panes do: to `onHover` and in a `tooltipHeader` hook's `ctx`. `setHover(category,
-  { facet })` draws the row in the first block of that pane that has it, and nothing when no block of
-  that pane draws it; without `opts.facet`, the row in the first block that has it.
+  `section`, as the panes do: to `onHover`, and in the `ctx` of a `tooltipHeader` hook (both) and a
+  `tooltip` hook (`facet`). The `valueLabel` and `afterRender` hooks' `ctx` carry no `facet`: they
+  run for the one chart, not for a pane. `setHover(category, { facet })` draws the row in the first
+  block of that pane that has it, and nothing when no block of that pane draws it; without
+  `opts.facet`, the row in the first block that has it.
 
 Either way:
 

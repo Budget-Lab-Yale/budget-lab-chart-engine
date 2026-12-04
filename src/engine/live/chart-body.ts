@@ -40,7 +40,7 @@ import { cardFitHeight } from "./card-height.js";
 import type { CardShell } from "./card-shell.js";
 import type { LiveBody } from "./grid-body.js";
 import type { MountOptions, SetHoverOptions } from "../render-live.js";
-import type { HoverCtx } from "../../spec/hooks.js";
+import type { BlockOf } from "../crosshair/card.js";
 
 // MIN_CHART_WIDTH (legend-layout.ts): below it the chart stops shrinking and the scroll wrapper
 // takes over. Height is held constant as the width changes.
@@ -121,15 +121,15 @@ export interface ChartBody extends LiveBody {
  *   observer for the SVG-widening case.)
  *
  * `opts.spec` / `opts.rows` are what the body draws (the horizontal-panes controller hands it the
- * fallback's); `paletteSeries` is passed to every render (RenderOptions.paletteSeries). `mapHover`
- * rewrites every onHover context before the shell's notifier reports it (the "blocks" fallback reads
- * its block back as the pane's facet and section: horizontal-panes.ts blockHoverCtx).
+ * fallback's); `paletteSeries` is passed to every render (RenderOptions.paletteSeries). `blockOf`
+ * goes to the hover (live/hover-options.ts HoverInputs.blockOf): the "blocks" fallback's hover
+ * reports each block's pane and section, as the panes do.
  */
 export function createChartBody(
   shell: CardShell,
   opts: MountOptions,
   cardHeight: number | undefined,
-  { paletteSeries, mapHover }: { paletteSeries?: string[]; mapHover?: (ctx: HoverCtx) => HoverCtx } = {},
+  { paletteSeries, blockOf }: { paletteSeries?: string[]; blockOf?: BlockOf } = {},
 ): ChartBody {
   const { spec, rows, width: initialWidth } = opts;
   const { doc, card, life, hoverNotifier, selections, legendSlot } = shell;
@@ -400,7 +400,8 @@ export function createChartBody(
       netMode,
       segmentLabelsDropped: segmentLabelsDropped ?? false,
       treemapTiles: built.treemapTiles,
-      onHover: mapHover ? (c) => { hoverNotifier(c && mapHover(c)); } : hoverNotifier,
+      onHover: hoverNotifier,
+      ...(blockOf ? { blockOf } : {}),
       onResolve: (cat) => {
         pillDriver?.setSuppressedCategory(cat as string | null);
         secondaryDriver?.(cat, true);

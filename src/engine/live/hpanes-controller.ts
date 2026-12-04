@@ -7,7 +7,6 @@
 // button exports the host's spec.
 import { filterRowsBySelections } from "../../spec/title.js";
 import {
-  blockHoverCtx,
   blockHoverTarget,
   fallbackSpec,
   resolveHorizontalPaneLayout,
@@ -60,18 +59,14 @@ export function mountHorizontalPanes(
     chart?.teardown();
     chartKey = key;
     drawnFb = fb;
-    // Blocks report a hover as the panes do: the block read back as the pane's facet and section, in
-    // onHover and in a tooltipHeader hook alike.
+    // Blocks report a hover as the panes do: each block read back (by lookup) as the pane's facet
+    // and section, in onHover and in the tooltip and tooltipHeader hooks alike.
     const blocks = fb.blocks;
-    const tooltipHeader = opts.hooks?.tooltipHeader;
-    const hooks = blocks && tooltipHeader
-      ? { ...opts.hooks, tooltipHeader: (c: Parameters<typeof tooltipHeader>[0]) => tooltipHeader(blockHoverCtx(blocks, c)) }
-      : opts.hooks;
     chart = createChartBody(
       shell,
-      { ...opts, spec: fb.spec, rows: fb.rows, height: undefined, ...(hooks ? { hooks } : {}) },
+      { ...opts, spec: fb.spec, rows: fb.rows, height: undefined },
       cardHeight,
-      { paletteSeries: fb.paletteSeries, ...(blocks ? { mapHover: (c) => blockHoverCtx(blocks, c) } : {}) },
+      { paletteSeries: fb.paletteSeries, ...(blocks ? { blockOf: (s: string) => blocks.get(s) } : {}) },
     );
     return chart;
   };

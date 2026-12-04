@@ -111,6 +111,23 @@ function sectionedRows(panes = ["presub", "postsub"]): TidyRow[] {
   );
 }
 
+/** Pane and section values that a separator-joined block key would confuse. */
+const COLLIDE: ChartSpec = {
+  ...SECTIONED,
+  small_multiples: { pane_titles: { a: "A", "a\u0000b": "AB" } },
+  section_labels: { "b\u0000c": "BC", c: "C" },
+  annotations: { xAxis: [{ x: "1", label: "Line A", facet: "a" }, { x: "2", label: "Line AB", facet: "a\u0000b" }] },
+} as ChartSpec;
+function collideRows(): TidyRow[] {
+  return rowsOf(
+    ["a", "a\u0000b"].flatMap((substitution) =>
+      ["b\u0000c", "c"].flatMap((sector) =>
+        ["Low", "High"].map((scenario, k) => ({ category: "X", substitution, sector, scenario, value: String(1 + k) })),
+      ),
+    ),
+  );
+}
+
 interface Mounted {
   host: HTMLElement;
   card: HTMLElement;
@@ -225,8 +242,16 @@ describe("horizontal panes: fallbackSpec, blocks", () => {
     const fb = fallbackSpec(spec, sectionedRows(), "blocks");
     const block = fb.spec.columns!.section!;
     expect(block).not.toBe("sector");
-    const key = (f: string, s: string): string => `${f}\u0000${s}`;
-    expect(fb.spec.section_order).toEqual([key("presub", "Durables"), key("presub", "Services"), key("postsub", "Durables"), key("postsub", "Services")]);
+    // The block values are opaque: each is read back through `blocks`, never parsed.
+    expect([...fb.blocks!.values()]).toEqual([
+      { facet: "presub", section: "Durables" },
+      { facet: "presub", section: "Services" },
+      { facet: "postsub", section: "Durables" },
+      { facet: "postsub", section: "Services" },
+    ]);
+    const key = (f: string, s: string): string =>
+      [...fb.blocks!].find(([, b]) => b.facet === f && b.section === s)![0];
+    expect(fb.spec.section_order).toEqual([...fb.blocks!.keys()]);
     expect(fb.spec.section_labels).toEqual({
       [key("presub", "Durables")]: "Pre-substitution · Durable goods",
       [key("presub", "Services")]: "Pre-substitution · Services",
@@ -241,6 +266,27 @@ describe("horizontal panes: fallbackSpec, blocks", () => {
       { x: "3", label: "All" },
     ]);
     expect(fb.blocks!.get(key("postsub", "Services"))).toEqual({ facet: "postsub", section: "Services" });
+  });
+
+  it("distinct pane and section pairs stay distinct blocks, whatever characters their values hold", () => {
+    // ("a", "b\u0000c") and ("a\u0000b", "c") joined with a separator would be one block.
+    const fb = fallbackSpec(COLLIDE, collideRows(), "blocks");
+    expect(validateChart(COLLIDE, collideRows()).errors).toEqual([]);
+    expect([...fb.blocks!.values()]).toEqual([
+      { facet: "a", section: "b\u0000c" },
+      { facet: "a", section: "c" },
+      { facet: "a\u0000b", section: "b\u0000c" },
+      { facet: "a\u0000b", section: "c" },
+    ]);
+    expect(fb.spec.section_order).toEqual([...fb.blocks!.keys()]);
+    expect(fb.spec.section_order!.map((k) => fb.spec.section_labels![k])).toEqual(["A · BC", "A · C", "AB · BC", "AB · C"]);
+    const lines = fb.spec.annotations!.xAxis as Array<{ x: string; _block?: string }>;
+    expect(lines.filter((m) => m.x === "1").map((m) => fb.blocks!.get(m._block!))).toEqual([
+      { facet: "a", section: "b\u0000c" },
+      { facet: "a", section: "c" },
+    ]);
+    const block = fb.spec.columns!.section!;
+    for (const r of fb.rows) expect(fb.blocks!.get(r[block] as string)).toEqual({ facet: r.substitution, section: r.sector });
   });
 
   it("a block-scoped marker is engine-internal: validation rejects `_block` in a spec", () => {
@@ -550,6 +596,113 @@ describe("CONFIG-SPEC Horizontal panes: narrow cards, blocks, hover and handle",
     }
     hoverRow(svg, drawn[6]!);
     expect(seen.at(-1)).toMatchObject({ kind: "band", category: "Health", facet: "postsub", section: "Services" });
+  });
+
+  it("a tooltip hook reads the block's pane as `facet`; valueLabel and afterRender carry none; no hook sees a block value", () => {
+    const spec = {
+      ...SECTIONED,
+      chartType: "stacked",
+      barStack: { hover: "tooltip" },
+      valueLabels: { show: true },
+      annotations: undefined,
+    } as unknown as ChartSpec;
+    const rows = sectionedRows();
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    const seen: Record<string, Array<Record<string, unknown>>> = { tooltip: [], tooltipHeader: [], valueLabel: [], afterRender: [], onHover: [] };
+    const m = mount(spec, rows, {
+      width: narrow(spec, rows),
+      onHover: (c) => { if (c) seen.onHover!.push({ ...c }); },
+      hooks: {
+        tooltip: (c) => { seen.tooltip!.push({ ...c }); return null; },
+        tooltipHeader: (c) => { seen.tooltipHeader!.push({ ...c }); return null; },
+        valueLabel: (c) => { seen.valueLabel!.push({ ...c }); return null; },
+        afterRender: (_svg, c) => { seen.afterRender!.push({ ...c }); },
+      },
+    });
+    const svg = chartSvg(m.host)!;
+    mockRect1to1(svg);
+    hoverRow(svg, drawnRows(svg)[6]!);
+    expect(seen.tooltip!.at(-1)).toMatchObject({ kind: "band", category: "Health", facet: "postsub" });
+    expect(seen.tooltipHeader!.at(-1)).toMatchObject({ kind: "band", category: "Health", facet: "postsub", section: "Services" });
+    expect(seen.valueLabel!.length).toBeGreaterThan(0);
+    expect(seen.afterRender!.length).toBeGreaterThan(0);
+    for (const c of [...seen.valueLabel!, ...seen.afterRender!]) expect(c.facet).toBeUndefined();
+    // No context carries a block value or an internal row key: every string is the data's own.
+    const blockValues = new Set(fallbackSpec(spec, rows, "blocks").blocks!.keys());
+    const strings = Object.values(seen).flat().flatMap((c) => Object.values(c).flatMap((v) => (Array.isArray(v) ? v : [v])))
+      .filter((v): v is string => typeof v === "string");
+    expect(strings.length).toBeGreaterThan(0);
+    for (const s of strings) {
+      expect(blockValues.has(s), s).toBe(false);
+      expect(s.startsWith(""), s).toBe(false);
+    }
+  });
+
+  it("distinct pane and section pairs draw and report as their own blocks, whatever characters they hold", () => {
+    const hovers: Array<HoverCtx | null> = [];
+    const rows = collideRows();
+    const m = mount(COLLIDE, rows, { width: narrow(COLLIDE, rows), onHover: (c) => { hovers.push(c); } });
+    const svg = chartSvg(m.host)!;
+    mockRect1to1(svg);
+    const drawn = drawnRows(svg);
+    expect(drawn).toHaveLength(4);
+    for (const h of ["A · BC", "A · C", "AB · BC", "AB · C"]) expect(textY(svg, h), h).toHaveLength(1);
+    // Pane a's line: one segment in each of its two blocks.
+    expect(segmentsAt(svg, 1).map((s) => [s.y1, s.y2])).toEqual([[drawn[0]!.top, drawn[0]!.bottom], [drawn[1]!.top, drawn[1]!.bottom]]);
+    const expected = [
+      { facet: "a", section: "b\u0000c" },
+      { facet: "a", section: "c" },
+      { facet: "a\u0000b", section: "b\u0000c" },
+      { facet: "a\u0000b", section: "c" },
+    ];
+    drawn.forEach((row, i) => {
+      hoverRow(svg, row);
+      expect(hovers.filter((c) => c != null).at(-1), `row ${i}`).toMatchObject({ category: "X", ...expected[i] });
+    });
+  });
+
+  /** The y of each value pill shown on `svg`. */
+  const pillYs = (svg: SVGSVGElement): number[] =>
+    svg.querySelector("g.tbl-coord")?.getAttribute("opacity") === "1"
+      ? [...svg.querySelectorAll("g.tbl-coord rect.tbl-coord-pill")].map((r) => translateOf(r)[1] + Number(r.getAttribute("y")) + Number(r.getAttribute("height")) / 2)
+      : [];
+  const pillsIn = (ys: number[], row: DrawnRow): boolean => ys.length > 0 && ys.every((y) => y >= row.top - 1 && y <= row.bottom + 1);
+
+  it("with columns.section, setHover's opts.facet picks the pane's block that has the row", () => {
+    const rows = sectionedRows();
+    const m = mount(SECTIONED, rows, { width: narrow(SECTIONED, rows) });
+    const svg = chartSvg(m.host)!;
+    mockRect1to1(svg);
+    const drawn = drawnRows(svg);
+    m.teardown.setHover("Health", { facet: "postsub" });
+    expect(pillsIn(pillYs(svg), drawn[6]!)).toBe(true);
+    m.teardown.setHover("Health", { facet: "presub" });
+    expect(pillsIn(pillYs(svg), drawn[2]!)).toBe(true);
+    m.teardown.setHover("Health");
+    expect(pillsIn(pillYs(svg), drawn[2]!)).toBe(true);
+  });
+
+  it("setHover's opts.facet still picks the row when a selector leaves one pane, and its labels no longer repeat", () => {
+    const spec = {
+      ...SECTIONED,
+      title: "Prices, {pane}",
+      title_selectors: {
+        pane: { column: "substitution", options: [{ id: "all", label: "both", all: true }, { id: "presub", label: "pre" }, { id: "postsub", label: "post" }] },
+      },
+    } as unknown as ChartSpec;
+    const m = mount(spec, sectionedRows(), { width: 200, selections: { pane: "postsub" } });
+    const svg = chartSvg(m.host)!;
+    mockRect1to1(svg);
+    const drawn = drawnRows(svg);
+    expect(drawn).toHaveLength(4);
+    // One pane: no label repeats across its blocks, so the rows are keyed by bare category.
+    const keys = [...svg.querySelectorAll("g.tbl-cat-label text")].map((t) => t.getAttribute("data-category"));
+    expect(new Set(keys)).toEqual(new Set(["Cars", "Furniture", "Health", "Housing"]));
+    const health = drawn[rowLabels(svg).indexOf("Health")]!;
+    m.teardown.setHover("Health", { facet: "postsub" });
+    expect(pillsIn(pillYs(svg), health)).toBe(true);
+    m.teardown.setHover("Health", { facet: "presub" });
+    expect(pillYs(svg)).toEqual([]);
   });
 
   it("setHover draws the row in the block of opts.facet, else in the first block that has it", () => {

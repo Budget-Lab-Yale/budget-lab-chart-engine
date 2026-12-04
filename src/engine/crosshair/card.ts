@@ -230,6 +230,11 @@ function hookedCard(hook: CardHooks["tooltipHook"], ctx: TooltipHookCtx): string
 /** `{ facet }` when there is one, else nothing, so a ctx without a pane carries no `facet` key. */
 const facetField = (facet: string | undefined): { facet?: string } => (facet != null ? { facet } : {});
 
+/** The horizontal panes' "blocks" fallback (engine/horizontal-panes.ts): a section value of its one
+ *  chart → the pane (and the pane's own section) that block stands for, found by lookup; undefined
+ *  for any other value. The hover reports those, as the panes do, never the block value. */
+export type BlockOf = (section: string) => { facet: string; section?: string } | undefined;
+
 /** A series → value record built with defineProperty, not `values[s] =`: assigning to "__proto__"
  *  hits the inherited setter and drops the series, which then read back as Object.prototype.
  *  Defined, it is an own key. */
@@ -348,6 +353,9 @@ export function buildBandTooltipHtml(
     facet?: string;
     /** The hook ctx's `kind`: "catline" from attachCategoricalLineCrosshair, else "band". */
     kind?: "band" | "catline";
+    /** See BandCrosshairOptions.blockOf: the hooks' `facet` and `section` for the hovered row's
+     *  section value. */
+    blockOf?: BlockOf;
   },
 ): string {
   const { isStacked, totalRow, seriesLabels, seriesOrder, yFormat, categoryLabels } = opts;
@@ -363,9 +371,13 @@ export function buildBandTooltipHtml(
   const catLabel = ownValue(categoryLabels, shown) ?? shown;
   const catHead = escapeHtml(catLabel);
   // The category's section is its first row's, as the band groups it (marks/category-band.ts).
-  const rowSection = opts.tooltipSection || opts.tooltipHeader
+  const rowSection = opts.tooltipSection || opts.tooltipHeader || opts.blockOf
     ? rows.find((r) => r._xc === category && r._section != null)?._section
     : undefined;
+  // What the hooks report: the pane and section a block stands for, else the frame's own.
+  const block = rowSection != null ? opts.blockOf?.(rowSection) : undefined;
+  const hookFacet = block ? block.facet : opts.facet;
+  const hookSection = block ? block.section : rowSection;
   const section = opts.tooltipSection ? rowSection : undefined;
   // Truthy, not `!= null`: a blank section cell ("") puts no prefix on the header, as it never has.
   const sectionLabel = section ? ownValue(opts.sectionLabels, section) ?? section : undefined;
@@ -374,8 +386,8 @@ export function buildBandTooltipHtml(
     kind,
     rendered: sectionLabel != null ? `${sectionLabel} · ${catLabel}` : catLabel,
     category: shown,
-    ...facetField(opts.facet),
-    ...(rowSection != null ? { section: rowSection } : {}),
+    ...facetField(hookFacet),
+    ...(hookSection != null ? { section: hookSection } : {}),
   });
   let html = `<div class="tbl-tooltip-head">${hookedHead ?? head}</div>`;
   let seriesRows = "";
@@ -438,7 +450,7 @@ export function buildBandTooltipHtml(
       series: orderedSeries,
       values: valuesBySeries,
       ...(hasTotalRow ? { total } : {}),
-      ...facetField(opts.facet),
+      ...facetField(hookFacet),
       rendered: html,
     });
     if (hooked != null) return hooked;

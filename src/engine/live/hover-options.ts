@@ -50,6 +50,7 @@ import { waterfallValueDecimals } from "../scales.js";
 import { applyValueAffixes, formatNumericX, resolveXValueAffixes } from "../util.js";
 import { FACETED_CAT_LABEL_PX } from "../axes.js";
 import type { IconSpec } from "../icon.js";
+import type { BlockOf } from "../crosshair/card.js";
 import {
   attachCrosshair,
   attachBandCrosshair,
@@ -264,6 +265,9 @@ export interface HoverInputs {
   rowSectionOf?: Map<string, string>;
   /** Pane only: this pane's facet value, forwarded into the hook ctx and onHover's `facet`. */
   facet?: string;
+  /** The horizontal panes' blocks fallback only (crosshair/card.ts BlockOf): the band hover reports
+   *  each block's pane and section in place of `facet` and the block value. */
+  blockOf?: BlockOf;
   /** MountOptions.onHover's notifier, handed to every primary hover. */
   onHover?: (ctx: HoverCtx | null) => void;
   /** The coordinated cursor's sink: a pane's figure bus, or a standalone band chart's own driver.
@@ -698,6 +702,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             ...inertEmpty,
             showTooltip: chromeTooltip,
             ...cardHooks,
+            ...(i.blockOf ? { blockOf: i.blockOf } : {}),
             ...(coord
               ? { emitOnly: true, onResolve: i.onResolve }
               : echoWithCard

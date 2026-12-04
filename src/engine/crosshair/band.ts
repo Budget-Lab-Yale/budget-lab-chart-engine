@@ -8,6 +8,7 @@ import { recolourIcons, type IconSpec } from "../icon";
 import type { TotalRow } from "../../spec/bar-stack";
 import type { TooltipHookCtx, BandHoverCtx } from "../../spec/hooks";
 import {
+  type BlockOf,
   type CardHooks,
   getSharedTooltip,
   tooltipOwnership,
@@ -148,6 +149,9 @@ export interface BandCrosshairOptions {
    *  Forwarded into TooltipHookCtx.facet. undefined on the standalone mountChart path -- there is
    *  no facet there. */
   facet?: string;
+  /** The horizontal panes' blocks fallback only (card.ts BlockOf): onHover and the card hooks report
+   *  the pane and section a hovered row's block stands for, in place of `facet` and the block value. */
+  blockOf?: BlockOf;
   /** Fires with the resolved category + its per-series values on every pointer resolve, and with
    *  `null` on pointer-leave / no category resolved. Fired from the SAME values `update()` already
    *  resolves to build the tooltip (see `resolveCategorySeriesValues`) — BEFORE the `emitOnly` and
@@ -338,13 +342,16 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     if (opts.onHover) {
       const { series, values } = resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder);
       // A category's section is its first row's, as the band groups it (marks/category-band.ts).
-      const section = opts.rows.find((r) => r._xc === category && r._section != null)?._section;
+      const rowSection = opts.rows.find((r) => r._xc === category && r._section != null)?._section;
+      const block = rowSection != null ? opts.blockOf?.(rowSection) : undefined;
+      const facet = block ? block.facet : opts.facet;
+      const section = block ? block.section : rowSection;
       opts.onHover({
         kind: "band",
         category: categoryText(category),
         series,
         values,
-        ...(opts.facet != null ? { facet: opts.facet } : {}),
+        ...(facet != null ? { facet } : {}),
         ...(section != null ? { section } : {}),
       });
       // The host may have torn the chart down from inside onHover; the detach has run. Stop.
@@ -388,6 +395,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
       tooltipHook: opts.tooltipHook,
       tooltipHeader: opts.tooltipHeader,
       facet: opts.facet,
+      ...(opts.blockOf ? { blockOf: opts.blockOf } : {}),
       ...(icons ? { icons } : {}),
       ...(opts.tooltipSection ? { tooltipSection: true, sectionLabels: opts.sectionLabels } : {}),
     });
