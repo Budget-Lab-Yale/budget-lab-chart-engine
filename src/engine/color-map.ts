@@ -5,6 +5,8 @@ import { TBL } from "./theme";
 import { ownValue } from "../spec/own-key";
 import { resolveSeriesGroups } from "../spec/series-groups";
 import type { ChartSpec } from "../spec/types";
+import type { TidyRow } from "../data/index";
+import { SINGLE_SERIES_KEY } from "../spec/columns";
 
 /** Options shared by every chart type's colour assignment; each mirrors a ChartSpec field. */
 export interface ColorMapOptions {
@@ -81,4 +83,35 @@ export function buildColorMap(
     m.set(s, override || (palette[at >= 0 ? at : i] as string));
   });
   return m;
+}
+
+/** A small-multiples figure's series and their colours, resolved ONCE over every row of the figure
+ *  (`seriesCol` is `columns.series`, resolved; none is the single series): `series_order` (filter and
+ *  order) when set, else the order the rows first reach the series, and each series' colour by its
+ *  position in that list. No title-selector accent: the caller applies it. renderFigure's figure-level
+ *  legend and every pane (RenderOptions.paletteSeries) read this list, and the horizontal panes' narrow
+ *  fallback (horizontal-panes.ts fallbackSpec) reads it too, so a series keeps its colour across the
+ *  swap. */
+export function figureSeriesColors(
+  spec: ChartSpec,
+  rows: readonly TidyRow[],
+  seriesCol: string | null | undefined,
+): { series: string[]; groups: Map<string, string> | undefined; colors: Map<string, string> } {
+  const seen = new Set<string>();
+  const encountered: string[] = [];
+  for (const r of rows) {
+    const s = seriesCol ? ((r[seriesCol] as string | undefined) ?? "") : SINGLE_SERIES_KEY;
+    if (!seen.has(s)) {
+      seen.add(s);
+      encountered.push(s);
+    }
+  }
+  const series = spec.series_order?.length ? spec.series_order.filter((s) => seen.has(s)) : encountered;
+  const groups = seriesGroupColors(spec, series);
+  const colors = buildColorMap(series, spec.series_colors, undefined, {
+    palette: spec.palette,
+    ramp: spec.series_ramp,
+    groups,
+  });
+  return { series, groups, colors };
 }

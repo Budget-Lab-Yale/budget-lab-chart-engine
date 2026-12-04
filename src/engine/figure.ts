@@ -24,7 +24,7 @@ import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
 import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
-import { buildColorMap, seriesGroupColors } from "./color-map";
+import { figureSeriesColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
 import type { LegendItem, ShapeLegendItem } from "./legend-items";
 import type { SharedXDomain } from "./x-adapter";
@@ -869,18 +869,8 @@ export function renderFigure(
   //
   // First-encounter order over a subset preserves the parent's relative order, so a figure whose
   // panes all carry every series resolves exactly what pane 0 resolved — nothing moves.
-  const seenSeries = new Set<string>();
-  const seriesEncountered: string[] = [];
-  for (const r of rows) {
-    const s = cols.series ? (r[cols.series] ?? "") : SINGLE_SERIES_KEY;
-    if (!seenSeries.has(s)) {
-      seenSeries.add(s);
-      seriesEncountered.push(s);
-    }
-  }
-  const figureSeries = spec.series_order?.length
-    ? spec.series_order.filter((s) => seenSeries.has(s))
-    : seriesEncountered;
+  // The colours are resolved here too, over the same rows (color-map.ts figureSeriesColors).
+  const { series: figureSeries, groups: figureGroups, colors: figureColors } = figureSeriesColors(spec, rows, cols.series);
   rows = inSectionOrder(spec, cols, rows);
   // A filtering title selector (`title_selectors.<key>.column`): the panes DRAW the rows it keeps, while
   // the series list above (colours), the shape list, the bin edges and the probes that set the shared
@@ -889,12 +879,6 @@ export function renderFigure(
   const allRows = rows;
   const filtering = hasRowFilter(spec);
   if (filtering) rows = filterRowsBySelections(spec, rows, opts.selections ?? {});
-  const figureGroups = seriesGroupColors(spec, figureSeries);
-  const figureColors = buildColorMap(figureSeries, spec.series_colors, undefined, {
-    palette: spec.palette,
-    ramp: spec.series_ramp,
-    groups: figureGroups,
-  });
   // Mirrors assemblePaneResult: a figure that resolves to ONE series adopts the title selector's
   // colour, so the figure-level legend matches the panes. A group member keeps its group's colour.
   // Under a filtering selector, the series counted are the ones its rows keep.
