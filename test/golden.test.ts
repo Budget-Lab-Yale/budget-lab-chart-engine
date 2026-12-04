@@ -2167,4 +2167,48 @@ describe("golden figure — horizontal panes", () => {
     expect(text).toContain("Post-substitution: Total 0.67%");
     await expect(svg.outerHTML).toMatchFileSnapshot("./fixtures/hpanes-fallback-grouped.golden.svg");
   });
+
+  it("the narrow live fallback, facet != series: a block per pane, block-scoped total lines (State of Tariffs scenarios)", async () => {
+    // The alternative-scenarios shape: panes are the substitution, colour the scenario, with a
+    // facet-scoped total line per pane and one unscoped line, drawn as the live card draws it below
+    // the panes' width: the fallback spec, at the mount's own height, 400px wide. Pane 2's rows
+    // reach the categories in reverse, which the blocks must not follow.
+    const spec: ChartSpec = {
+      chartType: "bar",
+      orientation: "horizontal",
+      title: "Consumer prices by scenario",
+      xAxisType: "categorical",
+      data: "data.csv",
+      value_suffix: "%",
+      columns: { x: "category", facet: "substitution", series: "scenario", value: "value" },
+      small_multiples: { pane_titles: { presub: "Pre-substitution", postsub: "Post-substitution" } },
+      annotations: {
+        xAxis: [
+          { x: "1.9", label: "Total {value}%", facet: "presub", color: "grey" },
+          { x: "2.4", label: "Total {value}%", facet: "postsub", color: "grey" },
+          { x: "3.5", label: "Target" },
+        ],
+      },
+    };
+    const CATS6 = ["Food", "Energy", "Housing", "Apparel", "Vehicles", "Medical"];
+    const pane = (substitution: string, base: number): TidyRow[] =>
+      CATS6.flatMap((category, ci) =>
+        ["Low", "High"].map((scenario, si) => ({ category, substitution, scenario, value: String(base + ci * 0.5 + si / 4) })),
+      ) as unknown as TidyRow[];
+    const rows = [...pane("presub", 1), ...pane("postsub", 1.5).reverse()];
+    const fb = fallbackSpec(spec, rows, "blocks");
+    const { svg } = renderChart(fb.spec, fb.rows, {
+      width: 400,
+      height: computeChartHeight(fb.spec, fb.rows),
+      heightFromModel: true,
+      paletteSeries: fb.paletteSeries,
+      document,
+    });
+    const text = [...svg.querySelectorAll("text")].map((el) => el.textContent);
+    expect(text).toContain("Pre-substitution");
+    expect(text).toContain("Post-substitution");
+    expect(text).toContain("Total 1.9%");
+    expect(svg.querySelectorAll('g[class^="tbl-annotation-vline"] line')).toHaveLength(3);
+    await expect(svg.outerHTML).toMatchFileSnapshot("./fixtures/hpanes-fallback-blocks.golden.svg");
+  });
 });

@@ -229,6 +229,10 @@ export interface MarkLayers {
    *  section gap does not scale with the row pitch. assemblePlot carves the gaps out of the
    *  requested height, so the chart still renders exactly that tall. */
   sectionGaps?: { before: string[]; px: number };
+  /** Sectioned `fy` band: each section's value → its categories in drawn order. Read only for a
+   *  block-scoped value line (spec/annotations.ts InternalXMarker `_block`), whose rule spans its
+   *  section's rows. */
+  sectionRows?: ReadonlyMap<string, string[]>;
   /** Optional: a mark layer that owns the y-scale (horizontal bars put the category band
    *  on `y`) supplies y-scale options here; merged over assemblePlot's value-axis y. When
    *  present, assemblePlot treats the chart as horizontal: it skips the vertical value

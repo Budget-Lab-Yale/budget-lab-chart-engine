@@ -503,6 +503,32 @@ describe("CONFIG-SPEC Customisation: cardHeight scope", () => {
     expect(cardOf(host).getBoundingClientRect().height).toBe(700);
   });
 
+  it("horizontal panes whose series is not the facet: a narrow card's blocks are fitted too", async () => {
+    mockLayout();
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+    chromeAt = (w) => (w < 500 ? 130 : 100);
+    const spec = {
+      chartType: "bar", orientation: "horizontal", title: "Prices", xAxisType: "categorical", data: "d.csv",
+      columns: { x: "category", facet: "pane", series: "scenario", value: "value" },
+    } as unknown as ChartSpec;
+    const rows = ["a", "b", "c"].flatMap((pane, p) =>
+      ["Food", "Energy", "Housing"].flatMap((category, i) =>
+        ["Low", "High"].map((scenario, s) => ({ category, pane, scenario, value: String(1 + i + p + s) })),
+      ),
+    ) as unknown as TidyRow[];
+    const need = panesRequiredWidth(spec, rows);
+    expect(need).toBeGreaterThan(400);
+    expect(need + HPANE_HYSTERESIS_PX).toBeLessThanOrEqual(720);
+    const host = mount(spec, rows, { cardHeight: 700 });
+    expect(paneSvgs(host).map(heightOf)).toEqual([600, 600, 600]);
+    await resizeTo(host, 400);
+    expect(paneSvgs(host)).toHaveLength(0);
+    expect(heightOf(chartSvg(host))).toBe(570);
+    expect(cardOf(host).getBoundingClientRect().height).toBe(700);
+    await resizeTo(host, 720);
+    expect(paneSvgs(host).map(heightOf)).toEqual([600, 600, 600]);
+  });
+
   it("timeline and treemap ignore it: drawn once, exactly as without it", () => {
     mockLayout();
     for (const [spec, rows] of [[TIMELINE, TIMELINE_ROWS], [TREEMAP, TREEMAP_ROWS]] as const) {

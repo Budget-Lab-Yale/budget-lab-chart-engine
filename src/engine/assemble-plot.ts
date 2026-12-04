@@ -9,6 +9,7 @@ import { tblPlotDefaults, gridAndYLabels, wrapToWidth, fittedSectionGapPx } from
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
+  blockRowSpan,
   spreadSections,
   GRIDLINE_CLASS,
   ZERO_BASELINE_CLASS,
@@ -31,6 +32,7 @@ import {
   substituteRowTokens,
   formatAnnotationValue,
   type RowTokenValues,
+  type InternalXMarker,
   xMarkerLabel,
   yMarkerLabel,
 } from "../spec/annotations";
@@ -428,6 +430,9 @@ export function assemblePlot({
   // className at all, so a chart without the feature emits no class attribute and stays
   // byte-identical.
   const annotationGroups: Array<{ className: string; key: string }> = [];
+  // Block-scoped value lines (6a): each rule's class and the first and last row of its block, for
+  // collapseFacetChromeY to span. Empty on every chart but the horizontal panes' narrow fallback.
+  const blockLines: Array<{ className: string; first: string; last: string }> = [];
 
   // Substitute a `{value}` token in yAxis/xAxis/points labels with the annotation's own
   // coordinate value (per-annotation `value_format`, else the chart's y-tick format) BEFORE
@@ -853,6 +858,19 @@ export function assemblePlot({
       const vx = Number(m.x);
       if (!Number.isFinite(vx)) return;
       let fyOpts: { ruleClassName: string; labelFy: string | undefined } | undefined;
+      // A block-scoped line (spec/annotations.ts InternalXMarker): its rule spans only its section's
+      // rows, and its label binds to them. Only the horizontal panes' narrow fallback sets `_block`.
+      const block = (m as InternalXMarker)._block;
+      if (block != null && fyFaceted) {
+        const rowsOf = layers.sectionRows?.get(block);
+        if (!rowsOf?.length) return;
+        const pos = m.labelPosition ?? "top";
+        const labelFy = pos === "bottom" ? rowsOf[rowsOf.length - 1] : pos === "middle" ? rowsOf[Math.floor(rowsOf.length / 2)] : rowsOf[0];
+        const ruleClassName = `${X_ANNOTATION_LINE_CLASS}-${i}`;
+        blockLines.push({ className: ruleClassName, first: rowsOf[0]!, last: rowsOf[rowsOf.length - 1]! });
+        drawXAxisMarker(vx, m, HORIZONTAL_MARKER_TOP_DY, { ruleClassName, labelFy });
+        return;
+      }
       if (fyFaceted) {
         const pos = m.labelPosition ?? "top";
         const labelFy =
@@ -1258,6 +1276,9 @@ export function assemblePlot({
       marginTop: plotOpts.marginTop as number,
       marginBottom: plotOpts.marginBottom as number,
       ...(sectionGapRanges.length ? { sectionGaps: sectionGapRanges } : {}),
+      ...(blockLines.length
+        ? { lineSpans: new Map(blockLines.map((b) => [b.className, blockRowSpan(svg, b.first, b.last)] as const)) }
+        : {}),
     });
   }
 

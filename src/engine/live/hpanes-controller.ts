@@ -6,15 +6,21 @@
 // handle drives whichever body is on screen. The PNG export always draws the panes: the footer's Image
 // button exports the host's spec.
 import { filterRowsBySelections } from "../../spec/title.js";
-import { fallbackSpec, resolveHorizontalPaneLayout } from "../horizontal-panes.js";
+import {
+  blockHoverCtx,
+  blockHoverTarget,
+  fallbackSpec,
+  resolveHorizontalPaneLayout,
+  type FallbackChart,
+} from "../horizontal-panes.js";
 import { changesRows, createCardShell } from "./card-shell.js";
 import { createChartBody, type ChartBody } from "./chart-body.js";
 import { createGridBody, type LiveBody } from "./grid-body.js";
 import type { ChartHandle, MountOptions, SetHoverOptions } from "../render-live.js";
 
-/** What the card draws. A `"blocks"` layout (`columns.series` is not the facet column) draws the
- *  panes: its fallback is not drawn yet. */
-type HpaneLayout = "panes" | "grouped";
+/** What the card draws: the panes, or below the width they need the fallback, `"grouped"` when
+ *  `columns.series` is the facet column and `"blocks"` otherwise (horizontal-panes.ts fallbackSpec). */
+type HpaneLayout = "panes" | "grouped" | "blocks";
 
 /** Mount horizontal panes into `container` (mountChart routes them here). `cardHeight` is the
  *  resolved MountOptions.cardHeight. */
@@ -33,23 +39,39 @@ export function mountHorizontalPanes(
   // the fallback. `height` is left to the body, as the grid leaves it to renderFigure. The fallback
   // depends on the selections (the panes they draw scope its lines; a lone pane takes the accent), so
   // a selector change marks it stale and the next narrow draw rebuilds the body if its spec moved.
+  // A spec's fallback is always the same kind (its columns decide it), so one body serves.
   let chart: ChartBody | null = null;
+  let drawnFb: FallbackChart | null = null;
   let chartKey = "";
   let stale = true;
-  const fallbackBody = (): ChartBody => {
+  const fallbackBody = (kind: "grouped" | "blocks"): ChartBody => {
     if (chart && !stale) return chart;
     stale = false;
-    const fb = fallbackSpec(spec, rows, "grouped", selections);
-    const key = JSON.stringify([fb.spec.series_order, fb.spec.annotations ?? null, fb.spec.xAxisPolicy?.markers ?? null]);
+    const fb = fallbackSpec(spec, rows, kind, selections);
+    const key = JSON.stringify([
+      fb.spec.series_order,
+      fb.spec.section_order ?? null,
+      fb.rowOrder ?? null,
+      fb.spec.annotations ?? null,
+      fb.spec.xAxisPolicy?.markers ?? null,
+    ]);
     if (chart && key === chartKey) return chart;
     // The old body, on screen or not, is replaced: show() detaches it, and its listeners go here.
     chart?.teardown();
     chartKey = key;
+    drawnFb = fb;
+    // Blocks report a hover as the panes do: the block read back as the pane's facet and section, in
+    // onHover and in a tooltipHeader hook alike.
+    const blocks = fb.blocks;
+    const tooltipHeader = opts.hooks?.tooltipHeader;
+    const hooks = blocks && tooltipHeader
+      ? { ...opts.hooks, tooltipHeader: (c: Parameters<typeof tooltipHeader>[0]) => tooltipHeader(blockHoverCtx(blocks, c)) }
+      : opts.hooks;
     chart = createChartBody(
       shell,
-      { ...opts, spec: fb.spec, rows: fb.rows, height: undefined },
+      { ...opts, spec: fb.spec, rows: fb.rows, height: undefined, ...(hooks ? { hooks } : {}) },
       cardHeight,
-      { paletteSeries: fb.paletteSeries },
+      { paletteSeries: fb.paletteSeries, ...(blocks ? { mapHover: (c) => blockHoverCtx(blocks, c) } : {}) },
     );
     return chart;
   };
@@ -62,15 +84,13 @@ export function mountHorizontalPanes(
   /** What a card `width` px wide draws, from what it draws now (the hysteresis). The panes the
    *  threshold counts, and their label column, are those of the rows the selections keep. */
   const layoutAt = (width: number): HpaneLayout =>
-    resolveHorizontalPaneLayout(spec, filterRowsBySelections(spec, rows, selections), width, layout ?? undefined) === "grouped"
-      ? "grouped"
-      : "panes";
+    resolveHorizontalPaneLayout(spec, filterRowsBySelections(spec, rows, selections), width, layout ?? undefined);
 
   /** Swap the body for `next`'s, unless it is on screen. The old body takes its hover and chrome
    *  with it; the next draw runs its detach handles. The commit is invalidated, so the new body draws
    *  even at a width the old one was drawn at. */
   const show = (next: HpaneLayout): LiveBody => {
-    const target = next === "grouped" ? fallbackBody() : grid;
+    const target = next === "panes" ? grid : fallbackBody(next);
     if (target === body) return body;
     body?.detach();
     body = target;
@@ -108,7 +128,19 @@ export function mountHorizontalPanes(
   shell.observeWidth((w) => { draw(w, "resize"); });
 
   const clearHover = (): void => { body?.clearHover(); };
-  const setHover = (target: number | string | null, o?: SetHoverOptions): void => { body?.setHover(target, o); };
+  // On the blocks fallback `opts.facet` picks the block: the row in that pane's first block that draws
+  // it (none: nothing is drawn). Without it the row is the first block's that has it.
+  const setHover = (target: number | string | null, o?: SetHoverOptions): void => {
+    if (body && body === chart && drawnFb?.blocks && o?.facet != null && typeof target === "string") {
+      const key = blockHoverTarget(drawnFb, selections, target, o.facet);
+      if (key == null) {
+        body.clearHover();
+        return;
+      }
+      target = key;
+    }
+    body?.setHover(target, o);
+  };
   const teardown = (): void => {
     // As mountChart's: the card stays on the page, so a programmatic hover is taken down first.
     clearHover();

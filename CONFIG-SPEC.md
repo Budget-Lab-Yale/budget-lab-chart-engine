@@ -1367,9 +1367,8 @@ The panes sit side by side in one row, in `pane_order`:
 
 `renderFigure`, `mountChart` and the PNG export draw horizontal panes. In the live mount:
 
-- **One row.** The grid does not reflow the panes into more rows. When `columns.series` is the facet
-  column, a card narrower than the panes need draws one chart in their place (see **Narrow cards**
-  below).
+- **One row.** The grid does not reflow the panes into more rows. A card narrower than the panes
+  need draws one chart in their place (see **Narrow cards** below).
 - **Pane titles.** Each pane's title (`small_multiples.pane_titles`, else the facet value) sits above
   it in section-header type (13px bold, the heading colour), starting at its plot's left edge.
   However many lines the titles wrap to, every pane's plot starts at the same height.
@@ -1384,9 +1383,10 @@ The panes sit side by side in one row, in `pane_order`:
   are blank (a grouped bar missing one series), that pane still shades the row and pills the other
   series. Pinning a legend series dims the other series in every pane.
 
-**Narrow cards.** The panes need the label column, 160px for each pane and 20px between panes. When
-`columns.series` is the facet column, a live card narrower than that draws one horizontal bar chart
-in their place, and draws the panes again once the card is at least 24px wider than that:
+**Narrow cards.** The panes need the label column, 160px for each pane and 20px between panes. A
+live card narrower than that draws one chart in their place, and draws the panes again once the
+card is at least 24px wider than that. When `columns.series` is the facet column, that chart is
+grouped bars:
 
 - The rows come in the panes' order, sections included. Each row holds one bar per pane drawn, side
   by side in the order the panes' legend lists them. A `stacked` chart draws these as bars, not as
@@ -1404,10 +1404,33 @@ in their place, and draws the panes again once the card is at least 24px wider t
   in the legend (`legend: true`) keeps its label, so its legend row, and a pin on it, carry across
   the switch. A line whose pane a title selector leaves undrawn is not drawn. A line without `facet`
   draws as on a single chart.
+- A row spans every pane, so a hover reports no `facet` to `onHover`, and `setHover` ignores
+  `opts.facet`.
+
+Otherwise (`columns.series` another column, or none), that chart draws each pane as a block of rows:
+
+- Each pane drawn is a block, in `pane_order`, headed by its title as a
+  [section](#section-axis-horizontal-charts) is. Its rows come in the panes' row order, each holding
+  the series as the panes draw them (side by side, or one stack on a `stacked` chart), in the colours
+  the panes draw them in. The legend lists the series in the panes' legend order.
+- With `columns.section`, each section of each pane is a block, the panes' sections in order within
+  each pane, headed "pane title · section label" ("Pre-substitution · Durables").
+- An `annotations.xAxis` line with `facet` keeps its own colour and label, and runs only across its
+  pane's block, from the top of its first row to the bottom of its last, never across the gap
+  between blocks. With `columns.section` it draws once in each of its pane's blocks, labelled in the
+  first, and a line keyed in the legend (`legend: true`) keeps one legend row, so a pin on it carries
+  across the switch. A line whose pane a title selector leaves undrawn is not drawn. A line without
+  `facet` runs the full height.
+- A hover reports the block's pane as `facet` and, with `columns.section`, the row's section as
+  `section`, as the panes do: to `onHover` and in a `tooltipHeader` hook's `ctx`. `setHover(category,
+  { facet })` draws the row in the first block of that pane that has it, and nothing when no block of
+  that pane draws it; without `opts.facet`, the row in the first block that has it.
+
+Either way:
+
 - The header and its title selectors, the legend's pins, `screenChrome` and `cardHeight` carry
-  across the switch, and `setHover` / `clearHover` drive whichever is drawn. A row spans every pane,
-  so a hover on the one chart reports no `facet` to `onHover`, `setHover` ignores `opts.facet`, and
-  `onRender` reports the one chart, with no `facet`.
+  across the switch, and `setHover` / `clearHover` drive whichever is drawn. `onRender` reports the
+  one chart, with no `facet`.
 - The PNG export always draws the panes.
 
 The PNG export draws them as the live mount does at full width:
@@ -1651,8 +1674,9 @@ no callback wired through JavaScript at mount time.
 Every kind but `treemap` adds `facet` in a small-multiples pane. `test/hover-onhover-all.test.ts`
 gates each payload. On [horizontal panes](#horizontal-panes) a hover reports the hovered pane's
 `facet` and the row's `category` (and `section`, with `columns.section`), which are the same
-whichever pane the pointer is on. A narrow card that draws them as one chart reports no `facet`: a
-row there spans every pane.
+whichever pane the pointer is on. A narrow card that draws them as grouped bars (`columns.series` the
+facet column) reports no `facet`: a row there spans every pane. One that draws them as blocks
+reports the block's pane as `facet`, and its section as `section`.
 
 **`onRender`'s context** is `{ svg, phase, plot, xToPx, yToPx }`, plus `facet`, the pane's facet
 value, on each call a small-multiples figure makes per pane (not on the one chart a narrow card draws
@@ -1724,8 +1748,10 @@ every pane.
 On a small-multiples figure `setHover` draws every pane: as the coordinated cursor draws the panes
 beside the one under the pointer or, under `coordinated_cursor: false`, with each pane's own
 crosshair. `opts.facet` draws only the pane with that facet value; a value no pane has draws
-nothing. A narrow card that draws [horizontal panes](#horizontal-panes) as one chart ignores
-`opts.facet` and draws the row across every pane's bars. On a figure the card is shown only with `opts.facet`. `test/hover-handle.test.ts` gates
+nothing. A narrow card that draws [horizontal panes](#horizontal-panes) as grouped bars ignores
+`opts.facet` and draws the row across every pane's bars; one that draws them as blocks draws the row
+in the first block of the `opts.facet` pane that has it (nothing when none does), and without
+`opts.facet` in the first block that has it. On a figure the card is shown only with `opts.facet`. `test/hover-handle.test.ts` gates
 this section.
 
 #### `tooltipContainer`

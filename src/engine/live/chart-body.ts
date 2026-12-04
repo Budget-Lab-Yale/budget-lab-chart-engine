@@ -40,6 +40,7 @@ import { cardFitHeight } from "./card-height.js";
 import type { CardShell } from "./card-shell.js";
 import type { LiveBody } from "./grid-body.js";
 import type { MountOptions, SetHoverOptions } from "../render-live.js";
+import type { HoverCtx } from "../../spec/hooks.js";
 
 // MIN_CHART_WIDTH (legend-layout.ts): below it the chart stops shrinking and the scroll wrapper
 // takes over. Height is held constant as the width changes.
@@ -120,13 +121,15 @@ export interface ChartBody extends LiveBody {
  *   observer for the SVG-widening case.)
  *
  * `opts.spec` / `opts.rows` are what the body draws (the horizontal-panes controller hands it the
- * fallback's); `paletteSeries` is passed to every render (RenderOptions.paletteSeries).
+ * fallback's); `paletteSeries` is passed to every render (RenderOptions.paletteSeries). `mapHover`
+ * rewrites every onHover context before the shell's notifier reports it (the "blocks" fallback reads
+ * its block back as the pane's facet and section: horizontal-panes.ts blockHoverCtx).
  */
 export function createChartBody(
   shell: CardShell,
   opts: MountOptions,
   cardHeight: number | undefined,
-  { paletteSeries }: { paletteSeries?: string[] } = {},
+  { paletteSeries, mapHover }: { paletteSeries?: string[]; mapHover?: (ctx: HoverCtx) => HoverCtx } = {},
 ): ChartBody {
   const { spec, rows, width: initialWidth } = opts;
   const { doc, card, life, hoverNotifier, selections, legendSlot } = shell;
@@ -397,7 +400,7 @@ export function createChartBody(
       netMode,
       segmentLabelsDropped: segmentLabelsDropped ?? false,
       treemapTiles: built.treemapTiles,
-      onHover: hoverNotifier,
+      onHover: mapHover ? (c) => { hoverNotifier(c && mapHover(c)); } : hoverNotifier,
       onResolve: (cat) => {
         pillDriver?.setSuppressedCategory(cat as string | null);
         secondaryDriver?.(cat, true);

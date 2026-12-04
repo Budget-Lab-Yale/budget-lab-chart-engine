@@ -259,10 +259,6 @@ describe("horizontal panes: fallbackSpec", () => {
     const fb = fallbackSpec({ ...BY_FACET, chartType: "stacked" } as ChartSpec, byFacetRows(), "grouped");
     expect(fb.spec.chartType).toBe("bar");
   });
-
-  it("blocks is not drawn yet: it throws", () => {
-    expect(() => fallbackSpec(BY_FACET, byFacetRows(), "blocks")).toThrow(/not drawn yet/);
-  });
 });
 
 describe("CONFIG-SPEC Horizontal panes: narrow fallback, columns.series is the facet column", () => {
@@ -408,16 +404,6 @@ describe("CONFIG-SPEC Horizontal panes: narrow fallback, columns.series is the f
         if (sector === "Goods") expect(Math.max(...row.map((b) => b.y))).toBeLessThan(headerY("Services"));
       }
     }
-  });
-
-  it("a series other than the facet keeps the panes at any width until its fallback exists", () => {
-    const spec = { ...BY_FACET, annotations: undefined, columns: { ...BY_FACET.columns, series: "scenario" }, series_colors: undefined } as ChartSpec;
-    const rows = rowsOf(
-      (byFacetRows() as unknown as Row[]).flatMap((r) => ["Low", "High"].map((scenario) => ({ ...r, scenario }))),
-    );
-    const m = mount(spec, rows, { width: 300 });
-    expect(paneSvgs(m.host)).toHaveLength(2);
-    expect(chartSvg(m.host)).toBeNull();
   });
 
   it("the Image button exports the panes, narrow as the live card is", async () => {

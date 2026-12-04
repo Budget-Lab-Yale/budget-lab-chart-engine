@@ -64,6 +64,9 @@ export interface CollapseFacetChromeYOptions {
    *  SEGMENTS that skip each one — so the value axis visibly stops between sections (the section
    *  headers then sit in clear space, crossing no line). Absent → gridlines span the full height. */
   sectionGaps?: Array<[number, number]>;
+  /** Value-marker rule classes (`tbl-annotation-vline-N`) that span a block of rows rather than the
+   *  plot height: class → the absolute [top, bottom] of the block's rows (blockRowSpan). */
+  lineSpans?: ReadonlyMap<string, [number, number]>;
 }
 
 /** Subtract a set of [top,bottom] gap ranges from a [top,bottom] span, returning the surviving
@@ -106,6 +109,20 @@ export function sectionShiftAt(svg: SVGSVGElement, fyOrigin: number): number {
   const spread = sectionSpreads.get(svg);
   if (!spread) return 0;
   return spread.thresholds.filter((th) => fyOrigin > th).length * spread.gapPx;
+}
+
+/** The absolute [top, bottom] of the rows `first` to `last` of a sectioned `fy` plot, after
+ *  spreadSections opened its gaps: the top of `first`'s band and the bottom of `last`'s. A block of
+ *  rows lies within one section, so no gap falls between them. */
+export function blockRowSpan(svg: SVGSVGElement, first: string, last: string): [number, number] {
+  const scaleFn = (svg as unknown as { scale?: (name: string) => unknown }).scale;
+  const fy = typeof scaleFn === "function" ? (scaleFn.call(svg, "fy") as (FyScale & { bandwidth: number }) | undefined) : undefined;
+  const top = fy?.apply(first);
+  const bottom = fy?.apply(last);
+  if (top == null || bottom == null || !Number.isFinite(top) || !Number.isFinite(bottom) || typeof fy?.bandwidth !== "number") {
+    throw new Error("blockRowSpan: Plot's fy scale does not place the block's rows (svg.scale(\"fy\"))");
+  }
+  return [top + sectionShiftAt(svg, top), bottom + sectionShiftAt(svg, bottom) + fy.bandwidth];
 }
 
 /**
@@ -295,6 +312,15 @@ function stretchLinesToFullHeight(
   }
 }
 
+/** Set every line of `group` to run from `top` to `bottom` (the group's local y): a value marker
+ *  that spans one block of rows (collapseFacetChromeY's `lineSpans`). */
+export function stretchLinesToSpan(group: SVGGElement, top: number, bottom: number): void {
+  for (const line of Array.from(group.querySelectorAll<SVGLineElement>("line"))) {
+    line.setAttribute("y1", String(top));
+    line.setAttribute("y2", String(bottom));
+  }
+}
+
 /**
  * Collapse the repeated per-facet chrome of an `fy`-faceted plot (horizontal grouped bars)
  * in place. Mirror of {@link collapseFacetChrome} with the axes swapped (fx→fy, x→y,
@@ -312,7 +338,7 @@ function stretchLinesToFullHeight(
  */
 export function collapseFacetChromeY(
   svg: SVGSVGElement,
-  { height, marginTop, marginBottom, sectionGaps: gaps = [] }: CollapseFacetChromeYOptions,
+  { height, marginTop, marginBottom, sectionGaps: gaps = [], lineSpans }: CollapseFacetChromeYOptions,
 ): void {
   const collapseDuplicateGroups = (className: string): SVGGElement[] => {
     const groups = Array.from(svg.querySelectorAll<SVGGElement>(`g.${className}`));
@@ -416,6 +442,9 @@ export function collapseFacetChromeY(
     const group = collapseDuplicateGroups(cls)[0];
     if (!group) continue;
     const ty = readTranslateY(group);
-    stretchLinesToFullHeight(group, topAbs - ty, bottomAbs - ty);
+    // A block-scoped marker spans its block's rows, which no section gap crosses.
+    const span = lineSpans?.get(cls);
+    if (span) stretchLinesToSpan(group, span[0] - ty, span[1] - ty);
+    else stretchLinesToFullHeight(group, topAbs - ty, bottomAbs - ty);
   }
 }

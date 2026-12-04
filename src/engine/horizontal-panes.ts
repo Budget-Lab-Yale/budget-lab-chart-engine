@@ -13,13 +13,13 @@ import { resolveColumns, SINGLE_SERIES_KEY } from "../spec/columns";
 import { figurePaneValues } from "../spec/panes";
 import { ownValue } from "../spec/own-key";
 import { figureSeriesColors } from "./color-map";
-import { labelsRepeatAcrossSections, rowsInSectionOrder } from "../spec/section-key";
+import { labelsRepeatAcrossSections, rowsInSectionOrder, sectionCategoryKey } from "../spec/section-key";
 import { horizontalLeftGutter, FACETED_CAT_LABEL_PX, SECTION_LABEL_INDENT } from "./axes";
 import { drawnRowOrder } from "./pane";
 import { normalizeSpec } from "./util";
 import { SHARED_LABELLESS_MARGIN_LEFT, TBL } from "./theme";
 import { resolveAccentColor } from "./palette";
-import { xMarkerLabel } from "../spec/annotations";
+import { xMarkerLabel, type InternalXMarker } from "../spec/annotations";
 import { filterRowsBySelections, hasRowFilter } from "../spec/title";
 
 /** The gap (px) between two horizontal panes, live and in the PNG export. */
@@ -150,6 +150,19 @@ export function resolveHorizontalPaneLayout(
   return cols.series != null && cols.series === cols.facet ? "grouped" : "blocks";
 }
 
+/** What fallbackSpec returns: the one chart's spec and rows, and `paletteSeries`, the figure's series
+ *  list, for the render's RenderOptions.paletteSeries, so a bar takes the palette position its series
+ *  has in the panes. `"blocks"` adds `blocks`, each block's `columns.section` value -> the pane (and
+ *  the section, with `columns.section`) it stands for, and `rowOrder`, the panes' row order the rows
+ *  follow (sharedPaneRowOrder's category keys). */
+export interface FallbackChart {
+  spec: ChartSpec;
+  rows: TidyRow[];
+  paletteSeries: string[];
+  blocks?: Map<string, { facet: string; section?: string }>;
+  rowOrder?: string[];
+}
+
 /** The chart a narrow card draws in place of horizontal panes (`layout` from
  *  resolveHorizontalPaneLayout), for the live `selections`. `"grouped"` (`columns.series` is the facet
  *  column): one horizontal bar chart with a bar per pane side by side in each row.
@@ -169,16 +182,14 @@ export function resolveHorizontalPaneLayout(
  *    `barStack`): each of its panes is one series, which a single chart would stack into one bar.
  *  - `paletteSeries` is the figure's series list, for the render's RenderOptions.paletteSeries, so a
  *    bar takes the palette position its pane's series has.
- *  `"blocks"` (`columns.series` is not the facet column) is not drawn yet and throws. */
+ *  `"blocks"` (`columns.series` is not the facet column): see blocksFallback. */
 export function fallbackSpec(
   spec: ChartSpec,
   rows: TidyRow[],
   layout: "grouped" | "blocks",
   selections: Record<string, string> = {},
-): { spec: ChartSpec; rows: TidyRow[]; paletteSeries: string[] } {
-  if (layout !== "grouped") {
-    throw new Error("fallbackSpec: the \"blocks\" fallback (columns.series is not columns.facet) is not drawn yet");
-  }
+): FallbackChart {
+  if (layout === "blocks") return blocksFallback(normalizeSpec(spec), rows, selections);
   spec = normalizeSpec(spec);
   const cols = resolveColumns(spec, rows);
   const facet = cols.facet;
@@ -254,4 +265,153 @@ export function fallbackSpec(
   if (spec.overlays) out.overlays = inScope(spec.overlays);
   const paneRows = panes.flatMap((v) => sectioned.filter((r) => (r[facet] as string) === v));
   return { spec: out, rows: paneRows, paletteSeries: figureSeries };
+}
+
+/** The `"blocks"` fallback (`columns.series` is not the facet column): one sectioned horizontal chart
+ *  of the same type, each pane drawn as a block of rows headed by its title, with the series grouped
+ *  (or stacked) in each row as in the panes.
+ *  - The blocks are `columns.section`: the facet column, in `section_order` = the panes drawn, in
+ *    pane order, and `section_labels` = their titles. With a `columns.section` of its own, every row
+ *    gets a block value `"<facet>\u0000<section>"` in a column of its own, the blocks ordered
+ *    facet-major (each pane's sections in the panes' section order), headed "<pane title> · <section
+ *    label>": the engine draws one level of sections.
+ *  - `rows` are the rows of every pane the figure can draw, pane by pane in pane order, each pane's
+ *    in the panes' shared row order (sharedPaneRowOrder over the rows the selections keep), so every
+ *    block lists its rows as the panes do.
+ *  - `series_order` (with a series column) is the panes' legend order: the figure's series list less
+ *    the series no drawn pane's kept rows hold. Colours are the panes' (`paletteSeries`); nothing is
+ *    recoloured.
+ *  - Each facet-scoped `annotations.xAxis` line (or `xAxisPolicy.markers`, whichever the chart reads)
+ *    becomes one line per block of its pane that the selections draw, each spanning only that block's
+ *    rows (`_block`). The first carries the label (and `legend`), so the pane draws its label once and
+ *    keys one legend row; the others draw the line alone. A line of a pane not drawn is dropped, as
+ *    are facet-scoped `yAxis`, `points` and `overlays` entries of such a pane.
+ *  - `columns.facet` and `small_multiples` are deleted. */
+function blocksFallback(spec: ChartSpec, rows: TidyRow[], selections: Record<string, string>): FallbackChart {
+  const cols = resolveColumns(spec, rows);
+  const facet = cols.facet;
+  if (!facet || (cols.series != null && cols.series === facet)) {
+    throw new Error("fallbackSpec: the \"blocks\" fallback needs columns.series other than columns.facet");
+  }
+  const { series: figureSeries } = figureSeriesColors(spec, rows, cols.series);
+  const section = cols.section;
+  const sectioned = rowsInSectionOrder(rows, spec.section_order, section ? (r) => r[section] as string : null);
+  const panes = figurePaneValues(spec, sectioned, facet);
+  const filtering = hasRowFilter(spec);
+  const kept = filtering ? filterRowsBySelections(spec, sectioned, selections) : sectioned;
+  const drawnPanes = filtering ? figurePaneValues(spec, kept, facet) : panes;
+  const drawn = new Set(drawnPanes);
+  const titleOf = (v: string): string => ownValue(spec.small_multiples?.pane_titles, v) ?? v;
+
+  // The panes' one row order, over the rows the selections keep (the panes the grid would draw).
+  const order = sharedPaneRowOrder(spec, filtering ? filterRowsBySelections(spec, rows, selections) : rows);
+  const rank = new Map(order.categories.map((c, i) => [c, i] as const));
+  const keyOf = (r: TidyRow): string => {
+    const c = (r[cols.x] as string | undefined) ?? "";
+    return order.sectionKeyed && section && c !== "" ? sectionCategoryKey((r[section] as string | undefined) ?? "", c) : c;
+  };
+  const inRowOrder = (list: TidyRow[]): TidyRow[] =>
+    list
+      .map((r, i) => ({ r, i, k: rank.get(keyOf(r)) ?? Infinity }))
+      .sort((a, b) => a.k - b.k || a.i - b.i)
+      .map((x) => x.r);
+
+  const blocks = new Map<string, { facet: string; section?: string }>();
+  let blockCol: string = facet;
+  let paneRows: TidyRow[];
+  if (!section) {
+    for (const v of drawnPanes) blocks.set(v, { facet: v });
+    paneRows = panes.flatMap((v) => inRowOrder(sectioned.filter((r) => (r[facet] as string) === v)));
+  } else {
+    // A column no row has, for the block value.
+    blockCol = "__hpane_block";
+    while (rows.some((r) => Object.prototype.hasOwnProperty.call(r, blockCol))) blockCol = `_${blockCol}`;
+    const blockOf = (v: string, s: string): string => `${v}\u0000${s}`;
+    paneRows = panes.flatMap((v) =>
+      inRowOrder(sectioned.filter((r) => (r[facet] as string) === v)).map(
+        (r) => ({ ...r, [blockCol]: blockOf(v, (r[section] as string | undefined) ?? "") }) as TidyRow,
+      ),
+    );
+    // The panes' sections, in the order they draw them; each pane's blocks those its kept rows hold.
+    const sections = [...new Set(order.categories.map((c) => order.sectionOf?.get(c) ?? ""))];
+    const held = new Set(kept.map((r) => blockOf(r[facet] as string, (r[section] as string | undefined) ?? "")));
+    for (const v of drawnPanes) {
+      for (const s of sections) if (held.has(blockOf(v, s))) blocks.set(blockOf(v, s), { facet: v, section: s });
+    }
+  }
+  const sectionOrder = [...blocks.keys()];
+  // Object.fromEntries defines own keys, so a facet value such as "__proto__" stays a key.
+  const sectionLabels: Record<string, string> = Object.fromEntries(
+    [...blocks].map(([k, b]) => [
+      k,
+      b.section == null ? titleOf(b.facet) : `${titleOf(b.facet)} · ${ownValue(spec.section_labels, b.section) ?? b.section}`,
+    ]),
+  );
+
+  const inScope = <T extends { facet?: string }>(list: T[] | undefined): T[] | undefined =>
+    list?.filter((m) => m.facet == null || drawn.has(m.facet));
+  const scoped = (list: XAxisMarker[] | undefined): InternalXMarker[] | undefined =>
+    list?.flatMap((m): InternalXMarker[] => {
+      if (m.facet == null) return [m];
+      const { facet: v, ...line } = m;
+      const own = sectionOrder.filter((k) => blocks.get(k)!.facet === v);
+      // The label, its placement and its legend key go with the pane's first block only.
+      const { label: _l, value_format: _f, legend: _k, labelSide: _s, labelPosition: _p, labelDx: _x, labelDy: _y, ...bare } = line;
+      return own.map((k, i) => ({ ...(i === 0 ? line : bare), _block: k }));
+    });
+
+  const out: ChartSpec = { ...spec, section_order: sectionOrder, section_labels: sectionLabels };
+  if (cols.series != null) {
+    const series = cols.series;
+    const present = new Set(kept.filter((r) => drawn.has(r[facet] as string)).map((r) => (r[series] as string | undefined) ?? ""));
+    out.series_order = figureSeries.filter((s) => present.has(s));
+  }
+  const { facet: _facet, ...columns } = spec.columns ?? {};
+  out.columns = { ...columns, section: blockCol } as ChartSpec["columns"];
+  delete out.small_multiples;
+  if (spec.annotations) {
+    const a: AnnotationsBlock = { ...spec.annotations };
+    if (a.xAxis) a.xAxis = scoped(a.xAxis);
+    if (a.yAxis) a.yAxis = inScope(a.yAxis);
+    if (a.points) a.points = inScope(a.points);
+    out.annotations = a;
+  }
+  if (spec.xAxisPolicy?.markers) out.xAxisPolicy = { ...spec.xAxisPolicy, markers: scoped(spec.xAxisPolicy.markers) };
+  if (spec.yAxisPolicy?.markers) out.yAxisPolicy = { ...spec.yAxisPolicy, markers: inScope(spec.yAxisPolicy.markers) };
+  if (spec.overlays) out.overlays = inScope(spec.overlays);
+  return { spec: out, rows: paneRows, paletteSeries: figureSeries, blocks, rowOrder: order.categories };
+}
+
+/** A hover context from the `"blocks"` fallback as the panes report it: the block's `section` value
+ *  read back (`blocks`, by lookup, never by splitting the value) as the pane's `facet`, and the
+ *  pane's own `section` with `columns.section` (absent without). Anything else is returned as is. */
+export function blockHoverCtx<T extends object>(blocks: ReadonlyMap<string, { facet: string; section?: string }>, ctx: T): T {
+  const value = (ctx as { section?: unknown }).section;
+  const block = typeof value === "string" ? blocks.get(value) : undefined;
+  if (!block) return ctx;
+  const { section: _section, ...rest } = ctx as T & { section?: string };
+  return { ...rest, facet: block.facet, ...(block.section != null ? { section: block.section } : {}) } as T;
+}
+
+/** The row `setHover(category, { facet })` draws on the `"blocks"` fallback `fb`: `category` in the
+ *  first block of pane `facet` that the `selections` draw it in, as the key the chart draws that row
+ *  under (spec/section-key.ts: keyed when a label repeats across blocks), or null when no such block
+ *  draws it. */
+export function blockHoverTarget(
+  fb: FallbackChart,
+  selections: Record<string, string>,
+  category: string,
+  facet: string,
+): string | null {
+  const block = fb.spec.columns?.section;
+  if (!fb.blocks || !block) return null;
+  const x = resolveColumns(fb.spec, fb.rows).x;
+  const filtered = hasRowFilter(fb.spec) ? filterRowsBySelections(fb.spec, fb.rows, selections) : fb.rows;
+  const drawn = rowsInSectionOrder(filtered, fb.spec.section_order, (r) => r[block] as string);
+  for (const [k, b] of fb.blocks) {
+    if (b.facet !== facet || !drawn.some((r) => r[block] === k && r[x] === category)) continue;
+    const keyed = labelsRepeatAcrossSections(drawn, (r) => r[x] as string, (r) => r[block] as string);
+    return keyed ? sectionCategoryKey(k, category) : category;
+  }
+  return null;
 }

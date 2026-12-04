@@ -146,7 +146,8 @@ export interface SetHoverOptions {
    *  `chrome.tooltip: false`, nor on a hover that draws pills instead). Default false. */
   card?: boolean;
   /** Small multiples: drive only the pane with this facet value. A value no pane has draws nothing.
-   *  Horizontal panes a narrow card draws as one chart ignore it (live/hpanes-controller.ts).
+   *  Horizontal panes a narrow card draws as grouped bars ignore it; drawn as blocks, it picks the
+   *  first block of that pane that has the row (live/hpanes-controller.ts).
    *  A chart without panes ignores it. */
   facet?: string;
 }

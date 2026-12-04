@@ -91,7 +91,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   them as one figure: a row hovered in any pane is shaded in every pane, its label bolded, each pane
   showing its own value on that row (a pill, or the card on a stack that hovers with one; a pane
   whose cells in the row are all blank shows nothing there), and
-  `onHover` reports the pane's `facet` (none on a narrow card's one chart) and the row's `category`
+  `onHover` reports the pane's `facet` (none on a narrow card's grouped bars) and the row's `category`
   and `section`. The PNG export draws
   them as the wide live card does: side by side in one row at any frame width, the same pane titles
   at each plot's left edge with the plots level, at the rows' height (growing the image with the
@@ -106,7 +106,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   colour with the pane title before its label (a line keyed in the legend keeps its label). The
   header, title selectors, legend pins, `screenChrome`, `cardHeight` and `setHover` /
   `clearHover` carry across the switch; a hover there reports no `facet`, `setHover` ignores
-  `opts.facet`, and `onRender` reports the one chart. The PNG export always draws the panes.
+  `opts.facet`, and `onRender` reports the one chart. Otherwise the narrow card draws one sectioned
+  chart with a block of rows per pane, headed by its title ("pane title · section label" per section
+  with `columns.section`), each block's rows in the panes' order with the series as the panes draw
+  and colour them; each facet-scoped `annotations.xAxis` line keeps its colour and label and spans
+  only its pane's block (once per block with sections, labelled in the first), never the gap between
+  blocks; a hover reports the block's pane as `facet` (and `section`), and `setHover`'s `opts.facet`
+  picks the block. The PNG export always draws the panes.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains

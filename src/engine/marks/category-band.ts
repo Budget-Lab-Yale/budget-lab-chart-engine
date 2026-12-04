@@ -81,6 +81,8 @@ export interface CategoryBand {
   drawnOrder: string[];
   sectionHeaders: Header[];
   topSectionHeader: Header | null;
+  /** Sectioned: each drawn section's value → its categories in drawn order. */
+  sectionRows?: Map<string, string[]>;
 }
 
 /** The non-empty category values of `catField`, in data-encounter order — declaration /
@@ -138,6 +140,7 @@ export function categoryBand(
       : encountered;
   const labelOf = (s: string): string => ownValue(spec.section_labels, s) ?? s;
   const domain: string[] = [];
+  const sectionRows = new Map<string, string[]>();
   const sectionHeaders: Header[] = [];
   let topSectionHeader: Header | null = null;
   for (const s of order) {
@@ -149,6 +152,7 @@ export function categoryBand(
       sectionHeaders.push({ category: catsInSection[0] as string, label: labelOf(s) });
     }
     for (const cat of catsInSection) domain.push(cat);
+    sectionRows.set(s, catsInSection);
   }
   return {
     sectioned,
@@ -157,6 +161,7 @@ export function categoryBand(
     drawnOrder: domain,
     sectionHeaders,
     topSectionHeader,
+    sectionRows,
   };
 }
 
@@ -173,7 +178,7 @@ export function bandGutter(categories: string[], catFont: number, sectioned: boo
 export function fyCategoryBandLayer(
   band: CategoryBand,
   opts: { gutter: number; catFont: number; xAxisTicks: ChartSpec["x_axis_ticks"]; hideLabels?: boolean },
-): Pick<MarkLayers, "fyScaleOpts" | "xAxisMarks" | "marginLeft" | "marginTop" | "marginBottom" | "sectionGaps"> {
+): Pick<MarkLayers, "fyScaleOpts" | "xAxisMarks" | "marginLeft" | "marginTop" | "marginBottom" | "sectionGaps" | "sectionRows"> {
   const { gutter, catFont } = opts;
   const lift = sectionHeaderLift(catFont);
   return {
@@ -190,6 +195,7 @@ export function fyCategoryBandLayer(
     ...(band.sectionHeaders.length
       ? { sectionGaps: { before: band.sectionHeaders.map((h) => h.category), px: sectionGapPx(catFont) } }
       : {}),
+    ...(band.sectionRows ? { sectionRows: band.sectionRows } : {}),
     ...horizontalValueAxisMargins(opts.xAxisTicks, {
       sectioned: band.sectioned,
       ...(band.topSectionHeader ? { topHeaderLift: lift } : {}),
