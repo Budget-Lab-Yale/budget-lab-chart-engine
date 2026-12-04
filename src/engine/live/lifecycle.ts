@@ -208,6 +208,11 @@ export class LiveLifecycle<K> {
     this.svgs = svgs;
   }
 
+  /** How many svg slots the draw on screen has (0 after a failed draw). */
+  get svgCount(): number {
+    return this.svgs.length;
+  }
+
   /** The "mount" onRender for pane `index`, one microtask later: skipped if the mount was torn down
    *  or has no svg there by then, and handed the svg on screen THEN rather than the one this draw
    *  made (a reselect can land in the gap). See mountChart's dispatch comment. The callback is

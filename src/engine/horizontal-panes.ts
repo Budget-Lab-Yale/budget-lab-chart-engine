@@ -17,7 +17,10 @@ import { labelsRepeatAcrossSections, rowsInSectionOrder } from "../spec/section-
 import { horizontalLeftGutter, FACETED_CAT_LABEL_PX, SECTION_LABEL_INDENT } from "./axes";
 import { drawnRowOrder } from "./pane";
 import { normalizeSpec } from "./util";
-import { SHARED_LABELLESS_MARGIN_LEFT } from "./theme";
+import { SHARED_LABELLESS_MARGIN_LEFT, TBL } from "./theme";
+import { resolveAccentColor } from "./palette";
+import { xMarkerLabel } from "../spec/annotations";
+import { filterRowsBySelections, hasRowFilter } from "../spec/title";
 
 /** The gap (px) between two horizontal panes, live and in the PNG export. */
 export const HPANE_GAP = 20;
@@ -148,24 +151,30 @@ export function resolveHorizontalPaneLayout(
 }
 
 /** The chart a narrow card draws in place of horizontal panes (`layout` from
- *  resolveHorizontalPaneLayout). `"grouped"` (`columns.series` is the facet column): one horizontal bar
- *  chart with a bar per pane side by side in each row, the chart the spec draws without `columns.facet`.
- *  - `rows` are the drawn panes' rows (`figurePaneValues`, so `pane_order` stays an inclusion filter).
- *  - `series_order` is `pane_order` (less any value an existing `series_order` leaves out) and each
- *    pane's title becomes its `series_labels` entry, so the legend names the panes as their titles did
- *    (an existing `series_labels` entry wins).
- *  - A facet-scoped annotation of a pane not drawn is dropped. Each remaining facet-scoped
- *    `annotations.xAxis` line runs the full height in its pane's colour (over its own `color`), its
- *    label prefixed with the pane title ("Pre-substitution: Total 1.9%"), so colour ties it to its bars.
- *  - `columns.facet` and `small_multiples` are deleted. A `stacked` chart becomes a `bar`: each of its
- *    panes is one series, which a single chart would stack into one bar.
- *  - `paletteSeries` is the figure's series list (color-map.ts figureSeriesColors), for the render's
- *    RenderOptions.paletteSeries, so every bar keeps the colour its pane drew it in.
+ *  resolveHorizontalPaneLayout), for the live `selections`. `"grouped"` (`columns.series` is the facet
+ *  column): one horizontal bar chart with a bar per pane side by side in each row.
+ *  - `rows` are the rows of every pane the figure can draw (`figurePaneValues`, so `pane_order` stays an
+ *    inclusion filter), read pane by pane in pane order: the chart's own row rule then gives the rows
+ *    the panes' shared order (sharedPaneRowOrder), sections included.
+ *  - `series_order` is the panes' legend order (the figure's series list, color-map.ts
+ *    figureSeriesColors) less every pane the selections leave undrawn; each pane's title becomes its
+ *    `series_labels` entry (an existing `series_labels` entry wins).
+ *  - A facet-scoped annotation of a pane not drawn under the selections is dropped. Each remaining
+ *    facet-scoped `annotations.xAxis` line is unscoped and drawn in the colour its pane's bars are
+ *    painted in the fallback (over its own `color`), so colour ties it to its bars. Its label, once its
+ *    `{value}` is substituted, is prefixed with the pane title ("Pre-substitution: Total 1.9%"), except
+ *    on a line keyed in the legend (`legend: true`), whose label is its legend row's identity: it stays
+ *    as is, so a pin on it carries across the swap.
+ *  - `columns.facet` and `small_multiples` are deleted. A `stacked` chart becomes a `bar` (without
+ *    `barStack`): each of its panes is one series, which a single chart would stack into one bar.
+ *  - `paletteSeries` is the figure's series list, for the render's RenderOptions.paletteSeries, so a
+ *    bar takes the palette position its pane's series has.
  *  `"blocks"` (`columns.series` is not the facet column) is not drawn yet and throws. */
 export function fallbackSpec(
   spec: ChartSpec,
   rows: TidyRow[],
   layout: "grouped" | "blocks",
+  selections: Record<string, string> = {},
 ): { spec: ChartSpec; rows: TidyRow[]; paletteSeries: string[] } {
   if (layout !== "grouped") {
     throw new Error("fallbackSpec: the \"blocks\" fallback (columns.series is not columns.facet) is not drawn yet");
@@ -176,13 +185,18 @@ export function fallbackSpec(
   if (!facet || cols.series !== facet) {
     throw new Error("fallbackSpec: the \"grouped\" fallback needs columns.series to be columns.facet");
   }
-  const panes = figurePaneValues(spec, rows, facet);
-  const drawn = new Set(panes);
+  // As renderFigure reads them: the figure's series and colours over every row; the panes over the
+  // rows in section order, and the panes drawn over the rows the selections keep.
+  const { series: figureSeries, groups, colors } = figureSeriesColors(spec, rows, cols.series);
+  const section = cols.section;
+  const sectioned = rowsInSectionOrder(rows, spec.section_order, section ? (r) => r[section] as string : null);
+  const panes = figurePaneValues(spec, sectioned, facet);
+  const drawn = new Set(
+    hasRowFilter(spec) ? figurePaneValues(spec, filterRowsBySelections(spec, sectioned, selections), facet) : panes,
+  );
   const titleOf = (v: string): string => ownValue(spec.small_multiples?.pane_titles, v) ?? v;
-  // The figure's colours, over every row as renderFigure reads them, before any row is dropped.
-  const { series: paletteSeries, colors } = figureSeriesColors(spec, rows, cols.series);
 
-  const seriesOrder = spec.series_order?.length ? panes.filter((v) => spec.series_order!.includes(v)) : panes;
+  const seriesOrder = figureSeries.filter((v) => drawn.has(v));
   // Object.fromEntries defines own keys, so a facet value such as "__proto__" stays a key.
   const seriesLabels: Record<string, string> = Object.fromEntries([
     ...panes.flatMap((v) => {
@@ -192,22 +206,39 @@ export function fallbackSpec(
     ...Object.entries(spec.series_labels ?? {}),
   ]);
 
+  // The colour each pane's bars are painted in the fallback (marks/bar.ts fillFor; renderChart's
+  // title-selector accent on a lone series).
+  const highlight = spec.highlightSeries?.length ? new Set(spec.highlightSeries) : null;
+  const accent = seriesOrder.length === 1 && !groups?.has(seriesOrder[0]!) ? resolveAccentColor(spec, selections) : undefined;
+  const paint = (v: string): string | undefined => {
+    if (highlight && !highlight.has(v)) return TBL.color.annotationDim;
+    return accent ?? colors.get(v);
+  };
+
   const inScope = <T extends { facet?: string }>(list: T[] | undefined): T[] | undefined =>
     list?.filter((m) => m.facet == null || drawn.has(m.facet));
   const recolour = (list: XAxisMarker[] | undefined): XAxisMarker[] | undefined =>
     inScope(list)?.map((m) => {
       if (m.facet == null) return m;
-      const { facet: v, ...rest } = m;
-      const color = colors.get(v);
-      return {
-        ...rest,
-        ...(color ? { color } : {}),
-        ...(m.label ? { label: `${titleOf(v)}: ${m.label}` } : {}),
-      };
+      const { facet: v, value_format: _fmt, ...rest } = m;
+      const color = paint(v);
+      const out: XAxisMarker = { ...rest, ...(color ? { color } : {}) };
+      if (m.label && m.legend === true) {
+        // The legend row's identity is its label: unchanged, so a pin carries across the swap.
+        if (m.value_format) out.value_format = m.value_format;
+      } else if (m.label) {
+        // Substituted here, before the title joins it; a `{value}` in the title stays as written (the
+        // word joiner keeps the render's own substitution off it, and draws nothing).
+        out.label = `${titleOf(v).replaceAll("{value}", "{\u2060value}")}: ${xMarkerLabel(m)}`;
+      }
+      return out;
     });
 
   const out: ChartSpec = { ...spec, series_order: seriesOrder, series_labels: seriesLabels };
-  if (spec.chartType === "stacked") out.chartType = "bar";
+  if (spec.chartType === "stacked") {
+    out.chartType = "bar";
+    delete out.barStack;
+  }
   const { facet: _facet, ...columns } = spec.columns ?? {};
   out.columns = columns as ChartSpec["columns"];
   delete out.small_multiples;
@@ -221,5 +252,6 @@ export function fallbackSpec(
   if (spec.xAxisPolicy?.markers) out.xAxisPolicy = { ...spec.xAxisPolicy, markers: recolour(spec.xAxisPolicy.markers) };
   if (spec.yAxisPolicy?.markers) out.yAxisPolicy = { ...spec.yAxisPolicy, markers: inScope(spec.yAxisPolicy.markers) };
   if (spec.overlays) out.overlays = inScope(spec.overlays);
-  return { spec: out, rows: rows.filter((r) => drawn.has(r[facet] as string)), paletteSeries };
+  const paneRows = panes.flatMap((v) => sectioned.filter((r) => (r[facet] as string) === v));
+  return { spec: out, rows: paneRows, paletteSeries: figureSeries };
 }

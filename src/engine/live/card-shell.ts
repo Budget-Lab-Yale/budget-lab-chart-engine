@@ -53,6 +53,16 @@ function createRenderReporter(
           life.notify("tbl-render", { svg, phase, ...extra(svg) }, getOnRender());
         }
       });
+      // A synchronous redraw can land before those microtasks run and put MORE svgs on screen (the
+      // horizontal-panes controller swapping one chart for its panes): queued after them, this gives
+      // each slot past this draw's its own deferred "mount" too, so every svg on screen then is
+      // reported once. A redraw with the same number of svgs or fewer queues nothing more.
+      if (phase === "mount") {
+        const scheduled = svgs.length;
+        queueMicrotask(() => {
+          for (let i = scheduled; i < life.svgCount; i++) life.deferMountRender(i, getOnRender, extra);
+        });
+      }
     },
   };
 }

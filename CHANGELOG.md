@@ -91,18 +91,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   them as one figure: a row hovered in any pane is shaded in every pane, its label bolded, each pane
   showing its own value on that row (a pill, or the card on a stack that hovers with one; a pane
   whose cells in the row are all blank shows nothing there), and
-  `onHover` reports the pane's `facet` and the row's `category` and `section`. The PNG export draws
+  `onHover` reports the pane's `facet` (none on a narrow card's one chart) and the row's `category`
+  and `section`. The PNG export draws
   them as the wide live card does: side by side in one row at any frame width, the same pane titles
   at each plot's left edge with the plots level, at the rows' height (growing the image with the
   rows). A frame's `fitRows` fits the panes' rows to the frame as it does a single horizontal
   chart's; `fillPanes` has no effect on them. `RenderOptions` gains `rowsMaxHeight` for this.
   When `columns.series` is the facet column, a live card narrower than the panes need (the label
   column, 160px a pane, 20px between) draws one grouped horizontal bar chart in their place, and
-  the panes again 24px wider than that: a bar per pane in each row in its pane's colour, the legend
-  naming the panes by their titles, each facet-scoped `annotations.xAxis` line full height in its
-  pane's colour with the pane title before its label. The header, title selectors, legend pins,
-  `screenChrome`, `cardHeight` and `setHover` / `clearHover` carry across the switch, and
-  `onRender` reports the one chart. The PNG export always draws the panes.
+  the panes again 24px wider than that: the panes' row and legend order, a bar per pane in each row
+  in its series colour (series colours too where the panes paint one colour: `bar_color`,
+  `category_colors`, a mono stack), the legend naming the panes by their titles unless
+  `series_labels` names them, each facet-scoped `annotations.xAxis` line full height in its bars'
+  colour with the pane title before its label (a line keyed in the legend keeps its label). The
+  header, title selectors, legend pins, `screenChrome`, `cardHeight` and `setHover` /
+  `clearHover` carry across the switch; a hover there reports no `facet`, `setHover` ignores
+  `opts.facet`, and `onRender` reports the one chart. The PNG export always draws the panes.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains

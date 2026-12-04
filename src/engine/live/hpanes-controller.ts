@@ -30,18 +30,27 @@ export function mountHorizontalPanes(
 
   const grid = createGridBody(shell, opts, cardHeight);
   // Built on the first narrow draw, over the panes' rows: a card that is never narrow never renders
-  // the fallback. `height` is left to the body, as the grid leaves it to renderFigure.
+  // the fallback. `height` is left to the body, as the grid leaves it to renderFigure. The fallback
+  // depends on the selections (the panes they draw scope its lines; a lone pane takes the accent), so
+  // a selector change marks it stale and the next narrow draw rebuilds the body if its spec moved.
   let chart: ChartBody | null = null;
+  let chartKey = "";
+  let stale = true;
   const fallbackBody = (): ChartBody => {
-    if (!chart) {
-      const fb = fallbackSpec(spec, rows, "grouped");
-      chart = createChartBody(
-        shell,
-        { ...opts, spec: fb.spec, rows: fb.rows, height: undefined },
-        cardHeight,
-        { paletteSeries: fb.paletteSeries },
-      );
-    }
+    if (chart && !stale) return chart;
+    stale = false;
+    const fb = fallbackSpec(spec, rows, "grouped", selections);
+    const key = JSON.stringify([fb.spec.series_order, fb.spec.annotations ?? null, fb.spec.xAxisPolicy?.markers ?? null]);
+    if (chart && key === chartKey) return chart;
+    // The old body, on screen or not, is replaced: show() detaches it, and its listeners go here.
+    chart?.teardown();
+    chartKey = key;
+    chart = createChartBody(
+      shell,
+      { ...opts, spec: fb.spec, rows: fb.rows, height: undefined },
+      cardHeight,
+      { paletteSeries: fb.paletteSeries },
+    );
     return chart;
   };
 
@@ -61,9 +70,10 @@ export function mountHorizontalPanes(
    *  with it; the next draw runs its detach handles. The commit is invalidated, so the new body draws
    *  even at a width the old one was drawn at. */
   const show = (next: HpaneLayout): LiveBody => {
-    if (body && next === layout) return body;
+    const target = next === "grouped" ? fallbackBody() : grid;
+    if (target === body) return body;
     body?.detach();
-    body = next === "grouped" ? fallbackBody() : grid;
+    body = target;
     layout = next;
     life.invalidate();
     body.attach();
@@ -86,6 +96,7 @@ export function mountHorizontalPanes(
       chart?.rowsChanged();
       life.clearPins();
     }
+    stale = true;
     const width = card.clientWidth || lastWidth;
     lastWidth = width;
     const shown = show(layoutAt(width));

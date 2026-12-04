@@ -1388,17 +1388,26 @@ The panes sit side by side in one row, in `pane_order`:
 `columns.series` is the facet column, a live card narrower than that draws one horizontal bar chart
 in their place, and draws the panes again once the card is at least 24px wider than that:
 
-- Each row holds one bar per pane, side by side in `pane_order`, each in the colour its pane draws
-  it in. A `stacked` chart draws these as bars, not as one stack. With `columns.section`, the rows
-  sit in their sections as on a single chart.
-- The legend names each pane by its title.
-- An `annotations.xAxis` line with `facet` runs the full height in its pane's colour, in place of its
-  own `color`, and its label starts with the pane title: `Total {value}%` at `x: "1.9"` on a pane
-  titled "Pre-substitution" reads "Pre-substitution: Total 1.9%". A line without `facet` draws as on
-  a single chart.
+- The rows come in the panes' order, sections included. Each row holds one bar per pane drawn, side
+  by side in the order the panes' legend lists them. A `stacked` chart draws these as bars, not as
+  one stack.
+- Each pane's bars take its series colour, as the panes draw them where the panes colour each pane
+  by its series (the palette, `series_colors` keyed by the facet value, `series_groups`,
+  `highlightSeries` dimming). Where the panes paint every bar in one colour or by category
+  (`bar_color`, `category_colors`, a `barStack.mono` stack), the bars take the series colours
+  instead: one colour cannot tell the panes apart.
+- The legend lists the panes in the panes' legend order and names each by its title, unless
+  `series_labels` has an entry for its facet value, which wins.
+- An `annotations.xAxis` line with `facet` runs the full height in the colour its pane's bars are
+  drawn, in place of its own `color`, and its label starts with the pane title: `Total {value}%` at
+  `x: "1.9"` on a pane titled "Pre-substitution" reads "Pre-substitution: Total 1.9%". A line keyed
+  in the legend (`legend: true`) keeps its label, so its legend row, and a pin on it, carry across
+  the switch. A line whose pane a title selector leaves undrawn is not drawn. A line without `facet`
+  draws as on a single chart.
 - The header and its title selectors, the legend's pins, `screenChrome` and `cardHeight` carry
-  across the switch, and `setHover` / `clearHover` drive whichever is drawn. `onRender` reports the
-  one chart, with no `facet`.
+  across the switch, and `setHover` / `clearHover` drive whichever is drawn. A row spans every pane,
+  so a hover on the one chart reports no `facet` to `onHover`, `setHover` ignores `opts.facet`, and
+  `onRender` reports the one chart, with no `facet`.
 - The PNG export always draws the panes.
 
 The PNG export draws them as the live mount does at full width:
@@ -1642,7 +1651,8 @@ no callback wired through JavaScript at mount time.
 Every kind but `treemap` adds `facet` in a small-multiples pane. `test/hover-onhover-all.test.ts`
 gates each payload. On [horizontal panes](#horizontal-panes) a hover reports the hovered pane's
 `facet` and the row's `category` (and `section`, with `columns.section`), which are the same
-whichever pane the pointer is on.
+whichever pane the pointer is on. A narrow card that draws them as one chart reports no `facet`: a
+row there spans every pane.
 
 **`onRender`'s context** is `{ svg, phase, plot, xToPx, yToPx }`, plus `facet`, the pane's facet
 value, on each call a small-multiples figure makes per pane (not on the one chart a narrow card draws
@@ -1714,7 +1724,8 @@ every pane.
 On a small-multiples figure `setHover` draws every pane: as the coordinated cursor draws the panes
 beside the one under the pointer or, under `coordinated_cursor: false`, with each pane's own
 crosshair. `opts.facet` draws only the pane with that facet value; a value no pane has draws
-nothing. On a figure the card is shown only with `opts.facet`. `test/hover-handle.test.ts` gates
+nothing. A narrow card that draws [horizontal panes](#horizontal-panes) as one chart ignores
+`opts.facet` and draws the row across every pane's bars. On a figure the card is shown only with `opts.facet`. `test/hover-handle.test.ts` gates
 this section.
 
 #### `tooltipContainer`
