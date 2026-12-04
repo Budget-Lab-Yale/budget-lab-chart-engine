@@ -8,8 +8,11 @@
 // renderFigure (figure.ts) lays the panes out; the height model is horizontalPanesHeight there.
 import type { ChartSpec } from "../spec/types";
 import type { TidyRow } from "../data/index";
+import type { AnnotationsBlock, XAxisMarker } from "../spec/types";
 import { resolveColumns, SINGLE_SERIES_KEY } from "../spec/columns";
 import { figurePaneValues } from "../spec/panes";
+import { ownValue } from "../spec/own-key";
+import { figureSeriesColors } from "./color-map";
 import { labelsRepeatAcrossSections, rowsInSectionOrder } from "../spec/section-key";
 import { horizontalLeftGutter, FACETED_CAT_LABEL_PX, SECTION_LABEL_INDENT } from "./axes";
 import { drawnRowOrder } from "./pane";
@@ -96,4 +99,127 @@ export function horizontalPanesGutter(spec: ChartSpec, order: PaneRowOrder): num
  *  pane and the label-less margin in the others. */
 export function horizontalPaneTitleDx(col: number, gutter: number): number {
   return col === 0 ? gutter : SHARED_LABELLESS_MARGIN_LEFT;
+}
+
+// --- The live narrow fallback (render-live's horizontal-panes controller, live/hpanes-controller.ts) ---
+// Below the width the panes need, the live card draws one chart in their place. The PNG export always
+// draws the panes.
+
+/** The room (px) each pane takes beside the label column at the narrowest the panes are drawn: its plot,
+ *  its right margin (TBL_MARGIN_RIGHT, 16) and, past the first pane, its label-less left margin
+ *  (SHARED_LABELLESS_MARGIN_LEFT, 2), so a plot is never narrower than 160 − 16 − 2 = 142px. That keeps
+ *  a pane's value axis to two or three ticks a label apart (Plot puts a tick about every 80px) and leaves
+ *  room past the bar ends for a value pill of five or six characters ("−12.3%"). Narrower, a pane's
+ *  ticks crowd and its pills run off the plot, and the fallback reads better. */
+export const HPANE_MIN_PLOT_WIDTH = 160;
+
+/** Hysteresis (px): a card the panes no longer fit switches to the fallback below panesRequiredWidth,
+ *  and back to the panes only at panesRequiredWidth + this or wider, so a card resized across the
+ *  threshold does not flip with every pixel. */
+export const HPANE_HYSTERESIS_PX = 24;
+
+/** The width (px) a horizontal-panes card needs to draw its panes: the label column, each drawn pane's
+ *  HPANE_MIN_PLOT_WIDTH and the HPANE_GAP between them. `rows` are the rows drawn (after any filtering
+ *  title selector), which decide the panes and the label column. */
+export function panesRequiredWidth(spec: ChartSpec, rows: TidyRow[]): number {
+  spec = normalizeSpec(spec);
+  const facet = resolveColumns(spec, rows).facet;
+  const n = facet ? figurePaneValues(spec, rows, facet).length : 0;
+  if (n === 0) return 0;
+  const gutter = horizontalPanesGutter(spec, sharedPaneRowOrder(spec, rows));
+  return gutter + n * HPANE_MIN_PLOT_WIDTH + (n - 1) * HPANE_GAP;
+}
+
+/** What a horizontal-panes card `width` px wide draws: `"panes"`, or below panesRequiredWidth the
+ *  fallback, `"grouped"` when `columns.series` is the facet column and `"blocks"` otherwise. `current`
+ *  is what the card draws now: a card drawing a fallback keeps it below panesRequiredWidth +
+ *  HPANE_HYSTERESIS_PX. */
+export function resolveHorizontalPaneLayout(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  width: number,
+  current?: "panes" | "grouped" | "blocks",
+): "panes" | "grouped" | "blocks" {
+  const required = panesRequiredWidth(spec, rows);
+  const limit = current != null && current !== "panes" ? required + HPANE_HYSTERESIS_PX : required;
+  if (width >= limit) return "panes";
+  const cols = resolveColumns(normalizeSpec(spec), rows);
+  return cols.series != null && cols.series === cols.facet ? "grouped" : "blocks";
+}
+
+/** The chart a narrow card draws in place of horizontal panes (`layout` from
+ *  resolveHorizontalPaneLayout). `"grouped"` (`columns.series` is the facet column): one horizontal bar
+ *  chart with a bar per pane side by side in each row, the chart the spec draws without `columns.facet`.
+ *  - `rows` are the drawn panes' rows (`figurePaneValues`, so `pane_order` stays an inclusion filter).
+ *  - `series_order` is `pane_order` (less any value an existing `series_order` leaves out) and each
+ *    pane's title becomes its `series_labels` entry, so the legend names the panes as their titles did
+ *    (an existing `series_labels` entry wins).
+ *  - A facet-scoped annotation of a pane not drawn is dropped. Each remaining facet-scoped
+ *    `annotations.xAxis` line runs the full height in its pane's colour (over its own `color`), its
+ *    label prefixed with the pane title ("Pre-substitution: Total 1.9%"), so colour ties it to its bars.
+ *  - `columns.facet` and `small_multiples` are deleted. A `stacked` chart becomes a `bar`: each of its
+ *    panes is one series, which a single chart would stack into one bar.
+ *  - `paletteSeries` is the figure's series list (color-map.ts figureSeriesColors), for the render's
+ *    RenderOptions.paletteSeries, so every bar keeps the colour its pane drew it in.
+ *  `"blocks"` (`columns.series` is not the facet column) is not drawn yet and throws. */
+export function fallbackSpec(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  layout: "grouped" | "blocks",
+): { spec: ChartSpec; rows: TidyRow[]; paletteSeries: string[] } {
+  if (layout !== "grouped") {
+    throw new Error("fallbackSpec: the \"blocks\" fallback (columns.series is not columns.facet) is not drawn yet");
+  }
+  spec = normalizeSpec(spec);
+  const cols = resolveColumns(spec, rows);
+  const facet = cols.facet;
+  if (!facet || cols.series !== facet) {
+    throw new Error("fallbackSpec: the \"grouped\" fallback needs columns.series to be columns.facet");
+  }
+  const panes = figurePaneValues(spec, rows, facet);
+  const drawn = new Set(panes);
+  const titleOf = (v: string): string => ownValue(spec.small_multiples?.pane_titles, v) ?? v;
+  // The figure's colours, over every row as renderFigure reads them, before any row is dropped.
+  const { series: paletteSeries, colors } = figureSeriesColors(spec, rows, cols.series);
+
+  const seriesOrder = spec.series_order?.length ? panes.filter((v) => spec.series_order!.includes(v)) : panes;
+  // Object.fromEntries defines own keys, so a facet value such as "__proto__" stays a key.
+  const seriesLabels: Record<string, string> = Object.fromEntries([
+    ...panes.flatMap((v) => {
+      const title = ownValue(spec.small_multiples?.pane_titles, v);
+      return title != null ? [[v, title] as const] : [];
+    }),
+    ...Object.entries(spec.series_labels ?? {}),
+  ]);
+
+  const inScope = <T extends { facet?: string }>(list: T[] | undefined): T[] | undefined =>
+    list?.filter((m) => m.facet == null || drawn.has(m.facet));
+  const recolour = (list: XAxisMarker[] | undefined): XAxisMarker[] | undefined =>
+    inScope(list)?.map((m) => {
+      if (m.facet == null) return m;
+      const { facet: v, ...rest } = m;
+      const color = colors.get(v);
+      return {
+        ...rest,
+        ...(color ? { color } : {}),
+        ...(m.label ? { label: `${titleOf(v)}: ${m.label}` } : {}),
+      };
+    });
+
+  const out: ChartSpec = { ...spec, series_order: seriesOrder, series_labels: seriesLabels };
+  if (spec.chartType === "stacked") out.chartType = "bar";
+  const { facet: _facet, ...columns } = spec.columns ?? {};
+  out.columns = columns as ChartSpec["columns"];
+  delete out.small_multiples;
+  if (spec.annotations) {
+    const a: AnnotationsBlock = { ...spec.annotations };
+    if (a.xAxis) a.xAxis = recolour(a.xAxis);
+    if (a.yAxis) a.yAxis = inScope(a.yAxis);
+    if (a.points) a.points = inScope(a.points);
+    out.annotations = a;
+  }
+  if (spec.xAxisPolicy?.markers) out.xAxisPolicy = { ...spec.xAxisPolicy, markers: recolour(spec.xAxisPolicy.markers) };
+  if (spec.yAxisPolicy?.markers) out.yAxisPolicy = { ...spec.yAxisPolicy, markers: inScope(spec.yAxisPolicy.markers) };
+  if (spec.overlays) out.overlays = inScope(spec.overlays);
+  return { spec: out, rows: rows.filter((r) => drawn.has(r[facet] as string)), paletteSeries };
 }

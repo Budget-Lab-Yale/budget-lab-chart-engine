@@ -10,7 +10,7 @@
 // pill is named by the value it prints, never by a key. Nothing compares a local y with a label's.
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { mountChart, type MountOptions } from "../src/engine/render-live";
-import { HPANE_GAP, HPANE_TITLE_FONT_PX } from "../src/engine/horizontal-panes";
+import { HPANE_GAP, HPANE_TITLE_FONT_PX, panesRequiredWidth } from "../src/engine/horizontal-panes";
 import { CHART_CSS } from "../src/embed/styles";
 import { TOKENS_CSS } from "../src/theme/tokens";
 import { TBL } from "../src/engine/theme";
@@ -160,14 +160,16 @@ describe("CONFIG-SPEC Horizontal panes: the live mount draws them", () => {
     expect(grid.style.gridTemplateColumns.split(" ")).toHaveLength(2);
   });
 
-  it("the panes keep one row at any width: no column reflow (three panes at 1000px and at 400px)", () => {
+  it("no column reflow: three panes stay in one row at 1000px and at the narrowest width that draws them", () => {
     const spec = { ...STACK_NEG, series_order: undefined, small_multiples: undefined } as ChartSpec;
     const rows = rowsOf(
       ["a", "b", "c"].flatMap((substitution, pi) =>
         CATS.map((category, ci) => ({ category, substitution, part: "x", value: String(1 + ci + pi) })),
       ),
     );
-    for (const width of [1000, 400]) {
+    const narrowest = panesRequiredWidth(spec, rows);
+    expect(narrowest).toBeLessThan(1000);
+    for (const width of [1000, narrowest]) {
       document.body.innerHTML = "";
       const m = mount(spec, rows, { width });
       const grid = m.host.querySelector<HTMLElement>(".figure-grid")!;

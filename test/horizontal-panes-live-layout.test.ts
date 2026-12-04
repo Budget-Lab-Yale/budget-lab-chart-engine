@@ -1,6 +1,7 @@
 // Horizontal panes in the live mount, laid out in real Chromium: each pane title's text starts at its
-// pane's plot-left edge, in 13px / 700 type, and the panes sit in one row, 20px apart, at a wide and a
-// narrow width. jsdom has no layout, so test/horizontal-panes-live.test.ts checks only the arithmetic
+// pane's plot-left edge, in 13px / 700 type, and the panes sit in one row, 20px apart, at a wide width
+// and at the narrowest that draws them (horizontal-panes.ts panesRequiredWidth); narrower, the card
+// draws one chart, and `cardHeight` holds the card to its target across the swap. jsdom has no layout, so test/horizontal-panes-live.test.ts checks only the arithmetic
 // (the title's padding against the svg's left margin); this measures the boxes.
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import type { Browser } from "playwright";
 import { EXPORT_BUNDLE_PATH } from "./setup/global-build";
 import { CHART_CSS } from "../src/embed/styles";
 import { FIGTREE_FONT_FACE } from "../src/embed/assets";
-import { HPANE_GAP } from "../src/engine/horizontal-panes";
+import { HPANE_GAP, HPANE_HYSTERESIS_PX, panesRequiredWidth } from "../src/engine/horizontal-panes";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
@@ -27,6 +28,9 @@ const SPEC = {
 const ROWS = ["a", "b", "c"].flatMap((pane, p) =>
   ["Food and beverages", "Energy", "Housing", "Apparel"].map((category, i) => ({ category, pane, value: String(1 + i + p) })),
 ) as unknown as TidyRow[];
+
+/** The narrowest card that draws ROWS' three panes. */
+const NARROWEST = panesRequiredWidth(SPEC, ROWS);
 
 interface Measured {
   titles: Array<{ textLeft: number; plotLeft: number; fontSize: string; fontWeight: string; height: number }>;
@@ -90,7 +94,12 @@ async function measure(width: number, spec: ChartSpec = SPEC): Promise<Measured>
 }
 
 describe.skipIf(!HAS_BROWSER)("CONFIG-SPEC Horizontal panes: live layout in Chromium", () => {
-  for (const width of [1000, 520]) {
+  it("the narrowest width that draws the panes is a narrow card", () => {
+    expect(NARROWEST).toBeGreaterThan(500);
+    expect(NARROWEST).toBeLessThan(1000);
+  });
+
+  for (const width of [1000, NARROWEST]) {
     it(`at ${width}px: one row, 20px apart, each title at its plot's left edge in 13px / 700`, async () => {
       const m = await measure(width);
       expect(m.svgTops).toHaveLength(3);
@@ -113,13 +122,68 @@ describe.skipIf(!HAS_BROWSER)("CONFIG-SPEC Horizontal panes: live layout in Chro
         pane_titles: { a: "Prices before consumers substitute away from goods that tariffs make dearer", b: "After", c: "Long run" },
       },
     } as unknown as ChartSpec;
-    const m = await measure(520, spec);
+    const m = await measure(NARROWEST, spec);
     // The measurement holds only if the titles really differ in height.
     expect(m.titles[0]!.height).toBeGreaterThan(m.titles[1]!.height + 10);
     for (const top of m.svgTops) expect(Math.abs(top - m.svgTops[0]!)).toBeLessThanOrEqual(0.5);
     for (const rows of m.rowCentres) {
       expect(rows).toHaveLength(4);
       rows.forEach((y, k) => expect(Math.abs(y - m.rowCentres[0]![k]!)).toBeLessThanOrEqual(0.5));
+    }
+  });
+
+  it("cardHeight: the card comes to its target with uneven pane titles, narrow with one chart, and wide again", async () => {
+    const spec = {
+      ...SPEC,
+      small_multiples: {
+        pane_titles: { a: "Prices before consumers substitute away from goods that tariffs make dearer", b: "After", c: "Long run" },
+      },
+    } as unknown as ChartSpec;
+    const wide = NARROWEST + HPANE_HYSTERESIS_PX + 40;
+    const page = await browser.newPage();
+    try {
+      await page.setContent(
+        `<!doctype html><html><head><style>${CHART_CSS}</style></head><body style="margin:0;background:#fff">` +
+          `<div id="chart" style="width:${wide}px"></div>` +
+          `<script>${readFileSync(EXPORT_BUNDLE_PATH, "utf8")}</script></body></html>`,
+        { waitUntil: "load" },
+      );
+      const out = await page.evaluate(async ({ spec, rows, wide, narrow }) => {
+        const w = window as unknown as { BudgetLabExport: { mountChart: (el: Element, opts: unknown) => void } };
+        const el = document.getElementById("chart")!;
+        const frames = (n: number): Promise<void> =>
+          new Promise((done) => { const step = (k: number): void => { if (k) requestAnimationFrame(() => step(k - 1)); else done(); }; step(n); });
+        w.BudgetLabExport.mountChart(el, { spec, rows, width: wide, cardHeight: 600 });
+        const state = () => {
+          const card = el.querySelector<HTMLElement>(".figure-card")!;
+          const titles = [...el.querySelectorAll<HTMLElement>(".figure-pane-title")].map((t) => t.getBoundingClientRect().height);
+          return {
+            card: card.getBoundingClientRect().height,
+            panes: el.querySelectorAll(".figure-pane > svg").length,
+            chart: el.querySelectorAll(".figure-canvas > svg").length,
+            titleSpread: titles.length ? Math.max(...titles) - Math.min(...titles) : 0,
+          };
+        };
+        await frames(8);
+        const first = state();
+        el.style.width = `${narrow}px`;
+        await frames(8);
+        const narrowState = state();
+        el.style.width = `${wide}px`;
+        await frames(8);
+        return { first, narrowState, back: state() };
+      }, { spec, rows: ROWS, wide, narrow: NARROWEST - 60 });
+      expect(out.first.panes).toBe(3);
+      // The titles really wrap unevenly, so the panes' cells are bottom-aligned under a taller row.
+      expect(out.first.titleSpread).toBeGreaterThan(10);
+      expect(Math.abs(out.first.card - 600)).toBeLessThanOrEqual(1);
+      expect(out.narrowState.panes).toBe(0);
+      expect(out.narrowState.chart).toBe(1);
+      expect(Math.abs(out.narrowState.card - 600)).toBeLessThanOrEqual(1);
+      expect(out.back.panes).toBe(3);
+      expect(Math.abs(out.back.card - 600)).toBeLessThanOrEqual(1);
+    } finally {
+      await page.close();
     }
   });
 

@@ -14,6 +14,8 @@ import { resolveCardHeight } from "./live/card-height.js";
 import { changesRows, createCardShell } from "./live/card-shell.js";
 import { createChartBody } from "./live/chart-body.js";
 import { createGridBody } from "./live/grid-body.js";
+import { mountHorizontalPanes } from "./live/hpanes-controller.js";
+import { horizontalPanes } from "../spec/facet-groups.js";
 
 // Moved to live/hover-options.ts with the rest of the hover option building; re-exported so
 // existing importers keep working.
@@ -95,7 +97,8 @@ export interface MountOptions {
    *  it fires "reselect" then "restack"; a selector with `column` moving to another option clears
    *  the pins and the restack order before its one "reselect" draw). A small-multiples figure
    *  fires once PER PANE (each call's `svg` is that pane's own), rather than once for the figure —
-   *  there is no single wrapping SVG to report; small multiples has no restack feature, so
+   *  there is no single wrapping SVG to report (horizontal panes a narrow card draws as one chart
+   *  fire once, for it, with no `facet`: live/hpanes-controller.ts); small multiples has no restack feature, so
    *  `"restack"` never reaches that path. A bubbling `tbl-render` CustomEvent (same detail) also dispatches from the card
    *  root. The context carries the reported svg's plot geometry too: see `RenderCtx`. */
   onRender?: (ctx: RenderCtx) => void;
@@ -185,6 +188,9 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
   const unique = normalizeSpec(opts.spec);
   if (unique !== opts.spec) opts = { ...opts, spec: unique };
   const cardHeight = resolveCardHeight(opts);
+  // Horizontal panes draw their pane grid while the card is wide enough for it, and one chart in its
+  // place below that (live/hpanes-controller.ts).
+  if (horizontalPanes(opts.spec)) return mountHorizontalPanes(container, opts, cardHeight);
   // Small-multiples figures take a separate mount path (a responsive per-pane grid) so the
   // heavily-tuned single-chart body stays untouched.
   if (opts.spec.small_multiples) return mountFigure(container, opts, cardHeight);

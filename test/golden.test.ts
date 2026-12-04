@@ -11,7 +11,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderChart, renderFigure, TOTAL_SERIES_KEY } from "../src/engine/index";
-import { mountChart } from "../src/engine/render-live";
+import { mountChart, computeChartHeight } from "../src/engine/render-live";
+import { fallbackSpec } from "../src/engine/horizontal-panes";
 import type { FigureRenderResult, FigurePane } from "../src/engine/index";
 import { buildStackedMarks } from "../src/engine/marks/stacked";
 import type { PreparedRow, MarkLayers } from "../src/engine/marks/index";
@@ -2137,5 +2138,33 @@ describe("golden figure — horizontal panes", () => {
     const fig = renderFigure(spec, rows, { width: 720, document });
     expect(fig.panes.map((p) => p.value)).toEqual(["presub", "postsub"]);
     await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-sections.golden.svg");
+  });
+
+  it("the narrow live fallback, facet = series: grouped bars and pane-coloured total lines (State of Tariffs)", async () => {
+    // The archive spec with the per-pane total lines State of Tariffs injects, drawn as the live card
+    // draws it below the panes' width: the fallback spec, at the mount's own height, 400px wide.
+    const sot = JSON.parse(readFixture("./fixtures/sot-consumer-prices-2026072409/spec.json")) as ChartSpec;
+    const spec: ChartSpec = {
+      ...sot,
+      annotations: {
+        xAxis: [
+          { x: "0.79", label: "Total {value}%", facet: "presub", color: "grey" },
+          { x: "0.67", label: "Total {value}%", facet: "postsub", color: "grey" },
+        ],
+      },
+    };
+    const rows = parseCsv("./fixtures/sot-consumer-prices-2026072409/data.csv");
+    const fb = fallbackSpec(spec, rows, "grouped");
+    const { svg } = renderChart(fb.spec, fb.rows, {
+      width: 400,
+      height: computeChartHeight(fb.spec, fb.rows),
+      heightFromModel: true,
+      paletteSeries: fb.paletteSeries,
+      document,
+    });
+    const text = [...svg.querySelectorAll("text")].map((el) => el.textContent);
+    expect(text).toContain("Pre-substitution: Total 0.79%");
+    expect(text).toContain("Post-substitution: Total 0.67%");
+    await expect(svg.outerHTML).toMatchFileSnapshot("./fixtures/hpanes-fallback-grouped.golden.svg");
   });
 });

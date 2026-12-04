@@ -85,8 +85,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   pane's rows is one row per section in every pane), so a pane whose rows reach the sections in
   another order still puts each bar beside its own section header and label. `FigurePane` gains
   `rowOrder`, `rowSectionOf` and `titleDx`, `FigureRenderResult` gains `paneHeights`, and
-  `figurePaneHeight` takes the rows. `mountChart` draws them in one row at any width (no column
-  reflow), each pane titled at its plot's left edge in section-header type (13px bold), the plots
+  `figurePaneHeight` takes the rows. `mountChart` draws them in one row (no column reflow), each
+  pane titled at its plot's left edge in section-header type (13px bold), the plots
   level however the titles wrap, and hovers
   them as one figure: a row hovered in any pane is shaded in every pane, its label bolded, each pane
   showing its own value on that row (a pill, or the card on a stack that hovers with one; a pane
@@ -96,6 +96,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   at each plot's left edge with the plots level, at the rows' height (growing the image with the
   rows). A frame's `fitRows` fits the panes' rows to the frame as it does a single horizontal
   chart's; `fillPanes` has no effect on them. `RenderOptions` gains `rowsMaxHeight` for this.
+  When `columns.series` is the facet column, a live card narrower than the panes need (the label
+  column, 160px a pane, 20px between) draws one grouped horizontal bar chart in their place, and
+  the panes again 24px wider than that: a bar per pane in each row in its pane's colour, the legend
+  naming the panes by their titles, each facet-scoped `annotations.xAxis` line full height in its
+  pane's colour with the pane title before its label. The header, title selectors, legend pins,
+  `screenChrome`, `cardHeight` and `setHover` / `clearHover` carry across the switch, and
+  `onRender` reports the one chart. The PNG export always draws the panes.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains

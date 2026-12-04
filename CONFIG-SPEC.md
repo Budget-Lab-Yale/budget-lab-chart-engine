@@ -1367,7 +1367,9 @@ The panes sit side by side in one row, in `pane_order`:
 
 `renderFigure`, `mountChart` and the PNG export draw horizontal panes. In the live mount:
 
-- **One row.** The panes stay in one row at any width; the grid does not reflow them into more rows.
+- **One row.** The grid does not reflow the panes into more rows. When `columns.series` is the facet
+  column, a card narrower than the panes need draws one chart in their place (see **Narrow cards**
+  below).
 - **Pane titles.** Each pane's title (`small_multiples.pane_titles`, else the facet value) sits above
   it in section-header type (13px bold, the heading colour), starting at its plot's left edge.
   However many lines the titles wrap to, every pane's plot starts at the same height.
@@ -1381,6 +1383,23 @@ The panes sit side by side in one row, in `pane_order`:
   pointer is on that pane), and the other panes show it. Where only some of a row's cells in a pane
   are blank (a grouped bar missing one series), that pane still shades the row and pills the other
   series. Pinning a legend series dims the other series in every pane.
+
+**Narrow cards.** The panes need the label column, 160px for each pane and 20px between panes. When
+`columns.series` is the facet column, a live card narrower than that draws one horizontal bar chart
+in their place, and draws the panes again once the card is at least 24px wider than that:
+
+- Each row holds one bar per pane, side by side in `pane_order`, each in the colour its pane draws
+  it in. A `stacked` chart draws these as bars, not as one stack. With `columns.section`, the rows
+  sit in their sections as on a single chart.
+- The legend names each pane by its title.
+- An `annotations.xAxis` line with `facet` runs the full height in its pane's colour, in place of its
+  own `color`, and its label starts with the pane title: `Total {value}%` at `x: "1.9"` on a pane
+  titled "Pre-substitution" reads "Pre-substitution: Total 1.9%". A line without `facet` draws as on
+  a single chart.
+- The header and its title selectors, the legend's pins, `screenChrome` and `cardHeight` carry
+  across the switch, and `setHover` / `clearHover` drive whichever is drawn. `onRender` reports the
+  one chart, with no `facet`.
+- The PNG export always draws the panes.
 
 The PNG export draws them as the live mount does at full width:
 
@@ -1600,7 +1619,7 @@ no callback wired through JavaScript at mount time.
 | event | callback | fires | frequency note |
 |---|---|---|---|
 | Hover | `onHover` | Every chart type that hovers — all but `timeline` — standalone and faceted, whether or not a card is drawn (a coordinated small-multiples pane, `chrome.tooltip: false`). `ctx.kind` names the hover; see the payloads below. | Fires on every `pointermove` (on a scatter point or a treemap tile, once, when the pointer enters it), and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, or a title-selector reselect) or the mount's teardown ends the hovered chart's wiring under a still pointer. Consumers wanting less than that should debounce/throttle themselves. |
-| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
+| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**, except [horizontal panes](#horizontal-panes) a narrow card draws as one chart, which fire once. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
 | Legend select | `onLegendSelect` | Any chart with a legend. Reports the full active/dimmed series set. | Fires on a pin (click), **and also on hover, focus, blur, and the reset button** — issue #30's own gloss for this is "pin/**dim**", so hover-firing is intended, not a bug. A consumer that only cares about pins should debounce or de-duplicate. Pins survive the mount's own redraws (a resize, a title-selector reselect), except that moving a selector with `column` to another option clears them (see **Filtering rows**). A redraw whose legend no longer has a pinned row drops that pin and fires once with the active set that remains, even when that redraw's `onRender` throws, unless that `onRender` tore the mount down. |
 
 **`onHover`'s payload** carries a `kind` naming the hover, and per kind:
@@ -1626,7 +1645,8 @@ gates each payload. On [horizontal panes](#horizontal-panes) a hover reports the
 whichever pane the pointer is on.
 
 **`onRender`'s context** is `{ svg, phase, plot, xToPx, yToPx }`, plus `facet`, the pane's facet
-value, on each call a small-multiples figure makes per pane. It is for a host placing its own
+value, on each call a small-multiples figure makes per pane (not on the one chart a narrow card draws
+in place of horizontal panes). It is for a host placing its own
 overlay on the chart:
 
 - `plot` is the plot area, `{ x, y, width, height }` in the svg's own coordinates.

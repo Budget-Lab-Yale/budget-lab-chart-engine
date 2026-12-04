@@ -14,6 +14,7 @@ vi.mock("../src/embed/export-png", async (importOriginal) => {
 
 import { mountChart, CARD_HEIGHT_MIN_PLOT, type MountOptions } from "../src/engine/render-live";
 import { buildExportSvg, exportChartPng } from "../src/embed/export-png";
+import { panesRequiredWidth, HPANE_HYSTERESIS_PX } from "../src/engine/horizontal-panes";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -468,7 +469,7 @@ describe("CONFIG-SPEC Customisation: cardHeight scope", () => {
     expect(cardOf(fitted).getBoundingClientRect().height).toBe(700);
   });
 
-  it("horizontal panes: one row whatever the width, every pane takes one height so the card comes to the target", async () => {
+  it("horizontal panes: every pane takes one height so the card comes to the target; so does a narrow card's one chart", async () => {
     mockLayout();
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
     chromeAt = (w) => (w < 500 ? 130 : 100);
@@ -479,6 +480,10 @@ describe("CONFIG-SPEC Customisation: cardHeight scope", () => {
     const rows = ["a", "b", "c"].flatMap((pane, p) =>
       ["Food", "Energy", "Housing"].map((category, i) => ({ category, pane, value: String(1 + i + p) })),
     ) as unknown as TidyRow[];
+    // 400px is narrower than the three panes need, 720px wide enough to come back to them.
+    const need = panesRequiredWidth(spec, rows);
+    expect(need).toBeGreaterThan(400);
+    expect(need + HPANE_HYSTERESIS_PX).toBeLessThanOrEqual(720);
     const plain = paneSvgs(mount(spec, rows)).map(heightOf);
     expect(new Set(plain).size).toBe(1);
     expect(plain[0]).not.toBe(600);
@@ -486,9 +491,15 @@ describe("CONFIG-SPEC Customisation: cardHeight scope", () => {
     const host = mount(spec, rows, { cardHeight: 700 });
     expect(paneSvgs(host).map(heightOf)).toEqual([600, 600, 600]);
     expect(cardOf(host).getBoundingClientRect().height).toBe(700);
-    // Narrow: still one row of panes, so the plot gives up only the chrome's extra line.
+    // Narrow: one chart in the panes' place, fitted to the target with the chrome's extra line.
     await resizeTo(host, 400);
-    expect(paneSvgs(host).map(heightOf)).toEqual([570, 570, 570]);
+    expect(paneSvgs(host)).toHaveLength(0);
+    expect(heightOf(chartSvg(host))).toBe(570);
+    expect(cardOf(host).getBoundingClientRect().height).toBe(700);
+    // Wide again: the panes, fitted again.
+    await resizeTo(host, 720);
+    expect(chartSvg(host)).toBeNull();
+    expect(paneSvgs(host).map(heightOf)).toEqual([600, 600, 600]);
     expect(cardOf(host).getBoundingClientRect().height).toBe(700);
   });
 
