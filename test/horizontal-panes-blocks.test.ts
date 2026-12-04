@@ -20,6 +20,7 @@ import { resolveColor } from "../src/engine/palette";
 import { renderFigure } from "../src/engine/index";
 import type { HoverCtx } from "../src/spec/hooks";
 import { validateChart } from "../src/spec/validate";
+import { LEGEND_RIGHT_MIN_CARD_WIDTH } from "../src/engine/legend-layout";
 import { sectionGapPx } from "../src/engine/axes";
 import { mockRect1to1 } from "./helpers/hover-harness";
 import { translateOf } from "./helpers/geometry";
@@ -472,6 +473,58 @@ describe("CONFIG-SPEC Horizontal panes: narrow cards, blocks keep the panes' ord
     const { m, panes } = await wideThenNarrow(SECTIONED, sectionedRows());
     expect(panes.labels).toEqual(["Cars", "Furniture", "Health", "Housing"]);
     expect(rowLabels(chartSvg(m.host)!)).toEqual([...panes.labels, ...panes.labels]);
+  });
+
+  for (const order of [["presub", "postsub"], ["postsub", "presub"]]) {
+  it(`a stack whose panes differ in sign (${order.join(", ")}): each block's shades, the legend and the net dots are its pane's`, async () => {
+    // Pane presub: Low positive, High negative. Pane postsub: both positive. Over the combined rows
+    // both sum positive, so one chart-wide ranking would shade presub's Low as postsub's and reverse
+    // the legend; a net dot belongs to presub's rows only, and the legend's Total row to a legend
+    // whose first pane draws them.
+    const spec = {
+      ...ALT, chartType: "stacked", annotations: undefined, series_order: ["Low", "High"],
+      barStack: { mono: { base: "blue" } },
+      small_multiples: { ...ALT.small_multiples, pane_order: order },
+    } as unknown as ChartSpec;
+    const value = (substitution: string, scenario: string, ci: number): string =>
+      String(substitution === "presub" ? (scenario === "Low" ? 1 + ci : -2 - ci) : 3 + ci + (scenario === "High" ? 1 : 0));
+    const rows = rowsOf(["presub", "postsub"].flatMap((substitution) =>
+      CATS.flatMap((category, ci) => ["Low", "High"].map((scenario) => ({ category, substitution, scenario, value: value(substitution, scenario, ci) }))),
+    ));
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+    const t = panesRequiredWidth(spec, rows);
+    const m = mount(spec, rows, { width: t + 100 });
+    // Every segment's series and fill (a pane's and a block's rows hold the same values).
+    const bars = (svg: SVGSVGElement): string[] =>
+      [...svg.querySelectorAll<SVGRectElement>('g[aria-label="bar"] rect')]
+        .map((r) => `${r.getAttribute("data-series")}:${(r.getAttribute("fill") ?? r.closest("g[fill]")?.getAttribute("fill") ?? "").toLowerCase()}`);
+    const dots = (svg: SVGSVGElement): number => svg.querySelectorAll("g.tbl-net-marker circle").length;
+    const [pa, pb] = paneSvgs(m.host) as [SVGSVGElement, SVGSVGElement];
+    const panes = { bars: [...bars(pa), ...bars(pb)].sort(), keys: legendKeys(m.host), dots: [dots(pa), dots(pb)] };
+    expect(new Set(panes.bars.filter((b) => b.startsWith("Low:"))).size, "precondition: the panes shade Low differently").toBe(2);
+    expect(panes.dots, "precondition: only presub draws net dots").toEqual(order[0] === "presub" ? [CATS.length, 0] : [0, CATS.length]);
+    await resizeTo(m, t - 1);
+    const svg = chartSvg(m.host)!;
+    expect(bars(svg).sort()).toEqual(panes.bars);
+    expect(legendKeys(m.host)).toEqual(panes.keys);
+    expect(dots(svg)).toBe(CATS.length);
+  });
+  }
+
+  it("the legend is the panes' top legend, never a right column, whatever legendPosition says", async () => {
+    // Long row labels put the threshold past the right-legend minimum card width.
+    const spec = { ...ALT, legendPosition: "right", annotations: undefined } as unknown as ChartSpec;
+    const rows = rowsOf((altRows() as unknown as Row[]).map((r) => ({ ...r, category: `${r.category}, household goods and related services` })));
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    expect(fallbackSpec(spec, rows, "blocks").spec.legendPosition).toBe("top");
+    const grouped = { ...spec, columns: { x: "category", facet: "scenario", series: "scenario", value: "value" } } as unknown as ChartSpec;
+    expect(fallbackSpec(grouped, rows, "grouped").spec.legendPosition).toBe("top");
+    const { m, t } = await wideThenNarrow(spec, rows);
+    expect(t - 1, "precondition: a card this wide could hold a right legend").toBeGreaterThanOrEqual(LEGEND_RIGHT_MIN_CARD_WIDTH);
+    expect(m.host.querySelector(".figure-legend-slot--right")).toBeNull();
+    expect(m.host.querySelector(".tbl-legend--vertical")).toBeNull();
+    expect(legendKeys(m.host)).toEqual(["Low", "High"]);
   });
 
   it("bars keep the series colours the panes draw; lines keep their own colour", async () => {

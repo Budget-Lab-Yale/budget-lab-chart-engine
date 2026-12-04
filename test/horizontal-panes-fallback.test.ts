@@ -360,6 +360,20 @@ describe("CONFIG-SPEC Horizontal panes: narrow fallback, columns.series is the f
     }
   });
 
+  it("a normalized stack coloured by its facet draws its panes at every width, never the grouped bars", async () => {
+    const spec = { ...BY_FACET, chartType: "stacked", barStack: { normalize: true }, value_suffix: "%", annotations: undefined } as unknown as ChartSpec;
+    const rows = byFacetRows();
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    expect(resolveHorizontalPaneLayout(spec, rows, 200)).toBe("panes");
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+    const m = mount(spec, rows, { width: 300 });
+    expect(chartSvg(m.host)).toBeNull();
+    expect(paneSvgs(m.host)).toHaveLength(2);
+    await resizeTo(m, 200);
+    expect(chartSvg(m.host)).toBeNull();
+    expect(paneSvgs(m.host)).toHaveLength(2);
+  });
+
   it("at panesRequiredWidth the panes are drawn, just above it too", () => {
     const rows = byFacetRows();
     const t = panesRequiredWidth(BY_FACET, rows);
@@ -605,6 +619,37 @@ describe("CONFIG-SPEC Horizontal panes: narrow cards, colour", () => {
   }
 });
 
+describe("CONFIG-SPEC Horizontal panes: narrow cards, one pane left", () => {
+  /** The one value line's stroke (a lone line draws as a dashed rule). */
+  const lineStroke = (svg: SVGSVGElement): string | undefined =>
+    svg.querySelector('g[aria-label="rule"][stroke-dasharray]')?.getAttribute("stroke")?.toLowerCase();
+  const ONE = {
+    ...BY_FACET, series_colors: undefined,
+    small_multiples: { ...BY_FACET.small_multiples, pane_order: ["presub"] },
+    annotations: { xAxis: [BY_FACET.annotations!.xAxis![0]!] },
+  };
+  it("bar_color: the bars are painted it, as the pane paints them, and the pane's line takes it", () => {
+    const spec = { ...ONE, bar_color: "red" } as unknown as ChartSpec;
+    const rows = byFacetRows();
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    const m = mount(spec, rows, { width: panesRequiredWidth(spec, rows) - 1 });
+    const svg = chartSvg(m.host)!;
+    const red = resolveColor("red")!.toLowerCase();
+    expect(new Set(bars(svg).map((b) => b.fill))).toEqual(new Set([red]));
+    expect(lineStroke(svg)).toBe(red);
+  });
+
+  it("category_colors: the bars take their categories' colours and the line keeps its own colour", () => {
+    const spec = { ...ONE, category_colors: { Food: "red", Energy: "teal" } } as unknown as ChartSpec;
+    const rows = byFacetRows();
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    const m = mount(spec, rows, { width: panesRequiredWidth(spec, rows) - 1 });
+    const svg = chartSvg(m.host)!;
+    expect(new Set(bars(svg).map((b) => b.fill))).toContain(resolveColor("teal")!.toLowerCase());
+    expect(lineStroke(svg)).toBe(resolveColor("grey")!.toLowerCase());
+  });
+});
+
 describe("CONFIG-SPEC Horizontal panes: narrow cards, order and legend", () => {
   it("the rows come in the panes' order, sections included, and the legend in the panes' order", async () => {
     // A's rows First/Second, B's Second/First; pane_order draws B first, so the panes read Second/First.
@@ -656,6 +701,25 @@ describe("CONFIG-SPEC Horizontal panes: narrow cards, lines", () => {
     await resizeTo(m, t + HPANE_HYSTERESIS_PX);
     expect(paneSvgs(m.host)).toHaveLength(2);
     expect(m.host.querySelector(key)?.classList.contains("is-pinned")).toBe(true);
+  });
+
+  it("legend-keyed lines of two panes sharing a label are prefixed with their pane titles, one legend row each", () => {
+    const spec = {
+      ...BY_FACET,
+      annotations: { xAxis: [
+        { x: "1.9", label: "Target", facet: "presub", legend: true },
+        { x: "2.4", label: "Target", facet: "postsub", legend: true },
+      ] },
+    } as ChartSpec;
+    const rows = byFacetRows();
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    expect(fallbackSpec(spec, rows, "grouped").spec.annotations!.xAxis!.map((l) => l.label)).toEqual([
+      "Pre-substitution: Target", "Post-substitution: Target",
+    ]);
+    const m = mount(spec, rows, { width: panesRequiredWidth(spec, rows) - 1 });
+    expect(chartSvg(m.host)).not.toBeNull();
+    const keys = [...m.host.querySelectorAll<HTMLElement>(".tbl-legend-item[data-annotation]")].map((b) => b.textContent?.trim());
+    expect(keys).toEqual(["Pre-substitution: Target", "Post-substitution: Target"]);
   });
 
   it("a {value} in a pane title is drawn as written, before the line's own substituted label", () => {

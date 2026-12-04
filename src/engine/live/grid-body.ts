@@ -3,6 +3,7 @@
 // mountFigure draws one for its whole life; the horizontal-panes controller draws one while the card
 // is wide enough for its panes (live/hpanes-controller.ts). Moved from mountFigure in render-live.ts.
 import type { TidyRow } from "../../data/index.js";
+import type { HoverCtx } from "../../spec/hooks.js";
 import { resolveColumns } from "../../spec/columns.js";
 import { rowsInSectionOrder } from "../../spec/section-key.js";
 import { filterRowsBySelections, hasRowFilter } from "../../spec/title.js";
@@ -434,7 +435,12 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
         }),
         hooks: opts.hooks,
         facet: pane.value,
-        onHover: hoverNotifier,
+        // The pointer resolving on any pane takes the figure's hover from a programmatic one, on a
+        // figure that does not coordinate too (where no bus `emit` runs).
+        onHover: (c: HoverCtx | null) => {
+          if (c) yieldToPointer();
+          hoverNotifier(c);
+        },
         ...(coordinated ? { onResolve: (key: unknown) => emit(idx, key) } : {}),
       }, {
         onPillDriver: (d) => { pillDrivers.push(d); pills = d; },

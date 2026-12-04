@@ -129,13 +129,13 @@ export function createChartBody(
   shell: CardShell,
   opts: MountOptions,
   cardHeight: number | undefined,
-  { paletteSeries, blockOf }: { paletteSeries?: string[]; blockOf?: BlockOf } = {},
+  { paletteSeries, blockOf, stackPaneOf }: { paletteSeries?: string[]; blockOf?: BlockOf; stackPaneOf?: (section: string) => string } = {},
 ): ChartBody {
   const { spec, rows, width: initialWidth } = opts;
   const { doc, card, life, hoverNotifier, selections, legendSlot } = shell;
   // See MountOptions.tooltipContainer for why body is the default rather than `container` itself.
   const tooltipContainer = opts.tooltipContainer ?? doc.body;
-  const palette = paletteSeries ? { paletteSeries } : {};
+  const palette = { ...(paletteSeries ? { paletteSeries } : {}), ...(stackPaneOf ? { stackPaneOf } : {}) };
 
   // A selector with `column` filters the rows drawn (spec/title.ts filterRowsBySelections). Every
   // render is handed the live `selections`; a row-sized chart's height and the legend position are

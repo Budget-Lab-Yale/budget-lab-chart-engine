@@ -221,6 +221,11 @@ export interface RenderOptions {
    *  sharedPaneSeries), so a grouped row's sub-row slots and the grouped-or-single decision are the
    *  same in every pane. Absent → the pane's own series. */
   sharedSeries?: string[];
+  /** The horizontal-panes "blocks" fallback (horizontal-panes.ts FallbackChart.paneOf): a block (the
+   *  `columns.section` value) -> the pane it stands for, so a stack's mono shades, legend order and
+   *  net dots are each pane's, made over its own rows as the panes make them. Engine-internal: set
+   *  by the live narrow fallback only. Absent → over the whole chart. */
+  stackPaneOf?: (section: string) => string;
 }
 
 function uniqueSeries(rows: PreparedRow[]): string[] {
@@ -1315,6 +1320,7 @@ function assemblePaneResult(
     ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
     ...(opts.sharedSectionOf ? { sharedSectionOf: opts.sharedSectionOf } : {}),
     ...(opts.sharedSeries ? { sharedSeries: opts.sharedSeries } : {}),
+    ...(opts.stackPaneOf ? { stackPaneOf: opts.stackPaneOf } : {}),
     // Programmatic render hooks (spec/hooks.ts) — only `valueLabel` is consumed by mark builders.
     ...(opts.hooks ? { hooks: opts.hooks } : {}),
   });

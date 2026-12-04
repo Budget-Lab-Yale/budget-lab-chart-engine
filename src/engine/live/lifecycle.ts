@@ -44,6 +44,9 @@ function hoverNotifierFor(
   return (ctx) => {
     const teardownEnd = isDisposed() && ctx === null && hostHovering;
     if (isDisposed() && !teardownEnd) return;
+    // A null with nothing hovering ends nothing (a pointermove in the plot margins): the host hears
+    // one null per hover, when it ends.
+    if (ctx === null && !hostHovering) return;
     hostHovering = ctx !== null;
     notify(card, "tbl-hover", ctx, onHover, isDisposed, teardownEnd);
   };

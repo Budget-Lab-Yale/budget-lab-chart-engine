@@ -101,18 +101,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   column, 160px a pane, 20px between) draws one grouped horizontal bar chart in their place, and
   the panes again 24px wider than that: the panes' row and legend order, a bar per pane in each row
   in its series colour (series colours too where the panes paint one colour: `bar_color`,
-  `category_colors`, a mono stack), the legend naming the panes by their titles unless
-  `series_labels` names them, each facet-scoped `annotations.xAxis` line full height in its bars'
-  colour with the pane title before its label (a line keyed in the legend keeps its label). The
+  `category_colors`, a mono stack; with one pane drawn, its bars as that pane paints them), the
+  legend naming the panes by their titles unless `series_labels` names them, each facet-scoped
+  `annotations.xAxis` line full height in its bars' colour (its own under `category_colors` with
+  one pane drawn) with the pane title before its label (a line keyed in the legend keeps its label,
+  unless a keyed line of another pane shares it). A normalized stack has no such chart: its panes
+  are drawn at every width. The
   header, title selectors, legend pins, `screenChrome`, `cardHeight` and `setHover` /
   `clearHover` carry across the switch; a hover there reports no `facet`, `setHover` ignores
   `opts.facet`, and `onRender` reports the one chart. Otherwise the narrow card draws one sectioned
   chart with a block of rows per pane, headed by its title ("pane title · section label" per section
   with `columns.section`), each block's rows in the panes' order with the series as the panes draw
-  and colour them; each facet-scoped `annotations.xAxis` line keeps its colour and label and spans
+  and colour them (a stack's mono shades, legend order and net dots decided per pane, as the panes
+  decide them); each facet-scoped `annotations.xAxis` line keeps its colour and label and spans
   only its pane's block (once per block with sections, labelled in the first), never the gap between
   blocks; a hover reports the block's pane as `facet` (and `section`), and `setHover`'s `opts.facet`
-  picks the block. The PNG export always draws the panes.
+  picks the block. Either narrow chart has the panes' top legend, whatever `legendPosition` says.
+  The PNG export always draws the panes.
 
 ### Changed
 - For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains
@@ -122,6 +127,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `hooks.tooltip` is now called on the continuous-x, histogram, scatter and treemap cards too, where
   `ctx.category` is the card's header text (the tile's name on a treemap). What any figure draws,
   its hover card included, is unchanged, live and in the PNG.
+- `onHover` and `tbl-hover` send one `null` when a hover ends, not one on every pointer move in the
+  plot margins (the band hover sent those before this release).
+- The exported `RenderOptions` type gains `rowsMaxHeight`, `hideCategoryLabels`, `categoryGutter`,
+  `sharedRowOrder`, `sharedSectionKeyed`, `sharedSectionOf`, `sharedSeries` and `stackPaneOf`, set by
+  the engine for horizontal panes and their narrow chart; a caller of `renderChart` leaves them
+  unset. `TooltipHookCtx.kind` is required: a TypeScript host that builds a `TooltipHookCtx` itself
+  must set it.
+
+### Upgrading
+- No published figure's drawing changes, live or in the PNG: every new behaviour is gated on a new
+  field, option or chart shape (`columns.facet` on a horizontal bar or stack was rejected before
+  this release), and no golden SVG or export hash pin moved.
+- `dist/embed/live.js` grows from 1,118,806 to 1,443,890 bytes minified (+325,084, +29 %) and from
+  401,442 to 452,780 bytes gzipped (+51,338, +13 %), measured with `npm run build` at main 475536c
+  and at this release. The precompiled validators are most of it.
+- `onHover` and `tbl-hover` now fire on every chart type that hovers, not only band hovers: a host
+  should read `ctx.kind` (see **Changed**).
 
 ## [1.21.0] - 2026-12-01
 

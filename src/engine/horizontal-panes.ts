@@ -18,7 +18,7 @@ import { horizontalLeftGutter, FACETED_CAT_LABEL_PX, SECTION_LABEL_INDENT } from
 import { drawnRowOrder } from "./pane";
 import { normalizeSpec } from "./util";
 import { SHARED_LABELLESS_MARGIN_LEFT, TBL } from "./theme";
-import { resolveAccentColor } from "./palette";
+import { resolveAccentColor, resolveColor } from "./palette";
 import { xMarkerLabel, type InternalXMarker } from "../spec/annotations";
 import { filterRowsBySelections, hasRowFilter } from "../spec/title";
 
@@ -136,18 +136,22 @@ export function panesRequiredWidth(spec: ChartSpec, rows: TidyRow[]): number {
 /** What a horizontal-panes card `width` px wide draws: `"panes"`, or below panesRequiredWidth the
  *  fallback, `"grouped"` when `columns.series` is the facet column and `"blocks"` otherwise. `current`
  *  is what the card draws now: a card drawing a fallback keeps it below panesRequiredWidth +
- *  HPANE_HYSTERESIS_PX. */
+ *  HPANE_HYSTERESIS_PX. A normalized stack (`barStack.normalize`) whose series is the facet draws its
+ *  panes at every width: each pane is one series, a 100% bar in every row, and grouped bars have no
+ *  form that keeps that (they would draw the raw values under the stack's percent axis). */
 export function resolveHorizontalPaneLayout(
   spec: ChartSpec,
   rows: TidyRow[],
   width: number,
   current?: "panes" | "grouped" | "blocks",
 ): "panes" | "grouped" | "blocks" {
+  const cols = resolveColumns(normalizeSpec(spec), rows);
+  const grouped = cols.series != null && cols.series === cols.facet;
+  if (grouped && spec.chartType === "stacked" && spec.barStack?.normalize === true) return "panes";
   const required = panesRequiredWidth(spec, rows);
   const limit = current != null && current !== "panes" ? required + HPANE_HYSTERESIS_PX : required;
   if (width >= limit) return "panes";
-  const cols = resolveColumns(normalizeSpec(spec), rows);
-  return cols.series != null && cols.series === cols.facet ? "grouped" : "blocks";
+  return grouped ? "grouped" : "blocks";
 }
 
 /** What fallbackSpec returns: the one chart's spec and rows, and `paletteSeries`, the figure's series
@@ -161,6 +165,9 @@ export interface FallbackChart {
   paletteSeries: string[];
   blocks?: Map<string, { facet: string; section?: string }>;
   rowOrder?: string[];
+  /** `"blocks"`: every block value the rows hold (drawn or not) -> its pane, for
+   *  RenderOptions.stackPaneOf. */
+  paneOf?: (block: string) => string;
 }
 
 /** The chart a narrow card draws in place of horizontal panes (`layout` from
@@ -221,20 +228,38 @@ export function fallbackSpec(
   // title-selector accent on a lone series).
   const highlight = spec.highlightSeries?.length ? new Set(spec.highlightSeries) : null;
   const accent = seriesOrder.length === 1 && !groups?.has(seriesOrder[0]!) ? resolveAccentColor(spec, selections) : undefined;
+  // One pane left draws single-series bars, which take `bar_color` (under the accent) and
+  // `category_colors` as the pane does: the line takes `bar_color`, and keeps its own `color` under
+  // `category_colors` (no one colour is its bars').
+  const single = seriesOrder.length === 1;
   const paint = (v: string): string | undefined => {
     if (highlight && !highlight.has(v)) return TBL.color.annotationDim;
-    return accent ?? colors.get(v);
+    if (single && spec.category_colors) return undefined;
+    return accent ?? (single ? resolveColor(spec.bar_color) : undefined) ?? colors.get(v);
   };
 
   const inScope = <T extends { facet?: string }>(list: T[] | undefined): T[] | undefined =>
     list?.filter((m) => m.facet == null || drawn.has(m.facet));
-  const recolour = (list: XAxisMarker[] | undefined): XAxisMarker[] | undefined =>
-    inScope(list)?.map((m) => {
+  // Legend-keyed facet-scoped lines that share a label: one legend row would key every pane's line
+  // with the first one's swatch, so each is prefixed (and keyed apart) as an unkeyed line is.
+  const sharedKeyLabels = (list: XAxisMarker[] | undefined): Set<string> => {
+    const seen = new Set<string>();
+    const shared = new Set<string>();
+    for (const m of inScope(list) ?? []) {
+      if (m.facet == null || m.legend !== true || !m.label) continue;
+      if (seen.has(m.label)) shared.add(m.label);
+      seen.add(m.label);
+    }
+    return shared;
+  };
+  const recolour = (list: XAxisMarker[] | undefined): XAxisMarker[] | undefined => {
+    const shared = sharedKeyLabels(list);
+    return inScope(list)?.map((m) => {
       if (m.facet == null) return m;
       const { facet: v, value_format: _fmt, ...rest } = m;
       const color = paint(v);
       const out: XAxisMarker = { ...rest, ...(color ? { color } : {}) };
-      if (m.label && m.legend === true) {
+      if (m.label && m.legend === true && !shared.has(m.label)) {
         // The legend row's identity is its label: unchanged, so a pin carries across the swap.
         if (m.value_format) out.value_format = m.value_format;
       } else if (m.label) {
@@ -244,8 +269,10 @@ export function fallbackSpec(
       }
       return out;
     });
+  };
 
-  const out: ChartSpec = { ...spec, series_order: seriesOrder, series_labels: seriesLabels };
+  // The panes' only legend slot is the top one (a single chart could put it on the right, reversed).
+  const out: ChartSpec = { ...spec, series_order: seriesOrder, series_labels: seriesLabels, legendPosition: "top" };
   if (spec.chartType === "stacked") {
     out.chartType = "bar";
     delete out.barStack;
@@ -363,7 +390,8 @@ function blocksFallback(spec: ChartSpec, rows: TidyRow[], selections: Record<str
       return own.map((k, i) => ({ ...(i === 0 ? line : bare), _block: k }));
     });
 
-  const out: ChartSpec = { ...spec, section_order: sectionOrder, section_labels: sectionLabels };
+  // The panes' only legend slot is the top one (a single chart could put it on the right, reversed).
+  const out: ChartSpec = { ...spec, section_order: sectionOrder, section_labels: sectionLabels, legendPosition: "top" };
   if (cols.series != null) {
     const series = cols.series;
     const present = new Set(kept.filter((r) => drawn.has(r[facet] as string)).map((r) => (r[series] as string | undefined) ?? ""));
@@ -382,7 +410,9 @@ function blocksFallback(spec: ChartSpec, rows: TidyRow[], selections: Record<str
   if (spec.xAxisPolicy?.markers) out.xAxisPolicy = { ...spec.xAxisPolicy, markers: scoped(spec.xAxisPolicy.markers) };
   if (spec.yAxisPolicy?.markers) out.yAxisPolicy = { ...spec.yAxisPolicy, markers: inScope(spec.yAxisPolicy.markers) };
   if (spec.overlays) out.overlays = inScope(spec.overlays);
-  return { spec: out, rows: paneRows, paletteSeries: figureSeries, blocks, rowOrder: order.categories };
+  const paneOfBlock = new Map(paneRows.map((r) => [r[blockCol] as string, r[facet] as string] as const));
+  const paneOf = (block: string): string => paneOfBlock.get(block) ?? block;
+  return { spec: out, rows: paneRows, paletteSeries: figureSeries, blocks, rowOrder: order.categories, paneOf };
 }
 
 /** The row `setHover(category, { facet })` draws on the `"blocks"` fallback `fb`: `category` in the

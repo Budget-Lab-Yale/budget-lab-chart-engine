@@ -66,7 +66,11 @@ export function mountHorizontalPanes(
       shell,
       { ...opts, spec: fb.spec, rows: fb.rows, height: undefined },
       cardHeight,
-      { paletteSeries: fb.paletteSeries, ...(blocks ? { blockOf: (s: string) => blocks.get(s) } : {}) },
+      {
+        paletteSeries: fb.paletteSeries,
+        ...(blocks ? { blockOf: (s: string) => blocks.get(s) } : {}),
+        ...(fb.paneOf ? { stackPaneOf: fb.paneOf } : {}),
+      },
     );
     return chart;
   };

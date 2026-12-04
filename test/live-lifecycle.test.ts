@@ -541,7 +541,7 @@ describe("T2.8 item 1: a teardown from a hover-time callback leaves no card", ()
     ...stack(faceted), chartType: "dotplot",
   }) as unknown as ChartSpec;
 
-  function mountAndHover(spec: ChartSpec, r: TidyRow[], faceted: boolean, mark: string, via: "onHover" | "tooltip") {
+  function mountAndHover(spec: ChartSpec, r: TidyRow[], faceted: boolean, mark: string, via: "onHover" | "tooltip" | "tooltipHeader") {
     const host = document.createElement("div");
     document.body.append(host);
     let teardown = (): void => {};
@@ -551,6 +551,7 @@ describe("T2.8 item 1: a teardown from a hover-time callback leaves no card", ()
       spec, rows: r, width: faceted ? 838 : 720, height: faceted ? 420 : 400,
       ...(via === "onHover" ? { onHover: (c: BandHoverCtx | null) => { if (c) fire(); } } : {}),
       ...(via === "tooltip" ? { hooks: { tooltip: () => { fire(); return null; } } } : {}),
+      ...(via === "tooltipHeader" ? { hooks: { tooltipHeader: () => { fire(); return null; } } } : {}),
     } as MountOptions);
     const svg = host.querySelector<SVGSVGElement>(faceted ? ".figure-pane svg" : ".figure-canvas svg")!;
     mockRect1to1(svg);
@@ -568,6 +569,11 @@ describe("T2.8 item 1: a teardown from a hover-time callback leaves no card", ()
     it(`${path} stack: a teardown in hooks.tooltip leaves no card`, () => {
       const m = mountAndHover(stack(faceted), rows(faceted), faceted, BAR_MARK, "tooltip");
       expect(m.armed(), "precondition: the tooltip hook fired").toBe(false);
+      expect(cardShown()).toBe(false);
+    });
+    it(`${path} stack: a teardown in hooks.tooltipHeader leaves no card`, () => {
+      const m = mountAndHover(stack(faceted), rows(faceted), faceted, BAR_MARK, "tooltipHeader");
+      expect(m.armed(), "precondition: the tooltipHeader hook fired").toBe(false);
       expect(cardShown()).toBe(false);
     });
     it(`${path} dot plot: a teardown in hooks.tooltip leaves no card`, () => {

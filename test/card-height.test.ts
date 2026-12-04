@@ -163,6 +163,23 @@ describe("CONFIG-SPEC Customisation: cardHeight sizes the plot so the card comes
     expect(cardOf(host).getBoundingClientRect().height).toBe(600);
   });
 
+  it("a refit runs afterRender on the redraw and on the draw it replaces; onRender fires once", async () => {
+    mockLayout();
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;
+    const drawn: SVGSVGElement[] = [];
+    const phases: string[] = [];
+    const host = mount(LINE, LINE_ROWS, {
+      cardHeight: 600,
+      hooks: { afterRender: (svg) => { drawn.push(svg as SVGSVGElement); } },
+      onRender: ({ phase }) => { phases.push(phase); },
+    });
+    await Promise.resolve();
+    expect(drawn).toHaveLength(2);
+    expect(drawn[0]).not.toBe(chartSvg(host));
+    expect(drawn[1]).toBe(chartSvg(host));
+    expect(phases).toEqual(["mount"]);
+  });
+
   it("cardHeight refit converges within 2 draws per width change", async () => {
     mockLayout();
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeResizeObserver;

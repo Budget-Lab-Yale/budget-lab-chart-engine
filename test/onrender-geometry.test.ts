@@ -129,6 +129,16 @@ describe("CONFIG-SPEC Events: onRender carries the plot area and the scales", ()
     expect(yToPx!(y1!)).toBe(plot!.y);
   });
 
+  it("xToPx is the scale coordinate: an annotations.xAxis rule at that x is painted half a pixel off it", async () => {
+    const m = mount({ ...LINE, annotations: { xAxis: [{ x: "2025-03-01", label: "M" }] } } as ChartSpec, LINE_ROWS);
+    await flush();
+    const { svg, xToPx } = m.seen[0]!;
+    const rule = [...svg.querySelectorAll<SVGGElement>('g[aria-label="rule"]')]
+      .find((g) => g.querySelectorAll("line").length === 1 && Math.abs(Number(g.querySelector("line")!.getAttribute("x1")) - xToPx!("2025-03-01")!) < 1e-6);
+    expect(rule, "a rule whose line sits at xToPx").toBeDefined();
+    expect(translateOf(rule!)[0]).toBe(0.5);
+  });
+
   it("line chart: xToPx lands where setHover draws the crosshair guide for that x", async () => {
     const m = mount(LINE, LINE_ROWS);
     await flush();

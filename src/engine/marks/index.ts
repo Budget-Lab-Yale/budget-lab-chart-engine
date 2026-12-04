@@ -82,6 +82,10 @@ export interface MarkContext {
    *  drawn, set only when `section_order` leaves rows out. The shades are ranked over these, so a
    *  drawn series keeps the shade it has with that section drawn. Absent: ranked over the drawn rows. */
   monoBasis?: { seriesNames: string[]; dataInScope: PreparedRow[] };
+  /** The horizontal-panes "blocks" fallback (RenderOptions.stackPaneOf): a row's `_section` (its
+   *  block) -> the pane it stands for. The stacked builder then makes each sign-derived choice over
+   *  each pane's rows alone. Absent: over the whole chart. */
+  stackPaneOf?: (section: string) => string;
   /** Inner plot width in px (outer width minus left+right margins). Approximate — bar
    *  builders use this for px-based label-suppression logic. */
   plotWidth?: number;

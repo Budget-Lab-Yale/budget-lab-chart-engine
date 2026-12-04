@@ -1395,17 +1395,22 @@ grouped bars:
   by its series (the palette, `series_colors` keyed by the facet value, `series_groups`,
   `highlightSeries` dimming). Where the panes paint every bar in one colour or by category
   (`bar_color`, `category_colors`, a `barStack.mono` stack), the bars take the series colours
-  instead: one colour cannot tell the panes apart.
+  instead: one colour cannot tell the panes apart. With one pane drawn, its bars are painted as that
+  pane paints them, `bar_color` and `category_colors` included.
 - The legend lists the panes in the panes' legend order and names each by its title, unless
   `series_labels` has an entry for its facet value, which wins.
 - An `annotations.xAxis` line with `facet` runs the full height in the colour its pane's bars are
-  drawn, in place of its own `color`, and its label starts with the pane title: `Total {value}%` at
+  drawn, in place of its own `color` (with one pane drawn under `category_colors`, whose bars have
+  no one colour, it keeps its own), and its label starts with the pane title: `Total {value}%` at
   `x: "1.9"` on a pane titled "Pre-substitution" reads "Pre-substitution: Total 1.9%". A line keyed
   in the legend (`legend: true`) keeps its label, so its legend row, and a pin on it, carry across
-  the switch. A line whose pane a title selector leaves undrawn is not drawn. A line without `facet`
+  the switch, unless a keyed line of another pane shares that label: then each starts with its pane
+  title too and has a legend row of its own. A line whose pane a title selector leaves undrawn is not drawn. A line without `facet`
   draws as on a single chart.
 - A row spans every pane, so a hover reports no `facet` to `onHover`, and `setHover` ignores
   `opts.facet`.
+- A normalized stack (`barStack.normalize`) has no such chart: each of its panes is one series, a
+  100% bar in every row, which grouped bars cannot draw. Its panes are drawn at every width.
 
 Otherwise (`columns.series` another column, or none), that chart draws each pane as a block of rows:
 
@@ -1413,6 +1418,10 @@ Otherwise (`columns.series` another column, or none), that chart draws each pane
   [section](#section-axis-horizontal-charts) is. Its rows come in the panes' row order, each holding
   the series as the panes draw them (side by side, or one stack on a `stacked` chart), in the colours
   the panes draw them in. The legend lists the series in the panes' legend order.
+- On a `stacked` chart, what follows from the signs of the values is each pane's, as the pane
+  decides it over its own rows: a `barStack.mono` stack shades each block as its pane does, the
+  legend takes the first pane drawn's order, shades and net-dot "Total" row, and under
+  `netDisplay: auto` only the blocks of a pane that holds a negative value draw net dots.
 - With `columns.section`, each section of each pane is a block, the panes' sections in order within
   each pane, headed "pane title · section label" ("Pre-substitution · Durables").
 - An `annotations.xAxis` line with `facet` keeps its own colour and label, and runs only across its
@@ -1430,6 +1439,7 @@ Otherwise (`columns.series` another column, or none), that chart draws each pane
 
 Either way:
 
+- The legend is the panes' top legend, whatever `legendPosition` says.
 - The header and its title selectors, the legend's pins, `screenChrome` and `cardHeight` carry
   across the switch, and `setHover` / `clearHover` drive whichever is drawn. `onRender` reports the
   one chart, with no `facet`.
@@ -1440,7 +1450,9 @@ The PNG export draws them as the live mount does at full width:
 - **One row.** The panes sit side by side, 20px apart, across the frame's width, whatever that
   width.
 - **Pane titles.** The same titles, in the same type, starting at each plot's left edge, and
-  wrapped where the live title wraps: at spaces and after a hyphen inside a word. Every pane's plot
+  wrapped at spaces and after a hyphen inside a word. The live title can also break where these
+  rules do not reach (at other punctuation the browser breaks after), so a title close to its
+  pane's width can wrap differently in the PNG. Every pane's plot
   starts at the same height however many lines the titles wrap to.
 - **Height.** Each pane is drawn at the rows' height (with `min_plot_height`), so the image grows
   with the rows. A `frame` with `fitRows` compresses the panes' rows to fit the frame, as on a single
@@ -1560,7 +1572,8 @@ branch on `ctx.phase` and differ on purpose — but the size difference applies 
 does not.) Keep an
 `afterRender` mutation relative to the SVG's own dimensions if it must survive the trip, and check
 the download rather than assuming it matches. `test/hooks-export-parity.test.ts` gates all three:
-that the hook fires once per path and both SVGs carry its mutation, that a chart drawn live at 720px
+that the hook fires once per path and both SVGs carry its mutation (a live card under `cardHeight`
+that refits draws twice, and the hook runs on both draws: see `cardHeight`), that a chart drawn live at 720px
 hands it differently sized SVGs, and that the horizontal timeline and the treemap above hand it the
 same size.
 
@@ -1628,16 +1641,16 @@ as with no hook. Anything else is placed as written, unwrapped: where the export
 default row's long label (in a right-hand legend column, for one), the hook's markup is drawn on one
 line.
 
-**A throwing hook is handled inconsistently, not uniformly forbidden.** `tickLabel`, `valueLabel`
-and `afterRender` run inside the chart's draw, which catches the throw and shows it as an in-card
+**A throwing hook is handled inconsistently, not uniformly forbidden.** `tickLabel`,
+`positionTickLabel`, `valueLabel` and `afterRender` run inside the chart's draw, which catches the throw and shows it as an in-card
 `.figure-error`. `legendKey` runs after that, while the legend is built, and nothing catches it. A
 throw while `mountChart` is drawing the chart for the first time propagates out of `mountChart`
 itself: the card stays in the container with its chart and no legend, no teardown is returned, and
 the chart no longer redraws on a resize. A standalone chart no longer redraws on a title-selector
 change either; a small-multiples figure still does. A throw on a later redraw (a resize or a
 title-selector change) leaves that redraw's chart without a legend, and the error escapes the
-redraw uncaught. `tooltip` runs only during a hover, so it never throws out of `mountChart`; the
-error escapes the pointer event uncaught, and that move does not update the card. If no card was
+redraw uncaught. `tooltip` and `tooltipHeader` run only during a hover, so neither throws out of
+`mountChart`; the error escapes the pointer event uncaught, and that move does not update the card. If no card was
 showing, none appears. If one was, from an earlier move on which the hook returned, it stays on
 screen with that earlier move's content.
 
@@ -1686,7 +1699,9 @@ in place of horizontal panes). It is for a host placing its own
 overlay on the chart:
 
 - `plot` is the plot area, `{ x, y, width, height }` in the svg's own coordinates.
-- `xToPx(value)` and `yToPx(value)` return the svg coordinate a data value is drawn at. A continuous
+- `xToPx(value)` and `yToPx(value)` return the svg coordinate of a data value on the chart's scales.
+  Plot paints some marks half a pixel off that coordinate (an `annotations.xAxis` rule, for one), to
+  land strokes on whole pixels. A continuous
   axis takes a number (epoch ms on a date axis) or, on the x-axis, a string in the axis' own format
   (`"2025-03-01"`). A categorical axis takes the category, the raw data value `onHover` reports, and
   returns the centre of its band; where a category repeats across sections, the first section's
@@ -1715,7 +1730,7 @@ causes: with the pointer on the chart, the teardown sends `onHover(null)` and it
 `tbl-hover` with `detail: null`, both, including when it was called from inside another callback.
 Teardown leaves the card on the page, so this covers a click on its legend or title selector too.
 A teardown from inside a hook (`tickLabel`, `afterRender` or `legendKey` during a redraw,
-`tooltip` during a hover) or from inside `onHover` stops the redraw or hover where it is: nothing
+`tooltip` or `tooltipHeader` during a hover) or from inside `onHover` stops the redraw or hover where it is: nothing
 further is drawn and no hover card is shown. After `tickLabel` or `afterRender` the previous chart
 stays; after `legendKey` the new chart is already in place, without its legend.
 `test/live-lifecycle.test.ts` and `test/hover-detach.test.ts` gate it.
@@ -1727,8 +1742,8 @@ also carries two methods that draw the chart's hover from outside, for a cursor 
 separate charts:
 
 - `setHover(target, opts?)` draws the crosshair, guide or band highlight where the pointer at
-  `target` would. On a temporal, quarterly or numeric x-axis the target is an x value, a number or a
-  string in the axis' own format, and the crosshair snaps to the nearest data x as the pointer's
+  `target` would. On a temporal, quarterly or numeric x-axis the target is an x value, a number
+  (epoch milliseconds on a temporal axis) or a string in the axis' own format, and the crosshair snaps to the nearest data x as the pointer's
   does. On a categorical x-axis it is a category, the raw data value `onHover` reports; where a
   category repeats across sections, the first section's row is drawn. A histogram takes an x value
   and shades the bin holding it: a bin holds its lower edge and not its upper one, except the last
@@ -1784,7 +1799,8 @@ or a second legend row takes its space from the plot. It measures again after ev
 whenever the card's size changes at the width already drawn (a web font arriving, or a title that
 wraps where the chart is held at its minimum width); a refit there reports `onRender` with phase
 `"resize"`. A redraw it makes for the fit fires no `onRender` of its own: the host still gets one per
-mount, resize or reselect, with the svg that stays. It measures the card's content, not its box, so
+mount, resize or reselect, with the svg that stays. An `afterRender` hook runs on both draws, the
+one the refit replaces included. It measures the card's content, not its box, so
 a card the host's layout stretches past its content (a grid row's default `align-items: stretch`)
 still fits its content to the target. Beside a right legend, the chart and the legend share a row as
 tall as the taller of the two: the chart fills the room the target leaves, and where the legend

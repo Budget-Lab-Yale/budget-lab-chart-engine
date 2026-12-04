@@ -441,6 +441,20 @@ describe("CONFIG-SPEC Handle: the pointer takes over on a figure", () => {
     expect(m.hovers).toHaveLength(1);
   });
 
+  it("uncoordinated figure: the pointer on one pane takes down the guide setHover drew on the other", () => {
+    const m = mount(FIG({ coordinated_cursor: false }), FIG_ROWS);
+    const [p1, p2] = m.svgs() as [SVGSVGElement, SVGSVGElement];
+    m.handle.setHover("2025-04-01");
+    const x4 = +guide(p1)!.getAttribute("x1")!;
+    m.handle.setHover("2025-03-01");
+    expect(guideShown(p2), "precondition: setHover drew P2's guide").toBe(true);
+    pointerAt(p1, x4, 200);
+    expect(m.hovers.at(-1)).toMatchObject({ facet: "P1" });
+    expect(guideShown(p2), "P2's programmatic guide is gone").toBe(false);
+    m.handle.clearHover();
+    expect(guideShown(p1), "clearHover leaves the pointer's guide").toBe(true);
+  });
+
   it("a pane hover drawn under { facet } goes when the pointer resolves on another pane", () => {
     const m = mount(STACK_FIG, STACK_FIG_ROWS);
     const [p1, p2] = m.svgs() as [SVGSVGElement, SVGSVGElement];
@@ -489,6 +503,38 @@ describe("CONFIG-SPEC Handle: the pointer takes over on a figure", () => {
     expect(m.svgs()[0], "precondition: the hook redrew the figure").not.toBe(before);
     expect(observer!.takeRecords()).toEqual([]);
     for (const p of m.svgs()) expect(anyHoverDrawn(p)).toBe(false);
+  });
+});
+
+describe("CONFIG-SPEC Handle: a number on a date axis is epoch ms", () => {
+  it("setHover(epoch ms of 2025-03-01) draws the guide setHover(\"2025-03-01\") draws", () => {
+    const m = mount(LINE, temporalRows());
+    const svg = m.svgs()[0]!;
+    m.handle.setHover("2025-03-01");
+    const x = guide(svg)!.getAttribute("x1");
+    m.handle.setHover("2025-05-01");
+    expect(guide(svg)!.getAttribute("x1"), "precondition: another month moves the guide").not.toBe(x);
+    m.handle.setHover(Date.UTC(2025, 2, 1));
+    expect(guideShown(svg)).toBe(true);
+    expect(guide(svg)!.getAttribute("x1")).toBe(x);
+  });
+});
+
+describe("CONFIG-SPEC Hover: onHover fires once with null when the hover ends, not on every move in the margins", () => {
+  it("a line chart: moves in the margin before and after a hover send one null in all", () => {
+    const m = mount(LINE, temporalRows());
+    const svg = m.svgs()[0]!;
+    m.handle.setHover("2025-03-01");
+    const x = +guide(svg)!.getAttribute("x1")!;
+    m.handle.clearHover();
+    pointerAt(svg, 1, 200);
+    pointerAt(svg, 2, 200);
+    expect(m.hovers, "no hover yet: nothing to end").toEqual([]);
+    pointerAt(svg, x, 200);
+    pointerAt(svg, 1, 200);
+    pointerAt(svg, 2, 200);
+    expect(m.hovers.map((h) => h === null)).toEqual([false, true]);
+    expect(m.events.map((h) => h === null)).toEqual([false, true]);
   });
 });
 
