@@ -1418,10 +1418,14 @@ Otherwise (`columns.series` another column, or none), that chart draws each pane
   [section](#section-axis-horizontal-charts) is. Its rows come in the panes' row order, each holding
   the series as the panes draw them (side by side, or one stack on a `stacked` chart), in the colours
   the panes draw them in. The legend lists the series in the panes' legend order.
-- On a `stacked` chart, what follows from the signs of the values is each pane's, as the pane
-  decides it over its own rows: a `barStack.mono` stack shades each block as its pane does, the
-  legend takes the first pane drawn's order, shades and net-dot "Total" row, and under
-  `netDisplay: auto` only the blocks of a pane that holds a negative value draw net dots.
+- On a `stacked` chart, the shades, the legend and the net dots follow the signs of the values as
+  each pane decides them over its own rows: a `barStack.mono` stack shades each block as its pane
+  does, the legend takes the first pane drawn's order, shades and net-dot "Total" row, and under
+  `netDisplay: auto` only the blocks of a pane that holds a negative value draw net dots. The hover
+  mode and the value-pill default follow the signs over the whole chart: when any pane drawn holds a
+  negative value, every block hovers as a diverging stack does (absent `barStack.hover`, the card,
+  not value pills), an all-positive block included, and a hover that draws value pills
+  (`barStack.hover: pills`) keeps them under `valueLabels.show`.
 - With `columns.section`, each section of each pane is a block, the panes' sections in order within
   each pane, headed "pane title · section label" ("Pre-substitution · Durables").
 - An `annotations.xAxis` line with `facet` keeps its own colour and label, and runs only across its

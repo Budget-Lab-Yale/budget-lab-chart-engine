@@ -22,7 +22,7 @@ import type { HoverCtx } from "../src/spec/hooks";
 import { validateChart } from "../src/spec/validate";
 import { LEGEND_RIGHT_MIN_CARD_WIDTH } from "../src/engine/legend-layout";
 import { sectionGapPx } from "../src/engine/axes";
-import { mockRect1to1 } from "./helpers/hover-harness";
+import { cardShown, mockRect1to1 } from "./helpers/hover-harness";
 import { translateOf } from "./helpers/geometry";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -712,6 +712,50 @@ describe("CONFIG-SPEC Horizontal panes: narrow cards, blocks, hover and handle",
       hoverRow(svg, row);
       expect(hovers.filter((c) => c != null).at(-1), `row ${i}`).toMatchObject({ category: "X", ...expected[i] });
     });
+  });
+
+  // The hover mode and the value-pill default follow the signs over the whole chart, not the block's
+  // pane: one pane holding a negative gives every block, an all-positive one included, the hover a
+  // diverging stack takes (the card, no pills) and the pill default of a chart with no segment labels.
+  const SIGNED = { ...ALT, chartType: "stacked", annotations: undefined } as unknown as ChartSpec;
+  const signedRows = (withNegative: boolean): TidyRow[] => rowsOf(["presub", "postsub"].flatMap((substitution) =>
+    CATS.flatMap((category, ci) => ["Low", "High"].map((scenario) => ({
+      category, substitution, scenario,
+      value: String(withNegative && substitution === "presub" && scenario === "High" ? -2 - ci : 1 + ci),
+    }))),
+  ));
+  const pillsShown = (svg: SVGSVGElement): boolean => {
+    const g = svg.querySelector("g.tbl-coord");
+    return !!g && g.getAttribute("opacity") === "1" && g.querySelectorAll("rect.tbl-coord-pill").length > 0;
+  };
+  /** Hover the first row of the postsub block (all positive either way) of a narrow mount. */
+  function hoverAllPositiveBlock(spec: ChartSpec, withNegative: boolean): SVGSVGElement {
+    const rows = signedRows(withNegative);
+    expect(validateChart(spec, rows).errors).toEqual([]);
+    const m = mount(spec, rows, { width: narrow(spec, rows) });
+    const svg = chartSvg(m.host)!;
+    mockRect1to1(svg);
+    const drawn = drawnRows(svg);
+    expect(drawn).toHaveLength(2 * CATS.length);
+    hoverRow(svg, drawn[CATS.length]!);
+    return svg;
+  }
+
+  it("an all-positive block hovers as the whole chart does: the card when another pane holds a negative", () => {
+    const svg = hoverAllPositiveBlock(SIGNED, true);
+    expect(cardShown()).toBe(true);
+    expect(pillsShown(svg)).toBe(false);
+    document.body.innerHTML = "";
+    const allPositive = hoverAllPositiveBlock(SIGNED, false);
+    expect(cardShown(), "control: an all-positive chart hovers with pills").toBe(false);
+    expect(pillsShown(allPositive)).toBe(true);
+  });
+
+  it("an all-positive block takes the whole chart's value-pill default under valueLabels.show", () => {
+    const spec = { ...SIGNED, barStack: { hover: "pills" }, valueLabels: { show: true } } as unknown as ChartSpec;
+    expect(pillsShown(hoverAllPositiveBlock(spec, true))).toBe(true);
+    document.body.innerHTML = "";
+    expect(pillsShown(hoverAllPositiveBlock(spec, false)), "control: segment labels on every segment, no pills").toBe(false);
   });
 
   /** The y of each value pill shown on `svg`. */
