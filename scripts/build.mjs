@@ -1,9 +1,10 @@
 // esbuild build: compiles the TS sources to ESM under dist/.
 // - CLI is bundled to a single Node-targeted file (dist/cli/index.js).
 // - dist/embed/live.js is the browser artifact, publishable as one shared versioned asset
-//   (`tbl-chart assets`) or inlined into a self-contained page. It is the only output that
-//   reaches a browser, so it is the only one minified — library entries stay readable for
-//   consumers, and every output keeps an external sourcemap either way.
+//   (`tbl-chart assets`) or inlined into a self-contained page. dist/embed/validate.js is the
+//   browser validators, for a page that builds or edits specs (not a shared asset). Those two
+//   are the only outputs that reach a browser, so the only ones minified — library entries stay
+//   readable for consumers, and every output keeps an external sourcemap either way.
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 
@@ -40,8 +41,9 @@ await build({
 
 // Spec + data entries: Node library entries. The validator depends on ajv's runtime helpers and
 // the data loader on node built-ins (fs/path) — neither is part of the engine entry above. (The
-// validator does ship in dist/embed/live.js below, as `validateChart`, with its schema check
-// precompiled by scripts/gen-validators.mjs.) Built for Node with deps + builtins external.
+// validator also ships to the browser in dist/embed/validate.js below, not in live.js, with its
+// schema check precompiled by scripts/gen-validators.mjs.) Built for Node with deps + builtins
+// external.
 await build({
   ...common,
   platform: "node",
@@ -63,6 +65,20 @@ await build({
   globalName: "BudgetLabChart",
   entryPoints: ["src/embed/standalone-entry.ts"],
   outfile: "dist/embed/live.js",
+});
+
+// Browser validators: validateChart / validateTableSpec / validateTableData under their own global,
+// `BudgetLabValidate`, so they load in either order with live.js (whose IIFE reassigns
+// `BudgetLabChart` whole) and stay out of the bundle every tool and published page loads.
+await build({
+  ...common,
+  format: "iife",
+  platform: "browser",
+  bundle: true,
+  minify: true,
+  globalName: "BudgetLabValidate",
+  entryPoints: ["src/embed/validate-entry.ts"],
+  outfile: "dist/embed/validate.js",
 });
 
 // Embed helpers as separate Node entries: used by the snapshot selftest script

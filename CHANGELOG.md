@@ -14,12 +14,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `#6D6D6D` and off the grey ramp. The standalone page's CSS gains the `--tbl-grey-*` variables.
   No existing figure changes.
 - A documented DOM contract for host tools: CONFIG-SPEC lists the card, legend, tooltip, crosshair, title-selector and table classes State of Tariffs, the AI Labor Market Tracker and BLSMM rely on, with the chart types that carry each, and `test/dom-contract.test.ts` asserts every row. No output changes.
-- `BudgetLabChart.validateChart(spec, rows?)`, `validateTableSpec(spec)` and
-  `validateTableData(spec, rows)` on the live bundle: the validators `tbl-chart validate` runs,
-  returning the same errors, for a page that builds or edits specs in the browser. The schema check
-  is now precompiled (`npm run gen:validators`, run by `npm run build`), so the bundle carries no
-  `eval` or `new Function`. `dist/embed/live.js` grows by about 288 KB minified (+26 %), 39 KB
-  gzipped (+10 %). No existing figure changes.
+- `dist/embed/validate.js`, a new browser bundle with the global `BudgetLabValidate`:
+  `validateChart(spec, rows?)`, `validateTableSpec(spec)` and `validateTableData(spec, rows)`, the
+  validators `tbl-chart validate` runs, returning the same errors, for a page that builds or edits
+  specs in the browser. It is independent of `live.js` and loads before or after it; `live.js` does
+  not carry the validators, and `tbl-chart assets` does not write `validate.js`. The schema check is
+  now precompiled (`npm run gen:validators`, run by `npm run build`), so the bundle carries no
+  `eval` or `new Function`. `validate.js` is 311,512 bytes minified, 46,538 gzipped. No existing
+  figure changes.
 - `MountOptions.screenChrome` (`mountChart` and `mountTable`): `{ logo, source, note, downloads }`,
   each shown unless `false`, for a host page that draws its own chrome around the card. Live-only:
   the PNG export is unchanged. Absent, the card is byte-identical.
@@ -145,9 +147,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - No published figure's drawing changes, live or in the PNG: every new behaviour is gated on a new
   field, option or chart shape (`columns.facet` on a horizontal bar or stack was rejected before
   this release), and no golden SVG or export hash pin moved.
-- `dist/embed/live.js` grows from 1,118,806 to 1,443,890 bytes minified (+325,084, +29 %) and from
-  401,442 to 452,780 bytes gzipped (+51,338, +13 %), measured with `npm run build` at main 475536c
-  and at this release. The precompiled validators are most of it.
+- `dist/embed/live.js` grows from 1,118,806 to 1,148,770 bytes minified (+29,964, +2.7 %) and from
+  401,442 to 412,840 bytes gzipped (`gzip -c`; +11,398, +2.8 %), measured with `npm run build` at
+  main 475536c and on this branch once the validators moved to `dist/embed/validate.js`.
 - `onHover` and `tbl-hover` now fire on every chart type that hovers, not only band hovers: a host
   should read `ctx.kind` (see **Changed**).
 

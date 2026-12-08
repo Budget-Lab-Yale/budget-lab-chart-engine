@@ -12,7 +12,7 @@
 import type { ErrorObject } from "ajv";
 // Precompiled from schema.ts by scripts/gen-validators.mjs. Runtime `ajv.compile` would generate
 // code with `new Function`, which the CSP of published pages forbids, and this module ships in the
-// live bundle (`BudgetLabChart.validateChart`).
+// browser bundle dist/embed/validate.js (`BudgetLabValidate.validateChart`).
 import validateStructural from "./generated/chart-spec-validator.js";
 import { POLY_DEFAULT_DEGREE, SHADE_FILL_OPACITY, Y_BOUND_LIMIT } from "./defaults";
 // Imported, not re-exported: the renderer imports it from ./filled-chart-types directly.

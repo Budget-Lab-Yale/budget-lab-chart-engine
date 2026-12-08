@@ -1,6 +1,6 @@
-// The live bundle's validators (`BudgetLabChart.validateChart` / `validateTableSpec` /
-// `validateTableData`), run from the built IIFE (.tmp/standalone-live.js, the same entry
-// scripts/build.mjs ships as dist/embed/live.js) executed as a <script> in jsdom, as a page would.
+// The browser validators (`BudgetLabValidate.validateChart` / `validateTableSpec` /
+// `validateTableData`), run from the built IIFE (.tmp/standalone-validate.js, the same entry
+// scripts/build.mjs ships as dist/embed/validate.js) executed as a <script> in jsdom, as a page would.
 // A source-level import would not catch the bundle failing to export them, or the precompiled
 // validator failing to resolve its ajv runtime helpers once bundled.
 import { describe, it, expect, beforeAll } from "vitest";
@@ -10,7 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 import { parse as parseYaml } from "yaml";
-import { BUNDLE_PATH } from "./setup/global-build";
+import { BUNDLE_PATH, VALIDATE_BUNDLE_PATH } from "./setup/global-build";
 import { validateChart } from "../src/spec/validate";
 import { loadData } from "../src/data/load";
 import { runValidate } from "../src/cli/index";
@@ -25,19 +25,56 @@ interface BundleApi {
   validateTableData(spec: unknown, rows: TidyRow[]): Result;
 }
 
+/** A jsdom page that has run each bundle, in order, as a <script> element (no eval in the repo). */
+function pageWith(...bundles: string[]): Record<string, unknown> {
+  const dom = new JSDOM("<!doctype html><body></body>", { runScripts: "dangerously", pretendToBeVisual: true });
+  for (const path of bundles) {
+    const script = dom.window.document.createElement("script");
+    script.textContent = readFileSync(path, "utf8");
+    dom.window.document.body.appendChild(script);
+  }
+  return dom.window as unknown as Record<string, unknown>;
+}
+
 let api: BundleApi;
 beforeAll(() => {
-  const dom = new JSDOM("<!doctype html><body></body>", { runScripts: "dangerously", pretendToBeVisual: true });
-  const script = dom.window.document.createElement("script");
-  script.textContent = readFileSync(BUNDLE_PATH, "utf8");
-  dom.window.document.body.appendChild(script);
-  api = (dom.window as unknown as { BudgetLabChart: BundleApi }).BudgetLabChart;
+  api = pageWith(VALIDATE_BUNDLE_PATH).BudgetLabValidate as BundleApi;
 });
 
 /** The result as plain data: the bundle's arrays belong to the jsdom realm. */
 const plain = (r: Result): Result => JSON.parse(JSON.stringify(r)) as Result;
 
-describe("BudgetLabChart validators on the live bundle", () => {
+describe("the validate bundle and the live bundle are separate", () => {
+  const VALIDATORS = ["validateChart", "validateTableSpec", "validateTableData"];
+
+  it("live.js exposes no validator on BudgetLabChart", () => {
+    const chart = pageWith(BUNDLE_PATH).BudgetLabChart as Record<string, unknown>;
+    expect(typeof chart.mountChart).toBe("function");
+    for (const name of VALIDATORS) expect(chart[name], name).toBeUndefined();
+  });
+
+  it("validate.js exposes exactly the three validators, on BudgetLabValidate only", () => {
+    const win = pageWith(VALIDATE_BUNDLE_PATH);
+    expect(Object.keys(win.BudgetLabValidate as object).sort()).toEqual([...VALIDATORS].sort());
+    expect(win.BudgetLabChart).toBeUndefined();
+  });
+
+  it.each([
+    ["validate.js before live.js", [VALIDATE_BUNDLE_PATH, BUNDLE_PATH]],
+    ["validate.js after live.js", [BUNDLE_PATH, VALIDATE_BUNDLE_PATH]],
+  ])("%s leaves both globals intact", (_label, order) => {
+    const win = pageWith(...order);
+    const chart = win.BudgetLabChart as Record<string, unknown>;
+    const validate = win.BudgetLabValidate as BundleApi;
+    expect(typeof chart.mountChart).toBe("function");
+    expect(typeof chart.mountTable).toBe("function");
+    expect(typeof chart.buildExportSvg).toBe("function");
+    for (const name of VALIDATORS) expect(typeof (validate as unknown as Record<string, unknown>)[name], name).toBe("function");
+    expect(validate.validateChart(null).valid).toBe(false);
+  });
+});
+
+describe("BudgetLabValidate validators on the validate bundle", () => {
   it("exports validateChart, validateTableSpec and validateTableData", () => {
     expect(typeof api.validateChart).toBe("function");
     expect(typeof api.validateTableSpec).toBe("function");

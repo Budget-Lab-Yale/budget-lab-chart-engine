@@ -12,7 +12,4 @@
 export { mountChart } from "../engine/render-live";
 export { mountTable } from "../table/mount";
 export { buildExportSvg } from "./export-png";
-// The validators `tbl-chart validate` runs, for a page that builds or edits specs in the browser.
-// Their schema check is precompiled (src/spec/generated/), so they bring no runtime Ajv compiler.
-export { validateChart } from "../spec/validate";
-export { validateTableSpec, validateTableData } from "../spec/table-validate";
+// The validators are not here: they ship as dist/embed/validate.js (src/embed/validate-entry.ts).

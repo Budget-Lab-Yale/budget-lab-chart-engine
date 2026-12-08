@@ -1840,21 +1840,25 @@ button still exports the mounted rows. Small-multiples figures take it too.
 
 #### `validateChart`
 
-The live bundle (global `BudgetLabChart`) carries the validators `tbl-chart validate` runs, for a
-page that builds or edits a spec in the browser. Each returns `{ valid, errors }`, with `errors` an
-array of strings:
+A separate browser bundle, `dist/embed/validate.js` (global `BudgetLabValidate`), carries the
+validators `tbl-chart validate` runs, for a page that builds or edits a spec in the browser. The live
+bundle (`dist/embed/live.js`, global `BudgetLabChart`) does not carry them. `validate.js` does not
+need `live.js`, and the two load in either order with both globals intact. `tbl-chart assets` does
+not write it: a published page never validates, so a page that does loads `dist/embed/validate.js`
+itself. Each validator returns `{ valid, errors }`, with `errors` an array of strings:
 
-- `BudgetLabChart.validateChart(spec, rows?)` checks a chart spec against the schema and its
+- `BudgetLabValidate.validateChart(spec, rows?)` checks a chart spec against the schema and its
   cross-field rules and, given `rows`, checks the data against the spec.
-- `BudgetLabChart.validateTableSpec(spec)` checks a table spec, and
-  `BudgetLabChart.validateTableData(spec, rows)` checks its data. Call `validateTableData` only on a
-  spec `validateTableSpec` accepted, as the CLI does: on any other it can throw.
+- `BudgetLabValidate.validateTableSpec(spec)` checks a table spec, and
+  `BudgetLabValidate.validateTableData(spec, rows)` checks its data. Call `validateTableData` only
+  on a spec `validateTableSpec` accepted, as the CLI does: on any other it can throw.
 
 They return the same errors as the CLI, without the CLI's spec-path prefix, and none of its
 warnings. A malformed chart or table spec, `null` included, gets errors back rather than a throw.
 The schema check is compiled when the engine is built (`npm run gen:validators`), so no validator
-code calls `eval` or `new Function`. `test/bundle-validate.test.ts` gates this section, and
-`test/standalone-bundle.test.ts` its last sentence.
+code calls `eval` or `new Function`. `test/bundle-validate.test.ts` gates this section, except that
+`test/cli.test.ts` gates what `tbl-chart assets` writes and `test/standalone-bundle.test.ts` the last
+sentence.
 
 #### Classes
 

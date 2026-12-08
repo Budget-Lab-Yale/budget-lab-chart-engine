@@ -10,7 +10,7 @@ import { existsSync, unlinkSync, readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { writeFileSync, mkdirSync, rmSync, readdirSync } from "node:fs";
 import {
   runValidate,
   runRender,
@@ -352,6 +352,16 @@ describe("runAssets", () => {
     const css = readFileSync(join(outDir, "chart-2.0.0.css"), "utf8");
     expect(css).toContain("data:font/ttf;base64,");
     expect(css).toContain(".figure-card{color:red}");
+  });
+
+  // CONFIG-SPEC Customisation › validateChart: "`tbl-chart assets` does not write it" — the browser
+  // validators (dist/embed/validate.js) are not a shared asset; published pages never validate.
+  it("writes only the runtime and the stylesheet: no validate bundle", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "cli-assets-only-"));
+    const result = await runAssets({ outDir, version: "2.0.0", liveBundleJs: STUB_BUNDLE, css: "body{}" });
+    expect(result.exitCode).toBe(0);
+    expect(readdirSync(outDir).sort()).toEqual(["chart-2.0.0.css", "engine-2.0.0.js"]);
+    expect(Object.keys(result.manifest!).sort()).toEqual(["runtime", "styles", "version"]);
   });
 
   it("fails cleanly when the output directory cannot be created", async () => {
