@@ -82,6 +82,7 @@ import {
   BAR_MARK, HIST_MARK, DOT_MARK, PLOT_MIDDLE,
 } from "./helpers/hover-harness";
 import type { ChartSpec } from "../src/spec/types";
+import type { HoverCtx, HoverKind } from "../src/spec/hooks";
 import type { TidyRow } from "../src/data/index";
 
 // The card is module-level singleton state (crosshair.ts's `activeTooltip`), reused across mounts
@@ -164,11 +165,11 @@ function observe(svg: SVGSVGElement): Cell {
 //     sectioned stacks;
 //   - `orientation: horizontal` + `columns.section` on the two sectioned stacks. Layout, not hover
 //     dials: they decide where the rows are drawn (fy facets with header spacers), which is the
-//     thing those rows measure the hover against;
-//   - `orientation: vertical` on the second dumbbell fixture, also layout: a horizontal chart (the
-//     sectioned stacks, and a dumbbell, which is horizontal by default) rejects columns.facet
-//     (spec/facet-groups.ts), so it has no 2-pane cell, and the vertical dumbbell is the one
-//     that measures a dumbbell's panes.
+//     thing those rows measure the hover against. Their 2-pane variants are horizontal panes (1.22.0,
+//     spec/facet-groups.ts), side by side in one row;
+//   - `orientation: vertical` on the second dumbbell fixture, also layout: a horizontal dumbbell
+//     (the default orientation) rejects columns.facet (spec/facet-groups.ts), so it has no 2-pane
+//     cell, and the vertical dumbbell is the one that measures a dumbbell's panes.
 // Adding anything outside that inventory breaks the file's premise.
 //
 // Why `series_order` is there: it PINS the row order the `cardRows` column asserts instead of
@@ -307,7 +308,7 @@ const sectionedStack = (f: boolean, series: Array<[string, number, number, numbe
 
 type Mount = { spec: ChartSpec; rows: TidyRow[]; hover: (svg: SVGSVGElement) => void };
 
-/** `panes: false`: a horizontal chart, which rejects columns.facet, so it has no 2-pane cell. */
+/** `panes: false`: a horizontal dumbbell, which rejects columns.facet, so it has no 2-pane cell. */
 const TYPES: Array<{ name: string; mount: (f: boolean) => Mount; panes?: false }> = [
   {
     name: "bar (plain)",
@@ -352,12 +353,10 @@ const TYPES: Array<{ name: string; mount: (f: boolean) => Mount; panes?: false }
   {
     name: "stacked (horizontal, sectioned, all positive)",
     mount: (f) => sectionedStack(f, [["Up", 6, 5, 3], ["Down", 4, 2, 1]]),
-    panes: false,
   },
   {
     name: "stacked (horizontal, sectioned, with a negative)",
     mount: (f) => sectionedStack(f, [["Up", 6, 5, 3], ["Down", -4, -2, -1]]),
-    panes: false,
   },
   {
     name: "line (categorical x)",
@@ -463,6 +462,9 @@ const EXPECTED: Record<string, Cell> = {
   // label instead of echoing it. Measured equal to the same stacks without sections.
   "stacked (horizontal, sectioned, all positive) · standalone":    { card: false, cardRows: [], pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
   "stacked (horizontal, sectioned, with a negative) · standalone": { card: true,  cardRows: ["Up", "Down", "Total"], pills: false, guide: false, dot: false, region: false, axisLabel: false },
+  // Their 2-pane cells are horizontal panes (1.22.0): each pane hovers as the standalone stack does.
+  "stacked (horizontal, sectioned, all positive) · 2-pane":        { card: false, cardRows: [], pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
+  "stacked (horizontal, sectioned, with a negative) · 2-pane":     { card: true,  cardRows: ["Up", "Down", "Total"], pills: false, guide: false, dot: false, region: false, axisLabel: false },
   // Categorical-x line and dot plot: a card standalone, replaced by the in-place echo in a pane.
   // The two panes differ in their echo — the line pane draws a GUIDE, the dot pane shades the BAND.
   "line (categorical x) · standalone":    { card: true,  cardRows: ["A", "B"],                pills: false, guide: false, dot: false, region: false, axisLabel: false },
@@ -563,6 +565,9 @@ const SIBLING_ECHO: Record<string, PaneEcho> = {
   // pure band shade, no pills — the card is that pane's read-out, so a pill would double it up.
   // The same split as the dumbbell row below.
   "stacked (with a negative)": { pills: false, guide: false, dot: false, region: true,  axisLabel: false },
+  // Horizontal panes: the other pane strips the hovered row (the shade runs under the label column).
+  "stacked (horizontal, sectioned, all positive)":    { pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
+  "stacked (horizontal, sectioned, with a negative)": { pills: false, guide: false, dot: false, region: true,  axisLabel: false },
   "line (categorical x)":     { pills: true,  guide: true,  dot: true,  region: false, axisLabel: false },
   "dotplot":                  { pills: true,  guide: false, dot: true,  region: true,  axisLabel: false },
   // Dumbbell keeps its per-pane card AND coordinates: the sibling echo is a pure band shade, with
@@ -599,5 +604,70 @@ describe("what a 2-pane figure's OTHER pane echoes, at defaults", () => {
     for (const [name, echo] of Object.entries(SIBLING_ECHO)) {
       expect(echo.axisLabel, `${name}: a non-hovered pane must not echo the x value`).toBe(false);
     }
+  });
+});
+
+// ===========================================================================
+// THE SAME DEFAULTS: WHICH `onHover` KIND THE HOVERED PANE REPORTS.
+//
+// Still no dial: `onHover` is a mount option, not a spec field, and passing it changes nothing
+// drawn (hover-onhover-all.test.ts gates that the card is byte-identical with and without it).
+// Every cell fires, with or without a card, because each primary hover reports what it resolved
+// ahead of the `emitOnly` and `chrome.tooltip` gates. `null` would mean "the hover reported nothing".
+// ===========================================================================
+
+const ON_HOVER_KIND: Record<string, HoverKind | null> = {
+  "bar (plain) · standalone": "band",
+  "bar (plain) · 2-pane": "band",
+  "bar (grouped) · standalone": "band",
+  "bar (grouped) · 2-pane": "band",
+  "waterfall (total step) · standalone": "band",
+  "waterfall (total step) · 2-pane": "band",
+  "waterfall (delta step) · standalone": "band",
+  "waterfall (delta step) · 2-pane": "band",
+  "stacked (all positive) · standalone": "band",
+  "stacked (all positive) · 2-pane": "band",
+  "stacked (with a negative) · standalone": "band",
+  "stacked (with a negative) · 2-pane": "band",
+  "stacked (horizontal, sectioned, all positive) · standalone": "band",
+  "stacked (horizontal, sectioned, all positive) · 2-pane": "band",
+  "stacked (horizontal, sectioned, with a negative) · standalone": "band",
+  "stacked (horizontal, sectioned, with a negative) · 2-pane": "band",
+  "line (categorical x) · standalone": "catline",
+  "line (categorical x) · 2-pane": "catline",
+  "dotplot · standalone": "catline",
+  "dotplot · 2-pane": "catline",
+  "dumbbell · standalone": "catline",
+  "dumbbell (vertical) · standalone": "catline",
+  "dumbbell (vertical) · 2-pane": "catline",
+  "line (temporal) · standalone": "crosshair",
+  "line (temporal) · 2-pane": "crosshair",
+  "area (temporal) · standalone": "crosshair",
+  "area (temporal) · 2-pane": "crosshair",
+  "histogram · standalone": "histogram",
+  "histogram · 2-pane": "histogram",
+  "scatter · standalone": "point",
+  "scatter · 2-pane": "point",
+};
+
+describe("the onHover kind the hovered pane reports, at defaults", () => {
+  for (const t of TYPES) {
+    for (const faceted of t.panes === false ? [false] : [false, true]) {
+      const key = `${t.name} · ${faceted ? "2-pane" : "standalone"}`;
+      it(key, () => {
+        const { spec: s, rows, hover } = t.mount(faceted);
+        const seen: Array<HoverCtx | null> = [];
+        const m = mountHover(s, rows, faceted, { onHover: (c) => { seen.push(c); } });
+        hover(m.svgs[0]!);
+        const last = seen.filter((c): c is HoverCtx => c != null).at(-1);
+        expect(last?.kind ?? null, key).toBe(ON_HOVER_KIND[key]);
+        // A pane reports its own facet; a standalone chart has none to report.
+        if (last && last.kind !== "treemap") expect(last.facet, key).toBe(faceted ? "P1" : undefined);
+      });
+    }
+  }
+
+  it("no stale rows — the onHover table names exactly the cells of the hover-surface table", () => {
+    expect(Object.keys(ON_HOVER_KIND).sort()).toEqual(Object.keys(EXPECTED).sort());
   });
 });

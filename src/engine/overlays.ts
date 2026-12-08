@@ -13,6 +13,7 @@ import { POLY_DEFAULT_DEGREE } from "../spec/defaults";
 import type { OverlayKind } from "../spec/overlays";
 import type { ChartSpec, Overlay } from "../spec/types";
 import type { PreparedRow } from "./marks/index";
+import { boundaryCrossingYs, xInsideBounds, type XBounds } from "./pinned-x-extent";
 
 /** Default sample count for a `fun`, matching ggplot's `geom_function`. */
 const DEFAULT_SAMPLES = 100;
@@ -197,6 +198,9 @@ export function overlayColumnValues(
     seriesNames: string[];
     paneFacetValue?: string;
     xDomain?: [number, number];
+    /** Pinned `xAxisPolicy` bounds (pane.ts): the line is clipped at them, so only its vertices
+     *  inside and its values where it crosses one are drawn. Absent when nothing is pinned. */
+    xClip?: XBounds;
   },
 ): number[] {
   const entries = spec.overlays;
@@ -210,7 +214,9 @@ export function overlayColumnValues(
     for (const g of overlayGroups(o, rows, ctx.seriesNames, bySeries)) {
       const pts = columnPoints(o, g.rows, xField, ctx.xDomain);
       if (!pts) continue;
-      for (const p of pts) if (p.y != null) out.push(p.y);
+      const clip = ctx.xClip;
+      for (const p of pts) if (p.y != null && (!clip || xInsideBounds(p.x, clip))) out.push(p.y);
+      if (clip) boundaryCrossingYs(pts, clip, out);
     }
   }
   return out;

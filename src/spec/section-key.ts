@@ -56,13 +56,17 @@ export function labelsRepeatAcrossSections<R>(
 
 /** Map each row to its category key: `sectionCategoryKey(section, category)` when the chart is
  *  keyed (some label in `rows` repeats across sections), else the bare category. A blank category
- *  stays blank, so a row the engine drops for having no category is still dropped. */
+ *  stays blank, so a row the engine drops for having no category is still dropped. `keyed`, when
+ *  given, is a decision already taken over more rows than these: horizontal panes decide once for
+ *  the figure (engine/horizontal-panes.ts), so a pane whose own rows show no repeat still keys its
+ *  rows as the figure's row order does. */
 export function sectionKeyer<R>(
   rows: readonly R[],
   categoryOf: (r: R) => string | null | undefined,
   sectionOf: (r: R) => string | null | undefined,
+  keyed?: boolean,
 ): (r: R) => string {
-  if (!labelsRepeatAcrossSections(rows, categoryOf, sectionOf)) return (r) => categoryOf(r) ?? "";
+  if (!(keyed ?? labelsRepeatAcrossSections(rows, categoryOf, sectionOf))) return (r) => categoryOf(r) ?? "";
   return (r) => {
     const c = categoryOf(r) ?? "";
     return c === "" ? c : sectionCategoryKey(sectionOf(r) ?? "", c);

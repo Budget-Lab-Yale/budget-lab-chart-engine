@@ -17,9 +17,13 @@
 //      cursor (`pillsHearCursor: false`). A histogram pane coordinates only in shared mode. A
 //      standalone chart never coordinates, with one exception: a band chart in pills hover mode
 //      drives its own coordinated cursor, a bus of one (`emitOnly` + the full secondary).
-//   2. Orientation. A pane is always vertical: `columns.facet` is rejected on a horizontal bar, stack
-//      or dumbbell (spec/facet-groups.ts), so it has no panes. A standalone band or dumbbell
-//      reads `orientation` (and, horizontal, the row strip from the left edge + the label accent).
+//   2. Orientation. A standalone band or dumbbell reads `orientation` (and, horizontal, the row strip
+//      from the left edge + the label accent). A pane is vertical, except a band pane of horizontal
+//      panes (spec/facet-groups.ts horizontalPanes: a horizontal bar or stack with `columns.facet`),
+//      which reads it as a standalone chart does; its tooltip-mode echo strips the row too. Such a
+//      pane also draws nothing on a row it has no value for (`emptyRowsInert`, primary and echo): a
+//      pane whose cells are all blank there. A horizontal dumbbell has no panes (`columns.facet` is
+//      rejected on it).
 //   3. Value-pill default: `resolveValuePills(spec, netMode, pane, segmentLabelsDropped)` — a pane
 //      paints no segment labels, so it passes `pane: true` and nothing dropped.
 //   4. Dot-plot dodge: a pane dodges at the pane gap (`pointDodgeOffsets(order, true)`).
@@ -32,19 +36,21 @@
 //   7. `treemap` and `timeline` are standalone-only families (a pane never dispatches to them).
 // `facet` is an input, not a mount difference: only a pane has one to pass.
 import type { ChartSpec, ValueAffixes } from "../../spec/types.js";
-import type { RenderHooks } from "../../spec/hooks.js";
+import type { HoverCtx, RenderHooks } from "../../spec/hooks.js";
 import type { NetMode } from "../../spec/bar-stack.js";
 import { resolveHoverMode, resolveTotalRow, hasNetDots, resolveValuePills } from "../../spec/bar-stack.js";
 import { ownValue } from "../../spec/own-key.js";
 import { isHorizontalDumbbell } from "../../spec/dumbbell-orientation.js";
+import { horizontalPanes } from "../../spec/facet-groups.js";
 import type { PreparedRow } from "../marks/index.js";
 import { pointDodgeOffsets } from "../marks/point.js";
 import type { TreemapTileInfo } from "../marks/treemap.js";
 import { attachTreemapHover } from "../treemap-hover.js";
 import { waterfallValueDecimals } from "../scales.js";
-import { applyValueAffixes, formatNumericX } from "../util.js";
+import { applyValueAffixes, formatNumericX, resolveXValueAffixes } from "../util.js";
 import { FACETED_CAT_LABEL_PX } from "../axes.js";
 import type { IconSpec } from "../icon.js";
+import type { BlockOf } from "../crosshair/card.js";
 import {
   attachCrosshair,
   attachBandCrosshair,
@@ -59,19 +65,19 @@ import {
 } from "../crosshair.js";
 import type {
   BandCrosshairOptions,
-  BandHoverCtx,
   CategoricalLineOptions,
   CrosshairOptions,
   HighlightPillsHandle,
   HighlightPillsOptions,
   HistogramHoverOptions,
-  HoverDetach,
+  DrivableDetach,
   PointHoverOptions,
   SecondaryBandOptions,
 } from "../crosshair.js";
 import type { OverlayTooltipLine } from "../overlays.js";
 import type { BinLabelOpts, CalendarInterval } from "../histogram-label.js";
 import { TBL, markerSymbolForSeries } from "../theme.js";
+import { xPastPinnedBound } from "../../spec/x-bounds.js";
 
 /** Format a numeric value for tooltip display. `decimals` (default 2) lets a tooltip be more
  *  precise than the axis — e.g. 4 for small magnitudes that round to 0.00 on a 2-decimal axis. */
@@ -104,6 +110,8 @@ function scatterPointHoverOptions(a: {
   overlayTooltips?: OverlayTooltipLine[];
   tooltipContainer: HTMLElement;
   chromeTooltip: boolean;
+  /** The card hooks, the pane's facet and the onHover notifier — see `HoverInputs`. */
+  card: Pick<PointHoverOptions, "tooltipHook" | "tooltipHeader" | "facet" | "onHover">;
 }): Parameters<typeof attachPointHover>[1] {
   const { spec, symbolScale } = a;
   const hasShape = !!spec.columns?.shape;
@@ -128,10 +136,11 @@ function scatterPointHoverOptions(a: {
     symbols: new Map((symbolScale?.domain ?? []).map((d, i) => [d, symbolScale!.range[i]!] as const)),
     xLabel: spec.tooltip_x_label ?? spec.x_axis_title ?? "x",
     yLabel: spec.tooltip_y_label ?? spec.y_axis_title ?? "Value",
-    xFormat: formatNumericX,
+    xFormat: (v: number) => formatNumericX(v, resolveXValueAffixes(spec)),
     yFormat: (v: number) => formatValue(v, a.valueAffixes, spec.tooltip_decimals),
     ...(a.overlayTooltips ? { overlays: a.overlayTooltips } : {}),
     showTooltip: a.chromeTooltip,
+    ...a.card,
   };
 }
 
@@ -227,7 +236,7 @@ export interface HoverInputs {
   icons: Map<string, IconSpec>;
   /** MountOptions.tooltipContainer, resolved to its default. */
   tooltipContainer: HTMLElement;
-  /** Only `tooltip` is read: the screen-only card hook, forwarded to the band and categorical cards. */
+  /** Only `tooltip` and `tooltipHeader` are read: the screen-only card hooks, forwarded to every card. */
   hooks?: RenderHooks;
   tooltipXParse?: (v: string) => number;
   tooltipXFormat?: (v: number) => string;
@@ -247,10 +256,20 @@ export interface HoverInputs {
   symbolSeries?: string[];
   /** Standalone treemap: the tiles the render laid out. */
   treemapTiles?: TreemapTileInfo[];
-  /** Pane only: this pane's facet value, forwarded into TooltipHookCtx.facet. */
+  /** Horizontal panes only (FigurePane.rowOrder): the figure's row order, category keys top to bottom,
+   *  the same in every pane. The band hover maps the drawn rows to categories by index, so every pane
+   *  reads this one list rather than one derived from its own data. */
+  rowOrder?: string[];
+  /** Horizontal panes with sections only (FigurePane.rowSectionOf): each row key's section, the
+   *  figure's one assignment, read for the card header and onHover's `section`. */
+  rowSectionOf?: Map<string, string>;
+  /** Pane only: this pane's facet value, forwarded into the hook ctx and onHover's `facet`. */
   facet?: string;
-  /** MountOptions.onHover's notifier; read by the band crosshair only. */
-  onHover?: (ctx: BandHoverCtx | null) => void;
+  /** The horizontal panes' blocks fallback only (crosshair/card.ts BlockOf): the band hover reports
+   *  each block's pane and section in place of `facet` and the block value. */
+  blockOf?: BlockOf;
+  /** MountOptions.onHover's notifier, handed to every primary hover. */
+  onHover?: (ctx: HoverCtx | null) => void;
   /** The coordinated cursor's sink: a pane's figure bus, or a standalone band chart's own driver.
    *  Read per PANE DIFFERENCES 1 above. */
   onResolve?: (key: unknown) => void;
@@ -333,6 +352,13 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
   const yFormat = (v: number): string => formatValue(v, i.valueAffixes, spec.tooltip_decimals);
   const tooltipHook = i.hooks?.tooltip;
   const facet = i.facet !== undefined ? { facet: i.facet } : {};
+  // What every primary hover takes for the host: the two card hooks, the pane's facet, the notifier.
+  const cardHooks = {
+    tooltipHook,
+    tooltipHeader: i.hooks?.tooltipHeader,
+    ...facet,
+    onHover: i.onHover,
+  };
   // Standalone (PANE DIFFERENCES 6): line strokes are thin, so fat hit-paths on a continuous-x
   // chart and on a categorical line or area; bars resolve directly off the rect geometry.
   const standaloneClick = {
@@ -367,7 +393,15 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       return plan({
         primary: {
           kind: "treemap",
-          opts: { tiles: i.treemapTiles ?? [], spec, showTooltip: chromeTooltip, tooltipContainer: i.tooltipContainer },
+          opts: {
+            tiles: i.treemapTiles ?? [],
+            spec,
+            showTooltip: chromeTooltip,
+            tooltipContainer: i.tooltipContainer,
+            tooltipHook,
+            tooltipHeader: i.hooks?.tooltipHeader,
+            onHover: i.onHover,
+          },
         },
         clickToPin: standaloneClick,
       });
@@ -389,6 +423,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             ...(i.overlayTooltips ? { overlayTooltips: i.overlayTooltips } : {}),
             tooltipContainer: i.tooltipContainer,
             chromeTooltip,
+            card: cardHooks,
           }),
         },
         clickToPin: null,
@@ -434,8 +469,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             bandHighlight: true,
             centersFromMarks: true,
             showTooltip: chromeTooltip,
-            tooltipHook,
-            ...facet,
+            ...cardHooks,
             ...(coordinated ? { emitOnly: true, onResolve: i.onResolve } : {}),
           },
         },
@@ -493,8 +527,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             orientation: horizontal ? "horizontal" : "vertical",
             renderedFills: dbFills,
             showTooltip: chromeTooltip,
-            tooltipHook,
-            ...facet,
+            ...cardHooks,
             // Horizontal: the row strip runs under the label, which accents — as on a horizontal bar.
             ...(horizontal ? { regionFromLeftEdge: true, accentLabel: true } : {}),
             ...(coordinated ? { onResolve: i.onResolve } : {}),
@@ -543,8 +576,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             yFormat,
             categoryLabels: spec.x_labels,
             showTooltip: chromeTooltip,
-            tooltipHook,
-            ...facet,
+            ...cardHooks,
             // Stacked area: a Total row, as the temporal crosshair's. Reaches only a frame that
             // hovers with a card (emitOnly builds none).
             ...(spec.chartType === "area" ? { showTotal: true } : {}),
@@ -584,11 +616,20 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
         const cat = r._xc;
         if (cat && !catsSeen.has(cat)) { catsSeen.add(cat); catsRaw.push(cat); }
       }
-      const categories = sectionOrderedCategories(spec, i.dataInScope, catsRaw);
+      // Horizontal panes: the figure's row order, the one every pane draws.
+      const categories = i.rowOrder ?? sectionOrderedCategories(spec, i.dataInScope, catsRaw);
       // `_section` is read by the card (its "<section> · <category>" header and onHover's
-      // `section`); the pills and the secondary ignore it.
-      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...(r._section != null ? { _section: r._section } : {}) }));
-      const horizontal = !pane && spec.orientation === "horizontal";
+      // `section`); the pills and the secondary ignore it. Horizontal panes read the figure's.
+      const sectionOf = (r: PreparedRow): string | undefined =>
+        (r._xc != null ? i.rowSectionOf?.get(r._xc) : undefined) ?? r._section;
+      const rows = i.dataInScope.map((r) => {
+        const section = sectionOf(r);
+        return { _xc: r._xc, series: r.series, _y: r._y, ...(section != null ? { _section: section } : {}) };
+      });
+      // PANE DIFFERENCES 2: a pane of horizontal panes is horizontal; any other pane is vertical.
+      const horizontal = spec.orientation === "horizontal" && (!pane || horizontalPanes(spec));
+      // A pane of horizontal panes shows nothing on a row whose cells are all blank in it.
+      const inertEmpty = pane && horizontal ? { emptyRowsInert: true } : {};
       // Waterfall: `delta` steps get a signed value pill CENTERED in the bar on hover; `total`/`skip`
       // steps shade only (their value is the always-on running-total label). Computed from THIS
       // frame's rows, so a step that is a delta in one facet and a skip in another is handled
@@ -658,10 +699,10 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             orientation: horizontal ? "horizontal" : "vertical",
             // Horizontal card hover: the same row strip + label accent as the pill hover.
             ...(horizontal ? { regionFromLeftEdge: true, accentLabel: true } : {}),
+            ...inertEmpty,
             showTooltip: chromeTooltip,
-            tooltipHook,
-            ...facet,
-            onHover: i.onHover,
+            ...cardHooks,
+            ...(i.blockOf ? { blockOf: i.blockOf } : {}),
             ...(coord
               ? { emitOnly: true, onResolve: i.onResolve }
               : echoWithCard
@@ -716,7 +757,15 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 // Echo only: no colors/labels/formatter, because it draws no pills — just the band
                 // geometry inputs (`readCategoryBands` reads rows + the category list).
                 kind: "band",
-                opts: { rows, isFaceted, categories, echoOnly: true },
+                opts: {
+                  rows,
+                  isFaceted,
+                  categories,
+                  echoOnly: true,
+                  // Horizontal panes: the echo strips the row and bolds its label, as the pills cursor.
+                  ...(horizontal ? { horizontal: true, regionFromLeftEdge: true, accentLabel: { font: FACETED_CAT_LABEL_PX } } : {}),
+                  ...inertEmpty,
+                },
               }
             : null,
         // Bars carry data-series on their rects → a click resolves directly (no fat hit-paths).
@@ -749,7 +798,10 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             seriesOrder: i.seriesOrder,
             yFormat,
             label: histogramBinLabelOpts(spec),
+            // Reads a host's date-string target (ChartHandle.setHover) on a temporal histogram.
+            ...(i.tooltipXParse ? { xParse: i.tooltipXParse } : {}),
             showTooltip: chromeTooltip,
+            ...cardHooks,
             ...(coordinated ? { emitOnly: true, onResolve: i.onResolve } : {}),
           },
         },
@@ -775,7 +827,12 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
     case "line": {
       // Continuous x: the shared-x crosshair.
       const coordinated = pane && i.onResolve != null;
-      const rows = i.dataInScope.map((r) => ({ time: r.time, series: r.series, value: r._y }));
+      // Rows past a pinned xAxisPolicy bound are clipped out of the frame, so neither crosshair may
+      // snap to them (the guide would sit in the margin, the card read an undrawn row). Identity
+      // without a pinned bound.
+      const rows = i.dataInScope
+        .filter((r) => !xPastPinnedBound(spec, r._xn))
+        .map((r) => ({ time: r.time, series: r.series, value: r._y }));
       return plan({
         primary: {
           kind: "line",
@@ -799,6 +856,9 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             showTotal: spec.chartType === "area",
             ...(i.overlayTooltips ? { overlays: i.overlayTooltips } : {}),
             showTooltip: chromeTooltip,
+            // onHover's `x`: the data's own x string unless the axis is numeric.
+            xAxisType: spec.xAxisType,
+            ...cardHooks,
             ...(coordinated ? { emitOnly: true, onResolve: i.onResolve } : {}),
           },
         },
@@ -818,6 +878,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 // spec field is the signal.
                 xFormatExplicit: spec.tooltip_x_format != null,
                 xAxisType: spec.xAxisType,
+                xAffixes: resolveXValueAffixes(spec),
                 yFormat,
                 colors: i.colors,
                 seriesLabels: i.seriesLabels,
@@ -834,8 +895,9 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
   }
 }
 
-/** Attach a plan's primary hover; returns its detach handle. */
-export function attachPrimaryHover(svg: SVGSVGElement, p: PrimaryHover): HoverDetach {
+/** Attach a plan's primary hover; returns its detach handle, carrying the hover's `drive`
+ *  (ChartHandle.setHover) on the kinds a host can drive: line, band, catline, histogram. */
+export function attachPrimaryHover(svg: SVGSVGElement, p: PrimaryHover): DrivableDetach {
   switch (p.kind) {
     case "treemap": return attachTreemapHover(svg, p.opts);
     case "point": return attachPointHover(svg, p.opts);

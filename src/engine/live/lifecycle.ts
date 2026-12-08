@@ -3,7 +3,8 @@
 // the legend pins carried over a rebuild, the width a redraw last committed, and the failed-draw
 // cleanup. Type-only imports: this module adds no runtime edge to the engine graph.
 import type { LegendFocus, LegendHandle, LegendPins, LegendState } from "../legend.js";
-import type { BandHoverCtx, HoverDetach } from "../crosshair.js";
+import type { HoverDetach } from "../crosshair.js";
+import type { HoverCtx } from "../../spec/hooks.js";
 
 /** Fire `type`'s host callback (if any) then a bubbling CustomEvent of the same name from `card`,
  *  with the same `detail` — the `tbl-title-select` pattern (render-live.ts), generalised for `onHover` /
@@ -36,13 +37,16 @@ export function notify<T>(
  *  the callback (and the null its own detach then sends) must not reach the host. */
 function hoverNotifierFor(
   card: HTMLElement,
-  onHover: ((ctx: BandHoverCtx | null) => void) | undefined,
+  onHover: ((ctx: HoverCtx | null) => void) | undefined,
   isDisposed: () => boolean,
-): (ctx: BandHoverCtx | null) => void {
+): (ctx: HoverCtx | null) => void {
   let hostHovering = false;
   return (ctx) => {
     const teardownEnd = isDisposed() && ctx === null && hostHovering;
     if (isDisposed() && !teardownEnd) return;
+    // A null with nothing hovering ends nothing (a pointermove in the plot margins): the host hears
+    // one null per hover, when it ends.
+    if (ctx === null && !hostHovering) return;
     hostHovering = ctx !== null;
     notify(card, "tbl-hover", ctx, onHover, isDisposed, teardownEnd);
   };
@@ -173,7 +177,7 @@ export class LiveLifecycle<K> {
     notify(this.card, type, detail, cb, this.isDisposed);
   }
 
-  hoverNotifier(onHover: ((ctx: BandHoverCtx | null) => void) | undefined): (ctx: BandHoverCtx | null) => void {
+  hoverNotifier(onHover: ((ctx: HoverCtx | null) => void) | undefined): (ctx: HoverCtx | null) => void {
     return hoverNotifierFor(this.card, onHover, this.isDisposed);
   }
 
@@ -207,19 +211,26 @@ export class LiveLifecycle<K> {
     this.svgs = svgs;
   }
 
+  /** How many svg slots the draw on screen has (0 after a failed draw). */
+  get svgCount(): number {
+    return this.svgs.length;
+  }
+
   /** The "mount" onRender for pane `index`, one microtask later: skipped if the mount was torn down
    *  or has no svg there by then, and handed the svg on screen THEN rather than the one this draw
    *  made (a reselect can land in the gap). See mountChart's dispatch comment. The callback is
    *  looked up THEN too (`getOnRender`), so a host that swaps or clears `opts.onRender` right after
-   *  mounting is obeyed. */
-  deferMountRender(
+   *  mounting is obeyed. The rest of the context is built from that svg too (`extra`), so it
+   *  describes the svg the call reports. */
+  deferMountRender<E extends object>(
     index: number,
-    getOnRender: () => ((ctx: { svg: SVGSVGElement; phase: "mount" }) => void) | undefined,
+    getOnRender: () => ((ctx: { svg: SVGSVGElement; phase: "mount" } & E) => void) | undefined,
+    extra: (svg: SVGSVGElement) => E,
   ): void {
     queueMicrotask(() => {
       const live = this.svgs[index];
       if (this.disposedFlag || !live) return;
-      this.notify("tbl-render", { svg: live, phase: "mount" as const }, getOnRender());
+      this.notify("tbl-render", { svg: live, phase: "mount" as const, ...extra(live) }, getOnRender());
     });
   }
 

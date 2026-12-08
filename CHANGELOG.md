@@ -6,6 +6,163 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-08
+
+### Added
+- A neutral grey tonal scale (Style-Guide palette 0.3.0): `grey-50` … `grey-700`, alias `gray-*`,
+  pure neutral at the hue tiers' lightness. Grey works anywhere a hue with a tonal scale does —
+  colour fields, `series_ramp: grey`, `barStack.mono.base: grey`, hatch and treemap shading — but it
+  is not a categorical hue, so no series is ever given a grey automatically. Plain `grey` stays
+  `#6D6D6D` and off the grey ramp. The standalone page's CSS gains the `--tbl-grey-*` variables.
+  No existing figure changes.
+- A documented DOM contract for host tools: CONFIG-SPEC lists the card, legend, tooltip, crosshair, title-selector and table classes State of Tariffs, the AI Labor Market Tracker and BLSMM rely on, with the chart types that carry each, and `test/dom-contract.test.ts` asserts every row. No output changes.
+- `dist/embed/validate.js`, a new browser bundle with the global `BudgetLabValidate`:
+  `validateChart(spec, rows?)`, `validateTableSpec(spec)` and `validateTableData(spec, rows)`, the
+  validators `tbl-chart validate` runs, returning the same errors, for a page that builds or edits
+  specs in the browser. It is independent of `live.js` and loads before or after it; `live.js` does
+  not carry the validators, and `tbl-chart assets` does not write `validate.js`. The schema check is
+  now precompiled (`npm run gen:validators`, run by `npm run build`), so the bundle carries no
+  `eval` or `new Function`. `validate.js` is 311,512 bytes minified, 46,538 gzipped. No existing
+  figure changes.
+- `MountOptions.screenChrome` (`mountChart` and `mountTable`): `{ logo, source, note, downloads }`,
+  each shown unless `false`, for a host page that draws its own chrome around the card. Live-only:
+  the PNG export is unchanged. Absent, the card is byte-identical.
+- `MountOptions.downloadRows`: rows, or a function returning rows or a CSV string, served by the
+  chart card's Data button in place of the mounted rows. The Image button is unaffected.
+- `xAxisPolicy.min`, `max` and `tickCount` on a numeric x-axis (`line`, `area`, `scatter`). The
+  bounds are exact (not nice'd) and hard: data past one is clipped at the frame and does not stretch
+  the y-axis, which fits only what stays visible (a line, band, area or `column` overlay crossing
+  the bound is fitted up to its value there), and an `annotations.xAxis` marker past one is not
+  drawn or keyed. A lone bound past all of the data still
+  gives an ascending axis. Never reversed: `min` >= `max` is a validation error, as are the fields on
+  any other x-axis or a histogram, and `tickCount` with `x_ticks`. Specs without them are unchanged.
+- `x_value_prefix` and `x_value_suffix` on a numeric x-axis: affixes for the x-axis ticks, the
+  crosshair header, the scatter hover card's x row and a callout's `{x}` token, live and in the PNG
+  (`x_value_suffix: "%"` reads `20%`). A validation error on any other x-axis and on a histogram.
+  Specs without them are unchanged.
+- `hooks.positionTickLabel(value, ctx)`: rewrites a numeric x-axis tick's text (`Month 12`), live
+  and in the PNG export, with `ctx.ticks` (the drawn ticks), `ctx.affixes` and `ctx.rendered` (the
+  default text). Separate from `tickLabel`, which is still never called for these ticks; temporal,
+  quarterly and categorical x are out of its reach. JavaScript only, like every hook.
+- `min_plot_height`: a floor, in px, on the plot area's height wherever the engine picks the height
+  (the live chart without `MountOptions.height`, each small-multiples pane, the PNG export, which
+  grows past its frame when the floor needs it). Never shrinks a chart; an explicit `height` wins. A
+  validation error on `timeline` and `treemap`. Specs without it, or with a floor already met, are
+  unchanged.
+- `MountOptions.cardHeight` (live only): the height the whole card should come to. The engine
+  measures the card's content after each draw, and when the card changes size at the width drawn,
+  and redraws once with the plot resized to fit, so a title that wraps takes its space from the
+  plot; a figure scales every pane alike. A card stretched by its host's layout still fits its
+  content; beside a taller right legend the chart is drawn no shorter than the legend. The plot area
+  keeps at least 120px, past which the card exceeds the target. Wins over `min_plot_height`; must be
+  a finite number above 0 and throws otherwise, or alongside `height`; ignored by `timeline` and
+  `treemap`. The PNG export is unchanged. Absent, nothing changes.
+- `onHover` / `tbl-hover` on every chart type that hovers (all but `timeline`), standalone and
+  faceted, with or without a card. The payload's `kind` says which hover sent it: `band`,
+  `catline` (dot plot, dumbbell, categorical-x line and area), `crosshair` (`x`, the number or the
+  data's own x string), `histogram` (`bin`), `point` (`x`, `y`, `series`, `point_label`) or
+  `treemap` (`path`, `value`). Types: `HoverCtx` / `HoverKind` in `src/spec/hooks.ts`.
+- `hooks.tooltip` reaches every hover card: continuous-x line and area, histogram, scatter and
+  treemap cards as well as the band and categorical ones, with `ctx.kind` and `ctx.x`.
+- `hooks.tooltipHeader(ctx)`: replaces a hover card's header with plain text (escaped), on every
+  card (`Month 12`). Screen-only, JavaScript only. Without these hooks the hover cards are unchanged.
+- `mountChart` returns its teardown with `setHover(target, { card?, facet? })` and `clearHover()`
+  on it (type `ChartHandle`), so a host can draw a chart's crosshair, guide or band highlight from
+  outside: an x value on a continuous axis, a category on a categorical one, an x on a histogram
+  (the bin `[x0, x1)` holding it, the last bin closed). It fires no `onHover`, shows the card only
+  with `card: true`, and does nothing on a timeline, scatter or treemap, on a target that resolves
+  to nothing (a histogram x outside every bin included), or after teardown. A redraw clears it, and
+  the pointer takes over from it. A small-multiples figure draws every pane, or the `facet` pane.
+  Calling the teardown is unchanged; live only.
+- `onRender` / `tbl-render` carry the plot geometry (type `RenderCtx`): `plot`, the plot area in
+  the svg's coordinates, and `xToPx` / `yToPx`, which map a data value to the svg coordinate it is
+  drawn at (a category to its band's centre, section gaps included; `null` off the domain), for a
+  host placing its own overlay. A small-multiples pane's call adds `facet`. `null` on a timeline or
+  treemap. `svg`, `phase` and when `onRender` fires are unchanged; live only.
+- Horizontal panes: `columns.facet` on a horizontal `bar` or `stacked` chart makes one row of at
+  most 3 side-by-side panes sharing their categories (and sections), `small_multiples` optional.
+  Validation: every pane carries the same categories, each in the same section, and when the series
+  is not the facet the same series; an explicit `small_multiples.columns` equals the pane count;
+  `mode: per-pane`, `pane_widths` and `coordinated_cursor` are errors there. State of Tariffs'
+  archived consumer-prices specs (`mode: shared, columns: 2`) are valid. A horizontal dumbbell still
+  rejects `columns.facet` (1.19.0 **Newly rejected**, which this narrows for bar and stacked). No
+  existing figure changes: every such spec was a validation error. `renderFigure` draws them: one
+  row (whatever `columns` a caller passes), category labels in a column left of the first pane
+  only, equal plots 20px apart, one row order and series order for every pane (so a pane whose data
+  lists its rows in another order still puts each bar on its label's row, and a series keeps its
+  slot and shade), one shared value axis, the height of a single chart of one pane's rows (with
+  room in a grouped row for each of the figure's series), facet-scoped `annotations.xAxis` per
+  pane. With `columns.section`, the headers are drawn in the label column only, and every pane
+  keys, groups and gaps its rows as the figure decides once (a label repeated across sections in any
+  pane's rows is one row per section in every pane), so a pane whose rows reach the sections in
+  another order still puts each bar beside its own section header and label. `FigurePane` gains
+  `rowOrder`, `rowSectionOf` and `titleDx`, `FigureRenderResult` gains `paneHeights`, and
+  `figurePaneHeight` takes the rows. `mountChart` draws them in one row (no column reflow), each
+  pane titled at its plot's left edge in section-header type (13px bold), the plots
+  level however the titles wrap, and hovers
+  them as one figure: a row hovered in any pane is shaded in every pane, its label bolded, each pane
+  showing its own value on that row (a pill, or the card on a stack that hovers with one; a pane
+  whose cells in the row are all blank shows nothing there), and
+  `onHover` reports the pane's `facet` (none on a narrow card's grouped bars) and the row's `category`
+  and `section`. The PNG export draws
+  them as the wide live card does: side by side in one row at any frame width, the same pane titles
+  at each plot's left edge with the plots level, at the rows' height (growing the image with the
+  rows). A frame's `fitRows` fits the panes' rows to the frame as it does a single horizontal
+  chart's; `fillPanes` has no effect on them. `RenderOptions` gains `rowsMaxHeight` for this.
+  When `columns.series` is the facet column, a live card narrower than the panes need (the label
+  column, 160px a pane, 20px between) draws one grouped horizontal bar chart in their place, and
+  the panes again 24px wider than that: the panes' row and legend order, a bar per pane in each row
+  in its series colour (series colours too where the panes paint one colour: `bar_color`,
+  `category_colors`, a mono stack; with one pane drawn, its bars as that pane paints them), the
+  legend naming the panes by their titles unless `series_labels` names them, each facet-scoped
+  `annotations.xAxis` line full height in its bars' colour (its own under `category_colors` with
+  one pane drawn) with the pane title before its label (a line keyed in the legend keeps its label,
+  unless a keyed line of another pane shares it). A normalized stack has no such chart: its panes
+  are drawn at every width. The
+  header, title selectors, legend pins, `screenChrome`, `cardHeight` and `setHover` /
+  `clearHover` carry across the switch; a hover there reports no `facet`, `setHover` ignores
+  `opts.facet`, and `onRender` reports the one chart. Otherwise the narrow card draws one sectioned
+  chart with a block of rows per pane, headed by its title ("pane title · section label" per section
+  with `columns.section`), each block's rows in the panes' order with the series as the panes draw
+  and colour them (a stack's mono shades, legend order and net dots decided per pane, as the panes
+  decide them); each facet-scoped `annotations.xAxis` line keeps its colour and label and spans
+  only its pane's block (once per block with sections, labelled in the first), never the gap between
+  blocks; a hover reports the block's pane as `facet` (and `section`), and `setHover`'s `opts.facet`
+  picks the block. Either narrow chart has the panes' top legend, whatever `legendPosition` says.
+  The PNG export always draws the panes.
+
+### Changed
+- For an existing host of `onHover`, `tbl-hover` or `hooks.tooltip`: the band payload gains
+  `kind: "band"`; `onHover` and `tbl-hover` now also fire on the chart types listed above, so a host
+  that read `ctx.category` unconditionally should check `ctx.kind`; `MountOptions.onHover` takes a
+  `HoverCtx` (TypeScript hosts typed for `BandHoverCtx` narrow on `kind`); and an existing
+  `hooks.tooltip` is now called on the continuous-x, histogram, scatter and treemap cards too, where
+  `ctx.category` is the card's header text (the tile's name on a treemap). What any figure draws,
+  its hover card included, is unchanged, live and in the PNG.
+- `onHover` and `tbl-hover` send one `null` when a hover ends, not one on every pointer move in the
+  plot margins (the band hover sent those before this release).
+- The exported `RenderOptions` type gains `rowsMaxHeight`, `hideCategoryLabels`, `categoryGutter`,
+  `sharedRowOrder`, `sharedSectionKeyed`, `sharedSectionOf`, `sharedSeries` and `stackPaneOf`, set by
+  the engine for horizontal panes and their narrow chart; a caller of `renderChart` leaves them
+  unset. `TooltipHookCtx.kind` is required: a TypeScript host that builds a `TooltipHookCtx` itself
+  must set it.
+
+### Upgrading
+- No published figure's drawing changes, live or in the PNG: every new behaviour is gated on a new
+  field, option or chart shape (`columns.facet` on a horizontal bar or stack was rejected before
+  this release), and no golden SVG or export hash pin moved.
+- `dist/embed/live.js` grows from 1,118,806 to 1,150,492 bytes minified (+31,686, +2.8 %) and from
+  401,442 to 413,569 bytes gzipped (`gzip -c`; +12,127, +3.0 %), measured with `npm run build` at
+  main 475536c and on this branch once the validators moved to `dist/embed/validate.js`.
+- `onHover` and `tbl-hover` now fire on every chart type that hovers, not only band hovers: a host
+  should read `ctx.kind` (see **Changed**).
+- A raw hex equal to one of the eight new grey tiers (`#D4D4D4` … `#262626`) now sits on the grey
+  ramp, so treemap size shading and hatch patterns derive from that ramp instead of the perceptual
+  fallback, as a raw hex equal to any other tier already did. Plain `grey` (`#6D6D6D`) is not a
+  tier and is unaffected. A scan of the specs in `budget-lab-charts`, `budget-lab-interactives`,
+  `interactives-staging`, `tariff-impact-tracker`, BLSMM and the published gh-pages archive found
+  no spec using any of the eight hexes.
+
 ## [1.21.0] - 2026-12-01
 
 ### Added

@@ -83,6 +83,11 @@ describe("hooks export parity — all four static hooks together (#30)", () => {
       tooltipCalls++;
       return '<div class="hooked-tooltip">should never appear in a static export</div>';
     },
+    // Screen-only for the same reason.
+    tooltipHeader: () => {
+      tooltipCalls++;
+      return "hooked-header";
+    },
   };
 
   const liveSvg = renderChart(SPEC, ROWS, { ...OPTS, hooks }).svg;
@@ -114,9 +119,10 @@ describe("hooks export parity — all four static hooks together (#30)", () => {
 
   // The one deliberate exception to the guarantee this file otherwise proves. Not a gap — see the
   // module comment above and the `tooltip` hook's own comment.
-  it("never calls the tooltip hook while building the export — screen-only, by design", () => {
+  it("never calls the tooltip or tooltipHeader hook while building the export — screen-only, by design", () => {
     expect(tooltipCalls).toBe(0);
     expect(exportRoot.outerHTML).not.toContain("hooked-tooltip");
+    expect(exportRoot.outerHTML).not.toContain("hooked-header");
   });
 });
 

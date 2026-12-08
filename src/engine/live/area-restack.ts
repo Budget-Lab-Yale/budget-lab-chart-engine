@@ -86,7 +86,7 @@ export interface RestackController {
 }
 
 export function createRestackController(deps: {
-  life: LiveLifecycle<number>;
+  life: LiveLifecycle<string>;
   canvas: HTMLElement;
   /** Read when the error path notifies, not at creation: a host may swap or clear the callback
    *  on its MountOptions after mounting, and every other notify site reads it live. */

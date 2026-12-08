@@ -1,7 +1,7 @@
 /*
  * Budget Lab canonical palette — CSS custom properties
  * Source: palette/colors.json
- * Version: 0.2.0
+ * Version: 0.3.0
  *
  * Naming aliases (match the canonical name when users say these):
  *   purple → violet, pink → rose, yellow → amber, brown → russet
@@ -46,6 +46,10 @@
 
   --tbl-russet-50:  #FDCAA3;  --tbl-russet-100: #E0AF89;  --tbl-russet-200: #C3946F;  --tbl-russet-300: #A77A56;
   --tbl-russet-400: #8B623F;  --tbl-russet-500: #714A28;  --tbl-russet-600: #563313;  --tbl-russet-700: #3E1E00;
+
+  /* Neutral grey scale: same tiers, no hue. Not categorical; background/context data only. */
+  --tbl-grey-50:  #D4D4D4;  --tbl-grey-100: #B9B9B9;  --tbl-grey-200: #9E9E9E;  --tbl-grey-300: #848484;
+  --tbl-grey-400: #6A6A6A;  --tbl-grey-500: #525252;  --tbl-grey-600: #3B3B3B;  --tbl-grey-700: #262626;
 
   /* ---- Structural (non-data) ---- */
   --tbl-bg:           #FFFFFF;

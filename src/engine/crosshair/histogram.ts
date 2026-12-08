@@ -4,7 +4,8 @@ import { paintedFill } from "../painted-fill";
 import { resolveHatch } from "../hatch";
 import { recolourIcons, type IconSpec } from "../icon";
 import { formatBinLabel, type BinLabelOpts } from "../histogram-label";
-import { getSharedTooltip, tooltipOwnership, buildHistogramTooltipHtml } from "./card";
+import type { HistogramHoverCtx } from "../../spec/hooks";
+import { type CardHooks, getSharedTooltip, tooltipOwnership, buildHistogramTooltipHtml, resolveBinSeriesValues } from "./card";
 import { resolveHistogramBinIndex, staggerBarLabels } from "./layout-math";
 import {
   COORD_LABEL_DARK,
@@ -22,7 +23,19 @@ import {
   hideAxisLabelsUnder,
   restoreAxisLabels,
 } from "./dom-geometry";
-import { type HoverDetach, NO_DETACH, listen, pointerHoverDetach, placeCard, defaultYFormat, appendHitRect } from "./attach";
+import {
+  type CardAnchor,
+  type DrivableDetach,
+  NO_DETACH,
+  listen,
+  pointerHoverDetach,
+  placeCard,
+  defaultYFormat,
+  appendHitRect,
+  svgPointToClient,
+  targetX,
+  withDrive,
+} from "./attach";
 
 // ---------------------------------------------------------------------------
 // Histogram (continuous-bin) hover tooltip
@@ -34,7 +47,7 @@ import { type HoverDetach, NO_DETACH, listen, pointerHoverDetach, placeCard, def
 // shades the hovered bin's full x-span across the plot height and shows a shared tooltip headed
 // by the bin RANGE `[x0, x1)` with one row per in-scope series' height in that bin.
 
-export interface HistogramHoverOptions {
+export interface HistogramHoverOptions extends CardHooks {
   /** Binned rows in scope (dataInScope). Each carries `_x0`/`_x1` (bin edges — numeric, or epoch-ms
    *  for a temporal x), `series`, and `_y` (bar height). Rows missing either edge are ignored. */
   rows: Array<{ _x0?: number; _x1?: number; _y: number | null; series: string }>;
@@ -45,6 +58,9 @@ export interface HistogramHoverOptions {
   /** Legacy: a bin-edge formatter. Superseded by `label` for the histogram header (kept so existing
    *  callers don't break); no longer used to build the range header. */
   xFormat?: (v: number) => string;
+  /** The x-adapter's `tooltipXParse`: reads a host's string target (`ChartHandle.setHover`) as a
+   *  data x, so a temporal histogram takes a date string. Without it a string is read as a number. */
+  xParse?: (v: string) => number;
   /** Drives the friendly bin-range header (numeric range / temporal period-or-range). See
    *  `formatBinLabel`. When absent, defaults to a plain numeric en-dash range. */
   label?: BinLabelOpts;
@@ -64,6 +80,10 @@ export interface HistogramHoverOptions {
   tooltipContainer?: HTMLElement;
   /** Series → its resolved icon; see icon.ts resolveTooltipIcons. */
   icons?: Map<string, IconSpec>;
+  /** Fires with the hovered bin's edges and per-series heights on every pointer resolve, and with
+   *  `null` when the hover ends — as `BandCrosshairOptions.onHover`, and like it BEFORE the
+   *  `emitOnly` and `showTooltip` gates. Read by `attachHistogramHover` only. */
+  onHover?: (ctx: HistogramHoverCtx | null) => void;
   /** `chrome.valuePills: false` — consumed only by `attachSecondaryHistogramCursor` (the
    *  coordinated/echo cursor): suppress just its per-series value pills. The shaded bin region,
    *  the active-pane bin-range echo, and `onResolve`/hit-testing on the PRIMARY path above are
@@ -79,7 +99,7 @@ export interface HistogramHoverOptions {
  * across the plot height, and shows a shared tooltip headed by the bin range with each in-scope
  * series' height. Lifecycle mirrors attachBandCrosshair (idempotent re-attach; hide on leave).
  */
-export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverOptions): HoverDetach {
+export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverOptions): DrivableDetach {
   if (!svgEl || !opts.rows?.length) return NO_DETACH;
 
   const geom = buildHistogramGeom(svgEl, opts.rows);
@@ -109,6 +129,8 @@ export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverO
   const tip = emitOnly || opts.showTooltip === false ? null : getSharedTooltip(svgEl.ownerDocument, opts.tooltipContainer);
   const card = tooltipOwnership(tip);
   let active = false;
+  let driven = false; // a programmatic hover (the drive below) is drawn
+  let detached = false; // set by the detach; a host callback mid-update may run it
 
   // Re-coloured ONCE, not per pointermove: `renderedFills` is read from the bars at attach time, so
   // a `bar_color` histogram's key is settled before the first hover. (This is where that colour is
@@ -140,40 +162,64 @@ export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverO
     if (idx == null) { hide(); return; }
     const bin = bins[idx]!;
     active = true;
+    driven = false;
 
     // Emit the bin CENTER (a DATA-x value) so echo panes re-resolve their own bin. Must be the
     // center, not an edge: bars are edge-to-edge (bins[k-1].x1 === bins[k].x0) and
     // resolveHistogramBinIndex is inclusive on both ends returning the FIRST match, so an edge value
     // would resolve to the PREVIOUS bin. When emitOnly, draw nothing here (the secondary renders all).
     opts.onResolve?.((bin.x0 + bin.x1) / 2);
+    // From the card's own resolver, ahead of the emitOnly/tip gates (see BandCrosshairOptions.onHover).
+    if (opts.onHover) {
+      opts.onHover({
+        kind: "histogram",
+        bin: [bin.x0, bin.x1],
+        values: resolveBinSeriesValues(bin, opts.seriesOrder).values,
+        ...(opts.facet != null ? { facet: opts.facet } : {}),
+      });
+      if (detached) return; // the host tore the chart down from inside onHover
+    }
     if (emitOnly) return;
+    present(idx, true, evt);
+  }
 
+  /** Shade bin `idx`, and show the card beside `at` when `withCard` (else let it go). */
+  function present(idx: number, withCard: boolean, at: CardAnchor): void {
+    const bin = bins[idx]!;
     showHighlight(spans[idx]!.min, spans[idx]!.max);
 
     if (!tip) return; // chrome.tooltip: false — highlight shown, no card.
+    if (!withCard) { card.release(); return; }
 
-    tip!.innerHTML = buildHistogramTooltipHtml(bin, {
+    const html = buildHistogramTooltipHtml(bin, {
       seriesLabels: opts.seriesLabels,
       seriesOrder: opts.seriesOrder,
       yFormat,
       label: opts.label,
       ...(tooltipIcons ? { icons: tooltipIcons } : {}),
+      tooltipHook: opts.tooltipHook,
+      tooltipHeader: opts.tooltipHeader,
+      facet: opts.facet,
     });
+    if (detached) return; // a card hook tore the chart down
+    tip!.innerHTML = html;
 
     const win = svgEl.ownerDocument.defaultView!;
     const vw = win.innerWidth;
     const vh = win.innerHeight;
     card.show();
-    placeCard(tip!, evt, vw, vh);
+    placeCard(tip!, at, vw, vh);
   }
 
   /** `detaching`: release the card rather than hide it, so another chart's card is left alone. */
   function hide(detaching = false): void {
     active = false;
+    driven = false;
     if (hl) hl.setAttribute("opacity", "0");
     if (detaching) card.release();
     else if (tip) tip.style.opacity = "0";
     opts.onResolve?.(null);
+    opts.onHover?.(null);
   }
 
   hit.style.pointerEvents = "all";
@@ -182,7 +228,47 @@ export function attachHistogramHover(svgEl: SVGSVGElement, opts: HistogramHoverO
     pointerleave: () => hide(),
     pointerdown: update as EventListener,
   });
-  return pointerHoverDetach(unlisten, () => active, hide, card);
+  /** The bin holding a host's x target, read in DATA x: the bin with x0 <= x < x1, the last bin
+   *  closed at its x1; null for an x outside every bin. Not the pointer's pixel resolver
+   *  (`resolveHistogramBinIndex`), which gives a shared edge to the earlier bin and snaps an x
+   *  outside the bins to the nearest one. */
+  const binOf = (target: number | string): number | null => {
+    const x = targetX(target, opts.xParse ?? Number);
+    if (x == null) return null;
+    const last = bins.length - 1;
+    const idx = bins.findIndex((b, k) => x >= b.x0 && (x < b.x1 || (k === last && x === b.x1)));
+    return idx < 0 ? null : idx;
+  };
+  const clearDriven = (emit: boolean): void => {
+    if (!driven) return;
+    driven = false;
+    if (hl) hl.setAttribute("opacity", "0");
+    card.release();
+    if (emit) opts.onResolve?.(null);
+  };
+  // A bin's key is its CENTRE, as `update` emits it (see there).
+  const centre = (idx: number): number => (bins[idx]!.x0 + bins[idx]!.x1) / 2;
+  return withDrive(
+    pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card, () => clearDriven(false)),
+    {
+      resolve: (target) => {
+        const idx = binOf(target);
+        return idx == null ? null : centre(idx);
+      },
+      show(target, o) {
+        const idx = binOf(target);
+        if (idx == null || detached) return null;
+        driven = true;
+        if (o.emit) opts.onResolve?.(centre(idx));
+        if (!emitOnly) {
+          const anchor = svgPointToClient(svgEl, (spans[idx]!.min + spans[idx]!.max) / 2, (mt + H - mb) / 2, W, H);
+          present(idx, o.card, anchor);
+        }
+        return centre(idx);
+      },
+      clear: (o) => clearDriven(o.emit),
+    },
+  );
 }
 
 /**

@@ -126,19 +126,23 @@ const ANNOTATIONS = {
   },
 } as const;
 
+/** The largest |yAxisPolicy.min| / |max| accepted — see spec/defaults.ts. Re-exported here, where
+ *  it has always been exported from. It bounds `xAxisPolicy.min` / `max` too. */
+export { Y_BOUND_LIMIT };
+
 const X_AXIS_POLICY = {
   type: "object",
   additionalProperties: false,
   properties: {
+    // Numeric x only, never reversed (validate.ts xAxisBoundsErrors); limits as yAxisPolicy's.
+    min: { type: "number", minimum: -Y_BOUND_LIMIT, maximum: Y_BOUND_LIMIT },
+    max: { type: "number", minimum: -Y_BOUND_LIMIT, maximum: Y_BOUND_LIMIT },
+    tickCount: { type: "integer", minimum: 1 },
     anchorAtZero: { type: "boolean" },
     markers: X_MARKER_ARRAY,
     bands: X_BAND_ARRAY,
   },
 } as const;
-
-/** The largest |yAxisPolicy.min| / |max| accepted — see spec/defaults.ts. Re-exported here, where
- *  it has always been exported from. */
-export { Y_BOUND_LIMIT };
 
 const Y_AXIS_POLICY = {
   type: "object",
@@ -405,6 +409,9 @@ export const CHART_SPEC_SCHEMA = {
     subtitle: { type: "string" },
     value_prefix: { type: "string" },
     value_suffix: { type: "string" },
+    // A numeric x-axis' own affixes (spec/validate.ts rejects them on any other x type).
+    x_value_prefix: { type: "string" },
+    x_value_suffix: { type: "string" },
     source: { type: "string" },
     note: { type: "string" },
     x_axis_title: { type: "string" },
@@ -425,6 +432,9 @@ export const CHART_SPEC_SCHEMA = {
     xAxisType: { type: "string", enum: ["numeric", "temporal", "quarterly", "categorical"] },
     xAxisPolicy: X_AXIS_POLICY,
     yAxisPolicy: Y_AXIS_POLICY,
+    // Floor on the plot area's height where the engine picks the height (engine/pane.ts
+    // applyMinPlotHeight). Timeline and treemap reject it (spec/validate.ts).
+    min_plot_height: { type: "integer", minimum: 1 },
     annotations: ANNOTATIONS,
 
     // Series (the series COLUMN is mapped via `columns.series`)
@@ -432,10 +442,11 @@ export const CHART_SPEC_SCHEMA = {
     series_order: { type: "array", items: { type: "string" }, uniqueItems: true },
     series_colors: { type: "object", additionalProperties: { type: "string" } },
     palette: { type: "string", enum: ["extended"] },
-    // The 7 categorical hues and their Style-Guide aliases (theme tokens `scales` / `aliases`).
+    // Every hue with a tonal scale (the 7 categorical hues + grey) and their Style-Guide aliases
+    // (theme tokens `scales` / `aliases`).
     series_ramp: {
       type: "string",
-      enum: ["blue", "amber", "violet", "green", "red", "rose", "russet", "purple", "pink", "yellow", "brown"],
+      enum: ["blue", "amber", "violet", "green", "red", "rose", "russet", "purple", "pink", "yellow", "brown", "grey", "gray"],
     },
     // Member lists, label and colour are checked further in validate.ts (seriesGroupErrors).
     series_groups: {

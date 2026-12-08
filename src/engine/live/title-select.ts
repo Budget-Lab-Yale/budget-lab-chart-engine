@@ -303,7 +303,8 @@ function buildSelectorTitle(
  *  as plain textContent, DOM-identical to before the selector feature existed. The header is
  *  built ONCE per mount
  *  (the resize draw() loop never rebuilds it), so the control and its selection state survive
- *  the engine's own re-renders naturally.
+ *  the engine's own re-renders naturally. `showLogo: false` (MountOptions.screenChrome.logo) leaves
+ *  the logo out of the titlebar.
  *
  *  Returns a cleanup callback: closes any open title-selector popover(s), clears their pending
  *  click-away timers, and removes the document click listener. A no-op when there's no
@@ -316,6 +317,7 @@ export function buildFigureHeader(
   spec: { title?: string; subtitle?: string },
   eyebrowText?: string,
   titleWiring?: TitleSelectorWiring,
+  showLogo = true,
 ): () => void {
   const header = doc.createElement("div");
   header.className = "figure-header";
@@ -338,10 +340,12 @@ export function buildFigureHeader(
     }
     titlebar.appendChild(h);
   }
-  const logoWrapper = doc.createElement("div");
-  logoWrapper.className = "figure-logo";
-  logoWrapper.innerHTML = LOGO_SVG;
-  titlebar.appendChild(logoWrapper);
+  if (showLogo) {
+    const logoWrapper = doc.createElement("div");
+    logoWrapper.className = "figure-logo";
+    logoWrapper.innerHTML = LOGO_SVG;
+    titlebar.appendChild(logoWrapper);
+  }
   header.appendChild(titlebar);
   if (spec.subtitle) {
     const s = doc.createElement("p");

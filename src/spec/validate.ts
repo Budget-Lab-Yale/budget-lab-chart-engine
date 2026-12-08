@@ -9,15 +9,16 @@
 //                     xAxisType; `value` and CI columns are numeric or empty.
 // Layers 2-3 need the data, so they live in validateChartData(spec, rows). Each failure is a
 // pointed, fix-oriented message (matching the tracker's build-failure style).
-import Ajv from "ajv";
 import type { ErrorObject } from "ajv";
-import { CHART_SPEC_SCHEMA } from "./schema";
+// Precompiled from schema.ts by scripts/gen-validators.mjs. Runtime `ajv.compile` would generate
+// code with `new Function`, which the CSP of published pages forbids, and this module ships in the
+// browser bundle dist/embed/validate.js (`BudgetLabValidate.validateChart`).
+import validateStructural from "./generated/chart-spec-validator.js";
 import { POLY_DEFAULT_DEGREE, SHADE_FILL_OPACITY, Y_BOUND_LIMIT } from "./defaults";
-// Imported, deliberately NOT re-exported: a re-export here would hand browser-bundled code a path
-// back to this Ajv-carrying module. Import it from ./filled-chart-types directly.
+// Imported, not re-exported: the renderer imports it from ./filled-chart-types directly.
 import { FILLED_CHART_TYPES } from "./filled-chart-types";
 import { isHorizontalDumbbell, valueAxisIsX } from "./dumbbell-orientation";
-import { horizontalFacetErrors } from "./facet-groups";
+import { horizontalPanesDataErrors, horizontalPanesErrors, horizontalPanes, withDefaultPanes } from "./facet-groups";
 import { colorRefError, monoBaseError } from "./color-ref";
 import type { ChartSpec, XAxisType } from "./types";
 import { resolveColumns, isPreBinned, SINGLE_SERIES_KEY } from "./columns";
@@ -45,10 +46,8 @@ export interface ValidationResult {
   errors: string[];
 }
 
-const ajv = new Ajv({ allErrors: true });
-const validateStructural = ajv.compile<ChartSpec>(CHART_SPEC_SCHEMA);
-
-function formatAjvError(e: ErrorObject, spec: unknown): string {
+/** One Ajv error as the author-facing message. Exported for test/generated-validators.test.ts. */
+export function formatAjvError(e: ErrorObject, spec: unknown): string {
   const path = e.instancePath || "(root)";
   if (e.keyword === "uniqueItems") {
     // Name the value, not ajv's item indexes: `/series_order: "M" appears more than once`.
@@ -591,6 +590,68 @@ function tooltipXFormatError(spec: { xAxisType?: unknown; tooltip_x_format?: unk
   );
 }
 
+/** `xAxisPolicy.min` / `max` / `tickCount` pin a NUMERIC x-axis (engine/x-adapter.ts). On a date or
+ *  categorical axis they would be silently dropped, and on a histogram the axis is its bin edges, so
+ *  both are rejected. The x-axis is never reversed (a reversed x would have to reach the crosshair,
+ *  point hover, overlay `domain`, `x_ticks`, the rug, shading and markers), so `min` must be below
+ *  `max`. `tickCount` and `x_ticks` both set the ticks, so not both. */
+function xAxisBoundsErrors(spec: {
+  xAxisType?: unknown;
+  chartType?: unknown;
+  x_ticks?: unknown;
+  xAxisPolicy?: { min?: number; max?: number; tickCount?: number };
+}): string[] {
+  const policy = spec.xAxisPolicy;
+  if (!policy) return [];
+  const set = (["min", "max", "tickCount"] as const).filter((f) => policy[f] != null);
+  if (!set.length) return [];
+  if (spec.xAxisType !== "numeric") {
+    return set.map(
+      (f) => `xAxisPolicy.${f} applies only to xAxisType "numeric" (got ${JSON.stringify(spec.xAxisType)})`,
+    );
+  }
+  if (spec.chartType === "histogram") {
+    return set.map((f) => `xAxisPolicy.${f} is not supported on a histogram (its x-axis spans the bin edges)`);
+  }
+  const errors: string[] = [];
+  const { min, max } = policy;
+  if (min != null && max != null) {
+    if (min > max) {
+      errors.push(
+        `xAxisPolicy.min (${min}) is greater than xAxisPolicy.max (${max}) — the x-axis cannot be reversed`,
+      );
+    } else if (min === max) {
+      errors.push(`xAxisPolicy.min equals xAxisPolicy.max (${min}) — the x-axis would have no width`);
+    }
+  }
+  if (policy.tickCount != null && spec.x_ticks != null) {
+    errors.push("xAxisPolicy.tickCount and x_ticks both set the x-axis ticks — use one");
+  }
+  return errors;
+}
+
+/** `x_value_prefix` / `x_value_suffix` affix a NUMERIC x value (engine/util.ts `formatNumericX` /
+ *  `formatNumericTick`). A date or category label is not a number to affix, so they are rejected
+ *  there. A histogram's x is numeric, but its hover header is the bin range, formatted by
+ *  `histogram.bin_label` (with its own `unit`), so honouring them would put a `%` on the ticks and
+ *  not on the header above them; they are rejected there too. */
+function xValueAffixErrors(spec: {
+  xAxisType?: unknown;
+  chartType?: unknown;
+  x_value_prefix?: unknown;
+  x_value_suffix?: unknown;
+}): string[] {
+  const set = (["x_value_prefix", "x_value_suffix"] as const).filter((f) => spec[f] !== undefined);
+  if (!set.length) return [];
+  if (spec.xAxisType !== "numeric") {
+    return set.map((f) => `${f} applies only to xAxisType "numeric" (got ${JSON.stringify(spec.xAxisType)})`);
+  }
+  if (spec.chartType === "histogram") {
+    return set.map((f) => `${f} is not supported on a histogram — give the bin header a unit with histogram.bin_label`);
+  }
+  return [];
+}
+
 /** `x_ticks` places ticks on a continuous axis, so it needs one: temporal, quarterly or numeric. Not
  *  supported on a histogram, and a timeline draws its own axis (TIMELINE_REJECTED_FIELDS).
  *  A listed value must read in the axis' own grammar — a bare number is a year on a temporal axis. */
@@ -1077,7 +1138,7 @@ export const TIMELINE_ALLOWED_FIELDS: readonly string[] = [
 ];
 
 export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
-  "title_selectors", "value_prefix", "value_suffix", "x_axis_ticks", "y_axis_title",
+  "title_selectors", "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "x_axis_ticks", "y_axis_title",
   "tooltip_decimals", "tooltip_series_name", "tooltip_section", "tooltip_x_format", "tooltip_x_label", "tooltip_y_label",
   "xAxisPolicy", "yAxisPolicy", "annotations", "series_patterns", "bar_color", "category_colors",
   "series_styles", "section_order", "section_labels", "x_order", "x_ticks", "category_order", "x_labels",
@@ -1085,6 +1146,8 @@ export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   "rug", "points", "projected_style", "valueLabels", "barStack", "waterfall", "histogram",
   "series_marker", "connector", "dot_radius", "gap_annotation", "value_axis_title", "value_format",
   "highlightSeries", "chrome", "small_multiples", "treemap", "series_groups",
+  // A timeline's height is its content's (label rows or the vertical column); no plot area to floor.
+  "min_plot_height",
   // Drawn only as a heading in the shape-legend layout, and a timeline has no shape legend.
   "color_legend_title",
 ];
@@ -1137,7 +1200,7 @@ export const TREEMAP_ALLOWED_FIELDS: readonly string[] = [
 ];
 
 export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
-  "value_prefix", "value_suffix", "annotations", "overlays",
+  "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "annotations", "overlays",
   "title_selectors", "x_axis_title", "x_axis_ticks", "y_axis_title", "tooltip_series_name", "tooltip_section",
   "tooltip_x_format", "tooltip_x_label", "tooltip_y_label", "xAxisPolicy", "yAxisPolicy",
   "series_patterns", "bar_color", "category_colors", "series_styles", "section_order", "section_labels",
@@ -1146,6 +1209,8 @@ export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
   "projected_style", "orientation", "valueLabels", "barStack", "waterfall", "histogram", "timeline",
   "series_marker", "connector", "dot_radius", "gap_annotation", "value_axis_title", "highlightSeries",
   "small_multiples", "series_groups",
+  // A treemap's height follows its width; no plot area to floor.
+  "min_plot_height",
   // A treemap shades each group's tiles within a band around the group's colour, so groups on
   // adjacent ramp tiers would share shades.
   "series_ramp",
@@ -1215,7 +1280,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(dumbbellAxisError),
   single(titleSelectorsError),
   single(sectionColumnError),
-  horizontalFacetErrors,
+  horizontalPanesErrors,
   single(horizontalYAxisMarkerError),
   single(xAxisTicksOrientationError),
   single(waterfallSpecError),
@@ -1228,6 +1293,8 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(shadingSpecError),
   single(tooltipXFormatError),
   single(xTicksError),
+  xAxisBoundsErrors,
+  xValueAffixErrors,
   single(seriesPatternsError),
   colorErrors,
   // Before the rug rule, which leaves a band or shading bound on a date axis to this one.
@@ -1242,10 +1309,13 @@ const SPEC_RULES: readonly SpecRule[] = [
 const ajvValidationErrors = (spec: unknown): string[] =>
   (validateStructural.errors ?? []).map((e) => formatAjvError(e, spec));
 
+/** The schema check as a type guard (the generated validator's declaration is schema-agnostic). */
+const isStructurallyValid = (spec: unknown): spec is ChartSpec => validateStructural(spec);
+
 /** Layer 1: structural validation against the JSON schema (every schema error), then the
  *  chart-type gates (the first failing one), then every cross-field rule's errors. */
 export function validateSpec(spec: unknown): ValidationResult {
-  if (!validateStructural(spec)) return { valid: false, errors: ajvValidationErrors(spec) };
+  if (!isStructurallyValid(spec)) return { valid: false, errors: ajvValidationErrors(spec) };
   for (const gate of SPEC_GATES) {
     const errors = gate(spec);
     if (errors.length) return { valid: false, errors: [...errors] };
@@ -1456,6 +1526,10 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   if (!rows.length) {
     return { valid: false, errors: ["data has no rows"] };
   }
+  // Horizontal panes are a figure whether or not they set small_multiples, so every
+  // `spec.small_multiples` rule below (the facet column's existence, the pane domain and pane
+  // scopes, the title-selector drawn-row check, the texture grounds) reads them as one.
+  spec = withDefaultPanes(spec);
 
   const cols = resolveColumns(spec, rows);
   const columns = new Set(Object.keys(rows[0] as TidyRow));
@@ -1679,22 +1753,30 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   // repeat across sections — but one section + category carries one value per series. A second row
   // would be drawn on top of the first, or merged into it by the hover, unseen. Only the sections
   // section_order keeps: an excluded section's rows are never drawn.
+  // On horizontal panes the row's pane is part of its identity: each pane draws its own row for the
+  // section + category, so the same series in two panes is two rows. A pane the figure does not draw
+  // is skipped, as an excluded section is.
   if (cols.section && columns.has(cols.section) && spec.xAxisType === "categorical") {
     const secField = cols.section;
+    const paneField = horizontalPanes(spec) ? (cols.facet as string) : null;
+    const drawnPanes = paneField ? new Set(figurePaneValues(spec, rows, paneField)) : null;
     const seen = new Set<string>();
     const reported = new Set<string>();
     for (const r of rowsInSectionOrder(rows, spec.section_order, (r) => r[secField] as string)) {
       const cat = r[cols.x] as string;
       if (cat == null || cat === "") continue;
+      const pane = paneField ? (r[paneField] as string) : null;
+      if (drawnPanes && !drawnPanes.has(pane as string)) continue;
       const sec = (r[secField] as string) ?? "";
       const series = cols.series ? ((r[cols.series] as string) ?? "") : null;
-      const id = JSON.stringify([sec, cat, series]);
+      const id = JSON.stringify(pane != null ? [pane, sec, cat, series] : [sec, cat, series]);
       if (!seen.has(id)) { seen.add(id); continue; }
       if (reported.has(id)) continue;
       reported.add(id);
       const what = series != null ? `more than one ${JSON.stringify(series)} value` : "more than one value";
+      const where = `category ${JSON.stringify(cat)} in section ${JSON.stringify(sec)}${pane != null ? ` in pane ${JSON.stringify(pane)}` : ""}`;
       errors.push(
-        `category ${JSON.stringify(cat)} in section ${JSON.stringify(sec)} has ${what} — rows are identified by section + category, so each section's row carries one value per series`,
+        `${where} has ${what} — rows are identified by section + category${pane != null ? " within a pane" : ""}, so each section's row carries one value per series`,
       );
     }
   }
@@ -1769,6 +1851,10 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
       }
     }
   }
+
+  // Horizontal panes: at most HORIZONTAL_PANES_MAX of them, an explicit columns equal to their count,
+  // and the same categories (and, when the series is not the facet, the same series) in every pane.
+  errors.push(...horizontalPanesDataErrors(spec, rows));
 
   // Waterfall: the kind column (columns.kind) may only hold delta / total / skip / branch (empty ⇒ delta),
   // and a waterfall is single-series (one bar per step — no series channel). The value-axis reads

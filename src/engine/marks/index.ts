@@ -82,6 +82,10 @@ export interface MarkContext {
    *  drawn, set only when `section_order` leaves rows out. The shades are ranked over these, so a
    *  drawn series keeps the shade it has with that section drawn. Absent: ranked over the drawn rows. */
   monoBasis?: { seriesNames: string[]; dataInScope: PreparedRow[] };
+  /** The horizontal-panes "blocks" fallback (RenderOptions.stackPaneOf): a row's `_section` (its
+   *  block) -> the pane it stands for. The stacked builder then makes each sign-derived choice over
+   *  each pane's rows alone. Absent: over the whole chart. */
+  stackPaneOf?: (section: string) => string;
   /** Inner plot width in px (outer width minus left+right margins). Approximate — bar
    *  builders use this for px-based label-suppression logic. */
   plotWidth?: number;
@@ -123,6 +127,22 @@ export interface MarkContext {
    *  the bars match the selector's tinted label (`category_colors` still overrides per-category).
    *  Absent → bars keep bar_color/palette. Set from RenderOptions.accentColor. */
   accentColor?: string;
+  /** Horizontal panes, every pane but the leftmost: draw no category labels (RenderOptions
+   *  .hideCategoryLabels). The rows still align: every pane draws `sharedRowOrder`. */
+  hideCategoryLabels?: boolean;
+  /** Horizontal panes: the left gutter (px) the bar and stack builders use instead of sizing their own
+   *  (RenderOptions.categoryGutter). */
+  categoryGutter?: number;
+  /** Horizontal panes: the figure's row order, category keys (RenderOptions.sharedRowOrder). The bar
+   *  and stack builders take it as their category band. */
+  sharedRowOrder?: string[];
+  /** Horizontal panes with sections: each `sharedRowOrder` key's section (RenderOptions.sharedSectionOf).
+   *  The bar and stack builders group the band into sections by it (category-band.ts categoryBand). */
+  sharedSectionOf?: Map<string, string>;
+  /** Horizontal panes: the series every pane lays its rows out for (RenderOptions.sharedSeries). A
+   *  grouped bar's inner series band takes it as its domain, and a bar decides grouped or single from
+   *  it, so both are the same in every pane. */
+  sharedSeries?: string[];
   /** The x-adapter's `parseX` — turns a spec x STRING into the value the x scale uses (number,
    *  Date, or the category itself), honoring the chart's xAxisType including quarterly. Threaded so
    *  a builder can resolve author-supplied x bounds (line `shading` from/to) without reaching for
@@ -213,6 +233,10 @@ export interface MarkLayers {
    *  section gap does not scale with the row pitch. assemblePlot carves the gaps out of the
    *  requested height, so the chart still renders exactly that tall. */
   sectionGaps?: { before: string[]; px: number };
+  /** Sectioned `fy` band: each section's value → its categories in drawn order. Read only for a
+   *  block-scoped value line (spec/annotations.ts InternalXMarker `_block`), whose rule spans its
+   *  section's rows. */
+  sectionRows?: ReadonlyMap<string, string[]>;
   /** Optional: a mark layer that owns the y-scale (horizontal bars put the category band
    *  on `y`) supplies y-scale options here; merged over assemblePlot's value-axis y. When
    *  present, assemblePlot treats the chart as horizontal: it skips the vertical value

@@ -9,7 +9,9 @@ import {
 } from "./axes";
 import { parseXValue, parseDate, parseQuarter, formatQuarter } from "../spec/parse-time";
 import { formatNumericX, formatNumericTick, isAnnualSeries } from "./util";
-import type { XAxisType, XAxisPolicy } from "../spec/types";
+import { resolveHardDomain } from "./scales";
+import type { XAxisType, XAxisPolicy, ValueAffixes } from "../spec/types";
+import type { RenderHooks } from "../spec/hooks";
 
 type Mark = unknown;
 
@@ -220,8 +222,25 @@ export function makeXAdapter(
   xAxisPolicy?: XAxisPolicy,
   histogramDomain?: [number, number],
   tooltipXFormatPattern?: string,
+  /** `resolveXValueAffixes(spec)`: wrapped around every numeric-x tick and hover reading. */
+  xAffixes?: ValueAffixes,
+  /** `hooks.positionTickLabel`: rewrites a numeric x tick's drawn text. Read by the numeric adapter
+   *  only; a date or category axis never calls it. */
+  positionTickLabel?: RenderHooks["positionTickLabel"],
 ): XAdapter {
   if (xType === "numeric") {
+    const tickText = (v: number) => formatNumericTick(v, xAffixes);
+    // Plot calls an axis `tickFormat` as (tick, index, ticks), `ticks` being the values it draws —
+    // the only place they exist when Plot chose them from a count. `x_ticks` thinning measures
+    // `tickText`, not this: the hook's ctx.ticks are the ticks that thinning produced.
+    const affixes: ValueAffixes = xAffixes ?? { prefix: "", suffix: "" };
+    const xTickFormat = (d: unknown, _i?: number, all?: ArrayLike<unknown>): string => {
+      const v = +(d as number);
+      const rendered = tickText(v);
+      if (!positionTickLabel) return rendered;
+      const ticks = all ? Array.from(all, (t) => +(t as number)) : [v];
+      return positionTickLabel(v, { axis: "x", ticks, affixes: { ...affixes }, rendered }) ?? rendered;
+    };
     return {
       parseX: (v) => parseXValue("numeric", v),
       xField: "_xn",
@@ -233,13 +252,10 @@ export function makeXAdapter(
           return {
             marginBottom: 22 + bottomGutter,
             xPlotOpts: { type: "linear", label: null, axis: null, domain: histogramDomain },
-            axisMarks: tblXAxis(
-              { xTickFormat: (d: unknown) => formatNumericTick(+(d as number)) },
-              bottomGutter,
-            ),
+            axisMarks: tblXAxis({ xTickFormat }, bottomGutter),
             markerToX: (m) => +m.x,
             tooltipXParse: (v) => +v,
-            tooltipXFormat: (v) => formatNumericX(+v),
+            tooltipXFormat: (v) => formatNumericX(+v, xAffixes),
           };
         }
         // Default OFF: a numeric axis fits its data range. Anchoring at zero is surprising for a
@@ -247,12 +263,28 @@ export function makeXAdapter(
         // whichever end is short of 0: the maximum too when every x is negative.
         const anchorAtZero = xAxisPolicy?.anchorAtZero === true;
         const dataMax = d3.max(data, (d: any) => d._xn) as number;
-        const xMax = sharedX ? sharedX.scale[1] : anchorAtZero && dataMax != null ? Math.max(0, dataMax) : dataMax;
-        const xMin = sharedX
+        let xMax = sharedX ? sharedX.scale[1] : anchorAtZero && dataMax != null ? Math.max(0, dataMax) : dataMax;
+        let xMin = sharedX
           ? sharedX.scale[0]
           : anchorAtZero
             ? Math.min(0, d3.min(data, (d: any) => d._xn) as number)
             : (d3.min(data, (d: any) => d._xn) as number);
+        // `xAxisPolicy.min` / `max`: the y axis' hard-domain rule without its nice step, so a pinned
+        // end is exact. The fitted extent above (anchorAtZero included) fills only an end left open,
+        // and a lone bound past all of the data takes resolveHardDomain's ascending fallback rather
+        // than pairing with the data's far end (Ruling 74). Nothing folds in: a marker past a pinned
+        // end does not widen it (assemble-plot leaves such a marker undrawn). A small-multiples pane
+        // takes the figure's `sharedX`, the union of its probes' domains, each resolved here.
+        const pinned = xAxisPolicy?.min != null || xAxisPolicy?.max != null;
+        if (pinned && !sharedX) {
+          const hard = resolveHardDomain({
+            ...(xAxisPolicy?.min != null ? { min: xAxisPolicy.min } : {}),
+            ...(xAxisPolicy?.max != null ? { max: xAxisPolicy.max } : {}),
+            ...(Number.isFinite(xMin) && Number.isFinite(xMax) ? { auto: { min: xMin, max: xMax } } : {}),
+            ...(xAxisPolicy?.tickCount != null ? { tickCount: xAxisPolicy.tickCount } : {}),
+          });
+          if (hard) [xMin, xMax] = hard;
+        }
         // `x_ticks`: the candidates inside the domain, every k-th until their labels clear.
         let ticks: number[] | undefined;
         if (tickValues) {
@@ -264,7 +296,7 @@ export function makeXAdapter(
                 labelsClear(
                   s.length,
                   (i) => ((s[i]! - xMin) / (xMax - xMin)) * tickWidth!,
-                  (i) => measuredLabelWidth(formatNumericTick(s[i]!)),
+                  (i) => measuredLabelWidth(tickText(s[i]!)),
                 ),
               // No numeric label is narrower than one digit.
               maxClearLabels(tickWidth!, measuredLabelWidth("1")),
@@ -280,14 +312,18 @@ export function makeXAdapter(
           // arbitrary data. Years are no longer a special case here — a bare `YYYY` belongs on a
           // TEMPORAL axis, which parses and labels it correctly (see `parseDate`).
           axisMarks: tblXAxis(
-            { xTickFormat: (d: unknown) => formatNumericTick(+(d as number)), ...(ticks ? { ticks } : {}) },
+            {
+              xTickFormat,
+              // `x_ticks` and `xAxisPolicy.tickCount` are exclusive (validation); a count is Plot's.
+              ...(ticks ? { ticks } : xAxisPolicy?.tickCount != null ? { ticks: xAxisPolicy.tickCount } : {}),
+            },
             bottomGutter,
           ),
           markerToX: (m) => +m.x,
           tooltipXParse: (v) => +v,
           // The crosshair header rounds to two decimals, exactly as the scatter card and the `{x}`
           // token do: all three go through `formatNumericX`, so the three hover surfaces agree.
-          tooltipXFormat: (v) => formatNumericX(+v),
+          tooltipXFormat: (v) => formatNumericX(+v, xAffixes),
         };
       },
     };

@@ -13,6 +13,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { buildStandaloneHtml } from "../src/embed/bundle-standalone";
+import { dynamicCodeSites } from "./helpers/dynamic-code";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
@@ -33,48 +34,6 @@ const rel = (p: string) => relative(ROOT, p).split(sep).join("/");
 
 function parse(file: string): ts.SourceFile {
   return ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
-}
-
-const GLOBALS = new Set(["globalThis", "window", "self", "global"]);
-
-/** `(eval)`, `(0, eval)`, `eval as any` all call the same global. */
-function unwrap(e: ts.Expression): ts.Expression {
-  for (;;) {
-    if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e)) e = e.expression;
-    else if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.CommaToken) e = e.right;
-    else return e;
-  }
-}
-
-/** `eval(...)`, `Function(...)`, `new Function(...)`, also reached through a global object
- *  (`globalThis.eval`, `window["Function"]`). A method merely named `eval` on another object is not
- *  dynamic code and is not flagged. */
-function dynamicCodeSites(sf: ts.SourceFile): string[] {
-  const hits: string[] = [];
-  const onGlobal = (e: ts.Expression) => {
-    const r = unwrap(e);
-    return ts.isIdentifier(r) && GLOBALS.has(r.text);
-  };
-  const calleeName = (callee: ts.Expression): string | undefined => {
-    const e = unwrap(callee);
-    if (ts.isIdentifier(e)) return e.text;
-    if (ts.isPropertyAccessExpression(e) && onGlobal(e.expression)) return e.name.text;
-    if (ts.isElementAccessExpression(e) && onGlobal(e.expression) &&
-        ts.isStringLiteralLike(e.argumentExpression)) return e.argumentExpression.text;
-    return undefined;
-  };
-  const visit = (node: ts.Node) => {
-    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-      const name = calleeName(node.expression);
-      if (name === "eval" || name === "Function") {
-        const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-        hits.push(`${name} at line ${line + 1}`);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return hits;
 }
 
 /** Every module specifier a file imports or re-exports, static or dynamic, resolved to an absolute path. */

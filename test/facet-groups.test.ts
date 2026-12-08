@@ -1,18 +1,19 @@
 // @vitest-environment jsdom
 //
-// A horizontal bar, stacked or dumbbell chart (a dumbbell with orientation omitted included) has no
-// small-multiple panes: its groups are sections. `columns.facet` there is a validation error naming
-// the section spelling (columns.section, section_order, section_labels), and every exported render
-// entry throws the same message rather than draw it. Ruling 80 (1.16.0) drew such a spec as sections;
-// that mapping is gone, so the section spelling is the only one, and it draws what the facet spelling
-// drew. Vertical charts keep their panes (their goldens guard that).
+// A horizontal dumbbell (orientation omitted included) has no small-multiple panes: its groups are
+// sections. `columns.facet` there is a validation error naming the section spelling (columns.section,
+// section_order, section_labels), and every exported render entry throws the same message rather than
+// draw it. Ruling 80 (1.16.0) drew such a spec as sections; that mapping is gone, so the section
+// spelling is the only one, and it draws what the facet spelling drew. A horizontal bar or stacked
+// chart with columns.facet is horizontal panes (test/horizontal-panes-validate.test.ts). Vertical
+// charts keep their panes (their goldens guard that).
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { renderChart, renderFigure, renderPane } from "../src/engine/index";
 import { mountChart, computeChartHeight } from "../src/engine/render-live";
 import { buildExportSvg } from "../src/embed/export-png";
 import { INNER_W } from "../src/embed/figure-chrome";
 import { validateChart, validateSpec } from "../src/spec/validate";
-import { HORIZONTAL_FACET_ERROR } from "../src/spec/facet-groups";
+import { HORIZONTAL_DUMBBELL_FACET_ERROR } from "../src/spec/facet-groups";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -56,8 +57,6 @@ const SECTIONED = {
 } as const;
 
 const TYPES: Array<[string, Partial<ChartSpec>]> = [
-  ["horizontal bar", { chartType: "bar", orientation: "horizontal" }],
-  ["horizontal stacked", { chartType: "stacked", orientation: "horizontal" }],
   ["horizontal dumbbell", { chartType: "dumbbell", orientation: "horizontal" }],
   ["dumbbell, orientation omitted", { chartType: "dumbbell" }],
 ];
@@ -67,18 +66,17 @@ const withoutSmallMultiples = (spec: ChartSpec): ChartSpec => {
   return rest as ChartSpec;
 };
 
-describe("HORIZONTAL_FACET_ERROR", () => {
-  it("names the section spelling and says it draws the same chart", () => {
-    expect(HORIZONTAL_FACET_ERROR).toMatch(/columns\.facet/);
-    expect(HORIZONTAL_FACET_ERROR).toMatch(/columns\.section/);
-    expect(HORIZONTAL_FACET_ERROR).toMatch(/section_order.*small_multiples\.pane_order/);
-    expect(HORIZONTAL_FACET_ERROR).toMatch(/section_labels.*small_multiples\.pane_titles/);
-    expect(HORIZONTAL_FACET_ERROR).toMatch(/remove small_multiples/);
-    expect(HORIZONTAL_FACET_ERROR).toMatch(/draws the same chart/);
+describe("HORIZONTAL_DUMBBELL_FACET_ERROR", () => {
+  it("names the dumbbell and the section spelling, and says it draws the same chart", () => {
+    expect(HORIZONTAL_DUMBBELL_FACET_ERROR).toMatch(/^columns\.facet is not supported on a horizontal dumbbell: set columns\.section instead/);
+    expect(HORIZONTAL_DUMBBELL_FACET_ERROR).toMatch(/section_order.*small_multiples\.pane_order/);
+    expect(HORIZONTAL_DUMBBELL_FACET_ERROR).toMatch(/section_labels.*small_multiples\.pane_titles/);
+    expect(HORIZONTAL_DUMBBELL_FACET_ERROR).toMatch(/remove small_multiples/);
+    expect(HORIZONTAL_DUMBBELL_FACET_ERROR).toMatch(/draws the same chart/);
   });
 });
 
-describe("columns.facet on a horizontal chart is rejected; columns.section is the spelling", () => {
+describe("columns.facet on a horizontal dumbbell is rejected; columns.section is the spelling", () => {
   for (const [name, type] of TYPES) {
     describe(name, () => {
       const faceted = make(FACETED, type);
@@ -86,8 +84,8 @@ describe("columns.facet on a horizontal chart is rejected; columns.section is th
 
       it("validation rejects it with the one message, with or without small_multiples", () => {
         for (const spec of [faceted, withoutSmallMultiples(faceted)]) {
-          expect(validateSpec(spec).errors).toEqual([HORIZONTAL_FACET_ERROR]);
-          expect(validateChart(spec, ROWS).errors).toEqual([HORIZONTAL_FACET_ERROR]);
+          expect(validateSpec(spec).errors).toEqual([HORIZONTAL_DUMBBELL_FACET_ERROR]);
+          expect(validateChart(spec, ROWS).errors).toEqual([HORIZONTAL_DUMBBELL_FACET_ERROR]);
         }
       });
 
@@ -97,14 +95,14 @@ describe("columns.facet on a horizontal chart is rejected; columns.section is th
 
       it("every exported render entry throws the same message rather than draw it", () => {
         for (const spec of [faceted, withoutSmallMultiples(faceted)]) {
-          expect(() => renderChart(spec, ROWS, { width: 720 })).toThrow(HORIZONTAL_FACET_ERROR);
-          expect(() => renderPane(spec, ROWS, { width: 720 })).toThrow(HORIZONTAL_FACET_ERROR);
-          expect(() => renderFigure(spec, ROWS, { width: 720 })).toThrow(HORIZONTAL_FACET_ERROR);
-          expect(() => buildExportSvg(spec, ROWS)).toThrow(HORIZONTAL_FACET_ERROR);
-          expect(() => computeChartHeight(spec, ROWS)).toThrow(HORIZONTAL_FACET_ERROR);
+          expect(() => renderChart(spec, ROWS, { width: 720 })).toThrow(HORIZONTAL_DUMBBELL_FACET_ERROR);
+          expect(() => renderPane(spec, ROWS, { width: 720 })).toThrow(HORIZONTAL_DUMBBELL_FACET_ERROR);
+          expect(() => renderFigure(spec, ROWS, { width: 720 })).toThrow(HORIZONTAL_DUMBBELL_FACET_ERROR);
+          expect(() => buildExportSvg(spec, ROWS)).toThrow(HORIZONTAL_DUMBBELL_FACET_ERROR);
+          expect(() => computeChartHeight(spec, ROWS)).toThrow(HORIZONTAL_DUMBBELL_FACET_ERROR);
           const host = document.createElement("div");
           document.body.appendChild(host);
-          expect(() => mountChart(host, { spec, rows: ROWS, width: INNER_W })).toThrow(HORIZONTAL_FACET_ERROR);
+          expect(() => mountChart(host, { spec, rows: ROWS, width: INNER_W })).toThrow(HORIZONTAL_DUMBBELL_FACET_ERROR);
           expect(host.querySelector("svg")).toBeNull();
         }
       });
@@ -113,22 +111,21 @@ describe("columns.facet on a horizontal chart is rejected; columns.section is th
 });
 
 describe("validation: one error, not a cascade", () => {
-  const bar = make(FACETED, { chartType: "bar", orientation: "horizontal" });
   const db = make(FACETED, { chartType: "dumbbell" });
   const errs = (spec: object): string[] => validateChart(spec, ROWS).errors;
 
   it("pane-only small_multiples settings and section_order / section_labels add no error of their own", () => {
     const spec = {
-      ...bar,
-      small_multiples: { ...bar.small_multiples, columns: 2, mode: "per-pane", coordinated_cursor: true },
+      ...db,
+      small_multiples: { ...db.small_multiples, columns: 2, mode: "per-pane", coordinated_cursor: true },
       section_order: ["Short"],
       section_labels: { Short: "S" },
     };
-    expect(errs(spec)).toEqual([HORIZONTAL_FACET_ERROR]);
+    expect(errs(spec)).toEqual([HORIZONTAL_DUMBBELL_FACET_ERROR]);
   });
 
   it("columns.facet beside columns.section is the same one error", () => {
-    expect(errs({ ...bar, columns: { ...bar.columns, section: "m" } })).toEqual([HORIZONTAL_FACET_ERROR]);
+    expect(errs({ ...db, columns: { ...db.columns, section: "m" } })).toEqual([HORIZONTAL_DUMBBELL_FACET_ERROR]);
   });
 
   // A `facet` scope on an annotation, marker or overlay is not part of the rename: left in place
@@ -145,7 +142,7 @@ describe("validation: one error, not a cascade", () => {
     it(`still reports a facet-scoped ${at} entry`, () => {
       const msg = new RegExp(`${at.replace(".", "\\.")}\\[0\\]\\.facet has no pane to scope to`);
       const e = errs({ ...db, ...extra("Short") });
-      expect(e[0]).toBe(HORIZONTAL_FACET_ERROR);
+      expect(e[0]).toBe(HORIZONTAL_DUMBBELL_FACET_ERROR);
       expect(e.join("\n")).toMatch(msg);
       expect(errs({ ...db, ...extra() }).join("\n")).not.toMatch(msg);
     });

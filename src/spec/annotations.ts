@@ -4,6 +4,13 @@
 // xAxisPolicy.bands, annotations.yAxis over yAxisPolicy.markers.
 import type { ChartSpec, XAxisMarker, XAxisBand, YAxisMarker, PointCallout, ValueFormat } from "./types";
 
+/** An `annotations.xAxis` line as the engine may carry it internally. `_block` is set only by the
+ *  horizontal panes' narrow fallback (engine/horizontal-panes.ts fallbackSpec, "blocks"): the
+ *  `columns.section` value of the block whose rows the line spans, on a sectioned horizontal chart,
+ *  in place of the full plot height (assemble-plot.ts, facet-chrome.ts). Never read from a spec
+ *  file: it is not on ChartSpec, and the schema rejects it. */
+export type InternalXMarker = XAxisMarker & { _block?: string };
+
 export interface ResolvedAnnotations {
   xAxis: XAxisMarker[];
   yAxis: YAxisMarker[];

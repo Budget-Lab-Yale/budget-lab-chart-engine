@@ -59,14 +59,17 @@ export function buildBarMarks(
   // Truncated (non-zero baseline) bars are drawn from 0 and would overflow below the plot; clip
   // them to the frame. No-op (and byte-identical) for normal zero-baseline bars.
   const clipOpt = ctx.clipMarks ? { clip: true as const } : {};
-  const isMulti = seriesNames.length > 1;
+  // Horizontal panes decide grouped or single once for the figure (ctx.sharedSeries), so every pane
+  // takes the same path; a single chart decides from its own series.
+  const isMulti = (ctx.sharedSeries ?? seriesNames).length > 1;
 
-  // Category (group) domain in data-encounter order - declaration order is authoritative.
-  const categories = encounterCategories(data, catField);
+  // Category (group) domain in data-encounter order - declaration order is authoritative. Horizontal
+  // panes take the figure's one row order instead (ctx.sharedRowOrder), so their rows align.
+  const categories = ctx.sharedRowOrder ?? encounterCategories(data, catField);
 
   // Sectioned horizontal category axis (columns.section): categories grouped by section, with a
   // fixed gap for each header (see category-band.ts). Vertical / unsectioned: the plain band.
-  const band = categoryBand(data, catField, categories, spec, horizontal);
+  const band = categoryBand(data, catField, categories, spec, horizontal, ctx.sharedSectionOf);
   const { sectioned, bandDomain } = band;
 
   // Render-order category list for the hover-accent label hook (data-category tagging, below):
@@ -77,8 +80,10 @@ export function buildBarMarks(
   const catLabelOrder = band.drawnOrder;
   // Tagging entry for the hover-accent hook: stamps data-category on each rendered category label
   // (in render order, see catLabelOrder above) so the live layer can find + accent the hovered
-  // one without matching on textContent.
-  const catLabelTagging = [{ selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [] as string[], categoryOrder: catLabelOrder }];
+  // one without matching on textContent. None on a horizontal pane that draws no labels.
+  const catLabelTagging = ctx.hideCategoryLabels
+    ? []
+    : [{ selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [] as string[], categoryOrder: catLabelOrder }];
 
   // Horizontal value-axis margins for the unsectioned single-series path (the fy paths take theirs
   // from fyCategoryBandLayer, which adds the section-header floor).
@@ -120,7 +125,7 @@ export function buildBarMarks(
   // on one path while its sibling kept a hand-copied variant is exactly the shape that produced
   // the original phantom-facet defect (D1). `gutter` is the caller's resolved left-gutter width.
   const fyBandOpts = (gutter: number) =>
-    ({ gutter, catFont, xAxisTicks: spec.x_axis_ticks });
+    ({ gutter, catFont, xAxisTicks: spec.x_axis_ticks, ...(ctx.hideCategoryLabels ? { hideLabels: true } : {}) });
 
   const overlay: unknown[] = [];
 
@@ -197,8 +202,9 @@ export function buildBarMarks(
     if (horizontal) {
       // Categories on the band `y`; value on `x` (assemblePlot moves the value domain to
       // `x` when yScaleOpts is present). Supply the y band + its left-edge labels, and a
-      // responsive left gutter wide enough for the longest category label (else it clips).
-      const gutter = bandGutter(categories, catFont, sectioned);
+      // responsive left gutter wide enough for the longest category label (else it clips), or a
+      // horizontal pane's (ctx.categoryGutter).
+      const gutter = bandGutter(categories, catFont, sectioned, ctx.categoryGutter);
 
       if (sectioned) {
         // fy = the section-grouped category band via the SHARED
@@ -224,7 +230,7 @@ export function buildBarMarks(
         yScaleOpts: { type: "band", domain: bandDomain, paddingInner: HBAND_PADDING_INNER, paddingOuter: HBAND_PADDING_OUTER, align: 0, axis: null },
         // This is the NON-sectioned single-series horizontal path (sectioned routes to fy above),
         // so there are no section headers to place here — just the plain category labels.
-        xAxisMarks: tblBandYAxis(categories, gutter, catFont),
+        xAxisMarks: ctx.hideCategoryLabels ? [] : tblBandYAxis(categories, gutter, catFont),
         marginLeft: gutter,
         marginTop: hMarginTop,
         marginBottom: hMarginBottom,
@@ -268,10 +274,11 @@ export function buildBarMarks(
 
     // Group band on `fy` via the SHARED fyCategoryBandLayer (declaration order; never
     // auto-sort — Style-Guide §9). Inner series band on `y`: domain in series order,
-    // padding 0 so bars touch within the group.
-    const innerYBandOpts = { type: "band", domain: seriesNames, padding: 0, axis: null };
+    // padding 0 so bars touch within the group. Horizontal panes: the figure's series, so a series
+    // takes the same sub-row slot in every pane whatever order its rows arrive in.
+    const innerYBandOpts = { type: "band", domain: ctx.sharedSeries ?? seriesNames, padding: 0, axis: null };
 
-    const gutter = bandGutter(categories, catFont, sectioned);
+    const gutter = bandGutter(categories, catFont, sectioned, ctx.categoryGutter);
     return {
       underlay: [],
       overlay,

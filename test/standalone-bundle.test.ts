@@ -10,9 +10,13 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import type { Metafile } from "esbuild";
 import { JSDOM } from "jsdom";
-import { BUNDLE_PATH } from "./setup/global-build";
+import { BUNDLE_PATH, BUNDLE_META_PATH, VALIDATE_BUNDLE_PATH, VALIDATE_BUNDLE_META_PATH } from "./setup/global-build";
+import { dynamicCodeSites } from "./helpers/dynamic-code";
 import { buildStandaloneHtml } from "../src/embed/bundle-standalone";
 import {
   buildSharedStylesheet,
@@ -22,6 +26,8 @@ import {
 import { CHART_CSS } from "../src/embed/styles";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const SPEC: ChartSpec = {
   chartType: "line",
@@ -249,18 +255,25 @@ describe("shared-asset fallback when the runtime does not arrive", () => {
 // Bundle contents
 // ---------------------------------------------------------------------------
 
-// The validator is an AUTHORING/CLI concern — scripts/build.mjs says so outright at its spec/data
-// entry, and builds those for Node with ajv external. Nothing enforced it on the browser side, and
-// the leak is silent: `spec/validate.ts` instantiates Ajv at module scope, so ONE import of ANY
-// name from it, anywhere in standalone-entry.ts's graph, drags the whole schema walker in. Nothing
-// breaks when that happens — the bundle just grows, measured at +128 KB minified (+13%) on
-// dist/embed/live.js when render-live.ts imported FILLED_CHART_TYPES from validate.ts (4744d05).
-// A human reading a diff will not catch the next one, so this asserts it instead.
+// The validators (`tbl-chart validate`'s, for a page that edits specs in the browser) ship in their
+// own bundle, dist/embed/validate.js (global `BudgetLabValidate`), and NOT in live.js, which every
+// tool and published page loads. Neither bundle may carry Ajv's runtime COMPILER: `ajv.compile`
+// builds each validator with `new Function`, which the strict CSP of published pages forbids
+// (AGENTS.md: no eval in shipped code). The schema checks are precompiled instead
+// (scripts/gen-validators.mjs -> src/spec/generated/), and the only Ajv code validate.js may hold is
+// the small `ajv/dist/runtime/*` helpers that generated code calls; live.js holds no Ajv at all.
+// The leak this guards is silent: one import of `ajv` itself (or of a module that compiles at
+// runtime) anywhere in either entry's graph drags the compiler in, and nothing breaks in jsdom —
+// only a CSP-enforcing browser refuses the page.
 //
-// BUNDLE_PATH is the SAME entry scripts/build.mjs ships as dist/embed/live.js, differing only in
-// that the test build skips minification — which is why esbuild's per-module path comments are
-// readable here. Both kinds of marker are checked anyway: the paths pin exactly which module pulled
-// it in, and the ajv source strings would survive a minified build too.
+// Size: exposing the validators on live.js (this release, before the split) grew it from 1,118,773
+// to 1,406,556 bytes minified; the precompiled chart validator was 184 KB of that, the table
+// validator 47 KB, validate.ts 35 KB. They now ship in validate.js instead (sizes in CHANGELOG.md).
+//
+// BUNDLE_PATH and VALIDATE_BUNDLE_PATH are the SAME entries scripts/build.mjs ships as
+// dist/embed/live.js and dist/embed/validate.js, differing only in that the test build skips
+// minification — which is why esbuild's per-module path comments are readable here. The Ajv-core
+// source strings would survive a minified build too, and the metafiles name every module that went in.
 describe("browser bundle contents", () => {
   it("exposes buildExportSvg on the BudgetLabChart global", () => {
     const js = readFileSync(BUNDLE_PATH, "utf8");
@@ -275,19 +288,58 @@ describe("browser bundle contents", () => {
   });
 
   const FORBIDDEN: Array<[string, string]> = [
-    ["node_modules/ajv/", "ajv itself"],
-    ["src/spec/validate.ts", "the validator, which instantiates Ajv at module scope"],
-    ["src/spec/schema.ts", "the JSON schema, which only the validator reads"],
-    ["strictTypes", "an ajv option name — present even if the path comments are stripped"],
-    ["schema is invalid", "an ajv runtime message — likewise"],
+    ["ajv/dist/compile/", "Ajv's code generator, which compiles validators with new Function"],
+    ["ajv/dist/core", "Ajv's core class, which owns compile()"],
+    ["strictTypes", "an Ajv core option name — present even if the path comments are stripped"],
+    ["schema is invalid", "an Ajv core runtime message — likewise"],
   ];
 
-  it("carries no ajv: the validator must not be reachable from the browser entry", () => {
-    const js = readFileSync(BUNDLE_PATH, "utf8");
-    // Guard the guard: a build that silently produced nothing would pass every assertion below.
-    expect(js.length).toBeGreaterThan(500_000);
+  // [name, bundle, metafile, size floor]. The floor guards the guard: a build that silently produced
+  // nothing would pass every assertion on the bundle's text. Unminified, live.js is about 1.9 MB and
+  // validate.js about 0.6 MB.
+  const BUNDLES: Array<[string, string, string, number]> = [
+    ["live.js", BUNDLE_PATH, BUNDLE_META_PATH, 500_000],
+    ["validate.js", VALIDATE_BUNDLE_PATH, VALIDATE_BUNDLE_META_PATH, 200_000],
+  ];
+
+  const metaInputs = (metaPath: string): string[] => {
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as Metafile;
+    return Object.keys(meta.inputs).map((p) => p.split("\\").join("/"));
+  };
+
+  it.each(BUNDLES)("%s carries no Ajv compiler", (_name, path, _metaPath, minLength) => {
+    const js = readFileSync(path, "utf8");
+    expect(js.length).toBeGreaterThan(minLength);
     for (const [needle, why] of FORBIDDEN) {
       expect(js.includes(needle), `bundle contains ${JSON.stringify(needle)} — ${why}`).toBe(false);
     }
+  });
+
+  it("validate.js bundles the generated validators and only Ajv's runtime helpers (esbuild metafile)", () => {
+    const inputs = metaInputs(VALIDATE_BUNDLE_META_PATH);
+    expect(inputs).toContain("src/spec/generated/chart-spec-validator.js");
+    expect(inputs).toContain("src/spec/generated/table-spec-validator.js");
+    const ajv = inputs.filter((p) => p.includes("node_modules/ajv/"));
+    expect(ajv.length).toBeGreaterThan(0);
+    expect(ajv.filter((p) => !p.startsWith("node_modules/ajv/dist/runtime/")), "Ajv modules outside dist/runtime").toEqual([]);
+    expect(inputs.filter((p) => p.includes("ajv/dist/compile"))).toEqual([]);
+  });
+
+  it("live.js carries no validator module and no Ajv at all (esbuild metafile)", () => {
+    const inputs = metaInputs(BUNDLE_META_PATH);
+    // Guard the guard: the metafile is the live bundle's, with the engine in it.
+    expect(inputs).toContain("src/engine/render-live.ts");
+    expect(inputs.filter((p) => p.startsWith("src/spec/generated/")), "precompiled validators").toEqual([]);
+    expect(inputs.filter((p) => p.includes("node_modules/ajv/")), "Ajv modules").toEqual([]);
+  });
+
+  it.each(BUNDLES)("%s: the bundle's own code has no new Function or eval( (metafile inputs, src/engine/vendor/ excluded)", (_name, _path, metaPath) => {
+    const inputs = metaInputs(metaPath).filter((p) => !p.startsWith("src/engine/vendor/"));
+    expect(inputs.length).toBeGreaterThan(10);
+    const offenders = inputs.flatMap((p) => {
+      const sf = ts.createSourceFile(p, readFileSync(join(ROOT, p), "utf8"), ts.ScriptTarget.Latest, true);
+      return dynamicCodeSites(sf).map((h) => `${p}: ${h}`);
+    });
+    expect(offenders).toEqual([]);
   });
 });

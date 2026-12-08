@@ -1,17 +1,18 @@
 import type { ChartSpec, ValueAffixes } from "../spec/types";
 import type { RenderHooks, ValueLabelHookCtx } from "../spec/hooks";
 import { categoryText } from "../spec/section-key";
-import { assertNoHorizontalFacet } from "../spec/facet-groups";
+import { assertNoHorizontalDumbbellFacet, withDefaultPanes } from "../spec/facet-groups";
 
 /** `spec` as every exported entry that takes one renders it: renderChart, renderFigure, mountChart,
  *  buildExportSvg, and the renderers they dispatch to that are exported in their own right
  *  (renderPane, shapeDomainOver, renderTreemap, renderTimeline). Repeated order entries are dropped
- *  (withoutRepeatedOrderEntries), and a horizontal chart's `columns.facet`, which validation rejects,
- *  throws that validation message (spec/facet-groups.ts) rather than drawing. A spec with no repeat is
- *  returned as is, the same object. */
+ *  (withoutRepeatedOrderEntries); a horizontal dumbbell's `columns.facet`, which validation rejects,
+ *  throws that validation message (spec/facet-groups.ts) rather than drawing; and horizontal panes get
+ *  their `small_multiples` filled (withDefaultPanes), so every `spec.small_multiples` site downstream
+ *  sees a figure. Any other spec with no repeat is returned as is, the same object. */
 export function normalizeSpec(spec: ChartSpec): ChartSpec {
-  assertNoHorizontalFacet(spec);
-  return withoutRepeatedOrderEntries(spec);
+  assertNoHorizontalDumbbellFacet(spec);
+  return withDefaultPanes(withoutRepeatedOrderEntries(spec));
 }
 
 /** `spec` with each repeated `series_order` / `shape_order` entry dropped, the first kept. A repeat is
@@ -70,6 +71,14 @@ export function resolveValueAffixes(spec: {
   return { prefix: spec.value_prefix ?? "", suffix: spec.value_suffix ?? "" };
 }
 
+/** The NUMERIC x-axis affixes, from `x_value_prefix` / `x_value_suffix` (validation keeps them off
+ *  every other x type and off a histogram). A separate pair from `resolveValueAffixes`: the y values
+ *  and the x values of one chart are different quantities. Every numeric-x surface reads them from
+ *  here and passes them to `formatNumericX` / `formatNumericTick`, so none can disagree. */
+export function resolveXValueAffixes(spec: { x_value_prefix?: string; x_value_suffix?: string }): ValueAffixes {
+  return { prefix: spec.x_value_prefix ?? "", suffix: spec.x_value_suffix ?? "" };
+}
+
 /** Wrap an already-formatted number in the chart's affixes. The prefix goes AFTER a minus sign, so
  *  a negative currency value reads `-$5` rather than `$-5`; nothing else is inserted, so the author
  *  owns any spacing (`"%"` wants none, `" pp"` does). */
@@ -104,12 +113,13 @@ const NUMERIC_X_LOCALE = "en-US";
  *  x row, and the `{x}` row token. At most two decimals, grouped. All three call this, so nothing a
  *  reader can hover disagrees about the number — the raw float that once put `2025a: -0.` and
  *  `x=2.285011857607663` on the frame is rounded once, in one place. Temporal and quarterly x keep
- *  `tooltip_x_format`, and a category keeps its `x_labels` name; neither is a number to round. */
-export function formatNumericX(v: number): string {
+ *  `tooltip_x_format`, and a category keeps its `x_labels` name; neither is a number to round.
+ *  `affixes` are the chart's `resolveXValueAffixes`, wrapped around the grouped number. */
+export function formatNumericX(v: number, affixes?: ValueAffixes): string {
   // `Object.is(-0, 0)` is false and `(-0).toLocaleString()` is "-0", where the plain `${+v}` these
   // surfaces used to print gave "0". A d3 domain that crosses zero can hand us a negative zero.
-  if (v === 0) return "0";
-  return v.toLocaleString(NUMERIC_X_LOCALE, { maximumFractionDigits: 2, useGrouping: true });
+  const s = v === 0 ? "0" : v.toLocaleString(NUMERIC_X_LOCALE, { maximumFractionDigits: 2, useGrouping: true });
+  return affixes ? applyValueAffixes(s, affixes) : s;
 }
 
 /** The x formatter for numeric AXIS TICK labels. The same grouping as the hover surfaces and
@@ -117,8 +127,13 @@ export function formatNumericX(v: number): string {
  *  exact, and clamping them to two decimals would print a repeated `0.00` across any axis whose
  *  domain is narrower than about 0.05. So a tick and a hover reading always agree on grouping and
  *  may differ in precision — the honest split, because a tick is a chosen round number while a
- *  hover reading is whatever the data says. */
-export function formatNumericTick(v: number): string {
+ *  hover reading is whatever the data says. Takes the same `affixes` as `formatNumericX`. */
+export function formatNumericTick(v: number, affixes?: ValueAffixes): string {
+  const s = numericTickText(v);
+  return affixes ? applyValueAffixes(s, affixes) : s;
+}
+
+function numericTickText(v: number): string {
   if (v === 0) return "0"; // as above, and it keeps a zero tick reading "0" rather than "-0"
   const s = v.toLocaleString(NUMERIC_X_LOCALE, { maximumFractionDigits: 20, useGrouping: true });
   // `maximumFractionDigits` is capped at 20 by Intl, so a tick below 1e-20 formats as "0" and a

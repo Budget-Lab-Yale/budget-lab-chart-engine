@@ -9,7 +9,7 @@ import { layoutTable, layoutOptionsFromSpec } from "./layout.js";
 import { renderTableHtml, bodyRowOf, fillFootnoteListHtml } from "./render-html.js";
 import { splitPanes, layoutPanes } from "./panes.js";
 import { buildFigureHeader } from "../engine/live/title-select.js";
-import { renderSourceLine } from "../engine/source-line.js";
+import { renderSourceLine, type ScreenChrome } from "../engine/source-line.js";
 import { rowsToCsv } from "../data/csv-browser.js";
 import { exportTablePng } from "../embed/export-table-png.js";
 import { makeMeasureText } from "./measure.js";
@@ -31,6 +31,41 @@ export interface MountTableOptions {
   eyebrow?: string;
   /** Override the Data download filename slug. */
   downloadName?: string;
+  /** As MountOptions.screenChrome: `{ logo, source, note, downloads }`, each shown unless `false`.
+   *  Live-only. `downloads: false` drops the Data and Image buttons; a `collapsible.control:
+   *  "footer"` Collapse-all button stays in the footer. */
+  screenChrome?: ScreenChrome;
+}
+
+/** The notes + source line below a table card, with its download row, less any part
+ *  `opts.screenChrome` turns off. `buildActions` is only called when the downloads are shown;
+ *  `footerControl` is the Collapse-all button when it sits in the footer. */
+function appendTableFooter(
+  card: HTMLElement,
+  doc: Document,
+  opts: MountTableOptions,
+  buildActions: () => HTMLElement,
+  footerControl: HTMLElement | undefined,
+): void {
+  const { spec, screenChrome: show = {} } = opts;
+  let actions: HTMLElement | undefined;
+  if (show.downloads !== false) {
+    actions = buildActions();
+  } else if (footerControl) {
+    actions = doc.createElement("div");
+    actions.className = "figure-downloads";
+  }
+  if (actions && footerControl) actions.insertBefore(footerControl, actions.firstChild);
+  const note = show.note === false
+    ? undefined
+    : Array.isArray(spec.notes) ? spec.notes.join("\n") : spec.notes;
+  const noteLines = noteBreakLines(note);
+  renderSourceLine(card, {
+    note,
+    ...(noteLines ? { noteLines } : {}),
+    source: show.source === false ? undefined : spec.source,
+    actions,
+  });
 }
 
 /** Data (CSV) + Image (PNG) download buttons for the table source line. `getCollapsed` (set for
@@ -483,7 +518,7 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
   card.className = "figure-card";
 
   // Header: eyebrow, title+logo, subtitle (reused from render-live, now exported).
-  buildFigureHeader(card, doc, spec, opts.eyebrow);
+  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, opts.screenChrome?.logo !== false);
 
   // Scroll wrapper isolates horizontal overflow to the table region.
   const canvasScroll = doc.createElement("div");
@@ -580,21 +615,14 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
   if (floorsColumns(spec, rows)) redrawWhenFontsLoad(doc, card, draw);
 
   // Source/notes footer with Data download.
-  const note = Array.isArray(spec.notes) ? spec.notes.join("\n") : spec.notes;
-  const actions = buildTableDownloadActions(
-    doc, spec, rows, opts.downloadName,
-    spec.collapsible ? () => [...collapsed] : undefined,
+  appendTableFooter(
+    card, doc, opts,
+    () => buildTableDownloadActions(
+      doc, spec, rows, opts.downloadName,
+      spec.collapsible ? () => [...collapsed] : undefined,
+    ),
+    collapsibleControl === "footer" ? collapseAllEl : undefined,
   );
-  if (collapseAllEl && collapsibleControl === "footer") {
-    actions.insertBefore(collapseAllEl, actions.firstChild);
-  }
-  const noteLines = noteBreakLines(note);
-  renderSourceLine(card, {
-    note,
-    ...(noteLines ? { noteLines } : {}),
-    source: spec.source,
-    actions,
-  });
 
   container.appendChild(card);
 
@@ -628,7 +656,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
 
   const card = doc.createElement("div");
   card.className = "figure-card";
-  buildFigureHeader(card, doc, spec, opts.eyebrow);
+  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, opts.screenChrome?.logo !== false);
 
   const panes = splitPanes(spec, rows);
 
@@ -732,26 +760,19 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   drawAll();
   if (floorsColumns(spec, rows)) redrawWhenFontsLoad(doc, card, drawAll);
 
-  const note = Array.isArray(spec.notes) ? spec.notes.join("\n") : spec.notes;
   // PNG export threading: the union of every pane's collapsed keys. Keys are stub-path tokens, so
   // a group value shared across panes maps to the same key in each — the export applies the union
   // uniformly (a group collapsed in ANY pane exports collapsed in all panes that have it).
-  const actions = buildTableDownloadActions(
-    doc, spec, rows, opts.downloadName,
-    spec.collapsible
-      ? () => [...new Set(paneCollapse.flatMap((pc) => [...pc.collapsed]))]
-      : undefined,
+  appendTableFooter(
+    card, doc, opts,
+    () => buildTableDownloadActions(
+      doc, spec, rows, opts.downloadName,
+      spec.collapsible
+        ? () => [...new Set(paneCollapse.flatMap((pc) => [...pc.collapsed]))]
+        : undefined,
+    ),
+    collapsibleControl === "footer" ? collapseAllEl : undefined,
   );
-  if (collapseAllEl && collapsibleControl === "footer") {
-    actions.insertBefore(collapseAllEl, actions.firstChild);
-  }
-  const noteLines = noteBreakLines(note);
-  renderSourceLine(card, {
-    note,
-    ...(noteLines ? { noteLines } : {}),
-    source: spec.source,
-    actions,
-  });
 
   container.appendChild(card);
 

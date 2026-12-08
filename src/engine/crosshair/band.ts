@@ -6,8 +6,10 @@ import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { resolveHatch } from "../hatch";
 import { recolourIcons, type IconSpec } from "../icon";
 import type { TotalRow } from "../../spec/bar-stack";
-import type { TooltipHookCtx } from "../../spec/hooks";
+import type { TooltipHookCtx, BandHoverCtx } from "../../spec/hooks";
 import {
+  type BlockOf,
+  type CardHooks,
   getSharedTooltip,
   tooltipOwnership,
   resolveCategorySeriesValues,
@@ -44,26 +46,30 @@ import {
   buildRectsByCategory,
   readFrame,
 } from "./dom-geometry";
-import { type HoverDetach, NO_DETACH, listen, pointerHoverDetach, placeCard, defaultYFormat, appendHitRect } from "./attach";
+import {
+  type CardAnchor,
+  type DrivableDetach,
+  NO_DETACH,
+  listen,
+  pointerHoverDetach,
+  placeCard,
+  defaultYFormat,
+  appendHitRect,
+  svgPointToClient,
+  withDrive,
+} from "./attach";
 
 // ---------------------------------------------------------------------------
 // Band-axis (categorical) hover tooltip — bar / stacked charts
 // ---------------------------------------------------------------------------
 
 /** Resolved hover context for `BandCrosshairOptions.onHover` / render-live's `MountOptions.onHover`
- *  and the bubbling `tbl-hover` CustomEvent — the SAME category + per-series values the tooltip
- *  card is built from (see `resolveCategorySeriesValues`), never re-derived at a separate site.
- *  `null` reports pointer-leave (or no category resolved), so a consumer drawing its own card
- *  knows when to clear it. */
-export interface BandHoverCtx {
-  category: string;
-  series: string[];
-  values: Record<string, number>;
-  facet?: string;
-  /** The hovered row's raw `columns.section` value, as `category` is the raw category: two rows
-   *  can share a category across sections, and this says which one. Absent without sections. */
-  section?: string;
-}
+ *  and the bubbling `tbl-hover` CustomEvent — the `band` member of spec/hooks.ts's `HoverCtx`: the
+ *  SAME category + per-series values the tooltip card is built from (see
+ *  `resolveCategorySeriesValues`), never re-derived at a separate site. `null` reports
+ *  pointer-leave (or no category resolved), so a consumer drawing its own card knows when to clear
+ *  it. */
+export type { BandHoverCtx };
 
 export interface BandCrosshairOptions {
   /** All rows in scope (dataInScope from renderChart). Each must have `_xc` (the category
@@ -123,9 +129,8 @@ export interface BandCrosshairOptions {
   /** Screen-only hook (spec/hooks.ts's `RenderHooks.tooltip`) — replaces this band tooltip's
    *  CONTENT while the engine keeps doing the hit-testing, positioning and highlight around it.
    *  `null` (or no hook) keeps the engine's own card. Forwarded from render-live.ts through here
-   *  into `buildBandTooltipHtml`. NOT reached by `attachCrosshair` / `attachHistogramHover` /
-   *  `attachPointHover` — those build their card markup elsewhere; see
-   *  spec/hooks.ts's module note and CONFIG-SPEC.md for that boundary.
+   *  into `buildBandTooltipHtml`; every other card builder takes it too (crosshair/card.ts
+   *  `CardHooks`).
    *
    *  Being forwarded here is NOT the same as being reachable. `buildBandTooltipHtml` is called
    *  below the `emitOnly` return and below `if (!tip)`, so this hook is silently skipped on every
@@ -137,11 +142,16 @@ export interface BandCrosshairOptions {
    *  reports data, this one renders markup into a card that does not exist. The reachability table
    *  in CONFIG-SPEC.md is gated by test/hover-card-reach.test.ts. */
   tooltipHook?: (ctx: TooltipHookCtx) => string | null;
+  /** Screen-only `hooks.tooltipHeader` — see `CardHooks`. Reachable exactly where `tooltipHook` is. */
+  tooltipHeader?: CardHooks["tooltipHeader"];
   /** This pane facet value (small multiples only; FigurePane.value via wireFigureSvg -- the same
    *  value paneFacetValue threads into MarkContext for the static hooks, e.g. Task 4 valueLabel).
    *  Forwarded into TooltipHookCtx.facet. undefined on the standalone mountChart path -- there is
    *  no facet there. */
   facet?: string;
+  /** The horizontal panes' blocks fallback only (card.ts BlockOf): onHover and the card hooks report
+   *  the pane and section a hovered row's block stands for, in place of `facet` and the block value. */
+  blockOf?: BlockOf;
   /** Fires with the resolved category + its per-series values on every pointer resolve, and with
    *  `null` on pointer-leave / no category resolved. Fired from the SAME values `update()` already
    *  resolves to build the tooltip (see `resolveCategorySeriesValues`) — BEFORE the `emitOnly` and
@@ -155,6 +165,17 @@ export interface BandCrosshairOptions {
    *  label as drawn. */
   regionFromLeftEdge?: boolean;
   accentLabel?: boolean;
+  /** Horizontal panes: a row with no value in this frame (every cell blank, drawn as zero-width
+   *  rects) shows nothing here, no highlight, label accent or card, from the pointer or a drive. It
+   *  still resolves, so `onResolve` and `onHover` fire for it and the other panes show the row. */
+  emptyRowsInert?: boolean;
+}
+
+/** The categories that have a finite value in `rows`: the rows a frame draws something for. */
+function categoriesWithValues(rows: ReadonlyArray<{ _xc?: string; _y: number | null }>): Set<string> {
+  const out = new Set<string>();
+  for (const r of rows) if (r._xc && r._y != null && Number.isFinite(r._y)) out.add(r._xc);
+  return out;
 }
 
 /**
@@ -163,7 +184,7 @@ export interface BandCrosshairOptions {
  * rect geometry, shows a tooltip with per-series values and (for stacked) a Total
  * row, and draws a translucent area highlight over the hovered category's band.
  */
-export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOptions): HoverDetach {
+export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOptions): DrivableDetach {
   if (!svgEl || !opts.rows?.length) return NO_DETACH;
 
   const horizontal = opts.orientation === "horizontal";
@@ -196,6 +217,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
   const tip = emitOnly || opts.showTooltip === false ? null : getSharedTooltip(svgEl.ownerDocument, opts.tooltipContainer);
   const card = tooltipOwnership(tip);
   let active = false;
+  let driven = false; // a programmatic hover (the drive below) is drawn
   let detached = false; // set by the detach; a host callback mid-update may run it
 
   // Bar tooltips: colour each series' swatch from the bar's ACTUAL rendered fill (bar_color /
@@ -228,6 +250,9 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
       : undefined;
 
   const accenter = opts.accentLabel && horizontal && !emitOnly ? labelAccenter(svgEl) : null;
+  const valued = opts.emptyRowsInert ? categoriesWithValues(opts.rows) : null;
+  /** A row this frame draws nothing for, under `emptyRowsInert`. */
+  const inert = (category: string): boolean => valued != null && !valued.has(category);
 
   /** Show the highlight over the given band geometry, spanning the full plot axis. */
   function showHighlight(bandMin: number, bandMax: number): void {
@@ -309,6 +334,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     if (!category) { hide(); return; }
 
     active = true;
+    driven = false;
     opts.onResolve?.(category);
     // Fires from the SAME resolver the tooltip card below reads (resolveCategorySeriesValues) —
     // BEFORE the emitOnly/tip gates, so a coordinated small-multiples pane and `chrome.tooltip:
@@ -316,23 +342,41 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     if (opts.onHover) {
       const { series, values } = resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder);
       // A category's section is its first row's, as the band groups it (marks/category-band.ts).
-      const section = opts.rows.find((r) => r._xc === category && r._section != null)?._section;
+      const rowSection = opts.rows.find((r) => r._xc === category && r._section != null)?._section;
+      const block = rowSection != null ? opts.blockOf?.(rowSection) : undefined;
+      const facet = block ? block.facet : opts.facet;
+      const section = block ? block.section : rowSection;
       opts.onHover({
+        kind: "band",
         category: categoryText(category),
         series,
         values,
-        ...(opts.facet != null ? { facet: opts.facet } : {}),
+        ...(facet != null ? { facet } : {}),
         ...(section != null ? { section } : {}),
       });
       // The host may have torn the chart down from inside onHover; the detach has run. Stop.
       if (detached) return;
     }
     if (emitOnly) return;
+    if (inert(category)) { clearShown(); return; }
+    present(category, hlMin, hlMax, true, evt);
+  }
 
+  /** Take down the highlight, the accent and the card, reporting nothing (the row still resolved). */
+  function clearShown(): void {
+    if (hl) hl.setAttribute("opacity", "0");
+    accenter?.restore();
+    if (tip) card.release();
+  }
+
+  /** Highlight `category` over `hlMin`..`hlMax`, and show the card beside `at` when `withCard` (else
+   *  let it go). */
+  function present(category: string, hlMin: number, hlMax: number, withCard: boolean, at: CardAnchor): void {
     showHighlight(hlMin, hlMax);
     accenter?.accent(category);
 
     if (!tip) return; // chrome.tooltip: false — highlight shown, no card.
+    if (!withCard) { card.release(); return; }
 
     // The key set for THIS category (see iconsByCategory). Falling back to `opts.icons` keeps a
     // category with no rect of its own on the palette colour rather than on a neighbour's.
@@ -349,7 +393,9 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
       yFormat,
       categoryLabels: opts.categoryLabels,
       tooltipHook: opts.tooltipHook,
+      tooltipHeader: opts.tooltipHeader,
       facet: opts.facet,
+      ...(opts.blockOf ? { blockOf: opts.blockOf } : {}),
       ...(icons ? { icons } : {}),
       ...(opts.tooltipSection ? { tooltipSection: true, sectionLabels: opts.sectionLabels } : {}),
     });
@@ -360,12 +406,13 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     const vw = win.innerWidth;
     const vh = win.innerHeight;
     card.show();
-    placeCard(tip!, evt, vw, vh);
+    placeCard(tip!, at, vw, vh);
   }
 
   /** `detaching`: release the card rather than hide it, so another chart's card is left alone. */
   function hide(detaching = false): void {
     active = false;
+    driven = false;
     if (hl) hl.setAttribute("opacity", "0");
     accenter?.restore();
     if (detaching) card.release();
@@ -380,7 +427,54 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     pointerleave: () => hide(),
     pointerdown: update as EventListener,
   });
-  return pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card);
+  /** The drawn band of a host's category target — matched on the raw category or on the text
+   *  onHover reports for it (`categoryText`) — with the highlight's extent along the category axis,
+   *  as the pointer resolving it would draw: the row strip (horizontal) or the band widened to the
+   *  midpoints (vertical). Null for a category this frame does not draw. */
+  function locate(target: number | string): { category: string; min: number; max: number } | null {
+    const want = String(target);
+    if (horizontal) {
+      const { bands } = readCategoryBandsH(svgEl, opts);
+      const idx = bands.findIndex((b) => b.category === want || categoryText(b.category) === want);
+      if (idx < 0) return null;
+      const s = rowStrip(bands, idx, mt, H - mb);
+      return { category: bands[idx]!.category, min: s.min, max: s.max };
+    }
+    const raw = readCategoryBands(svgEl, opts);
+    const idx = raw.findIndex((b) => b.category === want || categoryText(b.category) === want);
+    if (idx < 0) return null;
+    const wide = widenBandsToMidpoints(raw.map((b) => ({ min: b.xMin, max: b.xMax })), ml, W - mr)[idx]!;
+    return { category: raw[idx]!.category, min: wide.min, max: wide.max };
+  }
+  const clearDriven = (emit: boolean): void => {
+    if (!driven) return;
+    driven = false;
+    if (hl) hl.setAttribute("opacity", "0");
+    accenter?.restore();
+    card.release();
+    if (emit) opts.onResolve?.(null);
+  };
+  return withDrive(
+    pointerHoverDetach(() => { detached = true; unlisten(); }, () => active, hide, card, () => clearDriven(false)),
+    {
+      resolve: (target) => locate(target)?.category ?? null,
+      show(target, o) {
+        const at = locate(target);
+        if (!at || detached) return null;
+        driven = true;
+        if (o.emit) opts.onResolve?.(at.category);
+        if (!emitOnly && !inert(at.category)) {
+          const mid = (at.min + at.max) / 2;
+          const anchor = horizontal
+            ? svgPointToClient(svgEl, (ml + W - mr) / 2, mid, W, H)
+            : svgPointToClient(svgEl, mid, (mt + H - mb) / 2, W, H);
+          present(at.category, at.min, at.max, o.card, anchor);
+        }
+        return at.category;
+      },
+      clear: (o) => clearDriven(o.emit),
+    },
+  );
 }
 
 export interface SecondaryBandOptions {
@@ -419,6 +513,9 @@ export interface SecondaryBandOptions {
    *  whose primary crosshair already highlights it. The stacked analogue of
    *  `CategoricalLineOptions.markerless`. */
   echoOnly?: boolean;
+  /** As BandCrosshairOptions.emptyRowsInert: an echo-only frame shades no row it has no value for.
+   *  (The pills cursor already draws nothing for one, in every frame.) */
+  emptyRowsInert?: boolean;
 }
 
 /**
@@ -426,7 +523,9 @@ export interface SecondaryBandOptions {
  * `driver(category, active)` renders a shaded band region over the hovered category and a value
  * label per series — ABOVE each bar (centered) for bar/grouped, or WITHIN each segment for stacked
  * — each on a pill. When `active`, labels use heavier weight and the category value is shown above
- * the plot. `driver(null)` clears. No pointer handlers (externally driven). Vertical only.
+ * the plot. `driver(null)` clears. No pointer handlers (externally driven). `horizontal` puts the
+ * categories on Y: the row is shaded and each pill sits at its bar's tip (horizontal panes, and a
+ * standalone horizontal bar or stack driving its own cursor).
  */
 export function attachSecondaryBandCursor(
   svgEl: SVGSVGElement,
@@ -517,7 +616,7 @@ export function attachSecondaryBandCursor(
     if (opts.echoOnly) {
       // Blank on the ACTIVE (hovered) pane: its own primary crosshair already draws that pane's
       // highlight rect and its card, so shading here too would read as a darker band on one pane.
-      const echo = active ? null : bandRegion(category);
+      const echo = active || (opts.emptyRowsInert && !valByCat.has(category)) ? null : bandRegion(category);
       if (!echo) {
         g.setAttribute("opacity", "0");
         return;

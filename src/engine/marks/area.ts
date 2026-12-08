@@ -8,6 +8,7 @@ import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { splitProjectedRuns } from "./projected";
 import { stackSequence } from "./stack-order";
+import { clampSpanToPinnedX } from "../../spec/x-bounds";
 
 export function buildAreaMarks(
   data: PreparedRow[],
@@ -105,12 +106,17 @@ export function buildAreaMarks(
       else bySeg.set(seg, [r]);
     }
     const fillOpacity = spec.projected_style?.fillOpacity ?? 0.2;
-    const veilRects = Array.from(bySeg.values()).map((rows) => ({
-      x1: (rows[0] as unknown as Record<string, unknown>)[xField],
-      x2: (rows[rows.length - 1] as unknown as Record<string, unknown>)[xField],
-      y1,
-      y2,
-    }));
+    const veilRects = Array.from(bySeg.values()).flatMap((rows) => {
+      const x1 = (rows[0] as unknown as Record<string, unknown>)[xField];
+      const x2 = (rows[rows.length - 1] as unknown as Record<string, unknown>)[xField];
+      // A pinned xAxisPolicy bound is hard: cut the veil at it, and drop a run wholly past it, so
+      // the white rect never paints over the margin. Identity without a pinned bound.
+      if (typeof x1 === "number" && typeof x2 === "number") {
+        const cut = clampSpanToPinnedX(spec, x1, x2);
+        return cut ? [{ x1: cut[0], x2: cut[1], y1, y2 }] : [];
+      }
+      return [{ x1, x2, y1, y2 }];
+    });
     if (veilRects.length) {
       veil.push(
         Plot.rect(veilRects, {

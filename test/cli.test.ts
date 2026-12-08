@@ -10,7 +10,7 @@ import { existsSync, unlinkSync, readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { writeFileSync, mkdirSync, rmSync, readdirSync } from "node:fs";
 import {
   runValidate,
   runRender,
@@ -28,7 +28,7 @@ import { PNG } from "pngjs";
 import { BUNDLE_PATH } from "./setup/global-build";
 import { CHART_CSS } from "../src/embed/styles";
 import { HAS_BROWSER } from "./helpers/browser";
-import { HORIZONTAL_FACET_ERROR } from "../src/spec/facet-groups";
+import { HORIZONTAL_DUMBBELL_FACET_ERROR } from "../src/spec/facet-groups";
 
 const EXAMPLE_SPEC = resolve(
   fileURLToPath(new URL("./fixtures/sample-chart/chart.yaml", import.meta.url)),
@@ -158,7 +158,7 @@ describe("runValidate — series_order lists a series twice", () => {
   });
 });
 
-describe("runValidate / runRender — columns.facet on a horizontal chart", () => {
+describe("runValidate / runRender — columns.facet on a horizontal dumbbell", () => {
   // Rejected (spec/facet-groups.ts); snapshot and serve load through the same loadSpecAndRows.
   it("fails validation with the one message and writes no HTML", async () => {
     const dir = join(tmpdir(), `cli-test-hfacet-${Date.now()}`);
@@ -171,17 +171,17 @@ describe("runValidate / runRender — columns.facet on a horizontal chart", () =
     writeFileSync(
       specPath,
       [
-        "chartType: bar", "orientation: horizontal", "title: Test", "xAxisType: categorical", "data: data.csv",
+        "chartType: dumbbell", "title: Test", "xAxisType: categorical", "data: data.csv",
         "columns: { x: cat, value: value, facet: pane }",
       ].join("\n") + "\n",
       "utf8",
     );
     const validated = await runValidate(specPath);
     expect(validated.exitCode).toBe(1);
-    expect(validated.message).toBe(`${specPath}: ${HORIZONTAL_FACET_ERROR}`);
+    expect(validated.message).toBe(`${specPath}: ${HORIZONTAL_DUMBBELL_FACET_ERROR}`);
     const rendered = await runRender(specPath, { outPath, liveBundleJs: STUB_BUNDLE, css: "body{}" });
     expect(rendered.exitCode).toBe(1);
-    expect(rendered.message).toContain(HORIZONTAL_FACET_ERROR);
+    expect(rendered.message).toContain(HORIZONTAL_DUMBBELL_FACET_ERROR);
     expect(existsSync(outPath)).toBe(false);
   });
 });
@@ -352,6 +352,16 @@ describe("runAssets", () => {
     const css = readFileSync(join(outDir, "chart-2.0.0.css"), "utf8");
     expect(css).toContain("data:font/ttf;base64,");
     expect(css).toContain(".figure-card{color:red}");
+  });
+
+  // CONFIG-SPEC Customisation › validateChart: "`tbl-chart assets` does not write it" — the browser
+  // validators (dist/embed/validate.js) are not a shared asset; published pages never validate.
+  it("writes only the runtime and the stylesheet: no validate bundle", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "cli-assets-only-"));
+    const result = await runAssets({ outDir, version: "2.0.0", liveBundleJs: STUB_BUNDLE, css: "body{}" });
+    expect(result.exitCode).toBe(0);
+    expect(readdirSync(outDir).sort()).toEqual(["chart-2.0.0.css", "engine-2.0.0.js"]);
+    expect(Object.keys(result.manifest!).sort()).toEqual(["runtime", "styles", "version"]);
   });
 
   it("fails cleanly when the output directory cannot be created", async () => {
@@ -531,6 +541,27 @@ describe("runValidate — a lone yAxisPolicy bound past every value in the data"
     expect(warningsOf((await runValidate(line("t,v\n1,7\n2,7\n", "  max: 7"))).message)).toEqual([]);
     expect(warningsOf((await runValidate(line("t,v\n1,8\n2,31\n", "  min: 31"))).message)).toEqual([]);
     expect(warningsOf((await runValidate(bar(["  max: 8"]))).message)).toEqual([]);
+  });
+
+  // Horizontal panes are a figure with small_multiples omitted too (withDefaultPanes, through
+  // normalizeSpec), so the warning reads each pane's own cells, never the figure's pooled data: pooled,
+  // neither bound below is past every value, so a figure-wide reading would warn of nothing.
+  it("horizontal panes: per pane, small_multiples omitted, on a stack", async () => {
+    const csv = ["f,c,s,v", "A,a,X,8", "A,a,Y,15", "B,a,X,60", "B,a,Y,80"].join("\n") + "\n";
+    const spec = (bound: string) =>
+      chartSpec("stacked", csv, [
+        "orientation: horizontal", "columns:", "  x: c", "  value: v", "  series: s", "  facet: f", "yAxisPolicy:", bound,
+      ]);
+    const min = await runValidate(spec("  min: 50"));
+    expect(min.exitCode).toBe(0);
+    expect(warningsOf(min.message)).toEqual([
+      expect.stringMatching(/warning: yAxisPolicy\.min \(50\) is above every value in pane "A"$/),
+    ]);
+    const max = await runValidate(spec("  max: 20"));
+    expect(max.exitCode).toBe(0);
+    expect(warningsOf(max.message)).toEqual([
+      expect.stringMatching(/warning: yAxisPolicy\.max \(20\) is below every value in pane "B"$/),
+    ]);
   });
 
   it("reads each value cell, not a stack's totals: a min above both segments warns", async () => {

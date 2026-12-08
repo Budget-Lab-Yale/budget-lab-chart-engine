@@ -1,0 +1,218 @@
+// The live card's shell: everything a mount keeps for its whole life whatever body it draws, shared by
+// mountChart, mountFigure and the horizontal-panes controller (render-live.ts, live/hpanes-controller.ts).
+// It holds the card, its lifecycle, the header with its title selectors (built once, never rebuilt by a
+// redraw), the legend slot, the y-axis title, the note/source/download footer, the width observer and
+// the onRender reporting. A body (live/chart-body.ts, live/grid-body.ts) draws between the y-axis title
+// and the footer. Moved from render-live.ts.
+import type { ChartSpec } from "../../spec/types.js";
+import type { HoverCtx } from "../../spec/hooks.js";
+import { ownValue } from "../../spec/own-key.js";
+import { resolveSelections } from "../../spec/title.js";
+import { renderSourceLine } from "../source-line.js";
+import { LiveLifecycle } from "./lifecycle.js";
+import { buildFigureHeader, type SelectorChange } from "./title-select.js";
+import { buildDownloadActions } from "./downloads.js";
+import { appendAxisTitleEl } from "./axis-chrome.js";
+import { readPlotGeometry } from "./plot-geometry.js";
+import type { MountOptions, RenderCtx } from "../render-live.js";
+
+/** Reports `onRender` (and `tbl-render`) for a mount's committed draws. */
+export interface RenderReporter {
+  /** What `svg`'s RenderCtx carries beside its geometry: its pane's facet value (a figure pane only),
+   *  its x parser, and the chart type it was drawn as. */
+  register(svg: SVGSVGElement, info: { facet?: string; xParse?: (v: string) => number; chartType: ChartSpec["chartType"] }): void;
+  /** onRender for one committed draw: once per svg it put on screen, by index (an undefined slot is
+   *  skipped). A "mount" call is deferred and re-targeted (LiveLifecycle.deferMountRender); the others
+   *  notify at once, and stop if a consumer tore the mount down from an earlier svg's call. */
+  fire(phase: RenderCtx["phase"], svgs: ReadonlyArray<SVGSVGElement | undefined>): void;
+}
+
+function createRenderReporter(
+  life: LiveLifecycle<string>,
+  getOnRender: () => MountOptions["onRender"],
+  chartType: ChartSpec["chartType"],
+): RenderReporter {
+  // Read back for the svg each call reports, which for the deferred "mount" call can be a later
+  // draw's (see mountChart's dispatch comment in chart-body.ts).
+  const infoOf = new WeakMap<SVGSVGElement, { facet?: string; xParse?: (v: string) => number; chartType: ChartSpec["chartType"] }>();
+  const extra = (s: SVGSVGElement) => {
+    const info = infoOf.get(s);
+    return {
+      ...(info?.facet != null ? { facet: info.facet } : {}),
+      ...readPlotGeometry(s, info?.chartType ?? chartType, info?.xParse),
+    };
+  };
+  return {
+    register: (svg, info) => { infoOf.set(svg, info); },
+    fire: (phase, svgs) => {
+      svgs.forEach((svg, i) => {
+        if (!svg) return;
+        if (phase === "mount") {
+          life.deferMountRender(i, getOnRender, extra);
+        } else if (!life.disposed) { // a consumer may tear down from an earlier svg's onRender
+          life.notify("tbl-render", { svg, phase, ...extra(svg) }, getOnRender());
+        }
+      });
+      // A synchronous redraw can land before those microtasks run and put MORE svgs on screen (the
+      // horizontal-panes controller swapping one chart for its panes): queued after them, this gives
+      // each slot past this draw's its own deferred "mount" too, so every svg on screen then is
+      // reported once. A redraw with the same number of svgs or fewer queues nothing more.
+      if (phase === "mount") {
+        const scheduled = svgs.length;
+        queueMicrotask(() => {
+          for (let i = scheduled; i < life.svgCount; i++) life.deferMountRender(i, getOnRender, extra);
+        });
+      }
+    },
+  };
+}
+
+/** The note + source line and the Data/Image buttons below a chart or figure card, less any part
+ *  MountOptions.screenChrome turns off. Built from the host's spec and rows, so the Image button
+ *  exports what the spec draws, whatever body the live card shows. */
+function appendCardFooter(
+  card: HTMLElement,
+  doc: Document,
+  opts: MountOptions,
+  selections: Record<string, string>,
+): void {
+  const { spec, rows, screenChrome: show = {} } = opts;
+  renderSourceLine(card, {
+    note: show.note === false ? undefined : spec.note,
+    source: show.source === false ? undefined : spec.source,
+    actions: show.downloads === false
+      ? undefined
+      : buildDownloadActions(doc, spec, rows, opts.downloadName, selections, opts.hooks, opts.downloadRows),
+  });
+}
+
+/** True when a title-selector change moves the rows drawn: the selector filters (`column`) and its
+ *  value actually changed. A selector without `column`, or the active option picked again, leaves
+ *  the rows (and the legend pins) as they were. */
+export function changesRows(spec: ChartSpec, change: SelectorChange): boolean {
+  return change.changed && ownValue(spec.title_selectors, change.id)?.column != null;
+}
+
+/** A mounted card's shell (see the module comment). */
+export interface CardShell {
+  doc: Document;
+  card: HTMLElement;
+  /** Commit key: a string naming the body and what it was drawn at. */
+  life: LiveLifecycle<string>;
+  /** onHover: the host callback then the bubbling `tbl-hover` event, from whatever a hover resolved. */
+  hoverNotifier: (ctx: HoverCtx | null) => void;
+  /** The mount's ONE selections object, mutated in place by the header's selectors. */
+  selections: Record<string, string>;
+  legendSlot: HTMLElement;
+  reporter: RenderReporter;
+  /** Called on a title-selector change, after the header has updated `selections`. Assigned by the
+   *  mount once its body can redraw. */
+  onSelectorChange: ((change: SelectorChange) => void) | undefined;
+  /** Put a body node in its place: after the header, legend slot and y-axis title, before the footer. */
+  insertBody(node: Node): void;
+  /** Redraw on a change of the card's width (ResizeObserver, one per animation frame; none without
+   *  one, as in jsdom). A hidden card (width 0) waits for its first non-zero width. */
+  observeWidth(onWidth: (width: number) => void): void;
+  /** The teardown's last steps: stop observing the width, then close the title selectors. */
+  stopObserving(): void;
+  closeTitleSelectors(): void;
+}
+
+/** Build the card shell for `opts` and append it to `container`. `className` is the card's class. */
+export function createCardShell(container: HTMLElement, opts: MountOptions, className: string): CardShell {
+  const { spec } = opts;
+  const doc = container.ownerDocument;
+  const card = doc.createElement("div");
+  card.className = className;
+
+  // onHover: forwarded into every primary hover a body wires as its own notifier — see
+  // BandCrosshairOptions.onHover. Fires the host callback then the bubbling `tbl-hover` event,
+  // from whatever the hover already resolved (never re-derived here).
+  // Its disposed flag is set by the returned teardown and checked by the deferred "mount" onRender
+  // dispatch — a synchronous mount-then-teardown (React StrictMode's dev double-invoke, or any
+  // fast unmount) would otherwise fire onRender for a chart that has already been disposed.
+  // "Disposed" is a logical contract state, not DOM detachment: teardown disconnects observers and
+  // listeners but never removes the card from its container, so the svg the consumer would be
+  // handed is still sitting exactly where it was mounted — the problem is that its owner considers
+  // it torn down.
+  const life = new LiveLifecycle<string>(card);
+  const hoverNotifier = life.hoverNotifier(opts.onHover);
+  const reporter = createRenderReporter(life, () => opts.onRender, spec.chartType);
+
+  // Inline title selectors: the mount owns ONE selections object for its whole life. The
+  // header's widget change handler mutates it in place, so the PNG download (below) and any
+  // later reads see the live state; the header itself is built once and never rebuilt by a
+  // redraw, so the control + its state survive the engine's own re-renders.
+  const selections = resolveSelections(spec, opts.selections);
+  const shell: CardShell = {
+    doc,
+    card,
+    life,
+    hoverNotifier,
+    selections,
+    legendSlot: doc.createElement("div"),
+    reporter,
+    onSelectorChange: undefined,
+    insertBody: () => {},
+    observeWidth: () => {},
+    stopObserving: () => {},
+    closeTitleSelectors: () => {},
+  };
+
+  // Header: eyebrow above a title row (title left, logo baseline-aligned top-right); subtitle
+  // below (live/title-select.ts).
+  shell.closeTitleSelectors = buildFigureHeader(
+    card, doc, spec, opts.eyebrow,
+    spec.title_selectors
+      ? {
+          selectors: spec.title_selectors,
+          selections,
+          onSelect: opts.onSelect,
+          seriesColors: spec.series_colors,
+          afterChange: (change) => shell.onSelectorChange?.(change),
+          isDisposed: life.isDisposed,
+        }
+      : undefined,
+    opts.screenChrome?.logo !== false,
+  );
+
+  // Legend slot above the body (a single chart's top legend, a figure's legend).
+  shell.legendSlot.className = "figure-legend-slot";
+  card.appendChild(shell.legendSlot);
+
+  // Y-axis title: a horizontal caption just above the plot (left-aligned). Coexists with the units
+  // subtitle.
+  appendAxisTitleEl(card, doc, "figure-y-axis-title", spec.y_axis_title ?? null);
+
+  // The footer's first node, null when it has none: a body goes before it.
+  const beforeFooter = card.lastChild;
+  appendCardFooter(card, doc, opts, selections);
+  const footer = beforeFooter ? beforeFooter.nextSibling : card.firstChild;
+  shell.insertBody = (node) => { card.insertBefore(node, footer); };
+
+  container.appendChild(card);
+
+  let resizeRaf: number | null = null;
+  let ro: ResizeObserver | undefined;
+  shell.observeWidth = (onWidth) => {
+    // Guard for environments without ResizeObserver (e.g. jsdom): the initial draw still ran.
+    if (typeof ResizeObserver === "undefined") return;
+    ro = new ResizeObserver(() => {
+      if (resizeRaf !== null) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        // A hidden card (a collapsed tab) reports 0: drawing then would render at the minimum width
+        // and move a right legend to the top, only to undo both when shown. The observer fires
+        // again on the first non-zero width.
+        const w = card.clientWidth;
+        if (w) onWidth(w);
+      });
+    });
+    ro.observe(card);
+  };
+  shell.stopObserving = () => {
+    ro?.disconnect();
+    if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+  };
+  return shell;
+}

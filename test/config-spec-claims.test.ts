@@ -117,9 +117,9 @@ describe("CONFIG-SPEC Colors: accepted forms", () => {
     expect(TBL_COLORS.Blue).toBeUndefined();
   });
 
-  it("barStack.mono.base is the exception: a categorical hue (or alias) only", () => {
+  it("barStack.mono.base is the exception: a hue with a tonal scale (or alias) only", () => {
     const STACK = spec({ chartType: "stacked", title: "t", xAxisType: "categorical", data: "d.csv" });
-    for (const c of ["blue", "purple"]) expect(validateSpec({ ...STACK, barStack: { mono: { base: c } } }).valid, c).toBe(true);
+    for (const c of ["blue", "purple", "grey", "gray"]) expect(validateSpec({ ...STACK, barStack: { mono: { base: c } } }).valid, c).toBe(true);
     for (const c of ["#123456", "steelblue", "rgb(0,114,178)", "navy", "blue-500"]) {
       expect(validateSpec({ ...STACK, barStack: { mono: { base: c } } }).valid, c).toBe(false);
     }
@@ -509,6 +509,54 @@ describe("CONFIG-SPEC Hooks: a throwing hook", () => {
     expect(uncaught).toEqual(["TT"]);
     expect(cardShown()).toBe(true);
     expect(cardHtml()).toContain('<div class="mine">A</div>');
+  });
+
+  it("positionTickLabel is caught by the draw and shown as an in-card .figure-error", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const teardown = mountChart(host, {
+      spec: spec({ chartType: "line", title: "t", xAxisType: "numeric", data: "d", columns: { x: "x", value: "y" } }),
+      rows: rows([0, 5, 10].map((x) => ({ x: String(x), y: String(x + 1) }))),
+      width: 900,
+      hooks: { positionTickLabel: () => { throw new Error("PT"); } },
+    });
+    expect(typeof teardown).toBe("function");
+    expect(host.querySelector(".figure-error")?.textContent).toBe("PT");
+  });
+
+  it("tooltipHeader runs only on hover: mountChart returns; a throwing move reports uncaught and keeps the earlier card", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    let calls = 0;
+    const teardown = mountChart(host, {
+      spec: spec({ chartType: "stacked", title: "t", xAxisType: "categorical", data: "d", barStack: { hover: "tooltip" } }),
+      rows: rows([{ time: "A", series: "U", value: "6" }, { time: "B", series: "U", value: "3" }]),
+      width: 600,
+      height: 360,
+      hooks: {
+        tooltipHeader: (ctx) => {
+          calls++;
+          if (ctx.category === "B") throw new Error("TH");
+          return `Header ${ctx.category}`;
+        },
+      },
+    });
+    expect(typeof teardown).toBe("function");
+    expect(calls, "the hook does not run at mount").toBe(0);
+    const svg = host.querySelector<SVGSVGElement>(".figure-canvas svg")!;
+    mockRect1to1(svg);
+    const bars = [...svg.querySelectorAll<SVGRectElement>(BAR_MARK)];
+    const hoverBar = (r: SVGRectElement): void => {
+      const cx = Number(r.getAttribute("x")) + Number(r.getAttribute("width")) / 2;
+      svg.querySelector(CROSSHAIR_HIT_SELECTOR)!.dispatchEvent(new PointerEvent("pointermove", { clientX: cx, clientY: 20, bubbles: true }));
+    };
+    hoverBar(bars[0]!);
+    expect(cardShown()).toBe(true);
+    expect(cardHtml()).toContain("Header A");
+    expect(() => hoverBar(bars[1]!)).not.toThrow();
+    expect(uncaught).toEqual(["TH"]);
+    expect(cardShown()).toBe(true);
+    expect(cardHtml()).toContain("Header A");
   });
 
   it("precondition: the same hover with a non-throwing hook does show a card", () => {

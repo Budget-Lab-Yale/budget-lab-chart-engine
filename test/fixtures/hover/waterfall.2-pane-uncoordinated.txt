@@ -24,6 +24,7 @@
 <g class="tbl-hl-pills" opacity="0" style="pointer-events: none;"/>
 # onHover (last payload)
 {
+  "kind": "band",
   "category": "Up",
   "series": [
     ""

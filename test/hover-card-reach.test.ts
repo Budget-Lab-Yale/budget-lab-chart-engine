@@ -20,11 +20,9 @@
 //      card, and `barStack.hover` cannot talk them into one. A pane that is NOT coordinated
 //      (`coordinated_cursor: false`, or a lone waterfall pane) does hover with the band card.
 //
-// `hooks.tooltip` is wired at the two `buildBandTooltipHtml` call sites (attachBandCrosshair,
-// attachCategoricalLineCrosshair) and fires unconditionally whenever either builds a card — so the
-// hook column below is exactly "a card was built here", never a separate forwarding question. The
-// other card builders (attachCrosshair, attachHistogramHover, attachPointHover) do not call it, by
-// documented design; they are asserted here so that stays a fact rather than an assumption.
+// `hooks.tooltip` is called by every card builder (since 1.22.0; before, only the two
+// `buildBandTooltipHtml` call sites) and fires unconditionally whenever one builds a card — so the
+// hook column below is exactly "a card was built here", never a separate forwarding question.
 import { describe, it, expect, beforeEach } from "vitest";
 import { mountChart } from "../src/engine/render-live";
 import {
@@ -605,19 +603,20 @@ describe("faceted stack with the hover card — card on the hovered pane, band e
 });
 
 // ---------------------------------------------------------------------------
-// Card builders that do NOT call hooks.tooltip, by documented design. Asserted so the
-// CONFIG-SPEC carve-out stays a fact.
+// The other card builders (attachCrosshair, attachHistogramHover, attachPointHover,
+// attachTreemapHover) call hooks.tooltip too, since 1.22.0. The same rule holds for them: the hook
+// fires exactly where a card is drawn, so a coordinated pane that draws none never calls it.
 // ---------------------------------------------------------------------------
 
-describe("card builders outside hooks.tooltip's two call sites", () => {
-  it("temporal line, standalone: card at defaults but hooks.tooltip never fires", () => {
+describe("continuous-x line and area, histogram, scatter and treemap — the hook fires wherever the card is drawn", () => {
+  it("temporal line, standalone: card at defaults, hooks.tooltip fires", () => {
     const m = mount(spec({ chartType: "line", xAxisType: "temporal", series_order: ["A", "B"] }), TEMPORAL_ROWS);
     hoverFirstMark(m.svgs[0]!, PLOT_MIDDLE);
     expect(cardShown()).toBe(true);
-    expect(m.calls()).toBe(0);
+    expect(m.calls()).toBeGreaterThan(0);
   });
 
-  it("temporal line, 2-pane: no card at defaults either", () => {
+  it("temporal line, 2-pane: no card at defaults, hooks.tooltip never fires", () => {
     const m = mount(
       spec({ chartType: "line", xAxisType: "temporal", series_order: ["A", "B"], data: "d.csv", ...facetCols(), ...sm }),
       TEMPORAL_ROWS,
@@ -629,14 +628,50 @@ describe("card builders outside hooks.tooltip's two call sites", () => {
     expect(m.calls()).toBe(0);
   });
 
-  it("area, standalone: card at defaults but hooks.tooltip never fires", () => {
-    const m = mount(spec({ chartType: "area", xAxisType: "temporal", series_order: ["A", "B"] }), TEMPORAL_ROWS);
+  it("temporal line, faceted but resolving to one pane: card at defaults, hooks.tooltip fires", () => {
+    const m = mount(
+      spec({ chartType: "line", xAxisType: "temporal", series_order: ["A", "B"], data: "d.csv", ...facetCols(), ...sm }),
+      TEMPORAL_ROWS.filter((r) => (r as unknown as { pane: string }).pane === "P1"),
+      true,
+    );
+    expect(m.svgs.length).toBe(1);
     hoverFirstMark(m.svgs[0]!, PLOT_MIDDLE);
     expect(cardShown()).toBe(true);
+    expect(coordShown(m.svgs[0]!)).toBe(false);
+    expect(m.calls()).toBeGreaterThan(0);
+  });
+
+  // The reach table says "any x-axis": a numeric x takes the same crosshair as a temporal one.
+  const NUMERIC_ROWS = [1, 2, 3].flatMap((x) =>
+    ["P1", "P2"].map((pane) => ({ pane, time: String(x), series: "A", value: String(x * 2) })),
+  ) as unknown as TidyRow[];
+  it("numeric-x line, standalone: card at defaults, hooks.tooltip fires", () => {
+    const m = mount(
+      spec({ chartType: "line", xAxisType: "numeric", columns: { x: "time", value: "value", series: "series" } }),
+      NUMERIC_ROWS.filter((r) => (r as unknown as { pane: string }).pane === "P1"),
+    );
+    hoverFirstMark(m.svgs[0]!, PLOT_MIDDLE);
+    expect(cardShown()).toBe(true);
+    expect(m.calls()).toBeGreaterThan(0);
+  });
+
+  it("numeric-x line, 2-pane: no card at defaults, hooks.tooltip never fires", () => {
+    const m = mount(spec({ chartType: "line", xAxisType: "numeric", data: "d.csv", ...facetCols(), ...sm }), NUMERIC_ROWS, true);
+    expect(m.svgs.length).toBe(2);
+    hoverFirstMark(m.svgs[0]!, PLOT_MIDDLE);
+    expect(coordShown(m.svgs[0]!)).toBe(true);
+    expect(cardShown()).toBe(false);
     expect(m.calls()).toBe(0);
   });
 
-  it("area, 2-pane: no card at defaults", () => {
+  it("area, standalone: card at defaults, hooks.tooltip fires", () => {
+    const m = mount(spec({ chartType: "area", xAxisType: "temporal", series_order: ["A", "B"] }), TEMPORAL_ROWS);
+    hoverFirstMark(m.svgs[0]!, PLOT_MIDDLE);
+    expect(cardShown()).toBe(true);
+    expect(m.calls()).toBeGreaterThan(0);
+  });
+
+  it("area, 2-pane: no card at defaults, hooks.tooltip never fires", () => {
     const m = mount(
       spec({ chartType: "area", xAxisType: "temporal", series_order: ["A", "B"], data: "d.csv", ...facetCols(), ...sm }),
       TEMPORAL_ROWS,
@@ -650,7 +685,7 @@ describe("card builders outside hooks.tooltip's two call sites", () => {
 
   // CONFIG-SPEC `small_multiples.coordinated_cursor` and the texture note: a faceted area whose
   // facet resolves to ONE pane has nothing to coordinate, so it keeps the standalone card.
-  it("area, faceted but resolving to one pane: card at defaults, no coordinated cursor", () => {
+  it("area, faceted but resolving to one pane: card at defaults, no coordinated cursor, hooks.tooltip fires", () => {
     const m = mount(
       spec({ chartType: "area", xAxisType: "temporal", series_order: ["A", "B"], data: "d.csv", ...facetCols(), ...sm }),
       TEMPORAL_ROWS.filter((r) => (r as unknown as { pane: string }).pane === "P1"),
@@ -660,36 +695,57 @@ describe("card builders outside hooks.tooltip's two call sites", () => {
     hoverFirstMark(m.svgs[0]!, PLOT_MIDDLE);
     expect(cardShown()).toBe(true);
     expect(coordShown(m.svgs[0]!)).toBe(false);
+    expect(m.calls()).toBeGreaterThan(0);
   });
 
-  it("histogram, standalone: card at defaults but hooks.tooltip never fires", () => {
+  const histSpec = (extra: Record<string, unknown> = {}): ChartSpec =>
+    spec({ chartType: "histogram", xAxisType: "numeric", histogram: { bins: 4, domain: [0, 20] }, columns: { x: "amount" }, ...extra });
+
+  it("histogram, standalone: card at defaults, hooks.tooltip fires", () => {
     const rows: TidyRow[] = [];
     for (let v = 0; v < 16; v++) rows.push({ amount: String(v) } as unknown as TidyRow);
-    const m = mount(
-      spec({ chartType: "histogram", xAxisType: "numeric", histogram: { bins: 4, domain: [0, 20] }, columns: { x: "amount" } }),
-      rows,
-    );
+    const m = mount(histSpec(), rows);
     hoverFirstMark(m.svgs[0]!, HIST);
     expect(cardShown()).toBe(true);
+    expect(m.calls()).toBeGreaterThan(0);
+  });
+
+  it("histogram, 2-pane: no card at defaults, hooks.tooltip never fires", () => {
+    const rows: TidyRow[] = [];
+    for (const pane of ["P1", "P2"]) for (let v = 0; v < 16; v++) rows.push({ pane, amount: String(v) } as unknown as TidyRow);
+    const m = mount(histSpec({ data: "d.csv", columns: { x: "amount", facet: "pane" }, ...sm }), rows, true);
+    expect(m.svgs.length).toBe(2);
+    hoverFirstMark(m.svgs[0]!, HIST);
+    expect(coordShown(m.svgs[0]!)).toBe(true);
+    expect(cardShown()).toBe(false);
     expect(m.calls()).toBe(0);
   });
 
-  it("scatter, standalone: card at defaults but hooks.tooltip never fires", () => {
+  it("histogram, faceted but resolving to one pane: card at defaults, hooks.tooltip fires", () => {
+    const rows: TidyRow[] = [];
+    for (let v = 0; v < 16; v++) rows.push({ pane: "P1", amount: String(v) } as unknown as TidyRow);
+    const m = mount(histSpec({ data: "d.csv", columns: { x: "amount", facet: "pane" }, ...sm }), rows, true);
+    expect(m.svgs.length).toBe(1);
+    hoverFirstMark(m.svgs[0]!, HIST);
+    expect(cardShown()).toBe(true);
+    expect(coordShown(m.svgs[0]!)).toBe(false);
+    expect(m.calls()).toBeGreaterThan(0);
+  });
+
+  it("scatter, standalone: card at defaults, hooks.tooltip fires", () => {
     const m = mount(scatterSpec(false), SCATTER_ROWS);
     hoverPoint(m.svgs[0]!);
     expect(cardShown()).toBe(true);
-    expect(m.calls()).toBe(0);
+    expect(m.calls()).toBeGreaterThan(0);
   });
 
-  // The one row of the CONFIG-SPEC table where "never" holds on BOTH sides for the same reason:
-  // `attachPointHover` is never emitOnly, so a scatter pane keeps its card — and its builder is
-  // still not one of the two `buildBandTooltipHtml` call sites, so the hook still never fires.
-  it("scatter, 2-pane: card at defaults too, and hooks.tooltip still never fires", () => {
+  // `attachPointHover` is never emitOnly, so a scatter pane keeps its card, and the hook with it.
+  it("scatter, 2-pane: card at defaults too, and hooks.tooltip fires", () => {
     const m = mount(scatterSpec(true), SCATTER_ROWS, true);
     expect(m.svgs.length).toBe(2);
     hoverPoint(m.svgs[0]!);
     expect(cardShown()).toBe(true);
-    expect(m.calls()).toBe(0);
+    expect(m.calls()).toBeGreaterThan(0);
   });
 
   // CONFIG-SPEC `small_multiples.coordinated_cursor`: a scatter figure never coordinates — hovering
@@ -702,26 +758,22 @@ describe("card builders outside hooks.tooltip's two call sites", () => {
   });
 
   // A treemap has no small-multiples form (validation rejects `small_multiples`), so standalone only.
-  it("treemap, standalone: card at defaults but hooks.tooltip never fires", () => {
+  it("treemap, standalone: card at defaults, hooks.tooltip fires", () => {
     const m = mount(
       spec({ chartType: "treemap", xAxisType: "categorical", columns: { x: "time", value: "value" } }),
       [{ time: "A", value: "6" }, { time: "B", value: "4" }] as unknown as TidyRow[],
     );
     m.svgs[0]!.querySelector("g[role=img]")!.dispatchEvent(new PointerEvent("pointerenter", { clientX: 10, clientY: 10 }));
     expect(cardShown()).toBe(true);
-    expect(m.calls()).toBe(0);
+    expect(m.calls()).toBeGreaterThan(0);
   });
 
-  it("histogram, 2-pane: no card at defaults", () => {
-    const rows: TidyRow[] = [];
-    for (const pane of ["P1", "P2"]) for (let v = 0; v < 16; v++) rows.push({ pane, amount: String(v) } as unknown as TidyRow);
+  it("treemap, chrome.tooltip: false: no card, so hooks.tooltip never fires", () => {
     const m = mount(
-      spec({ chartType: "histogram", xAxisType: "numeric", data: "d.csv", histogram: { bins: 4, domain: [0, 20] }, columns: { x: "amount", facet: "pane" }, ...sm }),
-      rows,
-      true,
+      spec({ chartType: "treemap", xAxisType: "categorical", columns: { x: "time", value: "value" }, chrome: { tooltip: false } }),
+      [{ time: "A", value: "6" }, { time: "B", value: "4" }] as unknown as TidyRow[],
     );
-    hoverFirstMark(m.svgs[0]!, HIST);
-    expect(coordShown(m.svgs[0]!)).toBe(true);
+    m.svgs[0]!.querySelector("g[role=img]")!.dispatchEvent(new PointerEvent("pointerenter", { clientX: 10, clientY: 10 }));
     expect(cardShown()).toBe(false);
     expect(m.calls()).toBe(0);
   });

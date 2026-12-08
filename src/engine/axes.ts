@@ -105,9 +105,9 @@ export function gridAndYLabels(
 }
 
 // X-axis tick labels (numeric): left-anchored at each tick, just below the bottom
-// gridline.
+// gridline. `ticks` is Plot's: the tick values, or a target count (`xAxisPolicy.tickCount`).
 export function tblXAxis(
-  { xTickFormat, ticks }: { xTickFormat?: (d: unknown) => string; ticks?: number[] } = {},
+  { xTickFormat, ticks }: { xTickFormat?: (d: unknown) => string; ticks?: number[] | number } = {},
   /** Extra px to push the tick labels DOWN, away from the axis. The x-axis rug uses it to open a
    *  gap for its strip (the caller grows marginBottom by the same amount). Default 0. */
   labelDy = 0,

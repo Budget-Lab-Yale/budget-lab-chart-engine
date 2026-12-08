@@ -64,7 +64,7 @@ it defaults to `x: time`, `value: value`, `series: series` (a timeline has no va
 | `columns.category` | string | A synonym for `columns.x`, named for the dumbbell's categorical axis but read on every chart type except `timeline` and `treemap`, which reject it. Wins when both are set. |
 | `columns.value` | string | Column holding the numeric y value. Default `"value"`. On a treemap, the tile's size: a number ≥ 0 in every row. |
 | `columns.series` | string | Column identifying series. **Omit for a single-series chart.** Default `"series"` if present. On a treemap, the tile's group (optional, one level). |
-| `columns.facet` | string | Column whose distinct values split small-multiples panes. Rejected on a horizontal `bar`, `stacked` or `dumbbell` chart, which has no panes: group its rows with `columns.section` instead (see [Small multiples](#small-multiples)). |
+| `columns.facet` | string | Column whose distinct values split small-multiples panes. On a horizontal `bar` or `stacked` chart it makes [horizontal panes](#horizontal-panes), with or without `small_multiples`. Rejected on a horizontal `dumbbell`, which has no panes: group its rows with `columns.section` instead (see [Small multiples](#small-multiples)). |
 | `columns.kind` | string | **Waterfall steps.** Column naming each row's step kind: `delta`, `total`, `skip` or `branch`; any other value is a validation error. An empty cell, or no `kind` column, is a `delta`. A **`delta`** draws a bar from the running total by its value and moves the running total. A **`total`** with a value rebases the running total to that value and draws a bar from zero to it; a `total` with a blank value draws a bar from zero to the running total and leaves it unchanged. A **`skip`** draws no bar, holds its category slot, and leaves the running total unchanged. A **`branch`** draws a bar from the running total by its value, like a delta, but does **not** move the running total: the next step builds from the same total, and the connector leaves the branch at the running total. An unfilled outlined box from zero to the branch's level is drawn over its slot. `test/waterfall-branch.test.ts` and `test/scales.test.ts` gate each kind. |
 | `columns.shape` | string | Point charts only: column driving the marker **shape** (a second encoding channel, independent of color). |
 | `columns.point_label` | string | **`scatter` only** (validation rejects it on every other chart type): column naming each OBSERVATION — a year, a state, a firm. It encodes nothing; it is appended verbatim to the hover card's header, after the series and any shape token (`Observed · Compressive · 2004`), so a reader can tell which point they are on. Rendered exactly as the cell holds it — no number or date formatting, and `tooltip_decimals` does not apply. A blank cell contributes no token. There is deliberately no `point_labels` display map: the cell already IS the label. Pointing it at the **series** or **shape** column is collapsed to nothing rather than repeating a token the header already carries. Hover-only, like every tooltip field — a PNG export has no hover state, so the label does not appear in a download. |
@@ -96,6 +96,8 @@ it defaults to `x: time`, `value: value`, `series: series` (a timeline has no va
 |---|---|---|
 | `value_prefix` | string | Text placed **before** every rendered value — axis ticks, value labels, tooltips. Concatenated literally, so include any space you want (`"$"` vs `"USD "`). On a negative value it sits **after** the minus sign: `-$5`. A validation error on a treemap, which formats values with `value_format` instead. |
 | `value_suffix` | string | Text placed **after** every rendered value. Concatenated literally, so include any leading space you want (`" pp"`, `" billion"`); `"%"` normally wants none. A validation error on a treemap, as `value_prefix` is. |
+| `x_value_prefix` | string | Text placed **before** a **numeric x-axis**' numbers in five places: the x-axis tick labels and a `points` callout's `{x}` token, on screen and in the PNG, and on hover the crosshair header of a `line` or `area` chart, the x reading a small-multiples `line` or `area` figure's coordinated cursor draws at the hovered pane's axis, and the scatter hover card's x row. Concatenated literally and placed after a minus sign, as `value_prefix` is, and the thousands separator stays: `"$"` reads `$1,500` at 1500 and `-$1,500` at -1500. A separate pair from `value_prefix`/`value_suffix`, which format the values and never reach the x-axis. An `annotations.xAxis` label's `{value}` does not take them (it keeps `value_format`, else the raw `x`). `xAxisType: numeric` only: a validation error on any other x-axis type, and on a `histogram`, whose hover header is the bin range (give it a unit with `histogram.bin_label.unit`). |
+| `x_value_suffix` | string | Text placed **after** a numeric x-axis' numbers: the counterpart of `x_value_prefix`, with the same surfaces and rules. `"%"` puts `20%` on the tick at 20. |
 
 ```yaml
 subtitle: Percentage points     # prose; read by nothing
@@ -203,7 +205,10 @@ combinations the spec is a validation error rather than left unchecked.
 
 | field | type | notes |
 |---|---|---|
-| `xAxisPolicy.anchorAtZero` | boolean | Numeric x-axis only: extend the visible domain to include 0. **Default `false`** (the axis fits its data range — anchoring at zero squishes a year axis to the right). |
+| `xAxisPolicy.anchorAtZero` | boolean | Numeric x-axis only: extend the visible domain to include 0. **Default `false`** (the axis fits its data range — anchoring at zero squishes a year axis to the right). With `xAxisPolicy.min` or `max` set, the pinned end stays where it is and only an end left open extends to 0: `min: 5` over data from 3 to 72 gives 5 to 72, `max: 60` alone gives 0 to 60. |
+| `xAxisPolicy.min` | number | Hard left end for a numeric x-axis, on `line`, `area` and `scatter` charts; a validation error on any other x-axis type and on a `histogram`. Between -1e300 and 1e300 (validation rejects anything beyond). **Exact, not nice'd** (unlike `yAxisPolicy.min`): `min: 0, max: 60` draws exactly 0 to 60. Set alone, it pins only the left end, and the right end still fits the data. Data left of it is clipped at the frame, on screen and in the PNG, and the y-axis fits only what the bound leaves visible: data left of it does not stretch the y-axis, and where a `line`, a confidence band, an `area`'s stack or a `column` overlay runs across the bound, its value at the bound, where it meets the frame, is fitted instead, so no visible part of it is cut off. A pinned `yAxisPolicy.min` or `max` still wins, an `annotations.yAxis` line still widens the y-axis as it does without a bound, and on a small-multiples figure that shares its y-axis every pane is fitted this way, and a pane with nothing left visible does not widen the shared y-axis (nor, under a filtering title selector, does a selection with nothing left visible). The bound is hard, and nothing is drawn or hovered past it: an `annotations.xAxis` marker left of it does not widen the axis and is neither drawn nor keyed in the legend; an `annotations.points` callout left of it is not drawn; an `annotations.bands` band is cut at it, and one wholly left of it is neither drawn nor keyed; an [x-axis rug](#x-axis-rug) interval is cut at it, and one wholly left of it is not drawn; an `area`'s `projected_field` fade stops at it; and the hover crosshair of a `line` or `area` chart, small-multiples echo included, does not snap to an x left of it. The x-axis is never reversed: `min` greater than or equal to `max` is a validation error. A lone `min` right of all of the data still gives an ascending axis, with the left end at `min` and the right end past it; `tbl-chart validate` does not warn about it (its lone-bound warning covers `yAxisPolicy` only). On a small-multiples figure every pane draws the one x range, which keeps the bound. |
+| `xAxisPolicy.max` | number | Hard right end for a numeric x-axis: the counterpart of `xAxisPolicy.min`, with the same rules. Set alone, the left end still fits the data, so `max: 60` over data from 3 to 72 gives 3 to 60, and the point at 72 is clipped and does not stretch the y-axis. A lone `max` left of all of the data gives an ascending axis with the right end at `max` and the left end below it. |
+| `xAxisPolicy.tickCount` | integer | Numeric x-axis on `line`, `area` and `scatter` charts (a validation error elsewhere, as `min`): approximate target number of x-ticks, at least 1. Default: chosen from the chart's width. A validation error together with `x_ticks`, which places the ticks itself. |
 | `x_ticks` | `data` \| array | `temporal`, `quarterly` or `numeric` x-axis: where the ticks go, in place of the ones the axis picks. **`data`** puts one on each x value in the data — on a figure, every pane's values, so all panes draw the same ticks, including where a pane has no data of its own. **A list** puts them on the values given, in the axis' own grammar: `"2001"` or `"2001-01-01"` (a bare number is a year) on `temporal`, `"2001Q1"` on `quarterly`, a number on `numeric`; a value outside the drawn range is dropped. Either way, while the labels would overlap at the drawn width the axis keeps every 2nd, 3rd, … value counting from the first, so the ticks that remain still sit on data or listed values (one, at worst). Labels follow the axis' own rule, applied to the ticks that remain: when every one falls in January (on any day of it) they read as bare years; otherwise each reads as its month, with the year beneath any January one — labels carry no day, so a tick inside a month reads as that month alone, and ticks finer than a month repeat its name (in January, its year). A validation error on a `categorical` axis, a `histogram` and a `timeline`. |
 | `x_order` | array | Categorical x-axis only: render order for the x-axis categories. Listed categories come first in this order; any unlisted ones follow in data-encounter order. **Order-only** — unlike `series_order`, it does *not* filter. Ignored off a categorical x-axis. |
 | `category_order` | array | The same as `x_order`, under the name the dumbbell uses, and read wherever `x_order` is. When both are set, `category_order` is used and `x_order` ignored. A category it names that the x column lacks is a validation error naming `category_order`. |
@@ -213,6 +218,7 @@ combinations the spec is a validation error rather than left unchecked.
 | `yAxisPolicy.includeZero` | boolean | When `true`, extend the fitted y-domain to 0. A pinned `min` or `max` still sets its own end, so only an end left unpinned extends; with both pinned it has no effect. |
 | `yAxisPolicy.tickCount` | integer | Approximate target number of y-ticks. Default 5. |
 | `yAxisPolicy.autoWiden.step` | number | `line`, `scatter` and `dotplot` only; every other chart type ignores it. When the data, an `annotations.yAxis` marker or an `annotations.points` callout lies past `max` (above it on an ascending axis, below it on a reversed one, where `max` is the numeric floor), move `max` out to the next multiple of `step`; where the value divided by `step` is too large to represent (a `step` tiny beside the value, e.g. `1e-320`), `max` moves to the value itself. `step` must be greater than 0 (validation rejects 0 and below). `min` is never widened. |
+| `min_plot_height` | integer | A floor, in px, on the height of the **plot area**: the chart's height less its top and bottom margins, so the title, legend, note and source and the x-axis tick labels below the plot do not count toward it. At least 1. Wherever the engine picks the height (a live chart mounted without `height`, each pane of a small-multiples figure, and the PNG export), the chart is drawn taller until its plot area reaches the floor; a plot already that tall is unchanged, so it never shrinks a chart. On a horizontal `bar`, `stacked` or `dumbbell` chart it raises the height the rows give (a two-row stack can keep a 320px plot). In the PNG export, a floor taller than the plot the frame leaves grows the image past the frame, a `frame` with `fitRows` or `fillPanes` included. An explicit `MountOptions.height` wins: the chart is drawn at that height (see [`height`](#height)). So does `MountOptions.cardHeight`, on a live chart or figure (see [`cardHeight`](#cardheight)). A validation error on `timeline` and `treemap`, which size to their content. |
 
 **Truncating the axis below the data.** When `min`/`max` cut into the data, **every chart type**
 with a value axis (all but `timeline` and `treemap`, which reject `yAxisPolicy`) clips its marks to the plot frame: the geometry runs to its true crossing with the axis edge and
@@ -295,7 +301,7 @@ The series **column** is set via `columns.series`. These options reference the s
 | `series_order` | array | Render order. **Also an inclusion filter** — when it lists at least one series, only listed series render (an empty `series_order: []` filters nothing). On an area chart it is also the bottom→top stack order. **A stacked bar chart does not stack in `series_order`:** each category's segments stack in the order that category's rows appear in the data, and `series_order` sets which series draw, the legend order and the colours. To set a stacked bar's stack order, use `barStack.stackOrder` (see [Bar / stacked-bar options](#bar--stacked-bar-options)). Without it, the per-segment `valueLabels` assume each category's rows arrive in `series_order`, so in a category whose rows arrive in another order a label can be drawn inside a segment it does not name. **A treemap is the exception:** there it neither filters nor orders the layout — every group draws, largest first — and only sets the groups' hue order and breaks ties between equal group totals (see [Treemap options](#treemap-options)). Entries must be unique: a series listed twice is a validation error naming it. |
 | `series_colors` | object | `{ <seriesKey>: color }`. Overrides palette assignment. `color` is a palette name or a CSS color (see [Colors](#colors)). On a treemap the key is a group, and the colour picks that group's hue family or, off the hue ramps, fills its tiles as written (see [Treemap options](#treemap-options)). |
 | `palette` | string | `extended` is the only value. Series 15 and on take hues the engine computes instead of repeating the palette's light tier; series 1–14 keep their colours. Absent, the palette is unchanged. Any chart type whose series take palette colours in order, small multiples, timelines and treemap groups included. See [Palette](#palette). |
-| `series_ramp` | string | A hue: `blue`, `amber`, `violet`, `green`, `red`, `rose` or `russet`, or an alias (`purple`, `pink`, `yellow`, `brown`). The series take evenly spaced shades of that hue, lightest first, in `series_order` (without it, in the order the series first appear in the data). See [Palette](#palette). |
+| `series_ramp` | string | A hue: `blue`, `amber`, `violet`, `green`, `red`, `rose`, `russet` or `grey`, or an alias (`purple`, `pink`, `yellow`, `brown`, `gray`). The series take evenly spaced shades of that hue, lightest first, in `series_order` (without it, in the order the series first appear in the data). See [Palette](#palette). |
 | `series_groups` | array | `[{ label, series, color? }]`. Line and scatter charts only. Collapses many series into one legend row per group, drawn in one colour beneath the other series. See [Series groups](#series-groups). |
 | `series_patterns` | object | `{ <seriesKey>: hatch }` — a **texture** for the series' fill, alongside its color. Filled chart types only (`bar`, `stacked`, `area`, `histogram`, `waterfall`); rejected elsewhere. See [Series textures](#series-textures). |
 | `series_styles` | object | `{ <seriesKey>: { dashed: true, bold: true } }`. Two flags, each optional, and they combine. `dashed` draws a line series dashed throughout. `bold` draws a line series at 3px instead of 2 and paints it over every line that is not bold, except that a bold `series_groups` member stays beneath every series not in a group (see [Series groups](#series-groups)); its legend key is drawn heavier too, in the PNG export as well. `bold` is for `chartType: line` only (small multiples included): `bold: true` on any other chart type is a validation error. |
@@ -388,7 +394,8 @@ parse as a number). A `label` without the token is unaffected.
 decimals, with a thousands separator** on a numeric axis (`2.593569308310415` reads `2.59`,
 `1234567.891` reads `1,234,567.89`) — grouped exactly as the numeric axis ticks are, and identical
 to both the scatter hover card's x row and the crosshair header, so nothing on the chart disagrees
-about the number. A numeric axis is no longer where a year belongs: give an annual series
+about the number. With `x_value_prefix`/`x_value_suffix` set, `{x}` carries them, as the ticks and
+those two do. A numeric axis is no longer where a year belongs: give an annual series
 `xAxisType: temporal` with bare `YYYY` cells and its axis reads `1950 1960 …` (a numeric axis would
 print `2,021`). The tick labels keep full precision while these three round to two decimals, because
 a tick is a value d3 chose and a hover reading is whatever the data says; the tooltip date format
@@ -403,9 +410,10 @@ alongside them.
 equals `facet`; omit to render in every pane (unchanged default). Ignored on a non-faceted chart.
 On a faceted chart, a `facet` naming a pane the figure does not draw (a value the facet column
 lacks, or one `small_multiples.pane_order` leaves out) is a validation error.
-`points` take `facet` the same way. `bands` are not facet-scoped. A horizontal `bar`, `stacked` or
-`dumbbell` chart has no panes: validation rejects `columns.facet` there, and with it any `facet` on
-these entries (see [Small multiples](#small-multiples)).
+`points` take `facet` the same way. `bands` are not facet-scoped. [Horizontal panes](#horizontal-panes)
+are a faceted chart with or without `small_multiples`, so there a `facet` is checked the same way. A
+horizontal `dumbbell` has no panes: validation rejects `columns.facet` there, and with it any `facet`
+on these entries (see [Small multiples](#small-multiples)).
 
 ### Keying annotations in the legend (`legend: true`)
 
@@ -646,7 +654,7 @@ For a **horizontal or vertical rule**, use `annotations.yAxis` / `annotations.xA
 | `overlays[].column` | string | A data column holding a precomputed value per row, drawn as a line. **This is the one kind that affects the value axis** — see the note below. A blank cell is treated as absent, not as zero, so a sparse column breaks its line rather than diving to the baseline. A cell that is neither blank nor a number is a validation error — the renderer would drop that vertex and reroute the line between its neighbours, which reads as a plausible wrong line rather than a gap. Not supported on `chartType: histogram`. |
 | `overlays[].by` | enum | `method`/`column` only. `series` (default) fits one line per colour series; `none` pools every in-scope point into one. **`none` on a `column` that varies by series draws a sawtooth, and nothing rejects it.** The pooled polyline takes every in-scope row's value at each x, x-sorted, with no dedupe — so on a multi-series chart it visits each series' value in turn and zig-zags between them. Pool a column only when it genuinely holds one value per x (replicated across each series' row); otherwise leave `by` at its default. Validation used to try to catch this and was withdrawn in 1.12.0: the check has to know which rows are *drawn* — and that set is narrowed by `domain`, `facet`, `series_order` and `small_multiples.pane_order`, so re-deriving it produced false rejections of figures that render correctly. The sawtooth is self-evident on the rendered chart. |
 | `overlays[].ci` | number | `method` only. Confidence level in (0, 0.999] (e.g. `0.95`; a higher level is rejected: the t quantile that sets the ribbon's width grows without bound as the level approaches 1, and within rounding of 1 it is no longer numerically meaningful) for a tinted ribbon around the fit — the interval on the **fitted mean** (R's `interval = "confidence"`, Stata's `lfitci`), not a prediction interval. Omitted ⇒ no ribbon. A fit with no residual degrees of freedom (n ≤ degree + 1) draws its line and no band. The ribbon paints **behind** the data marks at the same opacity as `confidence_bands`, so a dense scatter stays readable through it. |
-| `overlays[].domain` | `axis` \| `[min, max]` | The x extent the line is drawn over. **`axis`** spans the resolved x-domain — say this rather than hardcoding bounds, which silently stop spanning the frame when the data move. **`[min, max]`** states it explicitly (numeric x only, min < max). Omitted ⇒ the extent of the group's **observations** for `method`/`column` (matching Stata `lfit`'s own default, which stops at the data), the resolved x-domain for `fun` and `slope`+`intercept`. A row whose value cell is blank is not an observation — a `method` fit skips it, so the line stops at the last point actually fitted rather than reaching out to a gap in the data. **An overlay never widens the x axis**, and `xAxisPolicy` carries only `anchorAtZero` (extend the domain to include 0); there is no x counterpart to `yAxisPolicy.min`/`.max`. (On a temporal or quarterly axis an `annotations.xAxis` marker, a `bands` entry or a `points` callout past the data does widen it, and `axis` then spans the wider axis.) So a `[min, max]` reaching past the data extent is **clipped** rather than expanding the frame, and a Stata `range()` that widens the plot has no equivalent here. |
+| `overlays[].domain` | `axis` \| `[min, max]` | The x extent the line is drawn over. **`axis`** spans the resolved x-domain — say this rather than hardcoding bounds, which silently stop spanning the frame when the data move. **`[min, max]`** states it explicitly (numeric x only, min < max). Omitted ⇒ the extent of the group's **observations** for `method`/`column` (matching Stata `lfit`'s own default, which stops at the data), the resolved x-domain for `fun` and `slope`+`intercept`. A row whose value cell is blank is not an observation — a `method` fit skips it, so the line stops at the last point actually fitted rather than reaching out to a gap in the data. **An overlay never widens the x axis**. (On a temporal or quarterly axis an `annotations.xAxis` marker, a `bands` entry or a `points` callout past the data does widen it, and `axis` then spans the wider axis.) So a `[min, max]` reaching past the drawn x-axis is **clipped** rather than expanding the frame. To widen a numeric x-axis as a Stata `range()` does, set `xAxisPolicy.min`/`max`: the axis then spans them and `axis` spans it. |
 | `overlays[].label` | string | What the line means. Drawn in-frame anchored at a point **on** the line, unless `legend: true` moves it to a legend row. |
 | `overlays[].legend` | boolean | Key this line in the legend instead of labelling it in-frame — see [Keying annotations in the legend](#keying-annotations-in-the-legend-legend-true). Needs a `label`. A **per-series** fit gets ONE row for the concept, not one per series. Its swatch is the colour its lines actually resolve to — an explicit `color` whatever the series count, else the series' own colour on a single-series chart — and the dim annotation neutral only when they resolve to **several** colours, which one line swatch cannot carry (those colours are already keyed by the series legend). On a chart with `legend: false` there is nowhere to move the label to, so it stays in-frame. **The entry must hold enough values to resolve a line:** a `method` fit whose column holds fewer numeric cells than `degree + 1`, or a `column` holding fewer than two, is dropped by the renderer, and a legend row for a line that is not on the chart is a validation error. A **per-series** entry needs only ONE drawable series — the row keys the concept, so a series that cannot be fitted does not forfeit it. This counts cells, and does not ask how they sit: a `column` sparse enough that blanks isolate every value (`5`, blank, `7`) clears it and keeps its row, painting those values as dots with no segment between them, since a blank is a break. |
 | `overlays[].color` | color | A palette name or a CSS color (see [Colors](#colors)). Omitted ⇒ the series' colour for a per-series `method`/`column`, else the dim annotation neutral. |
@@ -784,13 +792,13 @@ shape-encoding legend. When color and shape encode different fields, each legend
 | `barStack.total.position` | enum | Where the tooltip's Total row sits: `last` (default) \| `first`. |
 | `barStack.total.bold` | boolean | Bold the Total row's label (the value is already bold). Default **on** — every stacked chart with a Total row gets a bold label unless this is set to `false`. |
 | `barStack.total.divider` | boolean | Rule separating the Total row from the series rows. **The side flips with `barStack.total.position`**: `last` (default) draws the rule ABOVE the Total row, since it sits below the series rows; `first` draws it BELOW, since it sits above them — either way the rule separates the Total row from the series rows, never from the category header. Default **on** — set `false` to opt out. |
-| `barStack.mono.base` | color | Monochrome stack: render all segments as shades of one base hue (a categorical hue key or alias; see [Colors](#colors)). |
+| `barStack.mono.base` | color | Monochrome stack: render all segments as shades of one base hue (a categorical hue key, `grey`, or an alias; see [Colors](#colors)). |
 | `barStack.netLabelColor` | enum | `white` \| `black`. Accepted and has no effect. |
 | `barStack.normalize` | boolean | Normalize each bar to 100%. |
 | `barStack.stackOrder` | array | Visual bottom→top stack order, independent of `series_order` (which still drives legend + colors). Listed series stack first, the rest after them in `series_order`, in every category. Without it, each category stacks in the order its rows appear in the data (see `series_order` under [Series](#series)). |
 | `barStack.segmentGap` | number | px of whitespace **between** adjacent stacked segments. Default `0` (segments abut). Separates two slices from the same hue family without spending another color. Applied as subtractive geometry, not a stroke: each segment's trailing edge is pulled in, floored at 0.5px so a slice thinner than the gap survives as a hairline rather than being painted over. **No gap is added at the bar's outer ends** — the baseline and the total do not move, and the net marker stays at the true net. A genuine `0` value stays zero-height. With `valueLabels.show`, each label re-centres on its segment as gapped, but the gap never changes **whether** a label is drawn: the ~25px fit threshold is a judgement about a segment's share of the data, applied once to the un-gapped extent, and a rect that cleared it is at worst 13px after the maximum gap — still room for a 10px glyph. Honored in both orientations, on 100%-normalized stacks, in small-multiples panes, and in the PNG export. Max 12. |
 | `highlightSeries` | array | **Bar and histogram charts only.** Series keys to emphasize (dims all others). Validation rejects it on every other chart type, a stacked bar included. |
-| `legendPosition` | enum | `top` \| `right`, **on a standalone live chart wide enough to hold a right column**. Default `top`, except a diverging stacked chart or one with ≥5 series defaults to `right`. **The count is of the SERIES rows the legend actually shows**, so `series_legend: false` removes them and a chart that qualified only on count falls back to `top` — a right-hand column holding just overlay rows would be a tall gutter for two lines of text. **A DIVERGING stacked chart still resolves `right`**: that test is on the data (any negative value in the rows the chart draws, so not in a series `series_order` or a section `section_order` leaves out), not on the legend, so suppressing the series rows does not reach it — but with them suppressed the column needs another row to show. A stacked chart's legend has a Total row exactly when `barStack.netDisplay` resolves to a dot and the chart has two or more series: an explicit `dot` on any stack of two or more series (diverging or not), the default `auto` on a diverging one, and never with `text` or `none`, with `normalize` (which overrides even `dot`), or on a single-series stack, an explicit `dot` included (there is nothing to net); a legend left with no rows at all takes no column (see below). **Five routes ignore this field entirely, an explicit value included** — `legend: false` resolves `top` before the field is read (unobservable, since no legend is drawn); a card narrower than the right-column minimum falls back to `top`, at mount and on every resize (a card narrowed below it moves the legend to the top, and one widened past it again moves the legend back to the right column); a `small_multiples` figure has only a top legend slot, in the export as on screen (a horizontal `bar`, `stacked` or `dumbbell` chart is never a figure: `columns.facet` is rejected there); a vertical `timeline`'s PNG export always puts the legend above the chart, in its portrait image (see [Timeline options](#timeline-options)); and a legend with no rows to show reserves no column, so the plot takes the full width, on screen as in the PNG, on every chart type — for example a single-series line whose series is in no `series_groups` group, a stacked chart with `series_legend: false` whose `netDisplay` does not resolve to a dot (so has no Total row), a single-series diverging stack (no series row, and no Total row), a horizontal `timeline` whose drawn lanes name its categories, or a `treemap` with no groups or a single group (see [Treemap options](#treemap-options)). On screen a `timeline`'s rows are judged in the orientation it would draw beside the column, so a resize that switches it to a single vertical track, whose legend does show the rows, gets the column. **Otherwise the PNG export follows this field for a legend with rows to show**, so a standalone chart with a right legend on screen downloads with the legend on the right: it reserves a 160px column plus a 16px gap, renders the plot into what is left, and stacks the rows in the same top-to-bottom order the live column uses. Where a right legend is possible, an explicit value wins over the defaults above. |
+| `legendPosition` | enum | `top` \| `right`, **on a standalone live chart wide enough to hold a right column**. Default `top`, except a diverging stacked chart or one with ≥5 series defaults to `right`. **The count is of the SERIES rows the legend actually shows**, so `series_legend: false` removes them and a chart that qualified only on count falls back to `top` — a right-hand column holding just overlay rows would be a tall gutter for two lines of text. **A DIVERGING stacked chart still resolves `right`**: that test is on the data (any negative value in the rows the chart draws, so not in a series `series_order` or a section `section_order` leaves out), not on the legend, so suppressing the series rows does not reach it — but with them suppressed the column needs another row to show. A stacked chart's legend has a Total row exactly when `barStack.netDisplay` resolves to a dot and the chart has two or more series: an explicit `dot` on any stack of two or more series (diverging or not), the default `auto` on a diverging one, and never with `text` or `none`, with `normalize` (which overrides even `dot`), or on a single-series stack, an explicit `dot` included (there is nothing to net); a legend left with no rows at all takes no column (see below). **Five routes ignore this field entirely, an explicit value included** — `legend: false` resolves `top` before the field is read (unobservable, since no legend is drawn); a card narrower than the right-column minimum falls back to `top`, at mount and on every resize (a card narrowed below it moves the legend to the top, and one widened past it again moves the legend back to the right column); a `small_multiples` figure has only a top legend slot, in the export as on screen (a horizontal `dumbbell` is never a figure: `columns.facet` is rejected there); a vertical `timeline`'s PNG export always puts the legend above the chart, in its portrait image (see [Timeline options](#timeline-options)); and a legend with no rows to show reserves no column, so the plot takes the full width, on screen as in the PNG, on every chart type — for example a single-series line whose series is in no `series_groups` group, a stacked chart with `series_legend: false` whose `netDisplay` does not resolve to a dot (so has no Total row), a single-series diverging stack (no series row, and no Total row), a horizontal `timeline` whose drawn lanes name its categories, or a `treemap` with no groups or a single group (see [Treemap options](#treemap-options)). On screen a `timeline`'s rows are judged in the orientation it would draw beside the column, so a resize that switches it to a single vertical track, whose legend does show the rows, gets the column. **Otherwise the PNG export follows this field for a legend with rows to show**, so a standalone chart with a right legend on screen downloads with the legend on the right: it reserves a 160px column plus a 16px gap, renders the plot into what is left, and stacks the rows in the same top-to-bottom order the live column uses. Where a right legend is possible, an explicit value wins over the defaults above. |
 | `series_legend` | boolean | Set `false` to drop the **series rows** from the legend while keeping the rows overlays and annotations opted into with `legend: true`. For a chart whose colour channel does not need naming because the points are identified some other way — a `columns.point_label`, or a single highlighted observation the note explains. Distinct from `legend: false` directly below, which removes the whole box (and, having nowhere to put them, pushes overlay labels back in-frame). Because the box survives, click-to-pin/dim still works for the rows that remain. One caveat, and it is per DIMENSION rather than per legend: colour/annotation rows and shape rows are selected independently, and each dims only on a strict subset of its own dimension. So selecting a row that is the only one left in **its** dimension dims nothing — which `series_legend: false` makes reachable on a dual-encoding point chart, where it strips the colour rows but **not** the shape rows (those follow the top-level `legend` only), leaving a lone overlay row in the colour/annotation dimension beside two live shape rows. The same is already true of a single-series scatter with one keyed overlay. Not chart-type specific. Default true. |
 | `legend` | boolean | Set `false` to hide the legend entirely (top/right/figure/PNG export alike) while keeping multi-series coloring, tooltips, and crosshair. Click-to-pin/dim is consequently unavailable, since it's driven through the legend. Default true. Not bar-specific — applies to any chart type with a legend, a grouped treemap included. |
 | `chrome.tooltip` | boolean | Turn the floating hover-tooltip card off, from the spec itself rather than a stylesheet — so the PNG export (which re-renders from the spec, never sees CSS) agrees. Hit-testing and the band/point highlight are untouched; only the card is suppressed — on a treemap, the hovered tile's outline and the dimming of the other tiles stay. Applies to any chart type that has a tooltip — which is a real restriction, not a formality: on a chart whose hover is the coordinated cursor or the value pills rather than a card (see `small_multiples.coordinated_cursor` and `barStack.hover`) there is no card to suppress and this switch is a no-op, pills included. Use `chrome.valuePills` for those. Default true. Not bar-specific. The card itself is capped at 320px wide and **wraps** a row label longer than that onto further lines rather than clipping it — including a label with no space or hyphen to break at, which is broken mid-word rather than run out through the border. A row's value is joined to its label by a non-breaking space, so a wrap does not separate them. A long series name, category name, overlay label or (on a `scatter`) axis title therefore makes the card taller, never wider, and never leaves its number outside the card. Wrapping is live-DOM CSS: a PNG export has no card, so nothing about it changes in a download. |
@@ -1239,8 +1247,9 @@ the rows `treemap.tooltip_values` selects, labelled by `treemap.value_label` and
 `treemap.share_label` — then the `treemap.tooltip` rows and, last, below a divider, the
 `treemap.tooltip_note` cell where it is not blank. `chrome.tooltip: false` removes the card; the
 outline and dimming stay. Like every tooltip, the hover is screen-only and absent from the PNG. A
-treemap's hover does not call `hooks.tooltip` and fires no `onHover` / `tbl-hover` (see
-[Customisation](#customisation)), and it is pointer-only: tiles are not keyboard-focusable.
+treemap's card calls `hooks.tooltip` and `hooks.tooltipHeader`, and entering a tile fires `onHover` /
+`tbl-hover` (see [Customisation](#customisation)). The hover is pointer-only: tiles are not
+keyboard-focusable.
 
 **Accessibility.** The chart's SVG is a `role="group"` labelled with the title. Each tile is a
 `role="img"` whose `aria-label` reads `[Group · ]Name, <share> of total, <value>` — `Housing, 33.4% of
@@ -1274,27 +1283,185 @@ data: data.csv
 
 ### Small multiples
 
-Set `columns.facet` to the pane-splitting column, then tune the grid here. A horizontal `bar`,
-`stacked` or `dumbbell` chart makes no panes: see **Facets on horizontal charts** below.
+Set `columns.facet` to the pane-splitting column, then tune the grid here. A horizontal `bar` or
+`stacked` chart's panes follow their own rules: see [Horizontal panes](#horizontal-panes) below. A
+horizontal `dumbbell` makes no panes: see **Facets on a horizontal dumbbell** below.
 
 | field | type | notes |
 |---|---|---|
-| `small_multiples.columns` | integer | Grid column **count** (distinct from the `columns` role map). Default derived (≈ ceil(√n), capped). |
-| `small_multiples.mode` | enum | `shared` (one y-scale, y-labels in the left column only — default) \| `per-pane` (each pane its own y-scale/units). **In either mode, panes on a `temporal`, `quarterly` or `numeric` x-axis share one x range**: the union of every pane's own (on a `temporal` or `quarterly` axis that includes any marker, band or callout reaching past a pane's data; a `numeric` axis fits its data), so the panes' axes line up even when one pane's data starts later. A `categorical` x-axis keeps each pane's own categories (to align panes with a category missing, add rows with a blank value for it, plus `x_order`), and a `histogram` keeps its own binning rules. |
+| `small_multiples.columns` | integer | Grid column **count** (distinct from the `columns` role map). Default derived (≈ ceil(√n), capped). On [horizontal panes](#horizontal-panes) the default is the number of panes drawn, so they sit in one row, and any other value is a validation error. |
+| `small_multiples.mode` | enum | `shared` (one y-scale, y-labels in the left column only — default) \| `per-pane` (each pane its own y-scale/units). **In either mode, panes on a `temporal`, `quarterly` or `numeric` x-axis share one x range**: the union of every pane's own (on a `temporal` or `quarterly` axis that includes any marker, band or callout reaching past a pane's data; a `numeric` axis fits its data), so the panes' axes line up even when one pane's data starts later. A `categorical` x-axis keeps each pane's own categories (to align panes with a category missing, add rows with a blank value for it, plus `x_order`), and a `histogram` keeps its own binning rules. On [horizontal panes](#horizontal-panes) only `shared` is accepted: `per-pane` is a validation error. |
 | `small_multiples.pane_order` | array | Pane render order + inclusion filter. A series whose rows sit only in panes it leaves out is drawn nowhere and gets no legend row. Colours and point markers still count that series, so every drawn series keeps the colour and marker it has with those panes included. A `columns.shape` value (a shape column that is not the series) found only in those panes gets no shape-legend row and, unlike a series, takes no marker position: shapes are numbered over the drawn panes only, as each pane numbers its own. |
 | `small_multiples.pane_titles` | object | `{ <facetValue>: "Display title" }`. Falls back to the raw facet value. |
-| `small_multiples.coordinated_cursor` | boolean | Hovering one pane echoes a secondary cursor on every pane at the same x. Default true. Three cases coordinate nothing with this field at its default, and each pane hovers with its own card instead: a **scatter** figure; a **histogram** with `small_multiples.mode: per-pane` (its panes bin independently, so there is no shared bin to echo); and a figure that resolves to a single pane of a type other than bar or stacked (**line, area, dotplot, dumbbell, histogram, waterfall**), which has nothing to coordinate and behaves as if this were `false` — but a single **bar or stacked** pane stays coordinated on purpose (the bar-end value pill is that chart type's hover treatment whether or not there are sibling panes), so there `false` is *not* equivalent to the default: it brings back the floating card. On a **line/area** pane the coordinated cursor *replaces* that pane's floating tooltip card with the in-place cursor — guide, per-series dot, value pill — so a reader gets the values from the pills rather than a card, and `overlays[].tooltip` has no card to report into. `test/hover-card-reach.test.ts` and `test/hover-claims-defaults.test.ts` gate each case. |
-| `small_multiples.pane_widths` | enum \| array | How a row's width splits among its columns (vertical bar facets; applied to every row). `equal` (default) — same data width per column. `equal-bar` — each column sized to its bar count so bars render at the same width in a single row (each column's data width follows the span of its category band, which pads its two ends as well as the gaps between categories; `test/export-pane-widths.test.ts` and `test/golden.test.ts` gate it to half a pixel, for single-series and grouped bars, at the default export frame and a 1280×618 one). Multi-row sizes each column to the busiest of its panes. An array like `[2, 1]` sets explicit per-column proportions (length must equal the column count). When set and `columns` is unset, the panes lay out in a single row. |
+| `small_multiples.coordinated_cursor` | boolean | Hovering one pane echoes a secondary cursor on every pane at the same x. Default true. Three cases coordinate nothing with this field at its default, and each pane hovers with its own card instead: a **scatter** figure; a **histogram** with `small_multiples.mode: per-pane` (its panes bin independently, so there is no shared bin to echo); and a figure that resolves to a single pane of a type other than bar or stacked (**line, area, dotplot, dumbbell, histogram, waterfall**), which has nothing to coordinate and behaves as if this were `false` — but a single **bar or stacked** pane stays coordinated on purpose (the bar-end value pill is that chart type's hover treatment whether or not there are sibling panes), so there `false` is *not* equivalent to the default: it brings back the floating card. On a **line/area** pane the coordinated cursor *replaces* that pane's floating tooltip card with the in-place cursor — guide, per-series dot, value pill — so a reader gets the values from the pills rather than a card, and `overlays[].tooltip` has no card to report into. `test/hover-card-reach.test.ts` and `test/hover-claims-defaults.test.ts` gate each case. A validation error on [horizontal panes](#horizontal-panes), whatever its value. |
+| `small_multiples.pane_widths` | enum \| array | How a row's width splits among its columns (vertical bar facets; applied to every row). `equal` (default) — same data width per column. `equal-bar` — each column sized to its bar count so bars render at the same width in a single row (each column's data width follows the span of its category band, which pads its two ends as well as the gaps between categories; `test/export-pane-widths.test.ts` and `test/golden.test.ts` gate it to half a pixel, for single-series and grouped bars, at the default export frame and a 1280×618 one). Multi-row sizes each column to the busiest of its panes. An array like `[2, 1]` sets explicit per-column proportions (length must equal the column count). When set and `columns` is unset, the panes lay out in a single row. A validation error on [horizontal panes](#horizontal-panes), whatever its value. |
 
-**Facets on horizontal charts.** On a horizontal `bar`, `stacked` or `dumbbell` chart (a dumbbell is
-horizontal unless it sets `orientation: vertical`), `columns.facet` is a validation error, with or
-without `small_multiples`, and `renderChart`, `renderFigure`, `mountChart` and the PNG export throw
-the same message rather than draw the chart. Group the rows with `columns.section` instead (see
+**Facets on a horizontal dumbbell.** On a horizontal `dumbbell` (a dumbbell is horizontal unless it
+sets `orientation: vertical`), `columns.facet` is a validation error, with or without
+`small_multiples`, and `renderChart`, `renderFigure`, `mountChart` and the PNG export throw the same
+message rather than draw the chart. Group the rows with `columns.section` instead (see
 [Section axis](#section-axis-horizontal-charts)): rename `columns.facet` to `columns.section`,
 `small_multiples.pane_order` to `section_order` and `small_multiples.pane_titles` to
 `section_labels`, and remove `small_multiples`. That draws the same chart the facet spelling drew
 before it was rejected. A `facet` on an `annotations`, `yAxisPolicy.markers` or `overlays` entry is
 reported too, since there is no pane to scope it to: remove it.
+
+### Horizontal panes
+
+`columns.facet` on a horizontal `bar` or `stacked` chart makes horizontal panes: one pane per facet
+value that `small_multiples.pane_order`, if set, keeps. `small_multiples` may be omitted; the chart
+is a faceted one either way, so a missing facet column, a `pane_order` or `pane_titles` key the
+data lacks, and an annotation `facet` naming a pane not drawn are errors as on any figure.
+Validation adds these rules:
+
+- **At most 3 panes.** More is an error: choose them with `small_multiples.pane_order`.
+- **Settings.** `small_multiples.mode: shared` is accepted (State of Tariffs' archived specs carry
+  it); `per-pane` is an error. `small_multiples.columns`, if set, must equal the number of panes
+  drawn. `pane_widths` and `coordinated_cursor` are errors, whatever their value. A value listed
+  more than once in `small_multiples.pane_order` is an error: there is one pane per facet value.
+- **Shared categories.** Every pane carries the same categories: a pane with no row for a category
+  another pane has is an error naming the pane and the category. A row with a blank value cell
+  holds the category's place.
+- **Sections.** `columns.section` combines with `columns.facet`. A category is identified by its
+  section and category, as on the [section axis](#section-axis-horizontal-charts), so a label may
+  repeat across sections, and a category must sit in the same section in every pane: one in
+  different sections in two panes is missing from each. Each pane carries one value per series for
+  a section and category; the same section, category and series in two panes is two rows, not a
+  repeat.
+- **Shared series.** When `columns.series` is not the facet column, every pane carries the same
+  series: a pane with none of a series' rows is an error. A blank series cell is a series of its
+  own here, compared like any other. When it is the facet column (each pane coloured by its facet
+  value), the rule does not apply.
+- These rules read the rows the panes draw: a pane `pane_order` leaves out, a section
+  `section_order` leaves out and a series `series_order` leaves out are not compared.
+- `annotations.yAxis` and `yAxisPolicy.markers` stay errors, as on every horizontal chart: a
+  value-axis reference line is an `annotations.xAxis` entry, which takes `facet`.
+
+The panes sit side by side in one row, in `pane_order`:
+
+- **One label column.** The leftmost pane carries the category labels, in a column to its left as
+  wide as a single chart of its rows would make it; the other panes draw none. Every pane's plot is
+  the same width, with a 20px gap between one pane and the next.
+- **One row order.** Every pane draws the same rows in the same order, so a bar always sits on the
+  row its label names: `x_order`, then the order in which the leftmost pane's rows reach the
+  categories, whatever order another pane's rows arrive in.
+- **Sections.** The section headers sit in the label column, each section's labels indented 14px
+  under its header as on the [section axis](#section-axis-horizontal-charts); the other panes draw
+  no headers. Every pane groups the same rows into the same sections, in `section_order`, else in
+  the order the leftmost pane's rows reach them, and opens the same gap before each section (33px,
+  or the smaller one a `renderFigure` height too small for the rows gives), so a section's rows sit at
+  the same height in every pane, beside their header. A label that repeats across sections in any
+  pane's rows is one row per section in every pane.
+- **One value axis.** Every pane draws its own value-axis ticks on one shared range, the union of
+  the ranges the panes would take alone.
+- **Bars.** When `columns.series` is the facet column, each pane draws one bar per row, in its facet
+  value's colour. Otherwise each row holds one bar per series (or one stack), each series in the
+  same place in every pane: in `series_order`, else in the order the rows first reach the series. A
+  blank value cell draws nothing, and its row keeps its place.
+- **Height.** Sized like a single chart of one pane's rows, with a bar's room in each row for every
+  bar a pane draws there: one per series of the figure on a grouped bar (a blank series cell's
+  series counts, as it draws a bar), one on a stack or a pane coloured by its facet. Not multiplied
+  by the number of panes. `min_plot_height` floors each pane's plot area.
+- **Annotations.** An `annotations.xAxis` line with `facet` draws only in that pane; one without
+  draws in every pane.
+
+`renderFigure`, `mountChart` and the PNG export draw horizontal panes. In the live mount:
+
+- **One row.** The grid does not reflow the panes into more rows. A card narrower than the panes
+  need draws one chart in their place (see **Narrow cards** below).
+- **Pane titles.** Each pane's title (`small_multiples.pane_titles`, else the facet value) sits above
+  it in section-header type (13px bold, the heading colour), starting at its plot's left edge.
+  However many lines the titles wrap to, every pane's plot starts at the same height.
+- **Hover.** Hovering a row in any pane hovers that row in every pane, whatever order each pane's
+  data lists its rows in: every pane shades the row (in the leftmost pane the shade runs under the
+  label, which turns bold) and shows its value on that row as a single chart would, a value pill
+  on the bar, or, on a stack that hovers with its card, the hovered pane's card while the other
+  panes shade the row. A blank value cell gets no pill. A row whose cells are all blank in a pane
+  draws no shade, pill or card in that pane, whether the pointer is on that pane or another, or
+  `setHover` draws it; the row still reports through `onHover` (with no series or values when the
+  pointer is on that pane), and the other panes show it. Where only some of a row's cells in a pane
+  are blank (a grouped bar missing one series), that pane still shades the row and pills the other
+  series. Pinning a legend series dims the other series in every pane.
+
+**Narrow cards.** The panes need the label column, 160px for each pane and 20px between panes. A
+live card narrower than that draws one chart in their place, and draws the panes again once the
+card is at least 24px wider than that. When `columns.series` is the facet column, that chart is
+grouped bars:
+
+- The rows come in the panes' order, sections included. Each row holds one bar per pane drawn, side
+  by side in the order the panes' legend lists them. A `stacked` chart draws these as bars, not as
+  one stack.
+- Each pane's bars take its series colour, as the panes draw them where the panes colour each pane
+  by its series (the palette, `series_colors` keyed by the facet value, `series_groups`,
+  `highlightSeries` dimming). Where the panes paint every bar in one colour or by category
+  (`bar_color`, `category_colors`, a `barStack.mono` stack), the bars take the series colours
+  instead: one colour cannot tell the panes apart. With one pane drawn, its bars are painted as that
+  pane paints them, `bar_color` and `category_colors` included.
+- The legend lists the panes in the panes' legend order and names each by its title, unless
+  `series_labels` has an entry for its facet value, which wins.
+- An `annotations.xAxis` line with `facet` runs the full height in the colour its pane's bars are
+  drawn, in place of its own `color` (with one pane drawn under `category_colors`, whose bars have
+  no one colour, it keeps its own), and its label starts with the pane title: `Total {value}%` at
+  `x: "1.9"` on a pane titled "Pre-substitution" reads "Pre-substitution: Total 1.9%". A line keyed
+  in the legend (`legend: true`) keeps its label, so its legend row, and a pin on it, carry across
+  the switch, unless a keyed line of another pane shares that label: then each starts with its pane
+  title too and has a legend row of its own. A line whose pane a title selector leaves undrawn is not drawn. A line without `facet`
+  draws as on a single chart.
+- A row spans every pane, so a hover reports no `facet` to `onHover`, and `setHover` ignores
+  `opts.facet`.
+- A normalized stack (`barStack.normalize`) has no such chart: each of its panes is one series, a
+  100% bar in every row, which grouped bars cannot draw. Its panes are drawn at every width.
+
+Otherwise (`columns.series` another column, or none), that chart draws each pane as a block of rows:
+
+- Each pane drawn is a block, in `pane_order`, headed by its title as a
+  [section](#section-axis-horizontal-charts) is. Its rows come in the panes' row order, each holding
+  the series as the panes draw them (side by side, or one stack on a `stacked` chart), in the colours
+  the panes draw them in. The legend lists the series in the panes' legend order.
+- On a `stacked` chart, the shades, the legend and the net dots follow the signs of the values as
+  each pane decides them over its own rows: a `barStack.mono` stack shades each block as its pane
+  does, the legend takes the first pane drawn's order, shades and net-dot "Total" row, and under
+  `netDisplay: auto` only the blocks of a pane that holds a negative value draw net dots. The hover
+  mode and the value-pill default follow the signs over the whole chart: when any pane drawn holds a
+  negative value, every block hovers as a diverging stack does (absent `barStack.hover`, the card,
+  not value pills), an all-positive block included, and a hover that draws value pills
+  (`barStack.hover: pills`) keeps them under `valueLabels.show`.
+- With `columns.section`, each section of each pane is a block, the panes' sections in order within
+  each pane, headed "pane title · section label" ("Pre-substitution · Durables").
+- An `annotations.xAxis` line with `facet` keeps its own colour and label, and runs only across its
+  pane's block, from the top of its first row to the bottom of its last, never across the gap
+  between blocks. With `columns.section` it draws once in each of its pane's blocks, labelled in the
+  first, and a line keyed in the legend (`legend: true`) keeps one legend row, so a pin on it carries
+  across the switch. A line whose pane a title selector leaves undrawn is not drawn. A line without
+  `facet` runs the full height.
+- A hover reports the block's pane as `facet` and, with `columns.section`, the row's section as
+  `section`, as the panes do: to `onHover`, and in the `ctx` of a `tooltipHeader` hook (both) and a
+  `tooltip` hook (`facet`). The `valueLabel` and `afterRender` hooks' `ctx` carry no `facet`: they
+  run for the one chart, not for a pane. `setHover(category, { facet })` draws the row in the first
+  block of that pane that has it, and nothing when no block of that pane draws it; without
+  `opts.facet`, the row in the first block that has it.
+
+Either way:
+
+- The legend is the panes' top legend, whatever `legendPosition` says.
+- The header and its title selectors, the legend's pins, `screenChrome` and `cardHeight` carry
+  across the switch, and `setHover` / `clearHover` drive whichever is drawn. `onRender` reports the
+  one chart, with no `facet`.
+- The PNG export always draws the panes.
+
+The PNG export draws them as the live mount does at full width:
+
+- **One row.** The panes sit side by side, 20px apart, across the frame's width, whatever that
+  width.
+- **Pane titles.** The same titles, in the same type, starting at each plot's left edge, and
+  wrapped at spaces and after a hyphen inside a word. The live title can also break where these
+  rules do not reach (at other punctuation the browser breaks after), so a title close to its
+  pane's width can wrap differently in the PNG. Every pane's plot
+  starts at the same height however many lines the titles wrap to.
+- **Height.** Each pane is drawn at the rows' height (with `min_plot_height`), so the image grows
+  with the rows. A `frame` with `fitRows` compresses the panes' rows to fit the frame, as on a single
+  horizontal chart, down to a floor that leaves room for each row's marks in every pane (a net dot
+  one pane draws counts even where another draws none). `fillPanes` has no effect on them.
 
 ### Section axis (horizontal charts)
 
@@ -1313,8 +1480,9 @@ that renders at its own explicit height (`renderChart` or `mountChart` `height`)
 together they take at most half the plot, shared equally, so the rows keep the other half, and the
 headers may then crowd the rows above them. A
 stacked chart still draws one stack per category; its net callout (text or dot) and segment labels
-sit on that category's row. `columns.facet` is rejected on these charts, so sections are how they
-group rows (see [Small multiples](#small-multiples)).
+sit on that category's row. `columns.facet` is rejected on a horizontal `dumbbell`, so sections are
+how it groups rows (see [Small multiples](#small-multiples)); on a horizontal `bar` or `stacked`
+chart sections combine with [horizontal panes](#horizontal-panes).
 
 | field | type | notes |
 |---|---|---|
@@ -1369,10 +1537,12 @@ byte-identical to passing no `hooks` at all.
 | hook | fires for | identical in the PNG export? |
 |---|---|---|
 | `tickLabel` | one value-axis tick's text | Yes |
+| `positionTickLabel` | one numeric x-axis tick's text; **see below** | Yes |
 | `valueLabel` | one in-mark value label (stacked segment / net callout, waterfall running total) | Yes |
 | `legendKey` | one legend row's key markup | Yes — **but see `ctx.medium` below** |
 | `afterRender` | the assembled SVG itself, live and export alike (`ctx.phase` says which) | It runs on both, by construction — but see the note below: the two SVGs usually differ in size |
-| `tooltip` | a band tooltip's content — on the few chart types that draw one at default settings; **see the reach table below before relying on it** | **No — screen-only, see below** |
+| `tooltip` | a hover card's content — wherever a card is drawn, which several chart types do not at default settings; **see the reach table below before relying on it** | **No — screen-only, see below** |
+| `tooltipHeader` | a hover card's header text (plain text) — wherever `tooltip` reaches | **No — screen-only, see below** |
 
 **`tickLabel`, `valueLabel` and `legendKey` are guaranteed identical between the screen and the
 downloaded PNG**, because the export re-renders through the very same builders with the very same
@@ -1380,11 +1550,22 @@ downloaded PNG**, because the export re-renders through the very same builders w
 `test/hooks-export-parity.test.ts` gates: it renders all four hooks together and asserts the export's
 marks and text match the live render's.
 
+**`positionTickLabel` rewrites the tick labels of a numeric x-axis**, a histogram's and each
+small-multiples pane's included, on screen and in the PNG export alike. It is called as
+`positionTickLabel(value, ctx)`: `ctx.ticks` holds the tick values the axis draws, including where
+the axis picks them itself from `xAxisPolicy.tickCount` or the chart's width; `ctx.affixes` holds
+`x_value_prefix` / `x_value_suffix`; and `ctx.rendered` is the default label, affixes applied, which
+`null` keeps. A temporal, quarterly or categorical x-axis never calls it. `tickLabel` is never called
+for these ticks, so an existing `tickLabel` hook does not start receiving them. With `x_ticks`, the
+axis thins its ticks against the width of the default labels, not the hook's text, so the same ticks
+are drawn with or without the hook. `test/hooks-position-tick-label.test.ts` gates each of these.
+
 **`afterRender` is guaranteed to RUN on both paths, with `ctx.phase` naming which — not to produce
 identical output.** The export re-renders into its own frame, chosen without reference to the card:
 the chart is drawn at the export's own chart width (920px, less the right-hand legend column where
 there is one, and 280–560px on a vertical `timeline` — see [Timeline options](#timeline-options)) and
-at a height the export computes (on most chart types, what the fixed frame leaves after its chrome;
+at a height the export computes (on most chart types, what the fixed frame leaves after its chrome,
+or more where `min_plot_height` asks for it;
 on a timeline or a treemap, its content's height, as on screen), where the live chart is sized to
 the card. So
 the SVG handed to the hook usually differs in size between the two paths, and a hook that positions
@@ -1395,37 +1576,52 @@ branch on `ctx.phase` and differ on purpose — but the size difference applies 
 does not.) Keep an
 `afterRender` mutation relative to the SVG's own dimensions if it must survive the trip, and check
 the download rather than assuming it matches. `test/hooks-export-parity.test.ts` gates all three:
-that the hook fires once per path and both SVGs carry its mutation, that a chart drawn live at 720px
+that the hook fires once per path and both SVGs carry its mutation (a live card under `cardHeight`
+that refits draws twice, and the hook runs on both draws: see `cardHeight`), that a chart drawn live at 720px
 hands it differently sized SVGs, and that the horizontal timeline and the treemap above hand it the
 same size.
 
-**`hooks.tooltip` is screen-only.** A static PNG export has no hover state, so there is nothing for
-a tooltip's content to be identical *to* — the hook is simply never invoked while building an
-export. It also has a **much** narrower reach than the other four, and the reach is not a list of
-chart types: it is wired at the two `buildBandTooltipHtml` call sites only —
-`attachBandCrosshair` (bar/stacked-bar/waterfall) and `attachCategoricalLineCrosshair` (dot-plot,
-dumbbell, categorical-x line and area) — and it fires **only where one of those actually draws a floating
-card**. Most of those chart types do not, at default settings: their hover is the in-place
-coordinated cursor (guide, per-series dot, value pill) instead, and a hook that replaces card
-content has no card to replace. Where the hook fires, at defaults:
+**`hooks.tooltip` and `hooks.tooltipHeader` are screen-only.** A static PNG export has no hover
+state, so there is nothing for a card's content to be identical *to* — neither hook is invoked
+while building an export. Every hover card calls them, on every chart type that draws one, but they
+fire **only where a floating card is actually drawn**. Several chart types do not draw one at
+default settings: their hover is the in-place coordinated cursor (guide, per-series dot, value
+pill) instead, and a hook that replaces card content has no card to replace. Where the hooks fire,
+at defaults:
 
-| chart type | hook fires? | why not |
+| chart type | hooks fire? | why not |
 |---|---|---|
-| `dumbbell` | **yes**, standalone and faceted | — |
-| `dotplot`, categorical-x `line` and `area` | **standalone**, or a faceted figure that resolves to a single pane | a multi-pane figure's coordinated cursor replaces each pane's card |
+| `dumbbell`, `scatter` | **yes**, standalone and faceted | — |
+| `dotplot`, `line` and `area` (on any x-axis), `histogram` | **standalone**, or a faceted figure that resolves to a single pane | a multi-pane figure's coordinated cursor replaces each pane's card |
 | `stacked` | **only where `barStack.netDisplay` resolves to a dot** — by default, a stack with a negative value, a single-series one included though it draws no dot — **or with an explicit `barStack.hover: "tooltip"`**; standalone and faceted alike | an all-positive stack hovers with per-segment value pills, not a card |
 | `bar` (plain or grouped), `waterfall` | **never at defaults**, except a faceted `waterfall` that resolves to a single pane, which is not coordinated and hovers with the band card; with `coordinated_cursor: false` every pane of either type does too | standalone and in a coordinated pane, `resolveHoverMode` returns `"pills"` whenever the chart is not a stack, ahead of reading `barStack.hover` at all — there these two have no card to hook |
-| temporal/numeric-x `line`, `area`, `histogram`, `scatter` | **never** | their cards are built by `attachCrosshair` / `attachHistogramHover` / `attachPointHover`, which do not call this hook |
-| `treemap` | **never** | its card is built by `attachTreemapHover`, which does not call this hook (a treemap has no small-multiples form, so it is gated standalone only) |
+| `treemap` | **yes** (it has no small-multiples form) | — |
 
 `test/hover-card-reach.test.ts` gates every row of that table by mounting each chart type at
 default settings, standalone and two-pane (plus the single-pane and `coordinated_cursor: false`
-cases a row names), and asserting both whether a card appears and whether the hook fires. If you
-need to intercept hover content on a chart type marked "never", the hook is the wrong tool — there
-is no card there to intercept, and `hooks.tooltip` will not create one. On the categorical
-bar/stacked types, the `onHover` **event** does report the resolved category and values whether or
-not a card is drawn (it fires ahead of the same gate that suppresses the card); see the events
-table below for the chart types it covers.
+cases a row names), and asserting both whether a card appears and whether the hook fires. Where no
+card is drawn the hooks are the wrong tool — there is no card to intercept, and neither hook creates
+one. The `onHover` **event** reports what the hover resolved whether or not a card is drawn (it
+fires ahead of the same gate that suppresses the card); see the events table below.
+
+**`tooltip`'s `ctx.kind` names the card:** `band` (bar, stacked, waterfall), `catline` (dot plot,
+dumbbell, categorical-x line and area), `crosshair` (line and area on any other x-axis),
+`histogram`, `point` (scatter) or `treemap`. On a `band` or `catline` card `ctx.category` is the
+hovered category. On a `crosshair`, `histogram` or `point` card it is the card's default header
+text, and `ctx.series` / `ctx.values` are the series the card lists and their values. On a
+`treemap` card `ctx.category` is the tile's name, and `ctx.series` / `ctx.values` hold its group
+(`""` on flat data) and its value. `ctx.x` is the hovered x on a `crosshair` card, as `onHover`
+reports it, and the point's x on a `point` card. The hook's return replaces the card's content.
+
+**`tooltipHeader(ctx)` replaces a card's header text and nothing else:** the rows below it stay, and
+so does the marker beside a scatter card's header. It returns plain text, which the engine escapes
+(a returned `"<b>"` reads as `<b>`); `null` keeps the default header. `ctx.kind` is as `tooltip`'s,
+and `ctx.rendered` is the default header as plain text. `ctx.x` is set on `crosshair` and `point`
+cards, `ctx.category` on `band` and `catline` cards and on a `treemap` card (the tile's name),
+`ctx.series` on `point` cards and on a grouped treemap's (the tile's group), `ctx.section` where the
+hovered row has a `columns.section` value, and `ctx.facet` in a small-multiples pane. It runs before
+`tooltip`, whose `ctx.rendered` carries the rewritten header. `test/hover-onhover-all.test.ts` gates
+both hooks' context and reach.
 
 **`legendKey`'s `ctx.medium` is `"html"` on the live legend and `"svg"` in the export — a returned
 string must be written in THAT vocabulary, not just `ctx.rendered` echoed back unconditionally.**
@@ -1449,16 +1645,16 @@ as with no hook. Anything else is placed as written, unwrapped: where the export
 default row's long label (in a right-hand legend column, for one), the hook's markup is drawn on one
 line.
 
-**A throwing hook is handled inconsistently, not uniformly forbidden.** `tickLabel`, `valueLabel`
-and `afterRender` run inside the chart's draw, which catches the throw and shows it as an in-card
+**A throwing hook is handled inconsistently, not uniformly forbidden.** `tickLabel`,
+`positionTickLabel`, `valueLabel` and `afterRender` run inside the chart's draw, which catches the throw and shows it as an in-card
 `.figure-error`. `legendKey` runs after that, while the legend is built, and nothing catches it. A
 throw while `mountChart` is drawing the chart for the first time propagates out of `mountChart`
 itself: the card stays in the container with its chart and no legend, no teardown is returned, and
 the chart no longer redraws on a resize. A standalone chart no longer redraws on a title-selector
 change either; a small-multiples figure still does. A throw on a later redraw (a resize or a
 title-selector change) leaves that redraw's chart without a legend, and the error escapes the
-redraw uncaught. `tooltip` runs only during a hover, so it never throws out of `mountChart`; the
-error escapes the pointer event uncaught, and that move does not update the card. If no card was
+redraw uncaught. `tooltip` and `tooltipHeader` run only during a hover, so neither throws out of
+`mountChart`; the error escapes the pointer event uncaught, and that move does not update the card. If no card was
 showing, none appears. If one was, from an earlier move on which the hook returned, it stays on
 screen with that earlier move's content.
 
@@ -1473,19 +1669,61 @@ no callback wired through JavaScript at mount time.
 
 | event | callback | fires | frequency note |
 |---|---|---|---|
-| Hover | `onHover` | `attachBandCrosshair` only — categorical bar/stacked band crosshairs, standalone and faceted. **Not** wired for line, scatter, histogram, dot-plot, dumbbell, categorical-line, or treemap charts; those report nothing, which is not the same as "no hover occurred." | Fires on every `pointermove`, and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, or a title-selector reselect) or the mount's teardown ends the hovered chart's wiring under a still pointer. (The area click-to-restack also redraws, but an area chart has no `onHover`.) Consumers wanting less than that should debounce/throttle themselves. |
-| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
+| Hover | `onHover` | Every chart type that hovers — all but `timeline` — standalone and faceted, whether or not a card is drawn (a coordinated small-multiples pane, `chrome.tooltip: false`). `ctx.kind` names the hover; see the payloads below. | Fires on every `pointermove` (on a scatter point or a treemap tile, once, when the pointer enters it), and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, or a title-selector reselect) or the mount's teardown ends the hovered chart's wiring under a still pointer. Consumers wanting less than that should debounce/throttle themselves. |
+| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**, except [horizontal panes](#horizontal-panes) a narrow card draws as one chart, which fire once. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
 | Legend select | `onLegendSelect` | Any chart with a legend. Reports the full active/dimmed series set. | Fires on a pin (click), **and also on hover, focus, blur, and the reset button** — issue #30's own gloss for this is "pin/**dim**", so hover-firing is intended, not a bug. A consumer that only cares about pins should debounce or de-duplicate. Pins survive the mount's own redraws (a resize, a title-selector reselect), except that moving a selector with `column` to another option clears them (see **Filtering rows**). A redraw whose legend no longer has a pinned row drops that pin and fires once with the active set that remains, even when that redraw's `onRender` throws, unless that `onRender` tore the mount down. |
 
-**`onHover`'s payload** is `{ category, series, values }`, plus `facet` in a small-multiples pane
-and `section` on a chart with `columns.section`: the hovered row's section, which tells apart two
-rows that share a category across sections. `category` and `section` are the raw data values, not
-their `x_labels` / `section_labels` display names. A chart without sections has no `section` field.
+**`onHover`'s payload** carries a `kind` naming the hover, and per kind:
+
+- `band` (bar, stacked, waterfall) and `catline` (dot plot, dumbbell, categorical-x line and area):
+  `{ kind, category, series, values }`, plus `section` on a chart with `columns.section`: the hovered
+  row's section, which tells apart two rows that share a category across sections. `category` and
+  `section` are the raw data values, not their `x_labels` / `section_labels` display names. A chart
+  without sections has no `section` field.
+- `crosshair` (line and area on a temporal, quarterly or numeric x-axis): `{ kind, x, series, values }`
+  at the x the crosshair snapped to. `x` is the number on a numeric axis and the data's own x string
+  on a temporal or quarterly one.
+- `histogram`: `{ kind, bin, values }`: `bin` is the hovered bin's `[x0, x1]` edges, and `values`
+  each series' height in it (keyed `""` on a single-series histogram).
+- `point` (scatter): `{ kind, x, y, series }`, plus `point_label` where the point has a
+  `columns.point_label` cell.
+- `treemap`: `{ kind, path, value }`: `path` is the tile's group then its name (its name alone on
+  flat data).
+
+Every kind but `treemap` adds `facet` in a small-multiples pane. `test/hover-onhover-all.test.ts`
+gates each payload. On [horizontal panes](#horizontal-panes) a hover reports the hovered pane's
+`facet` and the row's `category` (and `section`, with `columns.section`), which are the same
+whichever pane the pointer is on. A narrow card that draws them as grouped bars (`columns.series` the
+facet column) reports no `facet`: a row there spans every pane. One that draws them as blocks
+reports the block's pane as `facet`, and its section as `section`.
+
+**`onRender`'s context** is `{ svg, phase, plot, xToPx, yToPx }`, plus `facet`, the pane's facet
+value, on each call a small-multiples figure makes per pane (not on the one chart a narrow card draws
+in place of horizontal panes). It is for a host placing its own
+overlay on the chart:
+
+- `plot` is the plot area, `{ x, y, width, height }` in the svg's own coordinates.
+- `xToPx(value)` and `yToPx(value)` return the svg coordinate of a data value on the chart's scales.
+  Plot paints some marks half a pixel off that coordinate (an `annotations.xAxis` rule, for one), to
+  land strokes on whole pixels. A continuous
+  axis takes a number (epoch ms on a date axis) or, on the x-axis, a string in the axis' own format
+  (`"2025-03-01"`). A categorical axis takes the category, the raw data value `onHover` reports, and
+  returns the centre of its band; where a category repeats across sections, the first section's
+  row. Section gaps are included.
+- A value outside the axis domain (past a pinned `xAxisPolicy` bound too), a category the chart
+  does not draw, or a string that does not parse returns `null`.
+- On a `timeline` or `treemap`, `plot`, `xToPx` and `yToPx` are `null`.
+
+The geometry is that of the svg the call reports: the `"mount"` call that follows a reselect describes
+the new svg, and under `cardHeight` the refitted one. The converters are read when the call is made
+and keep returning that svg's coordinates after a redraw replaces it or the teardown runs; the next
+`onRender` hands over new ones. `test/onrender-geometry.test.ts` gates this paragraph and the list
+above.
 
 **All three CustomEvents dispatch unconditionally, whether or not a host callback was passed to
 `mountChart`.** A published figure has no host callback to gate on, so this is what lets a page
-observe it at all — but it is also a real behavioural change on every categorical-chart hover for
-an existing embedder that mounts charts today and has never looked at these events.
+observe it at all — but it is also a real behavioural change on every hover for an existing
+embedder that mounts charts today and has never looked at these events.
 
 **A torn-down mount fires nothing further.** Once the teardown `mountChart` returned has been
 called, from anywhere, including inside one of these callbacks or `onSelect`, the mount fires no
@@ -1496,10 +1734,46 @@ causes: with the pointer on the chart, the teardown sends `onHover(null)` and it
 `tbl-hover` with `detail: null`, both, including when it was called from inside another callback.
 Teardown leaves the card on the page, so this covers a click on its legend or title selector too.
 A teardown from inside a hook (`tickLabel`, `afterRender` or `legendKey` during a redraw,
-`tooltip` during a hover) or from inside `onHover` stops the redraw or hover where it is: nothing
+`tooltip` or `tooltipHeader` during a hover) or from inside `onHover` stops the redraw or hover where it is: nothing
 further is drawn and no hover card is shown. After `tickLabel` or `afterRender` the previous chart
 stays; after `legendKey` the new chart is already in place, without its legend.
 `test/live-lifecycle.test.ts` and `test/hover-detach.test.ts` gate it.
+
+#### Handle
+
+`mountChart` returns its teardown, a function, as before: calling it still tears the chart down. It
+also carries two methods that draw the chart's hover from outside, for a cursor kept in step across
+separate charts:
+
+- `setHover(target, opts?)` draws the crosshair, guide or band highlight where the pointer at
+  `target` would. On a temporal, quarterly or numeric x-axis the target is an x value, a number
+  (epoch milliseconds on a temporal axis) or a string in the axis' own format, and the crosshair snaps to the nearest data x as the pointer's
+  does. On a categorical x-axis it is a category, the raw data value `onHover` reports; where a
+  category repeats across sections, the first section's row is drawn. A histogram takes an x value
+  and shades the bin holding it: a bin holds its lower edge and not its upper one, except the last
+  bin, which holds both.
+- `clearHover()` takes it down. `setHover(null)` does the same.
+
+Neither fires `onHover` or `tbl-hover`, so two charts linked through `onHover` → `setHover` cannot
+loop. No card is shown unless `opts.card` is `true`, and then only where the pointer would show one:
+not under `chrome.tooltip: false`, nor on a bar chart that hovers with value pills. A later
+`setHover` replaces an earlier one. A target that resolves to nothing (outside the axis domain or,
+on a histogram, outside every bin, past a pinned `xAxisPolicy` bound, a category the chart does not
+draw, a value that does not parse) draws nothing and clears an earlier hover. On a `timeline`, `scatter` or `treemap` both methods do
+nothing, as they do after the teardown, which also takes down a hover drawn this way. A redraw, such
+as a title-selector reselect, clears it without `onHover`, and the next `setHover` draws on the new
+chart. The pointer hovers as before and takes over from it, firing `onHover` as usual; once it
+has, `clearHover()` leaves the pointer's hover alone. On a figure, the pointer on any pane takes over
+every pane.
+
+On a small-multiples figure `setHover` draws every pane: as the coordinated cursor draws the panes
+beside the one under the pointer or, under `coordinated_cursor: false`, with each pane's own
+crosshair. `opts.facet` draws only the pane with that facet value; a value no pane has draws
+nothing. A narrow card that draws [horizontal panes](#horizontal-panes) as grouped bars ignores
+`opts.facet` and draws the row across every pane's bars; one that draws them as blocks draws the row
+in the first block of the `opts.facet` pane that has it (nothing when none does), and without
+`opts.facet` in the first block that has it. On a figure the card is shown only with `opts.facet`. `test/hover-handle.test.ts` gates
+this section.
 
 #### `tooltipContainer`
 
@@ -1516,6 +1790,75 @@ behind, invisible and unreachable.
 `MountOptions.height` sets a standalone chart's height in px, in place of the height the engine
 picks. A `timeline` or a `treemap` ignores it, each taking the height its content needs, as does a
 small-multiples figure, whose panes the engine sizes, and the PNG download, which is not handed it.
+It wins over the spec's `min_plot_height`: the chart is drawn at exactly this height even where its
+plot area comes out shorter than the floor, which applies only to a height the engine picks.
+
+#### `cardHeight`
+
+`MountOptions.cardHeight` is the height in px the whole live card should come to: header, legend,
+chart, note, source and download buttons together, for a grid of cards that should line up when one
+title wraps and another does not. The engine draws the chart, measures the card, and if the card is
+more than 1px off the target draws it once more with the chart taller or shorter, so a wrapped title
+or a second legend row takes its space from the plot. It measures again after every redraw, and
+whenever the card's size changes at the width already drawn (a web font arriving, or a title that
+wraps where the chart is held at its minimum width); a refit there reports `onRender` with phase
+`"resize"`. A redraw it makes for the fit fires no `onRender` of its own: the host still gets one per
+mount, resize or reselect, with the svg that stays. An `afterRender` hook runs on both draws, the
+one the refit replaces included. It measures the card's content, not its box, so
+a card the host's layout stretches past its content (a grid row's default `align-items: stretch`)
+still fits its content to the target. Beside a right legend, the chart and the legend share a row as
+tall as the taller of the two: the chart fills the room the target leaves, and where the legend
+alone takes the card past the target, the chart is drawn as tall as the legend and the card comes
+out taller than the target. It wins over the spec's `min_plot_height`. The plot area is never drawn
+shorter than 120px; where the target would leave less, the plot keeps 120px and the card comes out
+taller than the target. A card with no layout when it is drawn (detached, or hidden) is fitted when
+its size next changes. A small-multiples figure gives every pane the same height, chosen so the
+whole card comes to the target. A `timeline` or a `treemap` ignores it, each taking the height its
+content needs. It must be a finite number greater than 0: anything else throws at mount, as does
+passing both `height` and `cardHeight`. Live-only: the PNG export keeps its own frame and is
+unchanged by it. `test/card-height.test.ts` gates this section.
+
+#### `screenChrome`
+
+`MountOptions.screenChrome` leaves parts of the live card out, for a page that draws its own chrome
+around it: `{ logo, source, note, downloads }`, each a boolean, each shown unless set to `false`.
+`downloads: false` removes the Data and Image buttons. With `note`, `source` and `downloads` all
+`false`, the line below the card is not drawn. Absent, as an empty object, or with every flag
+`true`, the card is exactly as without it. `mountTable` takes the same option; there, a
+`collapsible.control: footer` Collapse-all button stays when `downloads` is `false`. Live-only: the
+Image button exports exactly what it would without the option, logo, note and source included.
+`test/screen-chrome.test.ts` gates this section.
+
+#### `downloadRows`
+
+`MountOptions.downloadRows` sets what the chart card's Data button serves in place of the mounted
+rows: an array of rows, or a function the button calls on each click that returns rows or a string.
+Rows are written as CSV as the mounted rows would be; a string is served verbatim as the CSV file.
+If the function throws, nothing is downloaded and the button reads "Failed" for a moment. The Image
+button still exports the mounted rows. Small-multiples figures take it too.
+`test/download-rows.test.ts` gates this section.
+
+#### `validateChart`
+
+A separate browser bundle, `dist/embed/validate.js` (global `BudgetLabValidate`), carries the
+validators `tbl-chart validate` runs, for a page that builds or edits a spec in the browser. The live
+bundle (`dist/embed/live.js`, global `BudgetLabChart`) does not carry them. `validate.js` does not
+need `live.js`, and the two load in either order with both globals intact. `tbl-chart assets` does
+not write it: a published page never validates, so a page that does loads `dist/embed/validate.js`
+itself. Each validator returns `{ valid, errors }`, with `errors` an array of strings:
+
+- `BudgetLabValidate.validateChart(spec, rows?)` checks a chart spec against the schema and its
+  cross-field rules and, given `rows`, checks the data against the spec.
+- `BudgetLabValidate.validateTableSpec(spec)` checks a table spec, and
+  `BudgetLabValidate.validateTableData(spec, rows)` checks its data. Call `validateTableData` only
+  on a spec `validateTableSpec` accepted, as the CLI does: on any other it can throw.
+
+They return the same errors as the CLI, without the CLI's spec-path prefix, and none of its
+warnings. A malformed chart or table spec, `null` included, gets errors back rather than a throw.
+The schema check is compiled when the engine is built (`npm run gen:validators`), so no validator
+code calls `eval` or `new Function`. `test/bundle-validate.test.ts` gates this section, except that
+`test/cli.test.ts` gates what `tbl-chart assets` writes and `test/standalone-bundle.test.ts` the last
+sentence.
 
 #### Classes
 
@@ -1551,13 +1894,67 @@ e.g. `chart-scatter`), and `x-<xAxisType>` (every **chart** mount — `x-numeric
 (`.x-numeric .figure-x-axis-title`) is keyed to `x-numeric`, not to any chart type, so it applies
 uniformly to a numeric-x histogram, scatter, or line and their faceted figures alike.
 
+##### Classes host tools may rely on
+
+These are the classes the host tools (State of Tariffs, the AI Labor Market Tracker, BLSMM) style or
+query inside a mounted card, with the element each sits on. `test/dom-contract.test.ts` asserts every
+row, so a rename or removal fails the engine's build rather than a tool. "Chart" means a `mountChart`
+card, "table" a `mountTable` card. A class listed for one chart type is not promised for another.
+
+| class | element | carried by |
+|---|---|---|
+| `figure-card` | the card root `<div>` | chart and table |
+| `figure-titlebar` | `<div>` holding the title and the logo | chart and table |
+| `figure-title` | the title `<h3>` | chart and table |
+| `figure-subtitle` | the subtitle `<p>` | chart and table with a subtitle |
+| `figure-logo` | `<div>` holding the logo `<svg>` | chart and table; absent when `MountOptions.screenChrome.logo` is `false` |
+| `figure-meta` | `<div>` holding the note, source and downloads | chart and table; absent when there is no note, source or downloads to draw (for instance `screenChrome` setting `note`, `source` and `downloads` all `false`) |
+| `figure-meta-text` | `<div>` holding the note and source | wherever `figure-meta` is |
+| `figure-note` | the note `<p>` | chart and table with a note; absent when `screenChrome.note` is `false` |
+| `figure-source` | the source `<p>` | chart and table with a source; absent when `screenChrome.source` is `false` |
+| `figure-source-prefix` | the `Source: ` `<span>` inside `figure-source` | wherever `figure-source` is |
+| `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false`, except on a table with `collapsible.control: footer`, where it stays and holds only the Collapse-all button |
+| `figure-download-btn` | each download `<button>`, and the footer Collapse-all `<button>` of a table with `collapsible.control: footer` | wherever `figure-downloads` is |
+| `figure-legend-slot` | `<div>` above the plot that holds the legend; with `legendPosition: "right"` it stays but is empty, and the legend is in `figure-legend-slot--right` | standalone chart |
+| `figure-canvas-scroll` | the scroll-wrapper `<div>` around the plot (chart) or the table | standalone chart and table |
+| `figure-canvas` | the `<div>` holding the re-rendered `<svg>`, inside `figure-canvas-scroll` | standalone chart |
+| `figure-x-axis-title`, `figure-y-axis-title` | `<div>`s holding the axis titles | standalone chart with `x_axis_title` / `y_axis_title` |
+| `figure-y-axis-overlay` | `<div>` of `<span>`s mirroring the y tick labels, inside `figure-canvas-scroll` | standalone line chart |
+| `figure-error` | `<div>` holding a failed draw's message as text | standalone chart |
+| `tblchart` | the plot `<svg>` (`svg.tblchart`) | line and bar charts |
+| `tbl-y-tick-label` | the one `<g>` wrapping all the y tick label `<text>`s | line chart |
+| `tbl-legend` | the legend `<div>` | multi-series line chart |
+| `tbl-legend--vertical` | added to `tbl-legend` | a legend drawn at the right (`legendPosition: "right"`) |
+| `tbl-legend-item` | each legend `<button>` | wherever `tbl-legend` is |
+| `tbl-legend-swatch` | the key `<span>` inside a legend item | wherever `tbl-legend-item` is, except a row whose `hooks.legendKey` returns markup |
+| `tbl-legend-reset` | the reset `<button>`, holding a `span.tbl-legend-reset-icon` | line chart legend; always present, `hidden` until a legend item is pinned |
+| `is-pinned` | added to a `tbl-legend-item` while it is pinned | line chart legend |
+| `tbl-dimmed` | added to a plot element with `data-series` while a legend item is pinned and its series is not | line chart |
+| `tbl-tooltip` | the floating card `<div>`, a child of `document.body` unless `tooltipContainer` is given | shown on hover over a line chart |
+| `tbl-tooltip-head`, `tbl-tooltip-row` | `<div>`s: the card header, and one per series | line chart; absent when `hooks.tooltip` returns markup, which replaces the whole card |
+| `tbl-tooltip-swatch`, `tbl-tooltip-label`, `tbl-tooltip-value` | the parts of a `tbl-tooltip-row` | line chart, with the same `hooks.tooltip` exception; `tbl-tooltip-label` is also absent for an unnamed single series |
+| `tbl-crosshair`, `tbl-crosshair-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a temporal x axis |
+| `tbl-catline-guide`, `tbl-catline-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a categorical x axis |
+| `inline-select-wrap`, `inline-select`, `inline-select-label`, `inline-select-caret`, `inline-select-popover` | the title-selector widget: a wrapper, its `<button>`, the label and caret `<span>`s, and the option `<ul>` (its `<li>`s take `is-active`) | the `figure-title` of a chart with `title_selectors` |
+| `tbl-table` | the `<table>` | table |
+| `tbl-table--sticky-first` | added to `tbl-table` | a table with `sticky.firstColumn` |
+| `tbl-table-stub-header` | the corner `<th>` | table |
+| `tbl-table-stub` | each row-label `<th>` | table |
+| `is-spanner` | a multi-column banner `<th>` | a table with a banner header level, unless `spanner_rules` is `false` |
+| `tbl-table-spanner` | the element inside an `is-spanner` cell | wherever `is-spanner` is (so absent under `spanner_rules: false`) |
+| `tbl-table-header-clamp` | the element inside a leaf-column header | a table with `header_max_lines` |
+| `is-emphasis` | added to the row-label `<th>` and the `<td>`s of an emphasised row | a table with `emphasis_rows` |
+
+A paned table carries the table classes in each pane.
+
 #### Two acceptance criteria this deliberately does not ship
 
 Issue #30 also asked for CONFIG-SPEC to publish a **stable-hooks list**, and for a stable hook's
-retirement or rename to be called out under an Upgrading heading. Neither is shipped here — this
-is a deliberate scope decision ("classes only, no policy"), not an oversight, and it means a future
-rework of any hook, event, class, or option named on this page can still break a consumer silently,
-the way `.tbl-legend-swatch.is-dot`'s retirement did in 1.11.0.
+retirement or rename to be called out under an Upgrading heading. The class table above now lists
+the classes host tools use and `test/dom-contract.test.ts` gates them, so an accidental rename fails
+the engine's build; there is still no retirement policy and no Upgrading commitment, so a deliberate
+rework of any hook, event, class, or option named on this page can still break a consumer, the way
+`.tbl-legend-swatch.is-dot`'s retirement did in 1.11.0.
 
 ---
 
@@ -1807,9 +2204,9 @@ Notes:
 - **The band color is derived, not authored.** You supply the base color and the character; the
   engine resolves the band as **three tonal tiers** along that color's own hue ramp — darker
   normally, lighter when the ground is too dark to darken. That keeps every pair inside one hue
-  family and on the Style-Guide ramp. `test/hatch.test.ts` gates the result across all **72**
-  hue-family colors an author can name (8 tiers × 7 families, the 7 bases and their `-light`
-  variants, plus `navy` and `sky`), holding every pair **between 20 and 33 ΔL\***; measured today
+  family and on the Style-Guide ramp. `test/hatch.test.ts` gates the result across all **80**
+  hue-family colors an author can name (8 tiers × 8 families — the 7 hues and grey —, the 7 bases
+  and their `-light` variants, plus `navy` and `sky`), holding every pair **between 20 and 33 ΔL\***; measured today
   they run 21.6 (`red-50`) to 32.5 (`sky`). `navy` and `sky` borrow blue's ramp; a raw `"#hex"` off
   every ramp gets an equivalent 28 L\* step instead.
 - **The ground is whatever the mark is PAINTED, not its `series_colors` entry.** `bar_color`,
@@ -1861,7 +2258,7 @@ Notes:
 
 Anywhere a color is accepted (`series_colors`, annotation `color`, …), the value is either a
 **named color** from the palette or a CSS color (see below), except `barStack.mono.base`, which
-takes only a categorical hue (see the end of this section):
+takes only a hue with a tonal scale (see the end of this section):
 
 - **Categorical hues:** `blue`, `amber`, `violet`, `green`, `red`, `rose`, `russet` — and a
   `-light` variant of each (e.g. `blue-light`).
@@ -1871,8 +2268,14 @@ takes only a categorical hue (see the end of this section):
   which is what makes a tier the right way to relate two series in one hue family. The extremes
   drift: tier 50 spreads 7.8 L\* across the seven hues and tier 700 spreads 5.8, so two series
   related at `-50` or `-700` will not read as equally light.
+- **Grey tiers:** `grey-<tier>` (or `gray-<tier>`) for the same eight tiers: pure neutral greys at
+  the tiers' lightness, `grey-50` `#D4D4D4` through `grey-700` `#262626`. Grey is not a categorical
+  hue, so no series is ever given a grey automatically; it appears only where a spec names it, in a
+  colour field, `series_ramp: grey` or `barStack.mono.base: grey`. The plain `grey` neutral below is
+  `#6D6D6D`, which is not one of the tiers.
 - **Aliases:** `purple`→violet, `pink`→rose, `yellow`→amber, `brown`→russet — each with `-light`
-  and each with the full tier set (`purple-600` = `violet-600`).
+  and each with the full tier set (`purple-600` = `violet-600`); `gray`→grey, with the grey tiers
+  (`gray-200` = `grey-200`).
 - **Neutrals and brand:** `black`, `grey` (`gray`), `navy`, `sky`.
 
 A value that is not a palette name reaches the renderer unchanged. Validation accepts it in these
@@ -1899,8 +2302,8 @@ parse as a *column name*, and the marks it colored are dropped — so a one-char
 (`blue-450`, `sky-300`, `blu`) used to publish a chart frame with nothing drawn in it. The error
 names the field, the value, and the near miss.
 
-`barStack.mono.base` accepts only the 7 categorical hues (or an alias) — it pulls that hue's tonal
-scale, so a hex has no scale to pull and is rejected too.
+`barStack.mono.base` accepts only a hue with a tonal scale, the 7 categorical hues or `grey` (or an
+alias) — it pulls that hue's tonal scale, so a hex has no scale to pull and is rejected too.
 
 ### Palette
 

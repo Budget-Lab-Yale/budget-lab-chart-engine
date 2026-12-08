@@ -8,8 +8,11 @@
 // This is the headless engine path (engine/index.ts → assemblePlot) running under jsdom,
 // so it also proves the render is deterministic and DOM-document-injectable for SSR.
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { renderChart, renderFigure, TOTAL_SERIES_KEY } from "../src/engine/index";
-import { mountChart } from "../src/engine/render-live";
+import { mountChart, computeChartHeight } from "../src/engine/render-live";
+import { fallbackSpec } from "../src/engine/horizontal-panes";
 import type { FigureRenderResult, FigurePane } from "../src/engine/index";
 import { buildStackedMarks } from "../src/engine/marks/stacked";
 import type { PreparedRow, MarkLayers } from "../src/engine/marks/index";
@@ -35,6 +38,9 @@ import { translateOf } from "./helpers/geometry";
 // Minimal CSV → TidyRow[]. The real data layer (engine step 5) handles quoting/remote
 // sources; these fixtures are deliberately comma-free so a plain split suffices.
 const parseCsv = csvFixtureReader(import.meta.url);
+// A fixture's text, named relative to this file. The path is a parameter on purpose: Vite rewrites a
+// literal `new URL("./…", import.meta.url)` to a dev-server URL, which is not a file.
+const readFixture = (path: string): string => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
 // Absolute x of an SVG element, accumulating every `transform="translate(x,y)"` up the
 // ancestor chain to the root <svg>. jsdom has no layout engine, so we read the transforms
@@ -1664,10 +1670,15 @@ const PERPANE_SPEC: ChartSpec = {
   },
 };
 
-// Serialize every pane SVG into one deterministic string for the golden snapshot.
+// Serialize every pane SVG into one deterministic string for the golden snapshot. A horizontal pane's
+// title offset (FigurePane.titleDx) joins its comment; every other figure leaves it undefined, so its
+// golden is unchanged.
 function serializePanes(fig: FigureRenderResult): string {
   return fig.panes
-    .map((p) => `<!-- pane: ${p.value} (${p.title}) -->\n${(p.svg as SVGSVGElement).outerHTML}`)
+    .map((p) => {
+      const dx = p.titleDx != null ? ` titleDx=${p.titleDx}` : "";
+      return `<!-- pane: ${p.value} (${p.title})${dx} -->\n${(p.svg as SVGSVGElement).outerHTML}`;
+    })
     .join("\n\n");
 }
 
@@ -2042,5 +2053,162 @@ describe("golden: textured + gapped stack", () => {
     }
 
     await expect(svg.outerHTML).toMatchFileSnapshot("./fixtures/stack-textured-gapped.golden.svg");
+  });
+});
+
+// --- Horizontal panes (1.22.0): one row of panes, labels in the leftmost, one row order ---
+//
+// The static render (renderFigure at the engine's own height). Row alignment, layout and height are
+// asserted in test/horizontal-panes-render.test.ts; these lock the drawing.
+describe("golden figure — horizontal panes", () => {
+  const CATS = ["Alpha", "Beta", "Gamma", "Delta"];
+
+  it("two-pane bar, facet = series (the State of Tariffs archive spec)", async () => {
+    const spec = JSON.parse(readFixture("./fixtures/sot-consumer-prices-2026072409/spec.json")) as ChartSpec;
+    const rows = parseCsv("./fixtures/sot-consumer-prices-2026072409/data.csv");
+    const fig = renderFigure(spec, rows, { width: 720, document });
+    expect(fig.panes.map((p) => p.value)).toEqual(["presub", "postsub"]);
+    await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-bar-facet-series.golden.svg");
+  });
+
+  it("two-pane grouped bar, facet != series: pane 2's data reversed, one blank value", async () => {
+    const spec: ChartSpec = {
+      chartType: "bar",
+      orientation: "horizontal",
+      title: "Consumer prices by scenario",
+      xAxisType: "categorical",
+      data: "data.csv",
+      columns: { x: "category", facet: "substitution", series: "scenario", value: "value" },
+      small_multiples: { pane_titles: { presub: "Pre-substitution", postsub: "Post-substitution" } },
+    };
+    const pane = (substitution: string, base: number): TidyRow[] =>
+      CATS.flatMap((category, ci) =>
+        ["Low", "High"].map((scenario, si) => ({
+          category,
+          substitution,
+          scenario,
+          value: substitution === "postsub" && category === "Beta" && scenario === "High" ? "" : String(base + ci + si / 4),
+        })),
+      ) as unknown as TidyRow[];
+    const rows = [...pane("presub", 1), ...pane("postsub", 1.5).reverse()];
+    const fig = renderFigure(spec, rows, { width: 720, document });
+    await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-grouped.golden.svg");
+  });
+
+  it("three-pane stacked, small_multiples omitted", async () => {
+    const spec: ChartSpec = {
+      chartType: "stacked",
+      orientation: "horizontal",
+      title: "Three plans",
+      xAxisType: "categorical",
+      data: "data.csv",
+      columns: { x: "category", facet: "plan", series: "part", value: "value" },
+    };
+    const rows = ["a", "b", "c"].flatMap((plan, pi) =>
+      (pi === 1 ? [...CATS].reverse() : CATS).flatMap((category) =>
+        ["Labor", "Capital"].map((part, j) => ({ category, plan, part, value: String(1 + CATS.indexOf(category) + j + pi) })),
+      ),
+    ) as unknown as TidyRow[];
+    const fig = renderFigure(spec, rows, { width: 720, document });
+    expect(fig.columns).toBe(3);
+    await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-stacked-3.golden.svg");
+  });
+
+  it("two-pane bar with sections, a label repeated across them, pane 2's rows reaching them in reverse", async () => {
+    const spec: ChartSpec = {
+      chartType: "bar",
+      orientation: "horizontal",
+      title: "Prices by sector",
+      xAxisType: "categorical",
+      data: "data.csv",
+      columns: { x: "category", facet: "substitution", series: "substitution", section: "sector", value: "value" },
+      series_colors: { presub: "blue", postsub: "amber" },
+      section_labels: { Goods: "Goods (all)" },
+      small_multiples: { pane_titles: { presub: "Pre-substitution", postsub: "Post-substitution" } },
+    };
+    const SECTIONS: Array<[string, string[]]> = [
+      ["Goods", ["Food", "Apparel", "Total"]],
+      ["Services", ["Shelter", "Medical", "Total"]],
+    ];
+    const pane = (substitution: string, base: number): TidyRow[] =>
+      SECTIONS.flatMap(([sector, cats], si) =>
+        cats.map((category, ci) => ({ category, substitution, sector, value: String(base + si * 3 + ci) })),
+      ) as unknown as TidyRow[];
+    const rows = [...pane("presub", 1), ...pane("postsub", 1.5).reverse()];
+    const fig = renderFigure(spec, rows, { width: 720, document });
+    expect(fig.panes.map((p) => p.value)).toEqual(["presub", "postsub"]);
+    await expect(serializePanes(fig)).toMatchFileSnapshot("./fixtures/hpanes-sections.golden.svg");
+  });
+
+  it("the narrow live fallback, facet = series: grouped bars and pane-coloured total lines (State of Tariffs)", async () => {
+    // The archive spec with the per-pane total lines State of Tariffs injects, drawn as the live card
+    // draws it below the panes' width: the fallback spec, at the mount's own height, 400px wide.
+    const sot = JSON.parse(readFixture("./fixtures/sot-consumer-prices-2026072409/spec.json")) as ChartSpec;
+    const spec: ChartSpec = {
+      ...sot,
+      annotations: {
+        xAxis: [
+          { x: "0.79", label: "Total {value}%", facet: "presub", color: "grey" },
+          { x: "0.67", label: "Total {value}%", facet: "postsub", color: "grey" },
+        ],
+      },
+    };
+    const rows = parseCsv("./fixtures/sot-consumer-prices-2026072409/data.csv");
+    const fb = fallbackSpec(spec, rows, "grouped");
+    const { svg } = renderChart(fb.spec, fb.rows, {
+      width: 400,
+      height: computeChartHeight(fb.spec, fb.rows),
+      heightFromModel: true,
+      paletteSeries: fb.paletteSeries,
+      document,
+    });
+    const text = [...svg.querySelectorAll("text")].map((el) => el.textContent);
+    expect(text).toContain("Pre-substitution: Total 0.79%");
+    expect(text).toContain("Post-substitution: Total 0.67%");
+    await expect(svg.outerHTML).toMatchFileSnapshot("./fixtures/hpanes-fallback-grouped.golden.svg");
+  });
+
+  it("the narrow live fallback, facet != series: a block per pane, block-scoped total lines (State of Tariffs scenarios)", async () => {
+    // The alternative-scenarios shape: panes are the substitution, colour the scenario, with a
+    // facet-scoped total line per pane and one unscoped line, drawn as the live card draws it below
+    // the panes' width: the fallback spec, at the mount's own height, 400px wide. Pane 2's rows
+    // reach the categories in reverse, which the blocks must not follow.
+    const spec: ChartSpec = {
+      chartType: "bar",
+      orientation: "horizontal",
+      title: "Consumer prices by scenario",
+      xAxisType: "categorical",
+      data: "data.csv",
+      value_suffix: "%",
+      columns: { x: "category", facet: "substitution", series: "scenario", value: "value" },
+      small_multiples: { pane_titles: { presub: "Pre-substitution", postsub: "Post-substitution" } },
+      annotations: {
+        xAxis: [
+          { x: "1.9", label: "Total {value}%", facet: "presub", color: "grey" },
+          { x: "2.4", label: "Total {value}%", facet: "postsub", color: "grey" },
+          { x: "3.5", label: "Target" },
+        ],
+      },
+    };
+    const CATS6 = ["Food", "Energy", "Housing", "Apparel", "Vehicles", "Medical"];
+    const pane = (substitution: string, base: number): TidyRow[] =>
+      CATS6.flatMap((category, ci) =>
+        ["Low", "High"].map((scenario, si) => ({ category, substitution, scenario, value: String(base + ci * 0.5 + si / 4) })),
+      ) as unknown as TidyRow[];
+    const rows = [...pane("presub", 1), ...pane("postsub", 1.5).reverse()];
+    const fb = fallbackSpec(spec, rows, "blocks");
+    const { svg } = renderChart(fb.spec, fb.rows, {
+      width: 400,
+      height: computeChartHeight(fb.spec, fb.rows),
+      heightFromModel: true,
+      paletteSeries: fb.paletteSeries,
+      document,
+    });
+    const text = [...svg.querySelectorAll("text")].map((el) => el.textContent);
+    expect(text).toContain("Pre-substitution");
+    expect(text).toContain("Post-substitution");
+    expect(text).toContain("Total 1.9%");
+    expect(svg.querySelectorAll('g[class^="tbl-annotation-vline"] line')).toHaveLength(3);
+    await expect(svg.outerHTML).toMatchFileSnapshot("./fixtures/hpanes-fallback-blocks.golden.svg");
   });
 });

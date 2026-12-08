@@ -12,3 +12,4 @@
 export { mountChart } from "../engine/render-live";
 export { mountTable } from "../table/mount";
 export { buildExportSvg } from "./export-png";
+// The validators are not here: they ship as dist/embed/validate.js (src/embed/validate-entry.ts).

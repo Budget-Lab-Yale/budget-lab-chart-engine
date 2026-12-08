@@ -81,6 +81,8 @@ export interface CategoryBand {
   drawnOrder: string[];
   sectionHeaders: Header[];
   topSectionHeader: Header | null;
+  /** Sectioned: each drawn section's value → its categories in drawn order. */
+  sectionRows?: Map<string, string[]>;
 }
 
 /** The non-empty category values of `catField`, in data-encounter order — declaration /
@@ -100,22 +102,28 @@ export function encounterCategories(data: readonly PreparedRow[], catField: stri
 
 /** Group `categories` (encounter order) into sections. Section order: `section_order` (filter +
  *  order), else encounter order; within a section, encounter order. A category belongs to the
- *  section of its first row. Unsectioned: the band is just `categories`. */
+ *  section of its first row. Unsectioned: the band is just `categories`.
+ *  Horizontal panes pass the figure's row order as `categories` and its sections as `sharedSectionOf`
+ *  (MarkContext.sharedSectionOf), so every pane groups the same rows into the same sections, and opens
+ *  its section gaps before the same rows, whatever its own rows hold. */
 export function categoryBand(
   data: PreparedRow[],
   catField: string,
   categories: string[],
   spec: ChartSpec,
   horizontal: boolean,
+  sharedSectionOf?: ReadonlyMap<string, string>,
 ): CategoryBand {
-  const sectioned = horizontal && data.some((r) => r._section != null);
+  const sectioned = horizontal && (sharedSectionOf != null || data.some((r) => r._section != null));
   if (!sectioned) {
     return { sectioned, categories, bandDomain: categories, drawnOrder: categories, sectionHeaders: [], topSectionHeader: null };
   }
-  const sectionOf = new Map<string, string>();
-  for (const r of data) {
-    const cat = (r as unknown as Record<string, unknown>)[catField] as string | undefined;
-    if (cat && r._section != null && !sectionOf.has(cat)) sectionOf.set(cat, r._section);
+  const sectionOf = new Map<string, string>(sharedSectionOf ?? []);
+  if (!sharedSectionOf) {
+    for (const r of data) {
+      const cat = (r as unknown as Record<string, unknown>)[catField] as string | undefined;
+      if (cat && r._section != null && !sectionOf.has(cat)) sectionOf.set(cat, r._section);
+    }
   }
   const encountered: string[] = [];
   const seenSec = new Set<string>();
@@ -132,6 +140,7 @@ export function categoryBand(
       : encountered;
   const labelOf = (s: string): string => ownValue(spec.section_labels, s) ?? s;
   const domain: string[] = [];
+  const sectionRows = new Map<string, string[]>();
   const sectionHeaders: Header[] = [];
   let topSectionHeader: Header | null = null;
   for (const s of order) {
@@ -143,6 +152,7 @@ export function categoryBand(
       sectionHeaders.push({ category: catsInSection[0] as string, label: labelOf(s) });
     }
     for (const cat of catsInSection) domain.push(cat);
+    sectionRows.set(s, catsInSection);
   }
   return {
     sectioned,
@@ -151,36 +161,41 @@ export function categoryBand(
     drawnOrder: domain,
     sectionHeaders,
     topSectionHeader,
+    sectionRows,
   };
 }
 
 /** The left gutter for a horizontal category band: wide enough for the longest label, plus the
- *  section indent when sectioned. */
-export function bandGutter(categories: string[], catFont: number, sectioned: boolean): number {
-  return horizontalLeftGutter(categories, { fontSize: catFont, indent: sectioned ? SECTION_LABEL_INDENT : 0 });
+ *  section indent when sectioned. A horizontal pane takes its figure's (`shared`) instead. */
+export function bandGutter(categories: string[], catFont: number, sectioned: boolean, shared?: number): number {
+  return shared ?? horizontalLeftGutter(categories, { fontSize: catFont, indent: sectioned ? SECTION_LABEL_INDENT : 0 });
 }
 
 /** The fy layer pieces for a category band on `fy` row facets: the band scale, the left-gutter
  *  category labels + section headers, the section gaps, and the margins. For an unsectioned band the
- *  header marks and gaps contribute nothing. */
+ *  header marks and gaps contribute nothing. `hideLabels` (a horizontal pane right of the label
+ *  column) draws no labels or headers; the band, gaps and margins are unchanged, so its rows align. */
 export function fyCategoryBandLayer(
   band: CategoryBand,
-  opts: { gutter: number; catFont: number; xAxisTicks: ChartSpec["x_axis_ticks"] },
-): Pick<MarkLayers, "fyScaleOpts" | "xAxisMarks" | "marginLeft" | "marginTop" | "marginBottom" | "sectionGaps"> {
+  opts: { gutter: number; catFont: number; xAxisTicks: ChartSpec["x_axis_ticks"]; hideLabels?: boolean },
+): Pick<MarkLayers, "fyScaleOpts" | "xAxisMarks" | "marginLeft" | "marginTop" | "marginBottom" | "sectionGaps" | "sectionRows"> {
   const { gutter, catFont } = opts;
   const lift = sectionHeaderLift(catFont);
   return {
     // Declaration order; never auto-sort (Style-Guide §9). No axis: labelled by the marks below.
     fyScaleOpts: { domain: band.bandDomain, paddingInner: HBAND_PADDING_INNER, paddingOuter: HBAND_PADDING_OUTER, align: 0, axis: null },
-    xAxisMarks: [
-      ...tblFacetGroupYAxis(band.categories, gutter, catFont, band.sectioned ? SECTION_LABEL_INDENT : 0),
-      ...band.sectionHeaders.flatMap((h) => tblSectionTopHeader(h, gutter, lift, catFont)),
-      ...(band.topSectionHeader ? tblSectionTopHeader(band.topSectionHeader, gutter, lift, catFont) : []),
-    ],
+    xAxisMarks: opts.hideLabels
+      ? []
+      : [
+          ...tblFacetGroupYAxis(band.categories, gutter, catFont, band.sectioned ? SECTION_LABEL_INDENT : 0),
+          ...band.sectionHeaders.flatMap((h) => tblSectionTopHeader(h, gutter, lift, catFont)),
+          ...(band.topSectionHeader ? tblSectionTopHeader(band.topSectionHeader, gutter, lift, catFont) : []),
+        ],
     marginLeft: gutter,
     ...(band.sectionHeaders.length
       ? { sectionGaps: { before: band.sectionHeaders.map((h) => h.category), px: sectionGapPx(catFont) } }
       : {}),
+    ...(band.sectionRows ? { sectionRows: band.sectionRows } : {}),
     ...horizontalValueAxisMargins(opts.xAxisTicks, {
       sectioned: band.sectioned,
       ...(band.topSectionHeader ? { topHeaderLift: lift } : {}),

@@ -45,4 +45,16 @@
   <rect class="tbl-coord-region" x="34" y="18" width="155" height="280" fill="#BBBBBB" opacity="0.12"/>
 </g>
 # onHover (last payload)
-(no onHover call)
+{
+  "kind": "catline",
+  "category": "A",
+  "series": [
+    "A",
+    "B"
+  ],
+  "values": {
+    "A": 3,
+    "B": 7
+  },
+  "facet": "P1"
+}

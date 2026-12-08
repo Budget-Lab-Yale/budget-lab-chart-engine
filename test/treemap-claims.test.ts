@@ -432,21 +432,29 @@ describe("treemap accessibility", () => {
   });
 });
 
-describe("treemap hover: no onHover / tbl-hover", () => {
-  it("hovering a tile shows the card but neither calls onHover nor dispatches tbl-hover", () => {
+describe("CONFIG-SPEC Treemap: hover calls hooks.tooltip and fires onHover / tbl-hover", () => {
+  it("hovering a tile calls onHover and dispatches tbl-hover once on entry, then null on leave", () => {
     const host = document.createElement("div");
     document.body.append(host);
-    let calls = 0;
-    let events = 0;
-    host.addEventListener("tbl-hover", () => { events++; });
-    mountChart(host, { spec: TM, rows: TWO, width: 920, onHover: () => { calls++; } });
+    const calls: unknown[] = [];
+    const events: unknown[] = [];
+    host.addEventListener("tbl-hover", (e) => { events.push((e as CustomEvent).detail); });
+    mountChart(host, { spec: TM, rows: TWO, width: 920, onHover: (c) => { calls.push(c); } });
     const g = host.querySelector("svg.tbl-treemap g[role=img]")!;
     g.dispatchEvent(new PointerEvent("pointerenter", { clientX: 10, clientY: 10 }));
     g.dispatchEvent(new PointerEvent("pointermove", { clientX: 12, clientY: 12, bubbles: true }));
     expect(document.querySelector<HTMLElement>(".tbl-tooltip")!.style.opacity).toBe("1");
     g.dispatchEvent(new PointerEvent("pointerleave", { clientX: 10, clientY: 10 }));
-    expect(calls).toBe(0);
-    expect(events).toBe(0);
+    expect(calls).toEqual([{ kind: "treemap", path: ["A", "a1"], value: 300 }, null]);
+    expect(events).toEqual(calls);
+  });
+
+  it("hooks.tooltip replaces the tile's card", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    mountChart(host, { spec: TM, rows: TWO, width: 920, hooks: { tooltip: (c) => `<b>${c.category}</b>` } });
+    host.querySelector("svg.tbl-treemap g[role=img]")!.dispatchEvent(new PointerEvent("pointerenter", { clientX: 10, clientY: 10 }));
+    expect(document.querySelector<HTMLElement>(".tbl-tooltip")!.innerHTML).toBe("<b>a1</b>");
   });
 });
 

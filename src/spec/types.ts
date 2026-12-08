@@ -148,8 +148,19 @@ export interface XAxisBand {
 }
 
 export interface XAxisPolicy {
+  /** Numeric `line`, `area` and `scatter` only: a hard left end for the x-axis, exact (not niced).
+   *  Set alone, the right end still fits the data. Never reversed: `min` > `max` is a validation
+   *  error. A lone bound past all of the data still gives an ascending axis (scales.ts
+   *  `resolveHardDomain`). Data past it is clipped at the frame; a marker past it is not drawn. */
+  min?: number;
+  /** As `min`, for the right end. */
+  max?: number;
+  /** Numeric `line`, `area` and `scatter` only: approximate target number of x-ticks. Default: Plot
+   *  picks by width. Not with `x_ticks`. */
+  tickCount?: number;
   /** Numeric axis only: extend the visible domain to include 0. Default FALSE (the axis fits its
-   *  data range) — anchoring at zero is surprising for a year axis. */
+   *  data range) — anchoring at zero is surprising for a year axis. With `min` or `max` set, it
+   *  moves only an end left open. */
   anchorAtZero?: boolean;
   /** Vertical reference lines (e.g. a treatment date). */
   markers?: XAxisMarker[];
@@ -355,12 +366,11 @@ export interface Overlay {
    *  `[min, max]` states it explicitly (numeric x only, min < max). Omitted ⇒ the extent of the
    *  group's OBSERVATIONS for `method`/`column` (matching Stata `lfit`'s own default) — a row with a
    *  blank value cell is not one, so a fit stops at the last point it was fitted from — and the
-   *  resolved x-domain for `fun` and `slope`+`intercept`. An overlay NEVER widens the axis, and
-   *  `xAxisPolicy` carries only `anchorAtZero`, which extends the domain to include 0 and nothing
-   *  more. (On a temporal or quarterly axis an `annotations.xAxis` marker, a `bands` entry or a
-   *  `points` callout past the data does widen it, and `"axis"` then spans the wider axis.) There
-   *  is no x counterpart to `yAxisPolicy.min`/`.max`, so a `[min, max]` reaching past the data is
-   *  CLIPPED rather than expanding the frame. */
+   *  resolved x-domain for `fun` and `slope`+`intercept`. An overlay NEVER widens the axis. (On a
+   *  temporal or quarterly axis an `annotations.xAxis` marker, a `bands` entry or a `points`
+   *  callout past the data does widen it, and `"axis"` then spans the wider axis.) A `[min, max]`
+   *  reaching past the drawn x-axis is CLIPPED rather than expanding the frame; to widen a numeric
+   *  x-axis, set `xAxisPolicy.min`/`max`. */
   domain?: "axis" | [number, number];
   /** What this line MEANS. Drawn in-frame at the line's `labelPosition` end unless `legend: true`
    *  moves it to a legend row (the convention `annotations.yAxis` follows). */
@@ -639,11 +649,22 @@ export interface ChartSpec {
   /** Text placed AFTER every rendered value. Concatenated literally, so include any leading space
    *  you want (`" pp"`, `" billion"`); `"%"` normally wants none. */
   value_suffix?: string;
+  /** Text placed BEFORE every numeric x value — the x-axis ticks, the crosshair header, the
+   *  scatter card's x row and a callout's `{x}` token. `xAxisType: "numeric"` only, and not on a
+   *  histogram (validation). Literal, and after a minus sign, as `value_prefix` is. */
+  x_value_prefix?: string;
+  /** Text placed AFTER every numeric x value; the counterpart of `x_value_prefix`. */
+  x_value_suffix?: string;
 
   // Axes
   xAxisType: XAxisType;
   xAxisPolicy?: XAxisPolicy;
   yAxisPolicy?: YAxisPolicy;
+  /** Floor (px, integer >= 1) on the plot area's height: the region inside the axes, between the
+   *  top and bottom margins. Applied only where the engine picks the height (the live mount without
+   *  `MountOptions.height`, every small-multiples pane, the PNG export); never shrinks a chart.
+   *  Rejected on `timeline` and `treemap`, which size to their content. */
+  min_plot_height?: number;
 
   /** Unified annotations (vertical/horizontal reference lines, shaded bands, point callouts).
    *  Takes precedence over the legacy xAxisPolicy/yAxisPolicy marker+band fields. */
@@ -656,10 +677,10 @@ export interface ChartSpec {
   /** `"extended"`: series 15 and on take engine-computed hues (engine/palette.ts `extendedHue`)
    *  instead of repeating the light tier. Slots 1-14 are unchanged. Absent: today's palette. */
   palette?: "extended";
-  /** A categorical hue (or Style-Guide alias): the series take evenly spaced shades of it, lightest
+  /** A hue with a tonal scale (a categorical hue or grey, or a Style-Guide alias): the series take evenly spaced shades of it, lightest
    *  first (engine/palette.ts `rampScale`), in palette order, less any with a `series_colors` entry.
    *  Not with `palette: extended` or `barStack.mono`; not on a treemap. */
-  series_ramp?: "blue" | "amber" | "violet" | "green" | "red" | "rose" | "russet" | "purple" | "pink" | "yellow" | "brown";
+  series_ramp?: "blue" | "amber" | "violet" | "green" | "red" | "rose" | "russet" | "purple" | "pink" | "yellow" | "brown" | "grey" | "gray";
   /** Line and scatter charts only: each group's members draw in one colour beneath every ungrouped
    *  series and share ONE legend row (spec/series-groups.ts). */
   series_groups?: SeriesGroup[];

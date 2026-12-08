@@ -9,6 +9,7 @@ import { tblPlotDefaults, gridAndYLabels, wrapToWidth, fittedSectionGapPx } from
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
+  blockRowSpan,
   spreadSections,
   GRIDLINE_CLASS,
   ZERO_BASELINE_CLASS,
@@ -31,9 +32,11 @@ import {
   substituteRowTokens,
   formatAnnotationValue,
   type RowTokenValues,
+  type InternalXMarker,
   xMarkerLabel,
   yMarkerLabel,
 } from "../spec/annotations";
+import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import { BAND_FILL_OPACITY, rugBlockColor } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey } from "./annotation-legend";
@@ -427,6 +430,9 @@ export function assemblePlot({
   // className at all, so a chart without the feature emits no class attribute and stays
   // byte-identical.
   const annotationGroups: Array<{ className: string; key: string }> = [];
+  // Block-scoped value lines (6a): each rule's class and the first and last row of its block, for
+  // collapseFacetChromeY to span. Empty on every chart but the horizontal panes' narrow fallback.
+  const blockLines: Array<{ className: string; first: string; last: string }> = [];
 
   // Substitute a `{value}` token in yAxis/xAxis/points labels with the annotation's own
   // coordinate value (per-annotation `value_format`, else the chart's y-tick format) BEFORE
@@ -473,6 +479,16 @@ export function assemblePlot({
    *  edge, the gap at the marker, and a shaft long enough to read. */
   const LEADER_CLEARANCE = 2 + LEADER_END_INSET + LEADER_MIN_SHAFT;
   const staggerDy = new Map<string, number>();
+  // A band's [start, end] on the x scale. Under a pinned numeric xAxisPolicy bound it is cut at the
+  // bound, and null when it lies wholly past one (not drawn, labelled or keyed). Unpinned, the
+  // adapter's mapping as it always was.
+  const xPinned = pinnedXBounds(spec) != null;
+  const bandXs = (b: { start: string; end: string }): [ReturnType<XOpts["markerToX"]>, ReturnType<XOpts["markerToX"]>] | null => {
+    const x1 = xOpts.markerToX({ x: b.start });
+    const x2 = xOpts.markerToX({ x: b.end });
+    if (!xPinned || typeof x1 !== "number" || typeof x2 !== "number") return [x1, x2];
+    return clampSpanToPinnedX(spec, x1, x2);
+  };
   if (xAxisDomain && xAxisDomain[1] > xAxisDomain[0] && width != null) {
     const innerW = width - effMarginLeft - effMarginRight;
     const toPx = (v: number | Date | string | null): number | null => {
@@ -522,7 +538,9 @@ export function assemblePlot({
     const labels: L[] = [];
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
-      const px = toPx(xOpts.markerToX({ x: b.start }));
+      const bx = bandXs(b);
+      if (!bx) return;
+      const px = toPx(bx[0]);
       if (px == null) return;
       const w = b.label.length * LABEL_CHAR_PX;
       labels.push({ id: `b${i}`, iv: [px + 6, px + 6 + w] });
@@ -530,6 +548,7 @@ export function assemblePlot({
     xAxisAnn.forEach((m, i) => {
       // Only "top" labels live in the top band and auto-stagger; middle/bottom sit elsewhere.
       if (!m.label || keyedInLegend(m) || (m.labelPosition ?? "top") !== "top") return;
+      if (xPastPinnedBound(spec, m.x)) return;
       const px = toPx(xOpts.markerToX(m));
       if (px == null) return;
       const side = m.labelSide ?? "right";
@@ -549,8 +568,9 @@ export function assemblePlot({
   }
 
   ann.bands.forEach((band, bandIdx) => {
-    const x1 = xOpts.markerToX({ x: band.start });
-    const x2 = xOpts.markerToX({ x: band.end });
+    const bx = bandXs(band);
+    if (!bx) return;
+    const [x1, x2] = bx;
     if (x1 == null || x2 == null) return;
     const bandClass = keyedInLegend(band) ? `${X_BAND_CLASS}-${bandIdx}` : undefined;
     if (bandClass) annotationGroups.push({ className: bandClass, key: annotationKey(band.label as string) });
@@ -784,6 +804,8 @@ export function assemblePlot({
         // Vertical reference LINES stay a no-op on a categorical band scale (mx is the category
         // string there). Point callouts DO resolve a category to the band center — see 6c below.
         if (mx == null || typeof mx === "string") return;
+        // Past a pinned xAxisPolicy bound: the bound is hard, so the marker would sit off the frame.
+        if (xPastPinnedBound(spec, m.x)) return;
         let keyedClass: string | undefined;
         if (keyedInLegend(m)) {
           keyedClass = `${X_ANNOTATION_LINE_CLASS}-${markerIdx}`;
@@ -836,6 +858,19 @@ export function assemblePlot({
       const vx = Number(m.x);
       if (!Number.isFinite(vx)) return;
       let fyOpts: { ruleClassName: string; labelFy: string | undefined } | undefined;
+      // A block-scoped line (spec/annotations.ts InternalXMarker): its rule spans only its section's
+      // rows, and its label binds to them. Only the horizontal panes' narrow fallback sets `_block`.
+      const block = (m as InternalXMarker)._block;
+      if (block != null && fyFaceted) {
+        const rowsOf = layers.sectionRows?.get(block);
+        if (!rowsOf?.length) return;
+        const pos = m.labelPosition ?? "top";
+        const labelFy = pos === "bottom" ? rowsOf[rowsOf.length - 1] : pos === "middle" ? rowsOf[Math.floor(rowsOf.length / 2)] : rowsOf[0];
+        const ruleClassName = `${X_ANNOTATION_LINE_CLASS}-${i}`;
+        blockLines.push({ className: ruleClassName, first: rowsOf[0]!, last: rowsOf[rowsOf.length - 1]! });
+        drawXAxisMarker(vx, m, HORIZONTAL_MARKER_TOP_DY, { ruleClassName, labelFy });
+        return;
+      }
       if (fyFaceted) {
         const pos = m.labelPosition ?? "top";
         const labelFy =
@@ -1241,6 +1276,9 @@ export function assemblePlot({
       marginTop: plotOpts.marginTop as number,
       marginBottom: plotOpts.marginBottom as number,
       ...(sectionGapRanges.length ? { sectionGaps: sectionGapRanges } : {}),
+      ...(blockLines.length
+        ? { lineSpans: new Map(blockLines.map((b) => [b.className, blockRowSpan(svg, b.first, b.last)] as const)) }
+        : {}),
     });
   }
 

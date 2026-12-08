@@ -41,4 +41,16 @@
 <line class="tbl-catline-guide" stroke="#BBBBBB" stroke-dasharray="3 3" y1="18" y2="218" opacity="0" style="pointer-events: none;"/>
 <rect class="tbl-catline-hit" x="0" y="0" width="390" height="240" fill="transparent" style="cursor: pointer; pointer-events: all;"/>
 # onHover (last payload)
-(no onHover call)
+{
+  "kind": "catline",
+  "category": "A",
+  "series": [
+    "A",
+    "B"
+  ],
+  "values": {
+    "A": 10,
+    "B": 12
+  },
+  "facet": "P1"
+}

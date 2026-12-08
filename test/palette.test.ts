@@ -78,11 +78,11 @@ describe("monoScale", () => {
   });
 
   it("throws for a raw hex string", () => {
-    expect(() => monoScale("#123456", 3)).toThrow(/not a known categorical hue/);
+    expect(() => monoScale("#123456", 3)).toThrow(/not a known hue/);
   });
 
   it("throws for an unknown name like navy", () => {
-    expect(() => monoScale("navy", 3)).toThrow(/not a known categorical hue/);
+    expect(() => monoScale("navy", 3)).toThrow(/not a known hue/);
   });
 
   it("throws for n=0, n=-1, and n=NaN", () => {

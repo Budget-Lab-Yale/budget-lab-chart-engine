@@ -360,7 +360,7 @@ describe("hatch contrast holds across the whole palette", () => {
   ];
 
   it("covers every hue-family colour in the palette", () => {
-    expect(palette.length).toBe(7 * 8 + 7 * 2 + 2);
+    expect(palette.length).toBe(8 * 8 + 7 * 2 + 2); // 7 hues + grey, 8 tiers each
   });
 
   it("keeps every hatch pair inside one hue family", () => {

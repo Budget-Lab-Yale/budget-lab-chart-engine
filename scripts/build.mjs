@@ -1,11 +1,13 @@
 // esbuild build: compiles the TS sources to ESM under dist/.
 // - CLI is bundled to a single Node-targeted file (dist/cli/index.js).
 // - dist/embed/live.js is the browser artifact, publishable as one shared versioned asset
-//   (`tbl-chart assets`) or inlined into a self-contained page. It is the only output that
-//   reaches a browser, so it is the only one minified — library entries stay readable for
-//   consumers, and every output keeps an external sourcemap either way.
+//   (`tbl-chart assets`) or inlined into a self-contained page. dist/embed/validate.js is the
+//   browser validators, for a page that builds or edits specs (not a shared asset). Those two
+//   are the only outputs that reach a browser, so the only ones minified — library entries stay
+//   readable for consumers, and every output keeps an external sourcemap either way.
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
+import { BROWSER_BUNDLES } from "./browser-bundles.mjs";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
 const version = pkg.version;
@@ -38,9 +40,11 @@ await build({
   outbase: "src",
 });
 
-// Spec + data entries: Node library entries. The validator depends on ajv and the data
-// loader on node built-ins (fs/path) — both are authoring/CLI concerns, not part of the
-// browser engine bundle. Built for Node with deps + builtins external (resolved at runtime).
+// Spec + data entries: Node library entries. The validator depends on ajv's runtime helpers and
+// the data loader on node built-ins (fs/path) — neither is part of the engine entry above. (The
+// validator also ships to the browser in dist/embed/validate.js below, not in live.js, with its
+// schema check precompiled by scripts/gen-validators.mjs.) Built for Node with deps + builtins
+// external.
 await build({
   ...common,
   platform: "node",
@@ -50,19 +54,20 @@ await build({
   outbase: "src",
 });
 
-// Live embed bundle: self-contained browser IIFE. Bundles the engine + all vendored
-// Plot/D3 so the standalone HTML needs no network request for JS. The entry sets
-// globalThis.BudgetLabChart = { mountChart }.
-await build({
-  ...common,
-  format: "iife",
-  platform: "browser",
-  bundle: true,
-  minify: true,
-  globalName: "BudgetLabChart",
-  entryPoints: ["src/embed/standalone-entry.ts"],
-  outfile: "dist/embed/live.js",
-});
+// Browser bundles (dist/embed/live.js, dist/embed/validate.js): self-contained IIFEs, defined in
+// scripts/browser-bundles.mjs, which test/setup/global-build.ts also builds the bundle tests from.
+for (const { entry, globalName, outfile } of BROWSER_BUNDLES) {
+  await build({
+    ...common,
+    format: "iife",
+    platform: "browser",
+    bundle: true,
+    minify: true,
+    globalName,
+    entryPoints: [entry],
+    outfile,
+  });
+}
 
 // Embed helpers as separate Node entries: used by the snapshot selftest script
 // to build standalone HTML without duplicating the full CLI bundle import path.

@@ -6,6 +6,16 @@
 // chart `note`/`source` and table `notes`/`source` from this one place.
 import { parseInlineLinks } from "../spec/rich-text";
 
+/** MountOptions.screenChrome (charts and tables): a part set to `false` is not built on the live
+ *  card; absent or `true`, it is shown. Live-only: the PNG export re-renders from the spec and draws
+ *  every part regardless. */
+export interface ScreenChrome {
+  logo?: boolean;
+  source?: boolean;
+  note?: boolean;
+  downloads?: boolean;
+}
+
 /** Append `s` to `parent`, as text plus anchors for any links it holds.
  *
  *  Text is always written through `textContent` and the href through a property assignment — never

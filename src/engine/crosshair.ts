@@ -11,7 +11,7 @@
 //   drawing) and dom-geometry.ts (reads of the rendered SVG).
 // Everything this module exported before that split is still exported from here, so importers
 // (render-live, live/*, treemap-hover, the tests) did not change.
-export { type HoverDetach, listen } from "./crosshair/attach";
+export { type HoverDetach, type DrivableDetach, type HoverDrive, listen } from "./crosshair/attach";
 export {
   LABEL_VALUE_GAP,
   getSharedTooltip,

@@ -7,6 +7,10 @@ import type { TidyRow } from "../../data/index.js";
 import { rowsToCsv } from "../../data/csv-browser.js";
 import { exportChartPng } from "../../embed/export-png.js";
 
+/** MountOptions.downloadRows: what the Data button serves in place of the mounted rows. A function
+ *  is called on each click; a string it returns is served as the CSV verbatim. */
+export type DownloadRows = TidyRow[] | (() => TidyRow[] | string);
+
 // Tray-with-down-arrow glyph — inlined so the bundle stays self-contained.
 const DOWNLOAD_ICON =
   '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">' +
@@ -54,6 +58,7 @@ export function buildDownloadActions(
   slugOverride?: string,
   selections?: Record<string, string>,
   hooks?: RenderHooks,
+  downloadRows?: DownloadRows,
 ): HTMLElement {
   const base = slugOverride || downloadSlug(spec);
   const downloads = doc.createElement("div");
@@ -69,7 +74,8 @@ export function buildDownloadActions(
     const original = dataLabel.textContent ?? "Data";
     dataBtn.disabled = true;
     try {
-      const csv = rowsToCsv(rows);
+      const served = typeof downloadRows === "function" ? downloadRows() : (downloadRows ?? rows);
+      const csv = typeof served === "string" ? served : rowsToCsv(served);
       const blob = new Blob([csv], { type: "text/csv" });
       const url = URL.createObjectURL(blob);
       const a = doc.createElement("a");

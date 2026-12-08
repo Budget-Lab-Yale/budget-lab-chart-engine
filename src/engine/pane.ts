@@ -7,6 +7,7 @@ import type { RenderHooks } from "../spec/hooks";
 import { resolveColumns, isPreBinned, SINGLE_SERIES_KEY, categoryOrderFor } from "../spec/columns";
 import type { ResolvedColumns } from "../spec/columns";
 import { resolveAnnotations, filterAnnotationsByFacet } from "../spec/annotations";
+import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
@@ -37,7 +38,7 @@ import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
 import { assemblePlot, withTickLabelHook, sidewaysLeaderDx, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
-import { resolveValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
+import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { type SeriesHatch } from "./hatch";
 import { rugAllowance } from "../spec/rug";
 import {
@@ -50,6 +51,7 @@ import type { OverlayTooltipLine } from "./overlays";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
 import { netDotsDrawn } from "./marks/stacked";
 import { stackRank, drawnStackOrder } from "./marks/stack-order";
+import { areaVisibleExtent, lineBoundaryYs } from "./pinned-x-extent";
 
 export interface RenderOptions {
   width?: number;
@@ -64,6 +66,10 @@ export interface RenderOptions {
    *  the tiles and their labels are laid out in the region the frame reserved. Absent → the default
    *  cap, as live. */
   treemapMaxHeight?: number;
+  /** Horizontal panes only (renderFigure), without a `height`: fit the engine-picked pane height under
+   *  this by compressing the row pitch (horizontalPanesHeight's `maxHeight`). Only a PNG export with
+   *  `frame.fitRows` passes it. Absent → the rows' own height, as live. */
+  rowsMaxHeight?: number;
   marginRight?: number;
   /** Headless rendering: the document Plot should build into (jsdom in tests/SSR). */
   document?: Document;
@@ -190,6 +196,37 @@ export interface RenderOptions {
    *  `width` (TimelineLayoutInput.budgetWidth). Set by the PNG export's portrait frame
    *  (timelineExportFrame); absent everywhere else. */
   timelineBudgetWidth?: number;
+  /** Horizontal panes (figure.ts), every pane but the leftmost: omit the category labels, which the
+   *  leftmost pane's label column carries for the row. Threaded into MarkContext.hideCategoryLabels.
+   *  Absent → labels drawn. */
+  hideCategoryLabels?: boolean;
+  /** Horizontal panes: the left gutter (px) this pane's plot starts at, the figure's shared label column
+   *  in the leftmost pane (horizontal-panes.ts horizontalPanesGutter) and the label-less margin in the
+   *  others. Threaded into MarkContext.categoryGutter. Absent → the builder sizes its own. */
+  categoryGutter?: number;
+  /** Horizontal panes: the FIGURE's row order (category keys, horizontal-panes.ts sharedPaneRowOrder),
+   *  computed once over every drawn pane's rows. The pane draws its rows in it whatever order its own
+   *  data reaches them, so every bar sits on the row the leftmost pane labels (the A38 defect). Absent
+   *  → the pane's own order. */
+  sharedRowOrder?: string[];
+  /** Horizontal panes with sections: whether rows are keyed by section and category, decided ONCE for
+   *  the figure (horizontal-panes.ts sharedPaneRowOrder.sectionKeyed). The pane keys its rows by it, not
+   *  by whether its own rows repeat a label, so its keys are the ones `sharedRowOrder` holds. Absent →
+   *  the pane decides over its own rows. */
+  sharedSectionKeyed?: boolean;
+  /** Horizontal panes with sections: each `sharedRowOrder` key's section (sharedPaneRowOrder.sectionOf).
+   *  The bar and stack builders group the rows into sections by it, so every pane opens its section
+   *  gaps before the same rows. Absent → each category's section is read off the pane's own rows. */
+  sharedSectionOf?: Map<string, string>;
+  /** Horizontal panes: the series every pane lays its rows out for (horizontal-panes.ts
+   *  sharedPaneSeries), so a grouped row's sub-row slots and the grouped-or-single decision are the
+   *  same in every pane. Absent → the pane's own series. */
+  sharedSeries?: string[];
+  /** The horizontal-panes "blocks" fallback (horizontal-panes.ts FallbackChart.paneOf): a block (the
+   *  `columns.section` value) -> the pane it stands for, so a stack's mono shades, legend order and
+   *  net dots are each pane's, made over its own rows as the panes make them. Engine-internal: set
+   *  by the live narrow fallback only. Absent → over the whole chart. */
+  stackPaneOf?: (section: string) => string;
 }
 
 function uniqueSeries(rows: PreparedRow[]): string[] {
@@ -217,6 +254,12 @@ export interface PaneResult {
    *  have had without it, nice'd as `yDomain` is (reversed or [b, b]). Shared-mode probes read it:
    *  whenever another pane ascends on its own, the figure unions this in place of `yDomain`. */
   yDomainWithoutFallback?: [number, number];
+  /** Set only under a pinned numeric x bound (`xAxisPolicy.min`/`max`) when nothing this pane fits
+   *  its value axis to is left visible: every row past the bound, no line or area crossing it, and no
+   *  marker, callout or overlay value. Its `yDomain` is then a fallback that says nothing about the
+   *  data, so a shared axis (figure.ts unionValueDomain) leaves the pane out, as it does a selection
+   *  that draws no row. */
+  yNothingVisible?: true;
   /** The series list this pane's colours and per-series markers index: `opts.paletteSeries` when
    *  given (or resolved before section scoping), else `seriesNames`. A filtering title selector's
    *  probe reads it, so the filtered chart colours its series as the unfiltered one does. */
@@ -276,6 +319,12 @@ export function paneXValues(rows: PreparedRow[]): number[] {
   return [...out];
 }
 
+/** `height` raised, if need be, so the plot area between `marginTop` and `marginBottom` is at least
+ *  `floor` px (`min_plot_height`). Never lowers a height; no floor, no change. */
+export function applyMinPlotHeight(height: number, marginTop: number, marginBottom: number, floor?: number): number {
+  return floor == null ? height : Math.max(height, floor + marginTop + marginBottom);
+}
+
 /** Render the single-frame pipeline: parse rows → series order/colors → y-axis (incl. the
  *  bar y-extent pre-pass) → x-adapter/xOpts → markBuilder → assemblePlot. No legend or
  *  RenderResult assembly — that stays in renderChart. `classNameSuffix` is threaded into
@@ -297,23 +346,34 @@ export function renderPane(
     return renderHistogramPane(spec, rows, opts, classNameSuffix, cols, xType);
   }
 
-  const adapter = makeXAdapter(xType, spec.xAxisPolicy, undefined, spec.tooltip_x_format);
-  const data = prepareRows(spec, rows, cols, adapter);
+  const adapter = makeXAdapter(
+    xType,
+    spec.xAxisPolicy,
+    undefined,
+    spec.tooltip_x_format,
+    resolveXValueAffixes(spec),
+    opts.hooks?.positionTickLabel,
+  );
+  const data = prepareRows(spec, rows, cols, adapter, opts.sharedSectionKeyed);
 
   if (!data.length) throw new Error("No data.");
 
   const monoStack = spec.chartType === "stacked" && spec.barStack?.mono?.base != null;
-  const allSections = !opts.paletteSeries || monoStack ? rowsWithEverySection(spec, rows, cols, adapter, data) : undefined;
+  const allSections =
+    !opts.paletteSeries || monoStack ? rowsWithEverySection(spec, rows, cols, adapter, data, opts.sharedSectionKeyed) : undefined;
   const paletteSeries = opts.paletteSeries ?? seriesBeforeSectionScope(spec, allSections, data);
   const paneOpts = paletteSeries ? { ...opts, paletteSeries } : opts;
   const monoRows =
     monoStack && opts.monoBasisRows
-      ? prepareRows({ ...spec, section_order: undefined }, opts.monoBasisRows, cols, adapter)
+      ? prepareRows({ ...spec, section_order: undefined }, opts.monoBasisRows, cols, adapter, opts.sharedSectionKeyed)
       : allSections;
-  const monoBasis = monoStack && monoRows ? scopeToSeries(spec, monoRows) : undefined;
+  const monoBasis = monoStack && monoRows ? inSharedSeriesOrder(scopeToSeries(spec, monoRows), opts.sharedSeries) : undefined;
   // In the row order the full render sums them (assemblePaneResult sorts its rows the same way): a
   // series' sign is a float sum, so a different order can flip a near-cancelling one and swap shades.
-  if (monoBasis) sortByCategoryOrder(spec, monoBasis.dataInScope);
+  if (monoBasis) {
+    sortByCategoryOrder(spec, monoBasis.dataInScope);
+    if (opts.sharedRowOrder) sortToSharedRows(monoBasis.dataInScope, opts.sharedRowOrder, opts.sharedSeries);
+  }
   return assemblePaneResult(spec, paneOpts, classNameSuffix, adapter, cols, data, monoBasis);
 }
 
@@ -362,9 +422,10 @@ function rowsWithEverySection(
   cols: ResolvedColumns,
   adapter: XAdapter,
   data: PreparedRow[],
+  sectionKeyed?: boolean,
 ): PreparedRow[] | undefined {
   if (!cols.section || !spec.section_order?.length) return undefined;
-  const all = prepareRows({ ...spec, section_order: undefined }, rows, cols, adapter);
+  const all = prepareRows({ ...spec, section_order: undefined }, rows, cols, adapter, sectionKeyed);
   // section_order only removes rows, so an equal count means it removed none.
   return all.length === data.length ? undefined : all;
 }
@@ -387,6 +448,7 @@ function prepareRows(
   rows: TidyRow[],
   cols: ResolvedColumns,
   adapter: XAdapter,
+  sectionKeyed?: boolean,
 ): PreparedRow[] {
   // `overlays[].column` names an author-chosen data column, so no canonical PreparedRow field can
   // hold it — carry the ones this spec actually asks for, keyed by name. No overlays ⇒ no field ⇒
@@ -400,12 +462,13 @@ function prepareRows(
   // series column ⇒ a single implicit series.
   // Sectioned axis: a row's category is its section + category key (spec/section-key.ts), so a
   // label repeated across sections stays two rows. Bare category when nothing repeats (in the
-  // figure, when a small-multiples figure has decided for all its panes).
+  // figure, when a small-multiples figure has decided for all its panes: `sectionKeyed`, from
+  // RenderOptions.sharedSectionKeyed on horizontal panes).
   const sectionField = cols.section;
   rows = rowsInSectionOrder(rows, spec.section_order, sectionField ? (r) => r[sectionField] : null);
   const keyOf =
     sectionField && adapter.xField === "_xc"
-      ? sectionKeyer(rows, (r) => r[cols.x] ?? "", (r) => r[sectionField] ?? "")
+      ? sectionKeyer(rows, (r) => r[cols.x] ?? "", (r) => r[sectionField] ?? "", sectionKeyed)
       : null;
   return rows
     .map((r) => {
@@ -488,7 +551,14 @@ function renderHistogramPane(
 
   // A forced x range (a filtering title selector's, from every row) wins over the bins drawn here; no
   // other caller hands a histogram `sharedX` (small multiples share its bin edges instead).
-  const adapter = makeXAdapter(xType, spec.xAxisPolicy, opts.sharedX?.scale ?? histogramDomainOf(binned), spec.tooltip_x_format);
+  const adapter = makeXAdapter(
+    xType,
+    spec.xAxisPolicy,
+    opts.sharedX?.scale ?? histogramDomainOf(binned),
+    spec.tooltip_x_format,
+    resolveXValueAffixes(spec),
+    opts.hooks?.positionTickLabel,
+  );
   return assemblePaneResult(spec, opts, classNameSuffix, adapter, cols, binned);
 }
 
@@ -644,6 +714,59 @@ function sortByCategoryOrder(spec: ChartSpec, dataInScope: PreparedRow[]): void 
   dataInScope.sort((a, b) => rankOf(a) - rankOf(b));
 }
 
+/** Horizontal panes: a pane's series list in the figure's series order (`shared`), the pane's own
+ *  series the figure does not list after them in their own order. Everything that reads a pane's
+ *  series order (a stack's segment order, mono shades and legend order, the colour scale's domain)
+ *  then agrees across panes whatever order each pane's rows reach the series in. No `shared` (every
+ *  other chart): returned as is. */
+function inSharedSeriesOrder<T extends { seriesNames: string[] }>(scoped: T, shared: string[] | undefined): T {
+  if (!shared) return scoped;
+  const own = new Set(scoped.seriesNames);
+  const listed = new Set(shared);
+  const seriesNames = [...shared.filter((s) => own.has(s)), ...scoped.seriesNames.filter((s) => !listed.has(s))];
+  return { ...scoped, seriesNames };
+}
+
+/** Horizontal panes: `dataInScope` IN PLACE in the figure's row order (`rows`, category keys), and
+ *  within a row in the figure's series order (`series`), so every pane's band, stacks and DOM order
+ *  follow one order whatever order its own data arrives in. Stable: rows the orders do not name keep
+ *  their place after the named ones. */
+function sortToSharedRows(dataInScope: PreparedRow[], rows: string[], series: string[] | undefined): void {
+  const rowRank = new Map(rows.map((c, i) => [c, i] as const));
+  const seriesRank = new Map((series ?? []).map((s, i) => [s, i] as const));
+  const rank = (r: PreparedRow): number => rowRank.get(r._xc ?? "") ?? rows.length;
+  const sRank = (r: PreparedRow): number => seriesRank.get(r.series) ?? seriesRank.size;
+  dataInScope.sort((a, b) => rank(a) - rank(b) || sRank(a) - sRank(b));
+}
+
+/** The rows a horizontal bar, stack or dumbbell draws over `rows`, in drawn order, as category keys
+ *  (`_xc`): renderPane's own row prep, series scope and category order, then the band's grouping
+ *  (sections in `section_order`, else as reached; within one, as sorted). `sectionOf` maps each key to
+ *  its section (the section of its first row, as the marks read it), null when no row has one.
+ *  `sectionKeyed` as prepareRows. horizontal-panes.ts sharedPaneRowOrder runs it over every drawn pane's
+ *  rows, with the figure's keying. Pure, no DOM. */
+export function drawnRowOrder(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  sectionKeyed?: boolean,
+): { categories: string[]; sectionOf: Map<string, string> | null } {
+  spec = normalizeSpec(spec);
+  const xType = spec.xAxisType;
+  if (!xType) throw new Error("No xAxisType.");
+  const cols = resolveColumns(spec, rows);
+  const adapter = makeXAdapter(xType, spec.xAxisPolicy, undefined, spec.tooltip_x_format);
+  const { dataInScope } = scopeToSeries(spec, prepareRows(spec, rows, cols, adapter, sectionKeyed));
+  sortByCategoryOrder(spec, dataInScope);
+  const sectioned = isSectionedAxis(spec, dataInScope);
+  const categories = sectioned
+    ? sectionedRowOrder(spec, dataInScope, false)
+    : [...new Set(dataInScope.map((r) => r._xc).filter((c): c is string => !!c))];
+  if (!sectioned) return { categories, sectionOf: null };
+  const sectionOf = new Map<string, string>();
+  for (const r of dataInScope) if (r._xc && !sectionOf.has(r._xc)) sectionOf.set(r._xc, r._section ?? "");
+  return { categories, sectionOf };
+}
+
 /** Whether these rows draw a sectioned category axis: a horizontal bar, stack or dumbbell (the
  *  charts whose marks group rows into sections — marks/category-band.ts, marks/dumbbell.ts) with a
  *  section on some row. */
@@ -718,7 +841,7 @@ function assemblePaneResult(
   data: PreparedRow[],
   monoBasis?: MarkContext["monoBasis"],
 ): PaneResult {
-  const { seriesNames, dataInScope } = scopeToSeries(spec, data);
+  const { seriesNames, dataInScope } = inSharedSeriesOrder(scopeToSeries(spec, data), opts.sharedSeries);
   // Groups resolved over the figure's list too: a member this pane lacks must still give up its
   // palette position, or the pane's colours would shift against the figure legend's.
   const groups = seriesGroupColors(spec, opts.paletteSeries ? [...opts.paletteSeries, ...seriesNames] : seriesNames);
@@ -732,6 +855,7 @@ function assemblePaneResult(
   }
 
   sortByCategoryOrder(spec, dataInScope);
+  if (opts.sharedRowOrder) sortToSharedRows(dataInScope, opts.sharedRowOrder, opts.sharedSeries);
 
   // Y-axis: fold CI band bounds into the computed range when present, plus any horizontal
   // reference-line (yAxisPolicy.markers) values so a marker at/beyond the data extent gets a
@@ -754,7 +878,8 @@ function assemblePaneResult(
   // area restack), else series_order (a stacked bar's rows are assumed to arrive in it: see
   // stack-order.ts), and summed over the target's own sign only, since Plot stacks positives up and
   // negatives down from zero separately.
-  const stackedChart = spec.chartType === "area" || spec.chartType === "stacked";
+  const chartType = spec.chartType;
+  const stackedChart = chartType === "area" || chartType === "stacked";
   const seriesSet = new Set(seriesNames);
   const seriesRank = stackRank(
     seriesNames,
@@ -766,9 +891,12 @@ function assemblePaneResult(
   // substitution below, which has to wait for xOpts (the `{x}` formatter lives there).
   const pointRows: Array<PreparedRow | undefined> = [];
   for (const p of ann.points) {
+    // Past a pinned xAxisPolicy bound a callout is dropped like an unmatched one: the bound is hard,
+    // so its dot, connector and label would sit off the frame (and it folds into no axis).
     if (p.point != null) {
       const row = dataInScope.find((r) => r._pointKey === p.point);
       if (!row || !Number.isFinite(row._y as number)) continue;
+      if (xPastPinnedBound(spec, row.time)) continue;
       // `series` rides along so the label can take its series' colour by default (assemblePlot).
       // Validation forbids an AUTHORED `series` beside `point:`; this is the resolved row's own,
       // set after that check, and nothing downstream re-snaps on it.
@@ -776,6 +904,7 @@ function assemblePaneResult(
       pointRows.push(row);
       continue;
     }
+    if (xPastPinnedBound(spec, p.x)) continue;
     if (Number.isFinite(p.y as number) || !p.series) {
       resolvedPoints.push(p);
       pointRows.push(undefined);
@@ -838,28 +967,39 @@ function assemblePaneResult(
   // Scoped to what THIS pane draws — `facet` and `domain` both, via the same code the geometry uses
   // (overlays.ts#overlayColumnValues). An unscoped fold widened every pane's axis to the overlay's
   // range, and in `mode: "shared"` the unioned domain then flattened the lot. `xDomain` is the DATA
-  // extent, not xOpts' resolved axis domain (unavailable this early): they differ only in that the
-  // axis domain is the WIDER of the two (x-adapter fits the data, or anchors at zero), and every
-  // value this reads sits at the x of a row — inside the data extent either way — so `domain: "axis"`
-  // crops identically.
+  // extent, not xOpts' resolved axis domain (unavailable this early): unpinned, they differ only in
+  // that the axis domain is the WIDER of the two (x-adapter fits the data, or anchors at zero), and
+  // every value this reads sits at the x of a row — inside the data extent either way — so
+  // `domain: "axis"` crops identically. A pinned bound can make the axis narrower; see below.
   //
   // Hoisted out of `yForAxis` because it is needed TWICE: chart types that resolve a `hardDomain`
   // never reach `yForAxis` at all (computeYAxis returns on the supplied domain without reading the
   // values), so the AREA branch below has to fold this in itself. Empty for every spec without a
   // `column` overlay, which is what keeps that fold a no-op everywhere else.
+  //
+  // A pinned numeric x bound (`xAxisPolicy.min`/`max`) clips the marks at the frame, so under one the
+  // value axis fits only what is left visible: rows inside the bounds and, where a line, a band edge,
+  // an area or a `column` overlay crosses a bound, its value there (pinned-x-extent.ts). Null
+  // otherwise, which leaves every unpinned chart on the rows as they were. A `domain: "axis"` column
+  // crops to the pinned axis, which holds the same rows as the data extent cut at the bounds.
+  const xBounds = pinnedXBounds(spec);
+  const yRows = xBounds ? dataInScope.filter((r) => !xPastPinnedBound(spec, r._xn)) : dataInScope;
+  const overlayXDomain = xExtent && xBounds ? clampSpanToPinnedX(spec, xExtent[0], xExtent[1]) : xExtent;
   const overlayColumnYs = overlayColumnValues(spec, dataInScope, {
     xField: adapter.xField,
     seriesNames,
     ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
-    ...(xExtent ? { xDomain: xExtent } : {}),
+    ...(overlayXDomain ? { xDomain: overlayXDomain } : {}),
+    ...(xBounds ? { xClip: xBounds } : {}),
   });
   // annotations.yAxis markers on a chart whose value axis is x draw nothing (they sit on the
   // categorical y scale), so they reach no value domain (Ruling 78; validation rejects them).
   const yAxisMarkerYs = valueAxisIsX(spec) ? [] : ann.yAxis.map((m) => m.y);
   const yForAxis: Array<number | null | undefined> = [
-    ...dataInScope.map((d) => d._y),
-    ...dataInScope.map((d) => d._lo).filter(Number.isFinite),
-    ...dataInScope.map((d) => d._hi).filter(Number.isFinite),
+    ...yRows.map((d) => d._y),
+    ...yRows.map((d) => d._lo).filter(Number.isFinite),
+    ...yRows.map((d) => d._hi).filter(Number.isFinite),
+    ...(xBounds && chartType === "line" ? lineBoundaryYs(dataInScope, xBounds) : []),
     ...yAxisMarkerYs,
     ...resolvedPoints.map((p) => p.y).filter((v): v is number => Number.isFinite(v as number)),
     // See overlayColumnYs above for why a `column` overlay folds in and the constructed kinds do not.
@@ -867,7 +1007,6 @@ function assemblePaneResult(
   ];
   const policy = spec.yAxisPolicy ?? {};
   const tickCount = policy.tickCount ?? 5;
-  const chartType = spec.chartType;
 
   // A LONE pinned bound (`min` or `max`, the other unset) pins only its own end. The branches that
   // have no extent of their own fill the open end with what computeYAxis fits from `yForAxis` when
@@ -889,6 +1028,9 @@ function assemblePaneResult(
     tickCount,
     onLoneFallback: (d: [number, number]) => void (hardDomainWithoutFallback = d),
   };
+
+  // A pinned area's visible stack extent (null when nothing is visible), kept for yNothingVisible.
+  let pinnedAreaExtent: { min: number; max: number } | null = null;
 
   // Value-axis reference markers, for the branches that fold them in so a marker stays visible.
   // The value axis is x on a horizontal chart, so annotations.xAxis plays the yAxis role there
@@ -967,7 +1109,10 @@ function assemblePaneResult(
       ...hardOpts,
       // Areas fill from 0, so the baseline is on the axis whatever the sign of the stack: an
       // all-negative area's ceiling is 0 (Ruling 70), as a bar's or a stack's is.
-      auto: stackedExtent(dataInScope, areaStackKey) ?? { min: 0, max: 0 },
+      auto:
+        (xBounds
+          ? (pinnedAreaExtent = areaVisibleExtent(dataInScope, seriesNames, opts.stackOrder, xBounds))
+          : stackedExtent(dataInScope, areaStackKey)) ?? { min: 0, max: 0 },
       fold: markerYs,
     });
   } else {
@@ -1000,6 +1145,13 @@ function assemblePaneResult(
     }
     hardDomain = resolveHardDomain({ min: policy.min, max: yMax, ...hardOpts, ...fittedOpenEnd(includeZero) });
   }
+
+  // Under a pinned x bound, nothing left visible to fit (see PaneResult.yNothingVisible). Every value
+  // the area branch folds in is in `yForAxis` too, so only its stack extent needs checking apart.
+  const yNothingVisible =
+    xBounds != null &&
+    !yForAxis.some((v) => Number.isFinite(v)) &&
+    (chartType !== "area" || pinnedAreaExtent == null);
 
   // Shared-mode small multiples: opts.yDomain is the ONE domain the orchestrator computed over
   // all in-scope rows. It overrides both the line auto-domain and the bar extent so every pane
@@ -1063,10 +1215,20 @@ function assemblePaneResult(
   // pane's baseline lines up regardless of its own label length. Flows to plotHeight + assemblePlot.
   if (opts.marginBottom != null) xOpts.marginBottom = opts.marginBottom;
 
+  // `min_plot_height`, on a height the engine picked (a host's is never raised). Raised here, before
+  // the mark builders read plotHeight, from the margins assemblePlot will use: the default top and
+  // the adapter's bottom. A row-sized chart's builder sets its own margins, so its height model
+  // (figure.ts horizontalBarChartHeight) carries the floor instead.
+  const height =
+    opts.heightFromModel && opts.height != null && !valueAxisIsX(spec)
+      ? applyMinPlotHeight(opts.height, TBL_MARGIN_TOP, xOpts.marginBottom, spec.min_plot_height)
+      : opts.height;
+
   // Row-token VALUES for point-callout labels, computed HERE (the rows and the x formatter are
   // here) and applied by assemblePlot in one pass together with `{value}`, whose y-tick fallback
-  // formatter lives there. `{x}` on a numeric axis goes through `formatNumericX` (util.ts) — see
-  // its docstring for the grouping rule and the explicit "en-US" locale. Temporal and quarterly x
+  // formatter lives there. `{x}` on a numeric axis goes through `formatNumericX` (util.ts) with the
+  // chart's `x_value_prefix`/`x_value_suffix`, as the ticks and hover readings do — see its
+  // docstring for the grouping rule and the explicit "en-US" locale. Temporal and quarterly x
   // still take the adapter's date format (`tooltip_x_format`) and a category still takes its
   // `x_labels` display name; neither is a number to round.
   // `{series}` reads the `series_labels` name, which may name the implicit single series too
@@ -1080,7 +1242,7 @@ function assemblePaneResult(
     if (x == null) return undefined;
     const mx = xOpts.markerToX({ x });
     if (typeof mx === "string") return ownValue(spec.x_labels, mx) ?? x;
-    if (typeof mx === "number") return Number.isFinite(mx) ? formatNumericX(mx) : x;
+    if (typeof mx === "number") return Number.isFinite(mx) ? formatNumericX(mx, resolveXValueAffixes(spec)) : x;
     const n = mx instanceof Date ? mx.getTime() : NaN;
     return Number.isFinite(n) && xOpts.tooltipXFormat ? xOpts.tooltipXFormat(n) : x;
   };
@@ -1110,7 +1272,7 @@ function assemblePaneResult(
   // Approximation: uses TBL_MARGIN_TOP (matches tblPlotDefaults default) and the adapter's
   // marginBottom; bar builders should treat these as rough guidance, not pixel-perfect.
   const effWidth = opts.width ?? 720;
-  const effHeight = opts.height ?? 320;
+  const effHeight = height ?? 320;
   const plotWidth = effWidth - TBL_MARGIN_LEFT - TBL_MARGIN_RIGHT;
   const plotHeight = effHeight - TBL_MARGIN_TOP - xOpts.marginBottom;
 
@@ -1131,9 +1293,23 @@ function assemblePaneResult(
   const drawnExtent = computeDrawnValueExtent(dataInScope, spec, chartType);
   const [clipLo, clipHi] = domainBounds(yDomain);
   const domainEps = Math.abs(clipHi - clipLo) * 1e-9;
+  // A pinned numeric x bound (`xAxisPolicy.min`/`max`) narrower than the data clips the same way.
+  // Gated on the pin: an unpinned numeric x domain always holds the data, and the gate keeps every
+  // spec without one off this path entirely.
+  const xPinned =
+    spec.xAxisType === "numeric" &&
+    chartType !== "histogram" &&
+    (spec.xAxisPolicy?.min != null || spec.xAxisPolicy?.max != null);
+  const xEps = xAxisDomain ? Math.abs(xAxisDomain[1] - xAxisDomain[0]) * 1e-9 : 0;
+  const clipX =
+    xPinned &&
+    xExtent != null &&
+    xAxisDomain != null &&
+    (xExtent[0] < xAxisDomain[0] - xEps || xExtent[1] > xAxisDomain[1] + xEps);
   const clipMarks =
-    drawnExtent != null &&
-    (drawnExtent.min < clipLo - domainEps || drawnExtent.max > clipHi + domainEps);
+    (drawnExtent != null &&
+      (drawnExtent.min < clipLo - domainEps || drawnExtent.max > clipHi + domainEps)) ||
+    clipX;
 
   // Chart-type-specific marks, then assemble the Plot.
   const layers = markBuilderFor(spec.chartType)(dataInScope, spec, {
@@ -1169,6 +1345,13 @@ function assemblePaneResult(
     ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
     // This pane's facet identity (per-pane small multiples) — for hooks.valueLabel's ctx.facet.
     ...(opts.paneFacetValue != null ? { facet: opts.paneFacetValue } : {}),
+    // Horizontal panes: the figure's label column, row order and series (see RenderOptions).
+    ...(opts.hideCategoryLabels ? { hideCategoryLabels: true } : {}),
+    ...(opts.categoryGutter != null ? { categoryGutter: opts.categoryGutter } : {}),
+    ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
+    ...(opts.sharedSectionOf ? { sharedSectionOf: opts.sharedSectionOf } : {}),
+    ...(opts.sharedSeries ? { sharedSeries: opts.sharedSeries } : {}),
+    ...(opts.stackPaneOf ? { stackPaneOf: opts.stackPaneOf } : {}),
     // Programmatic render hooks (spec/hooks.ts) — only `valueLabel` is consumed by mark builders.
     ...(opts.hooks ? { hooks: opts.hooks } : {}),
   });
@@ -1224,7 +1407,7 @@ function assemblePaneResult(
     points: pointsForPlot,
     ...(xAxisDomain ? { xAxisDomain } : {}),
     width: opts.width,
-    height: opts.height,
+    height,
     ...(opts.heightFromModel ? { heightFromModel: true } : {}),
     marginRight: opts.marginRight,
     document: opts.document,
@@ -1245,6 +1428,7 @@ function assemblePaneResult(
     ...(hardDomainWithoutFallback
       ? { yDomainWithoutFallback: niceDomain(hardDomainWithoutFallback, tickCount) }
       : {}),
+    ...(yNothingVisible ? { yNothingVisible: true as const } : {}),
     // Wrapped with the SAME tickLabel hook + ctx assemblePlot used internally for the in-frame
     // annotation label (yTickFallbackFmt) — this is what buildLegendItems passes through as
     // pane.formatValue for a keyed annotation's LEGEND row token. Left un-wrapped, the two would

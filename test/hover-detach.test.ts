@@ -16,6 +16,7 @@ import {
 } from "./helpers/hover-harness";
 import { CROSSHAIR_HIT_SELECTOR } from "../src/engine/crosshair";
 import type { BandHoverCtx } from "../src/engine/crosshair";
+import type { HoverCtx } from "../src/spec/hooks";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -146,7 +147,7 @@ describe("B2: a resize redraw under a still pointer hides the card and sends onH
   for (const faceted of [false, true]) {
     it(faceted ? "2-pane stack (card with cross-pane echo)" : "standalone stack", async () => {
       const hovers: Array<BandHoverCtx | null> = [];
-      const m = mountHover(stackedSpec(faceted), stackedRows(faceted), faceted, { onHover: (c) => { hovers.push(c); } });
+      const m = mountHover(stackedSpec(faceted), stackedRows(faceted), faceted, { onHover: (c) => { hovers.push(c as BandHoverCtx | null); } });
       hoverFirstMark(m.svgs[0]!, BAR_MARK);
       expect(cardShown(), "precondition: the hover shows the card").toBe(true);
       expect(hovers[hovers.length - 1], "precondition: onHover reported the hovered category").not.toBeNull();
@@ -166,6 +167,30 @@ describe("B2: a resize redraw under a still pointer hides the card and sends onH
       expect(hovers.slice(before), "onHover after the redraw").toEqual([null]);
       m.teardown();
       expect(hovers.slice(before), "teardown re-sent onHover(null) for a hover already ended").toEqual([null]);
+    });
+  }
+
+  // Every other kind onHover reaches (1.22.0) ends its hover on a redraw the same way.
+  const OTHER_KINDS: Array<[string, ChartSpec, TidyRow[], (svg: SVGSVGElement) => void]> = [
+    ["crosshair", lineSpec(false), temporalRows(false), (svg) => hoverFirstMark(svg, PLOT_MIDDLE)],
+    ["catline", spec({ chartType: "dotplot", xAxisType: "categorical" }), catRows([["S", 6, 4]]), (svg) => hoverFirstMark(svg, DOT_MARK)],
+    ["point", SCATTER_SPEC, SCATTER_ROWS, hoverPoint],
+    ["treemap",
+      spec({ chartType: "treemap", xAxisType: "categorical", data: "d.csv", columns: { x: "time", value: "value" } }),
+      [{ time: "A", value: "6" }, { time: "B", value: "4" }] as unknown as TidyRow[],
+      (svg) => { svg.querySelector("g[role=img]")!.dispatchEvent(new PointerEvent("pointerenter", { clientX: 10, clientY: 10 })); }],
+  ];
+  for (const [kind, s, rows, hover] of OTHER_KINDS) {
+    it(`${kind}: the redraw sends onHover(null) once`, async () => {
+      const hovers: Array<HoverCtx | null> = [];
+      const m = mountHover(s, rows, false, { onHover: (c) => { hovers.push(c); } });
+      hover(m.svgs[0]!);
+      expect(hovers.at(-1)?.kind, "precondition: onHover reported the hover").toBe(kind);
+      const before = hovers.length;
+      await resize(m.container);
+      expect(m.container.querySelector(".figure-canvas svg"), "precondition: the resize replaced the svg").not.toBe(m.svgs[0]);
+      expect(cardShown(), "the card survived the redraw").toBe(false);
+      expect(hovers.slice(before), "onHover after the redraw").toEqual([null]);
     });
   }
 
@@ -203,13 +228,13 @@ describe("B2: a resize redraw under a still pointer hides the card and sends onH
       it(`${faceted ? "2-pane" : "standalone"} stack: a teardown from ${via}(null) during the redraw stops it`, async () => {
         let teardown: (() => void) | undefined;
         let tornDown = 0;
-        const end = (c: BandHoverCtx | null): void => {
+        const end = (c: HoverCtx | null): void => {
           if (c === null && teardown) { tornDown++; teardown(); }
         };
         const m = mountHover(stackedSpec(faceted), stackedRows(faceted), faceted,
           via === "onHover" ? { onHover: end } : {});
         if (via === "tbl-hover") {
-          m.container.addEventListener("tbl-hover", (e) => end((e as CustomEvent<BandHoverCtx | null>).detail));
+          m.container.addEventListener("tbl-hover", (e) => end((e as CustomEvent<HoverCtx | null>).detail));
         }
         teardown = m.teardown;
         hoverFirstMark(m.svgs[0]!, BAR_MARK);
@@ -239,7 +264,7 @@ describe("B2: a title-selector reselect redraw hides the card and sends onHover(
   for (const faceted of [false, true]) {
     it(faceted ? "2-pane stack" : "standalone stack", () => {
       const hovers: Array<BandHoverCtx | null> = [];
-      const m = mountHover(selectorSpec(faceted), stackedRows(faceted), faceted, { onHover: (c) => { hovers.push(c); } });
+      const m = mountHover(selectorSpec(faceted), stackedRows(faceted), faceted, { onHover: (c) => { hovers.push(c as BandHoverCtx | null); } });
       hoverFirstMark(m.svgs[0]!, BAR_MARK);
       expect(cardShown(), "precondition: the hover shows the card").toBe(true);
       const before = hovers.length;
@@ -288,7 +313,7 @@ describe("B2: a detached hit area stops answering", () => {
   for (const faceted of [false, true]) {
     it(faceted ? "2-pane stack" : "standalone stack", () => {
       const hovers: Array<BandHoverCtx | null> = [];
-      const m = mountHover(stackedSpec(faceted), stackedRows(faceted), faceted, { onHover: (c) => { hovers.push(c); } });
+      const m = mountHover(stackedSpec(faceted), stackedRows(faceted), faceted, { onHover: (c) => { hovers.push(c as BandHoverCtx | null); } });
       hoverFirstMark(m.svgs[0]!, BAR_MARK);
       expect(cardShown(), "precondition: the hover shows the card").toBe(true);
       m.teardown();

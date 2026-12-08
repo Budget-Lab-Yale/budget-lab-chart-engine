@@ -20,8 +20,12 @@
 // Golden files: test/fixtures/export/*.golden.svg. Verify: `npm run goldens`. Record a NEW case
 // only with `npm run goldens:record` (scripts/goldens.mjs); never re-record an existing one.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { serializeExportSvg as ser } from "./helpers/export-golden";
 import { buildExportSvg } from "../src/embed/export-png";
+import { fallbackSpec } from "../src/engine/horizontal-panes";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 import { csvFixtureReader } from "./helpers/csv";
@@ -272,5 +276,111 @@ describe("export goldens — chrome paths", () => {
     } as ChartSpec;
     const rows = rowsOf([{ yr: "2026", src: "Income", v: 10 }, { yr: "2026", src: "Gains", v: 30 }]);
     await expect(ser(buildExportSvg(spec, rows))).toMatchFileSnapshot("./fixtures/export/stacked-stackorder-labels.golden.svg");
+  });
+});
+
+// --- Horizontal panes (1.22.0): one row of panes side by side, as the wide live card ---
+//
+// The same four figures as golden.test.ts's horizontal-panes goldens, through the PNG export. Layout,
+// titles, height and the slide frames are asserted in test/export-hpanes.test.ts; these lock the drawing.
+describe("export goldens — horizontal panes", () => {
+  const CATS = ["Alpha", "Beta", "Gamma", "Delta"];
+
+  it("two-pane bar, facet = series (the State of Tariffs archive spec)", async () => {
+    const spec = JSON.parse(
+      readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "sot-consumer-prices-2026072409", "spec.json"), "utf8"),
+    ) as ChartSpec;
+    const rows = parseCsv("./fixtures/sot-consumer-prices-2026072409/data.csv");
+    const svg = buildExportSvg(spec, rows);
+    expect([...svg.children].filter((c) => c.tagName === "svg")).toHaveLength(2);
+    await expect(ser(svg)).toMatchFileSnapshot("./fixtures/export/hpanes-bar-facet-series.golden.svg");
+  });
+
+  it("two-pane grouped bar, facet != series: pane 2's data reversed, one blank value", async () => {
+    const spec = {
+      chartType: "bar", orientation: "horizontal", title: "Consumer prices by scenario", xAxisType: "categorical",
+      data: "data.csv", columns: { x: "category", facet: "substitution", series: "scenario", value: "value" },
+      small_multiples: { pane_titles: { presub: "Pre-substitution", postsub: "Post-substitution" } },
+    } as ChartSpec;
+    const pane = (substitution: string, base: number): TidyRow[] =>
+      CATS.flatMap((category, ci) =>
+        ["Low", "High"].map((scenario, si) => ({
+          category, substitution, scenario,
+          value: substitution === "postsub" && category === "Beta" && scenario === "High" ? "" : String(base + ci + si / 4),
+        })),
+      ) as unknown as TidyRow[];
+    const rows = [...pane("presub", 1), ...pane("postsub", 1.5).reverse()];
+    await expect(ser(buildExportSvg(spec, rows))).toMatchFileSnapshot("./fixtures/export/hpanes-grouped.golden.svg");
+  });
+
+  it("three-pane stacked, small_multiples omitted", async () => {
+    const spec = {
+      chartType: "stacked", orientation: "horizontal", title: "Three plans", xAxisType: "categorical",
+      data: "data.csv", columns: { x: "category", facet: "plan", series: "part", value: "value" },
+    } as ChartSpec;
+    const rows = ["a", "b", "c"].flatMap((plan, pi) =>
+      (pi === 1 ? [...CATS].reverse() : CATS).flatMap((category) =>
+        ["Labor", "Capital"].map((part, j) => ({ category, plan, part, value: String(1 + CATS.indexOf(category) + j + pi) })),
+      ),
+    ) as unknown as TidyRow[];
+    const svg = buildExportSvg(spec, rows);
+    expect([...svg.children].filter((c) => c.tagName === "svg")).toHaveLength(3);
+    await expect(ser(svg)).toMatchFileSnapshot("./fixtures/export/hpanes-stacked-3.golden.svg");
+  });
+
+  it("two-pane bar with sections, a label repeated across them, pane 2's rows reaching them in reverse", async () => {
+    const spec = {
+      chartType: "bar", orientation: "horizontal", title: "Prices by sector", xAxisType: "categorical",
+      data: "data.csv",
+      columns: { x: "category", facet: "substitution", series: "substitution", section: "sector", value: "value" },
+      series_colors: { presub: "blue", postsub: "amber" },
+      section_labels: { Goods: "Goods (all)" },
+      small_multiples: { pane_titles: { presub: "Pre-substitution", postsub: "Post-substitution" } },
+    } as ChartSpec;
+    const SECTIONS: Array<[string, string[]]> = [
+      ["Goods", ["Food", "Apparel", "Total"]],
+      ["Services", ["Shelter", "Medical", "Total"]],
+    ];
+    const pane = (substitution: string, base: number): TidyRow[] =>
+      SECTIONS.flatMap(([sector, cats], si) =>
+        cats.map((category, ci) => ({ category, substitution, sector, value: String(base + si * 3 + ci) })),
+      ) as unknown as TidyRow[];
+    const rows = [...pane("presub", 1), ...pane("postsub", 1.5).reverse()];
+    await expect(ser(buildExportSvg(spec, rows))).toMatchFileSnapshot("./fixtures/export/hpanes-sections.golden.svg");
+  });
+
+  it("a sectioned chart carrying block-scoped lines (the facet + section narrow fallback's spec)", async () => {
+    // Not an export of the fallback (the export always draws the panes): the fallback's spec, a
+    // single sectioned chart whose facet-scoped lines span only their own blocks' rows, so the PNG
+    // path is shown to draw the same extents as the live chart.
+    const spec = {
+      chartType: "bar", orientation: "horizontal", title: "Prices by sector and scenario", xAxisType: "categorical",
+      data: "data.csv",
+      columns: { x: "category", facet: "substitution", series: "scenario", section: "sector", value: "value" },
+      small_multiples: { pane_titles: { presub: "Pre-substitution", postsub: "Post-substitution" } },
+      annotations: {
+        xAxis: [
+          { x: "1.9", label: "Total {value}%", facet: "presub", color: "grey" },
+          { x: "2.4", label: "Total {value}%", facet: "postsub", color: "grey" },
+        ],
+      },
+    } as ChartSpec;
+    const SECTIONS: Array<[string, string[]]> = [
+      ["Durables", ["Vehicles", "Furniture"]],
+      ["Services", ["Health care", "Housing"]],
+    ];
+    const pane = (substitution: string, base: number): TidyRow[] =>
+      SECTIONS.flatMap(([sector, cats], si) =>
+        cats.flatMap((category, ci) =>
+          ["Low", "High"].map((scenario, k) => ({ category, substitution, sector, scenario, value: String(base + si * 1.5 + ci / 2 + k / 4) })),
+        ),
+      ) as unknown as TidyRow[];
+    const rows = [...pane("presub", 1), ...pane("postsub", 1.5).reverse()];
+    const fb = fallbackSpec(spec, rows, "blocks");
+    const svg = buildExportSvg(fb.spec, fb.rows);
+    const chart = svg.querySelector("svg")!;
+    // Each total line draws once per block of its pane.
+    expect(chart.querySelectorAll('g[class^="tbl-annotation-vline"] line')).toHaveLength(4);
+    await expect(ser(svg)).toMatchFileSnapshot("./fixtures/export/hpanes-blocks-lines.golden.svg");
   });
 });
