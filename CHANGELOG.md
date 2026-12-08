@@ -28,8 +28,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - `MountOptions.downloadRows`: rows, or a function returning rows or a CSV string, served by the
   chart card's Data button in place of the mounted rows. The Image button is unaffected.
 - `xAxisPolicy.min`, `max` and `tickCount` on a numeric x-axis (`line`, `area`, `scatter`). The
-  bounds are exact (not nice'd) and hard: data past one is clipped at the frame, and an
-  `annotations.xAxis` marker past one is not drawn or keyed. A lone bound past all of the data still
+  bounds are exact (not nice'd) and hard: data past one is clipped at the frame and does not stretch
+  the y-axis, which fits only what stays visible (a line, band, area or `column` overlay crossing
+  the bound is fitted up to its value there), and an `annotations.xAxis` marker past one is not
+  drawn or keyed. A lone bound past all of the data still
   gives an ascending axis. Never reversed: `min` >= `max` is a validation error, as are the fields on
   any other x-axis or a histogram, and `tickCount` with `x_ticks`. Specs without them are unchanged.
 - `x_value_prefix` and `x_value_suffix` on a numeric x-axis: affixes for the x-axis ticks, the

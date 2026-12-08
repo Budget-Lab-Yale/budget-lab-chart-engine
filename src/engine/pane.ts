@@ -7,7 +7,7 @@ import type { RenderHooks } from "../spec/hooks";
 import { resolveColumns, isPreBinned, SINGLE_SERIES_KEY, categoryOrderFor } from "../spec/columns";
 import type { ResolvedColumns } from "../spec/columns";
 import { resolveAnnotations, filterAnnotationsByFacet } from "../spec/annotations";
-import { xPastPinnedBound } from "../spec/x-bounds";
+import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
@@ -51,6 +51,7 @@ import type { OverlayTooltipLine } from "./overlays";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
 import { netDotsDrawn } from "./marks/stacked";
 import { stackRank, drawnStackOrder } from "./marks/stack-order";
+import { areaVisibleExtent, lineBoundaryYs } from "./pinned-x-extent";
 
 export interface RenderOptions {
   width?: number;
@@ -871,7 +872,8 @@ function assemblePaneResult(
   // area restack), else series_order (a stacked bar's rows are assumed to arrive in it: see
   // stack-order.ts), and summed over the target's own sign only, since Plot stacks positives up and
   // negatives down from zero separately.
-  const stackedChart = spec.chartType === "area" || spec.chartType === "stacked";
+  const chartType = spec.chartType;
+  const stackedChart = chartType === "area" || chartType === "stacked";
   const seriesSet = new Set(seriesNames);
   const seriesRank = stackRank(
     seriesNames,
@@ -959,28 +961,39 @@ function assemblePaneResult(
   // Scoped to what THIS pane draws — `facet` and `domain` both, via the same code the geometry uses
   // (overlays.ts#overlayColumnValues). An unscoped fold widened every pane's axis to the overlay's
   // range, and in `mode: "shared"` the unioned domain then flattened the lot. `xDomain` is the DATA
-  // extent, not xOpts' resolved axis domain (unavailable this early): they differ only in that the
-  // axis domain is the WIDER of the two (x-adapter fits the data, or anchors at zero), and every
-  // value this reads sits at the x of a row — inside the data extent either way — so `domain: "axis"`
-  // crops identically.
+  // extent, not xOpts' resolved axis domain (unavailable this early): unpinned, they differ only in
+  // that the axis domain is the WIDER of the two (x-adapter fits the data, or anchors at zero), and
+  // every value this reads sits at the x of a row — inside the data extent either way — so
+  // `domain: "axis"` crops identically. A pinned bound can make the axis narrower; see below.
   //
   // Hoisted out of `yForAxis` because it is needed TWICE: chart types that resolve a `hardDomain`
   // never reach `yForAxis` at all (computeYAxis returns on the supplied domain without reading the
   // values), so the AREA branch below has to fold this in itself. Empty for every spec without a
   // `column` overlay, which is what keeps that fold a no-op everywhere else.
+  //
+  // A pinned numeric x bound (`xAxisPolicy.min`/`max`) clips the marks at the frame, so under one the
+  // value axis fits only what is left visible: rows inside the bounds and, where a line, a band edge,
+  // an area or a `column` overlay crosses a bound, its value there (pinned-x-extent.ts). Null
+  // otherwise, which leaves every unpinned chart on the rows as they were. A `domain: "axis"` column
+  // crops to the pinned axis, which holds the same rows as the data extent cut at the bounds.
+  const xBounds = pinnedXBounds(spec);
+  const yRows = xBounds ? dataInScope.filter((r) => !xPastPinnedBound(spec, r._xn)) : dataInScope;
+  const overlayXDomain = xExtent && xBounds ? clampSpanToPinnedX(spec, xExtent[0], xExtent[1]) : xExtent;
   const overlayColumnYs = overlayColumnValues(spec, dataInScope, {
     xField: adapter.xField,
     seriesNames,
     ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
-    ...(xExtent ? { xDomain: xExtent } : {}),
+    ...(overlayXDomain ? { xDomain: overlayXDomain } : {}),
+    ...(xBounds ? { xClip: xBounds } : {}),
   });
   // annotations.yAxis markers on a chart whose value axis is x draw nothing (they sit on the
   // categorical y scale), so they reach no value domain (Ruling 78; validation rejects them).
   const yAxisMarkerYs = valueAxisIsX(spec) ? [] : ann.yAxis.map((m) => m.y);
   const yForAxis: Array<number | null | undefined> = [
-    ...dataInScope.map((d) => d._y),
-    ...dataInScope.map((d) => d._lo).filter(Number.isFinite),
-    ...dataInScope.map((d) => d._hi).filter(Number.isFinite),
+    ...yRows.map((d) => d._y),
+    ...yRows.map((d) => d._lo).filter(Number.isFinite),
+    ...yRows.map((d) => d._hi).filter(Number.isFinite),
+    ...(xBounds && chartType === "line" ? lineBoundaryYs(dataInScope, xBounds) : []),
     ...yAxisMarkerYs,
     ...resolvedPoints.map((p) => p.y).filter((v): v is number => Number.isFinite(v as number)),
     // See overlayColumnYs above for why a `column` overlay folds in and the constructed kinds do not.
@@ -988,7 +1001,6 @@ function assemblePaneResult(
   ];
   const policy = spec.yAxisPolicy ?? {};
   const tickCount = policy.tickCount ?? 5;
-  const chartType = spec.chartType;
 
   // A LONE pinned bound (`min` or `max`, the other unset) pins only its own end. The branches that
   // have no extent of their own fill the open end with what computeYAxis fits from `yForAxis` when
@@ -1088,7 +1100,10 @@ function assemblePaneResult(
       ...hardOpts,
       // Areas fill from 0, so the baseline is on the axis whatever the sign of the stack: an
       // all-negative area's ceiling is 0 (Ruling 70), as a bar's or a stack's is.
-      auto: stackedExtent(dataInScope, areaStackKey) ?? { min: 0, max: 0 },
+      auto:
+        (xBounds
+          ? areaVisibleExtent(dataInScope, seriesNames, opts.stackOrder, xBounds)
+          : stackedExtent(dataInScope, areaStackKey)) ?? { min: 0, max: 0 },
       fold: markerYs,
     });
   } else {
