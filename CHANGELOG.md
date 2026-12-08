@@ -152,6 +152,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   main 475536c and on this branch once the validators moved to `dist/embed/validate.js`.
 - `onHover` and `tbl-hover` now fire on every chart type that hovers, not only band hovers: a host
   should read `ctx.kind` (see **Changed**).
+- A raw hex equal to one of the eight new grey tiers (`#D4D4D4` … `#262626`) now sits on the grey
+  ramp, so treemap size shading and hatch patterns derive from that ramp instead of the perceptual
+  fallback, as a raw hex equal to any other tier already did. Plain `grey` (`#6D6D6D`) is not a
+  tier and is unaffected. A scan of the specs in `budget-lab-charts`, `budget-lab-interactives`,
+  `interactives-staging`, `tariff-impact-tracker`, BLSMM and the published gh-pages archive found
+  no spec using any of the eight hexes.
 
 ## [1.21.0] - 2026-12-01
 
