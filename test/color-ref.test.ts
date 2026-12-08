@@ -167,7 +167,7 @@ describe("what still passes", () => {
   it("rejects a hex for barStack.mono.base — monoScale throws on one mid-render", () => {
     const r = validateSpec({ ...BAR, chartType: "stacked", barStack: { mono: { base: "#003366" } } });
     expect(r.valid).toBe(false);
-    expect(r.errors.join("\n")).toMatch(/not a known categorical hue/);
+    expect(r.errors.join("\n")).toMatch(/not a known hue/);
   });
 
   it("ignores a color in an axis policy the unified annotations block overrides", () => {

@@ -301,7 +301,7 @@ The series **column** is set via `columns.series`. These options reference the s
 | `series_order` | array | Render order. **Also an inclusion filter** — when it lists at least one series, only listed series render (an empty `series_order: []` filters nothing). On an area chart it is also the bottom→top stack order. **A stacked bar chart does not stack in `series_order`:** each category's segments stack in the order that category's rows appear in the data, and `series_order` sets which series draw, the legend order and the colours. To set a stacked bar's stack order, use `barStack.stackOrder` (see [Bar / stacked-bar options](#bar--stacked-bar-options)). Without it, the per-segment `valueLabels` assume each category's rows arrive in `series_order`, so in a category whose rows arrive in another order a label can be drawn inside a segment it does not name. **A treemap is the exception:** there it neither filters nor orders the layout — every group draws, largest first — and only sets the groups' hue order and breaks ties between equal group totals (see [Treemap options](#treemap-options)). Entries must be unique: a series listed twice is a validation error naming it. |
 | `series_colors` | object | `{ <seriesKey>: color }`. Overrides palette assignment. `color` is a palette name or a CSS color (see [Colors](#colors)). On a treemap the key is a group, and the colour picks that group's hue family or, off the hue ramps, fills its tiles as written (see [Treemap options](#treemap-options)). |
 | `palette` | string | `extended` is the only value. Series 15 and on take hues the engine computes instead of repeating the palette's light tier; series 1–14 keep their colours. Absent, the palette is unchanged. Any chart type whose series take palette colours in order, small multiples, timelines and treemap groups included. See [Palette](#palette). |
-| `series_ramp` | string | A hue: `blue`, `amber`, `violet`, `green`, `red`, `rose` or `russet`, or an alias (`purple`, `pink`, `yellow`, `brown`). The series take evenly spaced shades of that hue, lightest first, in `series_order` (without it, in the order the series first appear in the data). See [Palette](#palette). |
+| `series_ramp` | string | A hue: `blue`, `amber`, `violet`, `green`, `red`, `rose`, `russet` or `grey`, or an alias (`purple`, `pink`, `yellow`, `brown`, `gray`). The series take evenly spaced shades of that hue, lightest first, in `series_order` (without it, in the order the series first appear in the data). See [Palette](#palette). |
 | `series_groups` | array | `[{ label, series, color? }]`. Line and scatter charts only. Collapses many series into one legend row per group, drawn in one colour beneath the other series. See [Series groups](#series-groups). |
 | `series_patterns` | object | `{ <seriesKey>: hatch }` — a **texture** for the series' fill, alongside its color. Filled chart types only (`bar`, `stacked`, `area`, `histogram`, `waterfall`); rejected elsewhere. See [Series textures](#series-textures). |
 | `series_styles` | object | `{ <seriesKey>: { dashed: true, bold: true } }`. Two flags, each optional, and they combine. `dashed` draws a line series dashed throughout. `bold` draws a line series at 3px instead of 2 and paints it over every line that is not bold, except that a bold `series_groups` member stays beneath every series not in a group (see [Series groups](#series-groups)); its legend key is drawn heavier too, in the PNG export as well. `bold` is for `chartType: line` only (small multiples included): `bold: true` on any other chart type is a validation error. |
@@ -792,7 +792,7 @@ shape-encoding legend. When color and shape encode different fields, each legend
 | `barStack.total.position` | enum | Where the tooltip's Total row sits: `last` (default) \| `first`. |
 | `barStack.total.bold` | boolean | Bold the Total row's label (the value is already bold). Default **on** — every stacked chart with a Total row gets a bold label unless this is set to `false`. |
 | `barStack.total.divider` | boolean | Rule separating the Total row from the series rows. **The side flips with `barStack.total.position`**: `last` (default) draws the rule ABOVE the Total row, since it sits below the series rows; `first` draws it BELOW, since it sits above them — either way the rule separates the Total row from the series rows, never from the category header. Default **on** — set `false` to opt out. |
-| `barStack.mono.base` | color | Monochrome stack: render all segments as shades of one base hue (a categorical hue key or alias; see [Colors](#colors)). |
+| `barStack.mono.base` | color | Monochrome stack: render all segments as shades of one base hue (a categorical hue key, `grey`, or an alias; see [Colors](#colors)). |
 | `barStack.netLabelColor` | enum | `white` \| `black`. Accepted and has no effect. |
 | `barStack.normalize` | boolean | Normalize each bar to 100%. |
 | `barStack.stackOrder` | array | Visual bottom→top stack order, independent of `series_order` (which still drives legend + colors). Listed series stack first, the rest after them in `series_order`, in every category. Without it, each category stacks in the order its rows appear in the data (see `series_order` under [Series](#series)). |
@@ -2200,9 +2200,9 @@ Notes:
 - **The band color is derived, not authored.** You supply the base color and the character; the
   engine resolves the band as **three tonal tiers** along that color's own hue ramp — darker
   normally, lighter when the ground is too dark to darken. That keeps every pair inside one hue
-  family and on the Style-Guide ramp. `test/hatch.test.ts` gates the result across all **72**
-  hue-family colors an author can name (8 tiers × 7 families, the 7 bases and their `-light`
-  variants, plus `navy` and `sky`), holding every pair **between 20 and 33 ΔL\***; measured today
+  family and on the Style-Guide ramp. `test/hatch.test.ts` gates the result across all **80**
+  hue-family colors an author can name (8 tiers × 8 families — the 7 hues and grey —, the 7 bases
+  and their `-light` variants, plus `navy` and `sky`), holding every pair **between 20 and 33 ΔL\***; measured today
   they run 21.6 (`red-50`) to 32.5 (`sky`). `navy` and `sky` borrow blue's ramp; a raw `"#hex"` off
   every ramp gets an equivalent 28 L\* step instead.
 - **The ground is whatever the mark is PAINTED, not its `series_colors` entry.** `bar_color`,
@@ -2254,7 +2254,7 @@ Notes:
 
 Anywhere a color is accepted (`series_colors`, annotation `color`, …), the value is either a
 **named color** from the palette or a CSS color (see below), except `barStack.mono.base`, which
-takes only a categorical hue (see the end of this section):
+takes only a hue with a tonal scale (see the end of this section):
 
 - **Categorical hues:** `blue`, `amber`, `violet`, `green`, `red`, `rose`, `russet` — and a
   `-light` variant of each (e.g. `blue-light`).
@@ -2264,8 +2264,14 @@ takes only a categorical hue (see the end of this section):
   which is what makes a tier the right way to relate two series in one hue family. The extremes
   drift: tier 50 spreads 7.8 L\* across the seven hues and tier 700 spreads 5.8, so two series
   related at `-50` or `-700` will not read as equally light.
+- **Grey tiers:** `grey-<tier>` (or `gray-<tier>`) for the same eight tiers: pure neutral greys at
+  the tiers' lightness, `grey-50` `#D4D4D4` through `grey-700` `#262626`. Grey is not a categorical
+  hue, so no series is ever given a grey automatically; it appears only where a spec names it, in a
+  colour field, `series_ramp: grey` or `barStack.mono.base: grey`. The plain `grey` neutral below is
+  `#6D6D6D`, which is not one of the tiers.
 - **Aliases:** `purple`→violet, `pink`→rose, `yellow`→amber, `brown`→russet — each with `-light`
-  and each with the full tier set (`purple-600` = `violet-600`).
+  and each with the full tier set (`purple-600` = `violet-600`); `gray`→grey, with the grey tiers
+  (`gray-200` = `grey-200`).
 - **Neutrals and brand:** `black`, `grey` (`gray`), `navy`, `sky`.
 
 A value that is not a palette name reaches the renderer unchanged. Validation accepts it in these
@@ -2292,8 +2298,8 @@ parse as a *column name*, and the marks it colored are dropped — so a one-char
 (`blue-450`, `sky-300`, `blu`) used to publish a chart frame with nothing drawn in it. The error
 names the field, the value, and the near miss.
 
-`barStack.mono.base` accepts only the 7 categorical hues (or an alias) — it pulls that hue's tonal
-scale, so a hex has no scale to pull and is rejected too.
+`barStack.mono.base` accepts only a hue with a tonal scale, the 7 categorical hues or `grey` (or an
+alias) — it pulls that hue's tonal scale, so a hex has no scale to pull and is rejected too.
 
 ### Palette
 

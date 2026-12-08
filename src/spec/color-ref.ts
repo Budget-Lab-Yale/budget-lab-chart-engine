@@ -322,7 +322,7 @@ export function monoBaseError(where: string, value: unknown): string | null {
   const families = Object.keys(tokens.scales).join(", ");
   const aliases = Object.keys(tokens.aliases).join(", ");
   return (
-    `${where}: ${JSON.stringify(value)} is not a known categorical hue — a mono stack is built from a ` +
+    `${where}: ${JSON.stringify(value)} is not a known hue — a mono stack is built from a ` +
     `hue's tonal scale, so a raw color has no scale to pull. Expected one of: ${families} ` +
     `(or a Style-Guide alias: ${aliases})`
   );

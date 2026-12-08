@@ -677,10 +677,10 @@ export interface ChartSpec {
   /** `"extended"`: series 15 and on take engine-computed hues (engine/palette.ts `extendedHue`)
    *  instead of repeating the light tier. Slots 1-14 are unchanged. Absent: today's palette. */
   palette?: "extended";
-  /** A categorical hue (or Style-Guide alias): the series take evenly spaced shades of it, lightest
+  /** A hue with a tonal scale (a categorical hue or grey, or a Style-Guide alias): the series take evenly spaced shades of it, lightest
    *  first (engine/palette.ts `rampScale`), in palette order, less any with a `series_colors` entry.
    *  Not with `palette: extended` or `barStack.mono`; not on a treemap. */
-  series_ramp?: "blue" | "amber" | "violet" | "green" | "red" | "rose" | "russet" | "purple" | "pink" | "yellow" | "brown";
+  series_ramp?: "blue" | "amber" | "violet" | "green" | "red" | "rose" | "russet" | "purple" | "pink" | "yellow" | "brown" | "grey" | "gray";
   /** Line and scatter charts only: each group's members draw in one colour beneath every ungrouped
    *  series and share ONE legend row (spec/series-groups.ts). */
   series_groups?: SeriesGroup[];

@@ -185,7 +185,9 @@ const TONAL_BY_HEX: ReadonlyMap<string, { family: string; tiers: string[]; index
 /** Which hue ramp a non-tier colour belongs to. The canonical categorical hues and their `-light`
  *  variants are NEAR-MISSES for their own tiers (`blue` is #0072B2; `blue-400` is #0070AF), so an
  *  exact-hex lookup finds nothing for exactly the colours authors name most often. `navy` and `sky`
- *  are brand blues with no ramp of their own, so they borrow blue's. */
+ *  are brand blues with no ramp of their own, so they borrow blue's. Plain `grey` (#6D6D6D) is
+ *  deliberately NOT mapped to the grey ramp: it predates that ramp, and mapping it would move the
+ *  hatch and treemap output of every published figure that uses `grey` (test/grey-scale.test.ts). */
 const FAMILY_BY_HEX: ReadonlyMap<string, string> = (() => {
   const m = new Map<string, string>();
   for (const c of tokens.categorical) {
@@ -259,7 +261,7 @@ const MONO_TIERS = ["700", "600", "500", "400", "300", "200", "100"] as const;
  *   `n` is clamped to 7 (>7 mono segments is out of spec).
  * - For `n < 7`, the darkest tiers are kept and the lightest are dropped
  *   (e.g. n=4 → tiers 700,600,500,400).
- * - Throws if `base` does not resolve to one of the 7 known categorical hues.
+ * - Throws if `base` does not resolve to a hue with a tonal scale (the 7 categorical hues or grey).
  */
 export function monoScale(base: string, n: number): string[] {
   if (!Number.isFinite(n) || n < 1) throw new RangeError(`monoScale: n must be a positive integer, got ${n}`);
@@ -268,7 +270,7 @@ export function monoScale(base: string, n: number): string[] {
   const scale = (tokens.scales as Record<string, Record<string, string>>)[canonical];
   if (!scale) {
     throw new Error(
-      `monoScale: "${base}" is not a known categorical hue. ` +
+      `monoScale: "${base}" is not a known hue. ` +
       `Expected one of: ${Object.keys(tokens.scales).join(", ")} (or a Style-Guide alias).`
     );
   }
@@ -284,13 +286,13 @@ export function monoScale(base: string, n: number): string[] {
  * - n > 7: an integer p is that tier exactly; otherwise the CIELAB interpolation between the two
  *   tiers either side of p, as 8-bit hex — engine-computed, not a token (the same interpolation
  *   treemap-labels.ts `treemapShades` uses for its half-steps).
- * - `hue` is one of the 7 categorical hues or a Style-Guide alias; throws otherwise, as monoScale.
+ * - `hue` is one of the 7 categorical hues, grey, or a Style-Guide alias; throws otherwise, as monoScale.
  */
 export function rampScale(hue: string, n: number): string[] {
   if (!Number.isInteger(n) || n < 1) throw new RangeError(`rampScale: n must be a positive integer, got ${n}`);
   const canonical = (tokens.aliases as Record<string, string>)[hue] ?? hue;
   const scale = (tokens.scales as Record<string, Record<string, string>>)[canonical];
-  if (!scale) throw new Error(`rampScale: "${hue}" is not a known categorical hue`);
+  if (!scale) throw new Error(`rampScale: "${hue}" is not a known hue`);
   const tiers = MONO_TIERS.slice().reverse().map((t) => scale[t] as string); // 100..700
   const last = tiers.length - 1;
   if (n === 1) return [tiers[3] as string];

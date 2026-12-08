@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 ## [Unreleased]
 
 ### Added
+- A neutral grey tonal scale (Style-Guide palette 0.3.0): `grey-50` … `grey-700`, alias `gray-*`,
+  pure neutral at the hue tiers' lightness. Grey works anywhere a hue with a tonal scale does —
+  colour fields, `series_ramp: grey`, `barStack.mono.base: grey`, hatch and treemap shading — but it
+  is not a categorical hue, so no series is ever given a grey automatically. Plain `grey` stays
+  `#6D6D6D` and off the grey ramp. The standalone page's CSS gains the `--tbl-grey-*` variables.
+  No existing figure changes.
 - A documented DOM contract for host tools: CONFIG-SPEC lists the card, legend, tooltip, crosshair, title-selector and table classes State of Tariffs, the AI Labor Market Tracker and BLSMM rely on, with the chart types that carry each, and `test/dom-contract.test.ts` asserts every row. No output changes.
 - `BudgetLabChart.validateChart(spec, rows?)`, `validateTableSpec(spec)` and
   `validateTableData(spec, rows)` on the live bundle: the validators `tbl-chart validate` runs,

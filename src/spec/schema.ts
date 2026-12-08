@@ -442,10 +442,11 @@ export const CHART_SPEC_SCHEMA = {
     series_order: { type: "array", items: { type: "string" }, uniqueItems: true },
     series_colors: { type: "object", additionalProperties: { type: "string" } },
     palette: { type: "string", enum: ["extended"] },
-    // The 7 categorical hues and their Style-Guide aliases (theme tokens `scales` / `aliases`).
+    // Every hue with a tonal scale (the 7 categorical hues + grey) and their Style-Guide aliases
+    // (theme tokens `scales` / `aliases`).
     series_ramp: {
       type: "string",
-      enum: ["blue", "amber", "violet", "green", "red", "rose", "russet", "purple", "pink", "yellow", "brown"],
+      enum: ["blue", "amber", "violet", "green", "red", "rose", "russet", "purple", "pink", "yellow", "brown", "grey", "gray"],
     },
     // Member lists, label and colour are checked further in validate.ts (seriesGroupErrors).
     series_groups: {

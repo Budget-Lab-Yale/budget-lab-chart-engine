@@ -117,9 +117,9 @@ describe("CONFIG-SPEC Colors: accepted forms", () => {
     expect(TBL_COLORS.Blue).toBeUndefined();
   });
 
-  it("barStack.mono.base is the exception: a categorical hue (or alias) only", () => {
+  it("barStack.mono.base is the exception: a hue with a tonal scale (or alias) only", () => {
     const STACK = spec({ chartType: "stacked", title: "t", xAxisType: "categorical", data: "d.csv" });
-    for (const c of ["blue", "purple"]) expect(validateSpec({ ...STACK, barStack: { mono: { base: c } } }).valid, c).toBe(true);
+    for (const c of ["blue", "purple", "grey", "gray"]) expect(validateSpec({ ...STACK, barStack: { mono: { base: c } } }).valid, c).toBe(true);
     for (const c of ["#123456", "steelblue", "rgb(0,114,178)", "navy", "blue-500"]) {
       expect(validateSpec({ ...STACK, barStack: { mono: { base: c } } }).valid, c).toBe(false);
     }
