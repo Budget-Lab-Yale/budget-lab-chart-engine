@@ -1,6 +1,6 @@
 // The AST scan for dynamic code (`eval`, `Function`, `new Function`) behind the CSP invariant in
 // AGENTS.md, shared by test/invariants-scan.test.ts (src/ and standalone pages' inline scripts) and
-// test/standalone-bundle.test.ts (every module esbuild puts in the live bundle). An AST, not a text
+// test/standalone-bundle.test.ts (every module esbuild puts in live.js or validate.js). An AST, not a text
 // search, so comments that name `eval` (src/spec/expr.ts explains why it is not used) do not trip it.
 import ts from "typescript";
 

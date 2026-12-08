@@ -5,7 +5,7 @@
  *
  * Why precompiled: `ajv.compile` generates its validator with `new Function`, which the strict CSP
  * of published pages forbids (AGENTS.md: no eval in shipped code), so runtime Ajv cannot ship in the
- * live bundle. The standalone code is plain JS, needing only Ajv's small `ajv/dist/runtime/*` helpers.
+ * browser validators (dist/embed/validate.js). The standalone code is plain JS, needing only Ajv's small `ajv/dist/runtime/*` helpers.
  *
  * Run after ANY schema edit: npm run gen:validators. test/generated-validators.test.ts fails while
  * the committed output is stale (it runs this with --print, which writes nothing and prints the

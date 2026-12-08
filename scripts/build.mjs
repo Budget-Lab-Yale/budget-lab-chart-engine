@@ -7,6 +7,7 @@
 //   readable for consumers, and every output keeps an external sourcemap either way.
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
+import { BROWSER_BUNDLES } from "./browser-bundles.mjs";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
 const version = pkg.version;
@@ -53,33 +54,20 @@ await build({
   outbase: "src",
 });
 
-// Live embed bundle: self-contained browser IIFE. Bundles the engine + all vendored
-// Plot/D3 so the standalone HTML needs no network request for JS. The entry sets
-// globalThis.BudgetLabChart = { mountChart }.
-await build({
-  ...common,
-  format: "iife",
-  platform: "browser",
-  bundle: true,
-  minify: true,
-  globalName: "BudgetLabChart",
-  entryPoints: ["src/embed/standalone-entry.ts"],
-  outfile: "dist/embed/live.js",
-});
-
-// Browser validators: validateChart / validateTableSpec / validateTableData under their own global,
-// `BudgetLabValidate`, so they load in either order with live.js (whose IIFE reassigns
-// `BudgetLabChart` whole) and stay out of the bundle every tool and published page loads.
-await build({
-  ...common,
-  format: "iife",
-  platform: "browser",
-  bundle: true,
-  minify: true,
-  globalName: "BudgetLabValidate",
-  entryPoints: ["src/embed/validate-entry.ts"],
-  outfile: "dist/embed/validate.js",
-});
+// Browser bundles (dist/embed/live.js, dist/embed/validate.js): self-contained IIFEs, defined in
+// scripts/browser-bundles.mjs, which test/setup/global-build.ts also builds the bundle tests from.
+for (const { entry, globalName, outfile } of BROWSER_BUNDLES) {
+  await build({
+    ...common,
+    format: "iife",
+    platform: "browser",
+    bundle: true,
+    minify: true,
+    globalName,
+    entryPoints: [entry],
+    outfile,
+  });
+}
 
 // Embed helpers as separate Node entries: used by the snapshot selftest script
 // to build standalone HTML without duplicating the full CLI bundle import path.

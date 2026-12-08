@@ -1,5 +1,5 @@
 // Precompiled from table-schema.ts by scripts/gen-validators.mjs (no runtime `ajv.compile`, whose
-// `new Function` the CSP of published pages forbids; this module ships in the live bundle).
+// `new Function` the CSP of published pages forbids; this module ships in dist/embed/validate.js).
 import structural from "./generated/table-spec-validator.js";
 import type { TableSpec } from "./table-types.js";
 import type { TidyRow } from "../data/index.js";

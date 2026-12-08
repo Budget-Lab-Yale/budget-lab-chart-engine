@@ -294,9 +294,12 @@ describe("browser bundle contents", () => {
     ["schema is invalid", "an Ajv core runtime message — likewise"],
   ];
 
-  const BUNDLES: Array<[string, string, string]> = [
-    ["live.js", BUNDLE_PATH, BUNDLE_META_PATH],
-    ["validate.js", VALIDATE_BUNDLE_PATH, VALIDATE_BUNDLE_META_PATH],
+  // [name, bundle, metafile, size floor]. The floor guards the guard: a build that silently produced
+  // nothing would pass every assertion on the bundle's text. Unminified, live.js is about 1.9 MB and
+  // validate.js about 0.6 MB.
+  const BUNDLES: Array<[string, string, string, number]> = [
+    ["live.js", BUNDLE_PATH, BUNDLE_META_PATH, 500_000],
+    ["validate.js", VALIDATE_BUNDLE_PATH, VALIDATE_BUNDLE_META_PATH, 200_000],
   ];
 
   const metaInputs = (metaPath: string): string[] => {
@@ -304,10 +307,9 @@ describe("browser bundle contents", () => {
     return Object.keys(meta.inputs).map((p) => p.split("\\").join("/"));
   };
 
-  it.each(BUNDLES)("%s carries no Ajv compiler", (_name, path) => {
+  it.each(BUNDLES)("%s carries no Ajv compiler", (_name, path, _metaPath, minLength) => {
     const js = readFileSync(path, "utf8");
-    // Guard the guard: a build that silently produced nothing would pass every assertion below.
-    expect(js.length).toBeGreaterThan(200_000);
+    expect(js.length).toBeGreaterThan(minLength);
     for (const [needle, why] of FORBIDDEN) {
       expect(js.includes(needle), `bundle contains ${JSON.stringify(needle)} — ${why}`).toBe(false);
     }
