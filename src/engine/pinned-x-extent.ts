@@ -28,7 +28,11 @@ export function xInsideBounds(x: number, b: XBounds): boolean {
 /** The y values where a polyline crosses a finite bound, linearly interpolated, appended to `out`
  *  (pushed one by one: a spread of a long array overflows the call stack). `pts` are in drawn order;
  *  consecutive points are joined only when both are finite (a non-finite y is a break, as Plot draws
- *  it). A segment ending ON a bound crosses nothing: that vertex is inside already. */
+ *  it). A segment ending ON a bound crosses nothing: that vertex is inside already.
+ *  The crossing is found by comparing each end with the bound, not by the sign of a product of the
+ *  two offsets, which underflows to -0 at tiny x (1e-200) and missed the crossing. The fraction
+ *  along the segment is taken first and the ends weighted by it, so neither a tiny x span nor a huge
+ *  y one overflows; a value that is still not finite is dropped. */
 export function boundaryCrossingYs(
   pts: ReadonlyArray<{ x: number; y: number | null | undefined }>,
   b: XBounds,
@@ -40,7 +44,10 @@ export function boundaryCrossingYs(
     if (!finite(p.x) || !finite(q.x) || !finite(p.y) || !finite(q.y)) continue;
     for (const edge of [b.min, b.max]) {
       if (!finite(edge)) continue;
-      if ((p.x - edge) * (q.x - edge) < 0) out.push(p.y + ((q.y - p.y) * (edge - p.x)) / (q.x - p.x));
+      if (!((p.x < edge && q.x > edge) || (p.x > edge && q.x < edge))) continue;
+      const t = (edge - p.x) / (q.x - p.x);
+      const y = p.y * (1 - t) + q.y * t;
+      if (finite(y)) out.push(y);
     }
   }
   return out;
@@ -111,9 +118,10 @@ export function areaVisibleExtent(
   }
   const vals: number[] = [];
   for (const g of bySeries(sorted).values()) {
-    // A blank value draws no point (the area's `defined`), so it breaks the band rather than joining.
-    const edge = (m: Map<PreparedRow, number>) =>
-      g.map((r) => ({ x: r._xn as number, y: finite(r._y) ? m.get(r) : null }));
+    // Every row has a stack value, a blank one included: Plot's stack gives it y1 = y2 at the
+    // positive total, and its area joins through it (the area mark ignores `defined`), so a blank
+    // pinches the band rather than breaking it.
+    const edge = (m: Map<PreparedRow, number>) => g.map((r) => ({ x: r._xn as number, y: m.get(r) }));
     for (const m of [y1, y2]) {
       const pts = edge(m);
       for (const p of pts) if (finite(p.y) && xInsideBounds(p.x, b)) vals.push(p.y);

@@ -16,6 +16,7 @@ import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
 import { isHorizontalDumbbell as isHorizontalDumbbellSpec } from "../spec/dumbbell-orientation";
 import { figurePaneValues } from "../spec/panes";
+import { pinnedXBounds } from "../spec/x-bounds";
 import { horizontalPanes, horizontalPaneCount } from "../spec/facet-groups";
 import { hasRowFilter, filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "../spec/title";
 import { histogramThresholds } from "./histogram-bin";
@@ -660,8 +661,15 @@ function isMonoStack(spec: ChartSpec): boolean {
  *  the set take it, as the union of their fallback domains.
  *  A REVERSED axis (both bounds pinned, min > max) gives descending domains: those are unioned on
  *  their numeric bounds and the union re-oriented, since min-of-firsts / max-of-seconds over
- *  [top, floor] pairs is their intersection. The lone-bound pairs above are unioned as written. */
-function unionValueDomain(probes: Array<Pick<PaneResult, "yDomain" | "yDomainWithoutFallback">>): [number, number] {
+ *  [top, floor] pairs is their intersection. The lone-bound pairs above are unioned as written.
+ *  A probe left with nothing visible under a pinned x bound (`yNothingVisible`) has a fallback
+ *  domain that says nothing about the data, so it is left out, as a selection that draws no row is;
+ *  only when every probe is empty does the set take their fallback. */
+function unionValueDomain(
+  all: Array<Pick<PaneResult, "yDomain" | "yDomainWithoutFallback" | "yNothingVisible">>,
+): [number, number] {
+  const visible = all.filter((p) => !p.yNothingVisible);
+  const probes = visible.length ? visible : all;
   const anyAscends = probes.some((p) => !p.yDomainWithoutFallback);
   let yLo = Infinity;
   let yHi = -Infinity;
@@ -705,13 +713,21 @@ function selectionDomainsFor(rows: TidyRow[], spec: ChartSpec): SelectionDomains
 
 /** The caller forced an option the selection probes inherit and that can move a value axis: a
  *  domain (`yDomain`), bins (`binThresholds`), an x range (`sharedX`, which crops a `column`
- *  overlay) or a pane (`paneFacetValue`, which scopes markers). What such a render measures is not
- *  the spec's and rows' own union, so it is measured afresh and never cached: cached, a later
- *  render or PNG export of the same two kept it. (`stackOrder`, the live area restack, moves only
- *  a callout's snap, which stays inside the stack's own extent; nothing else they inherit reaches
- *  the value axis.) */
-function forcesValueDomain(opts: RenderOptions): boolean {
-  return opts.yDomain != null || opts.binThresholds != null || opts.sharedX != null || opts.paneFacetValue != null;
+ *  overlay), a pane (`paneFacetValue`, which scopes markers), or, on an area under a pinned x bound,
+ *  a restack (`stackOrder`). What such a render measures is not the spec's and rows' own union, so it
+ *  is measured afresh and never cached: cached, a later render or PNG export of the same two kept it.
+ *  Unpinned, `stackOrder` moves only a callout's snap, which stays inside the stack's own extent.
+ *  Pinned, the axis fits the stack's top and bottom where they cross the bound, and those depend on
+ *  the order when a series changes sign across it (pinned-x-extent.ts areaVisibleExtent). Nothing
+ *  else the probes inherit reaches the value axis. */
+function forcesValueDomain(spec: ChartSpec, opts: RenderOptions): boolean {
+  return (
+    opts.yDomain != null ||
+    opts.binThresholds != null ||
+    opts.sharedX != null ||
+    opts.paneFacetValue != null ||
+    (opts.stackOrder != null && spec.chartType === "area" && pinnedXBounds(spec) != null)
+  );
 }
 
 /** A value-axis probe of `rows` (`renderPane`, SVG discarded, hooks withheld), or undefined when they
@@ -786,7 +802,7 @@ export function selectorFilterOptions(
       return probes.length ? unionValueDomain(probes) : probe.yDomain;
     };
     // A caller's own bins, x range or pane can move the axis, so such a render measures afresh.
-    yDomain = forcesValueDomain(opts) ? measure() : (selectionDomainsFor(rows, spec).chart ??= measure());
+    yDomain = forcesValueDomain(spec, opts) ? measure() : (selectionDomainsFor(rows, spec).chart ??= measure());
   }
   return {
     rows: kept,
@@ -1097,7 +1113,7 @@ export function renderFigure(
   // probe's and so the axis drawn, and is not kept for later renders. A pane no selection could be
   // measured in (past SELECTOR_COMBINATION_LIMIT) is left to its all-rows probe.
   const selectionYDomains = (xOpts: Partial<RenderOptions>): NonNullable<SelectionDomains["figure"]> => {
-    const entry: SelectionDomains = forcesValueDomain(opts) ? {} : selectionDomainsFor(inputRows, spec);
+    const entry: SelectionDomains = forcesValueDomain(spec, opts) ? {} : selectionDomainsFor(inputRows, spec);
     if (entry.figure) return entry.figure;
     const byPane = new Map<string, PaneResult[]>();
     for (const sel of measuredSelections(spec)) {

@@ -292,3 +292,168 @@ describe("CONFIG-SPEC X-axis rug: a rug interval past a pinned x bound is cut at
     expect(rugRects(renderChart(withX(SCATTER, undefined, LEFT_RUG), SCATTER_DATA, OPTS).svg)).toHaveLength(2);
   });
 });
+
+describe("pinned-x y fit: a crossing at a tiny x scale is not lost to floating-point underflow", () => {
+  // (1e-200, 0) to (3e-200, 100) crosses max 2e-200 at y 50. The product of the two offsets from the
+  // bound (1e-200 * 1e-200) underflows to -0, so a sign test by multiplication missed it.
+  const DATA = rows([
+    [1e-200, 0],
+    [3e-200, 100],
+  ]);
+
+  it("max 2e-200: the line's value at the bound (50) is inside the y-axis, live and export", () => {
+    const d = yDomainBoth(withX(LINE, { max: 2e-200 }), DATA);
+    expect(d[1]).toBeGreaterThanOrEqual(50);
+    expect(d[1]).toBeLessThan(100);
+  });
+});
+
+describe("CONFIG-SPEC Axes: a blank value in a stacked area pinches the band, it does not break it", () => {
+  // Plot's stack puts B's blank row at x 50 at the positive total (y1 = y2 = 1), and its area joins
+  // through it, so B's top runs from 1 at x 50 to 20 at x 80: 1 + 19 * (10 / 30) = 7.33 at x 60.
+  const DATA = rows([
+    [10, 1, "A"],
+    [40, 1, "A"],
+    [50, 1, "A"],
+    [80, 10, "A"],
+    [10, 1, "B"],
+    [40, 1, "B"],
+    [50, NaN, "B"],
+    [80, 10, "B"],
+  ]).map((r) => (r.y === "NaN" ? { ...r, y: "" } : r)) as TidyRow[];
+
+  it("max 60: B's top at the bound (7.33) is inside the y-axis, live and export", () => {
+    const d = yDomainBoth(withX(AREA, { max: 60 }), DATA);
+    expect(d[0]).toBe(0);
+    expect(d[1]).toBeGreaterThanOrEqual(7.33);
+    expect(d[1]).toBeLessThan(20);
+  });
+
+  it("the drawn band is one unbroken path per series across the blank (control for the rule above)", () => {
+    const { svg } = renderChart(AREA, DATA, OPTS);
+    const ds = Array.from(svg.querySelectorAll("g[aria-label='area'] path")).map((p) => p.getAttribute("d") ?? "");
+    expect(ds).toHaveLength(2);
+    for (const d of ds) expect(d.match(/M/g)).toHaveLength(1);
+  });
+});
+
+describe("CONFIG-SPEC Axes: a pane or selection with nothing visible adds nothing to a shared y-axis", () => {
+  // Pane / selection P lies wholly past max 60; Q is visible from 150 to 200.
+  const P = rows([
+    [72, 140],
+    [80, 150],
+  ]);
+  const Q = rows([
+    [10, 150],
+    [50, 200],
+  ]);
+  const figure = (base: ChartSpec): ChartSpec =>
+    ({
+      ...base,
+      columns: { ...(base as unknown as { columns: object }).columns, facet: "f" },
+      small_multiples: { mode: "shared", columns: 2 },
+    }) as unknown as ChartSpec;
+  const figData = (sign = 1): TidyRow[] =>
+    [...P.map((r) => ({ ...r, f: "P" })), ...Q.map((r) => ({ ...r, f: "Q" }))].map((r) => ({
+      ...r,
+      y: String(sign * Number((r as unknown as { y: string }).y)),
+      s: "A",
+    })) as unknown as TidyRow[];
+  const figDomains = (spec: ChartSpec, data: TidyRow[]): number[][] =>
+    renderFigure(spec, data, { gridWidth: 720, gridGap: 16, height: 300 }).panes.map((p) => yDomain(p.svg as SVGSVGElement));
+
+  it.each([
+    ["line", LINE],
+    ["scatter", SCATTER],
+  ] as const)("shared %s, max 60: both panes take Q's y-axis, not one pulled to 0, live and export", (_, base) => {
+    const spec = withX(figure(base), { max: 60 });
+    const live = figDomains(spec, figData());
+    expect(live).toHaveLength(2);
+    for (const d of live) {
+      expect(d[0]).toBeGreaterThanOrEqual(140);
+      expect(d[1]).toBeGreaterThanOrEqual(200);
+    }
+    expect(exportYDomains(spec, figData())).toEqual(live);
+    // Unpinned control: P's rows reach the axis.
+    for (const d of figDomains(figure(base), figData())) expect(d[0]).toBeLessThanOrEqual(140);
+  });
+
+  // An area pane with nothing visible fits [0, 0], which the zero baseline every area pane draws
+  // already holds, so it never pulled the shared axis; this pins that it still does not.
+  it("shared area, max 60, all negative: the empty pane does not lift the ceiling past 0, live and export", () => {
+    const spec = withX(figure(AREA), { max: 60 });
+    const live = figDomains(spec, figData(-1));
+    expect(live).toHaveLength(2);
+    for (const d of live) {
+      expect(d[0]).toBeLessThanOrEqual(-200);
+      expect(d[1]).toBe(0);
+    }
+    expect(exportYDomains(spec, figData(-1))).toEqual(live);
+  });
+
+  it("every pane empty: the figure keeps the fallback axis", () => {
+    const data = figData().filter((r) => (r as unknown as { f: string }).f === "P");
+    const live = figDomains(withX(figure(LINE), { max: 60 }), [
+      ...data,
+      ...data.map((r) => ({ ...r, f: "R" })),
+    ] as unknown as TidyRow[]);
+    expect(live).toHaveLength(2);
+    for (const d of live) expect(d).toEqual([0, 1]);
+  });
+
+  const selector = (base: ChartSpec): ChartSpec =>
+    ({
+      ...base,
+      title: "{g}",
+      title_selectors: { g: { column: "g", options: [{ id: "p" }, { id: "q" }] } },
+    }) as unknown as ChartSpec;
+  const selData = [...P.map((r) => ({ ...r, g: "p" })), ...Q.map((r) => ({ ...r, g: "q" }))] as unknown as TidyRow[];
+
+  it.each([
+    ["line", LINE],
+    ["scatter", SCATTER],
+  ] as const)("filtering selector on a %s, max 60: the selection wholly past the bound adds nothing", (_, base) => {
+    const spec = withX(selector(base), { max: 60 });
+    for (const sel of ["p", "q"]) {
+      const d = yDomain(renderChart(spec, selData, { ...OPTS, selections: { g: sel } }).svg);
+      expect(d[0]).toBeGreaterThanOrEqual(140);
+      expect(d[1]).toBeGreaterThanOrEqual(200);
+    }
+    // Unpinned control: the union reaches P's 140.
+    expect(yDomain(renderChart(selector(base), selData, { ...OPTS, selections: { g: "q" } }).svg)[0]).toBeLessThanOrEqual(140);
+  });
+});
+
+describe("pinned-x y fit: a live area restack under a filtering selector measures its own order", () => {
+  // At x 10, 40, 80 with max 60. Spec order B, A (B's rows first): the visible extent is 0 to 10.5
+  // (B's top at the bound), so the axis is [0, 12]. Restacked A, B, B's top at the bound is
+  // 6 + 14 * 0.5 = 13, past that axis.
+  const DATA = [
+    ...rows([
+      [10, 1, "B"],
+      [40, 1, "B"],
+      [80, 20, "B"],
+      [10, 5, "A"],
+      [40, 5, "A"],
+      [80, -5, "A"],
+    ]),
+  ].map((r) => ({ ...r, g: "a" })) as unknown as TidyRow[];
+  const spec = withX(
+    { ...AREA, title: "{g}", title_selectors: { g: { column: "g", options: [{ id: "a" }] } } } as unknown as ChartSpec,
+    { max: 60 },
+  );
+
+  it("a restack to A, B after a render in spec order fits B's top at the bound (13)", () => {
+    expect(yDomain(renderChart(spec, DATA, OPTS).svg)[1]).toBeLessThan(13);
+    const d = yDomain(renderChart(spec, DATA, { ...OPTS, stackOrder: ["A", "B"] }).svg);
+    expect(d[1]).toBeGreaterThanOrEqual(13);
+    // And the spec order is still served its own axis afterwards.
+    expect(yDomain(renderChart(spec, DATA, OPTS).svg)[1]).toBeLessThan(13);
+  });
+
+  it("unpinned, a restack reuses the cached axis as before (control)", () => {
+    const free = withX(spec, undefined);
+    const a = yDomain(renderChart(free, DATA, OPTS).svg);
+    expect(yDomain(renderChart(free, DATA, { ...OPTS, stackOrder: ["A", "B"] }).svg)).toEqual(a);
+  });
+});

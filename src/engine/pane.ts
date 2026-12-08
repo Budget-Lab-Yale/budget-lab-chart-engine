@@ -254,6 +254,12 @@ export interface PaneResult {
    *  have had without it, nice'd as `yDomain` is (reversed or [b, b]). Shared-mode probes read it:
    *  whenever another pane ascends on its own, the figure unions this in place of `yDomain`. */
   yDomainWithoutFallback?: [number, number];
+  /** Set only under a pinned numeric x bound (`xAxisPolicy.min`/`max`) when nothing this pane fits
+   *  its value axis to is left visible: every row past the bound, no line or area crossing it, and no
+   *  marker, callout or overlay value. Its `yDomain` is then a fallback that says nothing about the
+   *  data, so a shared axis (figure.ts unionValueDomain) leaves the pane out, as it does a selection
+   *  that draws no row. */
+  yNothingVisible?: true;
   /** The series list this pane's colours and per-series markers index: `opts.paletteSeries` when
    *  given (or resolved before section scoping), else `seriesNames`. A filtering title selector's
    *  probe reads it, so the filtered chart colours its series as the unfiltered one does. */
@@ -1023,6 +1029,9 @@ function assemblePaneResult(
     onLoneFallback: (d: [number, number]) => void (hardDomainWithoutFallback = d),
   };
 
+  // A pinned area's visible stack extent (null when nothing is visible), kept for yNothingVisible.
+  let pinnedAreaExtent: { min: number; max: number } | null = null;
+
   // Value-axis reference markers, for the branches that fold them in so a marker stays visible.
   // The value axis is x on a horizontal chart, so annotations.xAxis plays the yAxis role there
   // (see assemblePlot's horizontal xAxis marker path), and annotations.yAxis plays none.
@@ -1102,7 +1111,7 @@ function assemblePaneResult(
       // all-negative area's ceiling is 0 (Ruling 70), as a bar's or a stack's is.
       auto:
         (xBounds
-          ? areaVisibleExtent(dataInScope, seriesNames, opts.stackOrder, xBounds)
+          ? (pinnedAreaExtent = areaVisibleExtent(dataInScope, seriesNames, opts.stackOrder, xBounds))
           : stackedExtent(dataInScope, areaStackKey)) ?? { min: 0, max: 0 },
       fold: markerYs,
     });
@@ -1136,6 +1145,13 @@ function assemblePaneResult(
     }
     hardDomain = resolveHardDomain({ min: policy.min, max: yMax, ...hardOpts, ...fittedOpenEnd(includeZero) });
   }
+
+  // Under a pinned x bound, nothing left visible to fit (see PaneResult.yNothingVisible). Every value
+  // the area branch folds in is in `yForAxis` too, so only its stack extent needs checking apart.
+  const yNothingVisible =
+    xBounds != null &&
+    !yForAxis.some((v) => Number.isFinite(v)) &&
+    (chartType !== "area" || pinnedAreaExtent == null);
 
   // Shared-mode small multiples: opts.yDomain is the ONE domain the orchestrator computed over
   // all in-scope rows. It overrides both the line auto-domain and the bar extent so every pane
@@ -1412,6 +1428,7 @@ function assemblePaneResult(
     ...(hardDomainWithoutFallback
       ? { yDomainWithoutFallback: niceDomain(hardDomainWithoutFallback, tickCount) }
       : {}),
+    ...(yNothingVisible ? { yNothingVisible: true as const } : {}),
     // Wrapped with the SAME tickLabel hook + ctx assemblePlot used internally for the in-frame
     // annotation label (yTickFallbackFmt) — this is what buildLegendItems passes through as
     // pane.formatValue for a keyed annotation's LEGEND row token. Left un-wrapped, the two would
