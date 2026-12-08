@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+## [1.22.0] - 2026-12-08
+
 ### Added
 - A neutral grey tonal scale (Style-Guide palette 0.3.0): `grey-50` … `grey-700`, alias `gray-*`,
   pure neutral at the hue tiers' lightness. Grey works anywhere a hue with a tonal scale does —
@@ -149,8 +151,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - No published figure's drawing changes, live or in the PNG: every new behaviour is gated on a new
   field, option or chart shape (`columns.facet` on a horizontal bar or stack was rejected before
   this release), and no golden SVG or export hash pin moved.
-- `dist/embed/live.js` grows from 1,118,806 to 1,148,770 bytes minified (+29,964, +2.7 %) and from
-  401,442 to 412,840 bytes gzipped (`gzip -c`; +11,398, +2.8 %), measured with `npm run build` at
+- `dist/embed/live.js` grows from 1,118,806 to 1,150,492 bytes minified (+31,686, +2.8 %) and from
+  401,442 to 413,569 bytes gzipped (`gzip -c`; +12,127, +3.0 %), measured with `npm run build` at
   main 475536c and on this branch once the validators moved to `dist/embed/validate.js`.
 - `onHover` and `tbl-hover` now fire on every chart type that hovers, not only band hovers: a host
   should read `ctx.kind` (see **Changed**).
