@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - `stub_depth` and `stub_role` on a table: a depth column (and an optional `heading` / `memo` role
   column) turns the stub into a row tree drawn in data order, with no group headings. A heading row
   draws empty cells. Validation names any row that breaks the tree. Absent, tables are unchanged.
+  With `sort: true`, a column sort keeps each subtree whole: a parent's children sort among
+  themselves, a memo stays beside its total, and a set of siblings with a blank or a heading keeps
+  data order.
 - `figure_marks` on a table: non-numeric cell texts (`n.a.`, `--`) that print verbatim but align as
   figures, not as left-aligned text. Absent, every non-numeric cell stays a text cell.
 - `format.panes` (`{ pane: FormatRule }`, merged over `format.default`) and per-pane `footnotes`

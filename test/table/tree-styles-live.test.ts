@@ -133,3 +133,42 @@ describe.skipIf(!HAS_BROWSER)("live row-tree styles in Chromium", () => {
     expect(p.rows.Total!.height - leaf).toBeCloseTo(-1, 0);
   });
 });
+
+describe.skipIf(!HAS_BROWSER)("live row-tree styles after a sort", () => {
+  // Total is drawn first, Other later; ascending on the column puts Other first.
+  const SORTED: TableSpec = { ...TREE, sort: true, emphasis_rows: [] };
+  const SORT_ROWS = [["Total", "0", "10"], ["A", "1", "4"], ["Other", "0", "2"], ["B", "1", "1"]]
+    .map(([row, depth, value]) => ({ row, depth, role: "", value, year: "2021" }) as unknown as TidyRow);
+
+  it("the rule follows DOM order: the new first top parent drops it, the old one takes it", async () => {
+    const page = await browser.newPage({ viewport: { width: 800, height: 900 } });
+    try {
+      await page.setContent(
+        `<!doctype html><html><head><style>${CHART_CSS}</style></head>` +
+          `<body style="margin:0;padding:20px"><div id="t" style="width:700px"></div>` +
+          `<script>${readFileSync(BUNDLE_PATH, "utf8")}</script></body></html>`,
+        { waitUntil: "load" },
+      );
+      await page.evaluate(({ spec, rows }) => {
+        const w = window as unknown as { BudgetLabChart: { mountTable: (el: Element, opts: unknown) => void } };
+        w.BudgetLabChart.mountTable(document.getElementById("t")!, { spec, rows, width: 700 });
+      }, { spec: SORTED, rows: SORT_ROWS });
+      const rules = (): Promise<Array<[string, string, string]>> => page.evaluate(() =>
+        Array.from(document.querySelectorAll("#t tbody tr[data-row]")).map((tr) => {
+          const cs = getComputedStyle(tr.querySelector("th")!);
+          return [tr.getAttribute("data-row")!, `${cs.borderTopStyle} ${cs.borderTopWidth}`, cs.paddingTop] as [string, string, string];
+        }));
+      const before = await rules();
+      expect(before.map((r) => r[0])).toEqual(["Total", "A", "Other", "B"]);
+      expect(before[0]![1]).not.toBe("solid 1px");
+      expect(before[2]!.slice(1)).toEqual(["solid 1px", "14px"]);
+      await page.click("#t thead th.tbl-table-sortable");
+      const after = await rules();
+      expect(after.map((r) => r[0])).toEqual(["Other", "B", "Total", "A"]);
+      expect(after[0]!.slice(1)).toEqual([before[0]![1], before[0]![2]]);
+      expect(after[2]!.slice(1)).toEqual(["solid 1px", "14px"]);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+});

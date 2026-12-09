@@ -3,7 +3,7 @@
 // rendering engine. Interactivity (sort, hover, sticky) is wired in Task 11.
 import type { TableSpec } from "../spec/table-types.js";
 import type { TidyRow } from "../data/index.js";
-import type { TableModel } from "./model.js";
+import type { TableModel, TreeNode } from "./model.js";
 import { buildTableModel } from "./model.js";
 import { layoutTable, layoutOptionsFromSpec } from "./layout.js";
 import { renderTableHtml, bodyRowOf, fillFootnoteListHtml } from "./render-html.js";
@@ -147,9 +147,65 @@ function buildTableDownloadActions(
 interface SortState { key: string | null; dir: "asc" | "desc" | null }
 
 /**
- * Wire live interactivity onto a freshly rendered table: sortable columns (within row groups),
- * column hover, and sticky classes. Called once per render — a rebuild in mountTable replaces the
- * table DOM, so this re-runs against the new elements each time. Listeners are tied to the live
+ * Sort a row tree (`stub_depth`), rows given in data order. The top-level rows and each parent's
+ * children sort by `valueOf`, each row moving with its whole subtree, so a group never splits or
+ * mixes with another. A sibling set sorts only when every member has a value; otherwise it keeps
+ * data order (the rows under it still sort). Ties keep data order.
+ *
+ * A memo travels with the nearest non-memo row above it at its depth that no shallower row has
+ * closed (the total it sits beside) and stays directly after that row's subtree. A memo with no
+ * such row (one above the first top-level row, or deeper than the row above it) keeps its slot
+ * among the rows under the same parent.
+ */
+function treeSortOrder<T>(
+  rows: Array<{ item: T; node: TreeNode }>,
+  valueOf: (item: T) => number | null,
+  dir: 1 | -1,
+): T[] {
+  interface Slot { item: T; i: number; value: number | null; fixed: boolean; children: Slot[]; memos: T[] }
+  const top: Slot[] = [];
+  // The open rows, shallowest first: depths strictly increase, so each depth has at most one.
+  const chain: Array<{ depth: number; slot: Slot }> = [];
+  const under = (depth: number): Slot[] => {
+    let host: Slot | undefined;
+    for (const c of chain) if (c.depth < depth) host = c.slot;
+    return host ? host.children : top;
+  };
+  rows.forEach(({ item, node }, i) => {
+    if (node.memo) {
+      const owner = chain.find((c) => c.depth === node.depth);
+      if (owner) owner.slot.memos.push(item);
+      else under(node.depth).push({ item, i, value: null, fixed: true, children: [], memos: [] });
+      return;
+    }
+    while (chain.length > 0 && chain[chain.length - 1]!.depth >= node.depth) chain.pop();
+    const slot: Slot = { item, i, value: valueOf(item), fixed: false, children: [], memos: [] };
+    under(node.depth).push(slot);
+    chain.push({ depth: node.depth, slot });
+  });
+
+  const out: T[] = [];
+  const emit = (set: Slot[]): void => {
+    const movable = set.filter((s) => !s.fixed);
+    const sorted = movable.every((s) => s.value != null)
+      ? [...movable].sort((a, b) => (a.value === b.value ? a.i - b.i : (a.value! - b.value!) * dir))
+      : movable;
+    let k = 0;
+    for (const s of set) {
+      const at = s.fixed ? s : sorted[k++]!;
+      out.push(at.item);
+      emit(at.children);
+      out.push(...at.memos);
+    }
+  };
+  emit(top);
+  return out;
+}
+
+/**
+ * Wire live interactivity onto a freshly rendered table: sortable columns (within row groups,
+ * or by subtree on a row tree), column hover, and sticky classes. Called once per render — a
+ * rebuild in mountTable replaces the table DOM, so this re-runs against the new elements each time. Listeners are tied to the live
  * elements, so none leak across re-renders. `sort` is OWNED BY THE CALLER's mount closure (like
  * the collapse set): it is read back and re-applied here, so the sort survives a rebuild.
  */
@@ -230,6 +286,13 @@ function attachTableInteractivity(
     return bodyRowOf(rowEl)?.cells[leafIdx]?.value ?? null;
   }
 
+  // A row tree (stub_depth) sorts by its structure, read from the model rows in data order. Every
+  // body <tr> of a tree table is a tree row (it draws no group rows); any other table sorts in runs.
+  const treeRows = originalOrder.map((el) => ({ item: el, node: bodyRowOf(el)?.tree }));
+  const tree = treeRows.length > 0 && treeRows.every((r) => r.node != null)
+    ? (treeRows as Array<{ item: HTMLElement; node: TreeNode }>)
+    : undefined;
+
   function applySort(): void {
     if (sort.key == null || sort.dir == null) {
       // Restore original order.
@@ -243,6 +306,11 @@ function attachTableInteractivity(
     const leafIdx = leafIndex.get(sort.key);
     if (leafIdx == null) return;
     const dir = sort.dir === "asc" ? 1 : -1;
+    if (tree) {
+      tbody.replaceChildren(...treeSortOrder(tree, (el) => valueFor(el, leafIdx), dir));
+      onReorder?.();
+      return;
+    }
 
     // Partition tbody children into runs of data rows separated by group rows (boundaries).
     // Sort each run stably in place, leaving group rows fixed.
