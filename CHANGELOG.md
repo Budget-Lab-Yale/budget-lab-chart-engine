@@ -16,8 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - `row_styles` on a table (`{ row: "bold" | "italic" | "bold-italic" }`): styles one exceptional
   row, label and values, live and in the PNG export, with no tint. Hierarchy is shown by
   `stub_depth`, not by this. Absent, tables are unchanged.
-- `figure_marks` on a table: non-numeric cell texts (`n.a.`, `--`) that print verbatim but align as
-  figures, not as left-aligned text. Absent, every non-numeric cell stays a text cell.
+- `figure_marks` on a table, on by default: a standard set of non-numeric cell texts (`n.a.`, `--`,
+  `*`, `(D)` and others) prints verbatim but aligns as a figure, not as left-aligned text, in a
+  column that holds numbers. An array adds marks; `false` turns them off. In a column with no
+  number a mark stays a text cell, so text columns are unchanged.
 - `format.panes` (`{ pane: FormatRule }`, merged over `format.default`) and per-pane `footnotes`
   (`{ pane: { key: text } }`) on a multi-pane table, so panes in different units share one spec and
   each pane lists only its own notes. The PNG export lists the union. Specs without them are
@@ -37,6 +39,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - Tables with two or more group columns in `stub`: a nested group heading (and its caret and note)
   now indents one step per level on screen, as the PNG export already drew it. It sat flush left with
   the top-level heading. Top-level headings are unchanged, and no published table has nested groups.
+
+### Upgrading
+- **Standard figure marks** (`budget-lab-charts` at main 3142ae6, every `table.yaml`, 22 tables,
+  each pane's model built with marks on and with `figure_marks: false`): one cell changes.
+  `charts/articles/2026/12/blsmm-november-2026-baseline/budget-outlook`, column `FY2026 (actual)`,
+  row "Cumulative total deficit from FY2027": its `n.a.` becomes a figure cell (`is-num`, not
+  `is-text`) because the column holds numbers. The column has `column_align: center`, so it stays
+  centred, live and in the PNG; the table's export SVG is byte-identical with marks on and off. It
+  was the table's only text cell, so the live table no longer draws a second time once the webfont
+  loads (that redraw floors `column_width` at a text cell's widest word, and `n.a.` is narrower
+  than its 68 px column). The appendix tables of `revenue-potential-top-taxes` keep their `—`
+  cells as text, since those columns hold no numbers. No golden moved.
 
 ## [1.22.0] - 2026-12-08
 

@@ -103,8 +103,10 @@ export interface TableSpec {
   /** Row label (raw CSV value, as emphasis_rows) → a whole-row style, label and values, no tint.
    *  For an exceptional row; hierarchy is shown by `stub_depth`. */
   row_styles?: Record<string, "bold" | "italic" | "bold-italic">;
-  /** Non-numeric cell texts (exact, after trimming) that align as figures instead of as text. */
-  figure_marks?: string[];
+  /** Non-numeric cell texts (exact, after trimming) that align as figures instead of as text, in a
+   *  column that holds numbers. Absent or `true`: the standard set (STANDARD_FIGURE_MARKS); `false`:
+   *  none; an array: the standard set plus the array. */
+  figure_marks?: boolean | string[];
   /** CSV column name holding per-cell emphasis flag (boolean-like: "yes"/"1"/"true"). */
   emphasis_column?: string;
   /** Footnote key → text (e.g. { "a": "revised", "b": "estimate" }), or, on a multi-pane table,

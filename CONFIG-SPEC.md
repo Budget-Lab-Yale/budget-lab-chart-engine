@@ -2071,14 +2071,15 @@ by a repeated leaf value applies to every leaf sharing that value.
 | `sign_color` | boolean | Apply sign coloring to all cells (overridable per `FormatRule.signColor`). |
 
 Non-numeric, non-empty values render verbatim as left-aligned **text cells** (no number
-formatting); `column_align` overrides the alignment. In a text cell a **marker glyph stays on the
+formatting), except a mark (`figure_marks`, below) in a column that holds numbers;
+`column_align` overrides the alignment. In a text cell a **marker glyph stays on the
 line of the word it annotates**: the space after a triangle (`▲ ▼ △ ▽ ▶ ◀` and their small forms,
 U+25B2 to U+25C5) and the space before a lone trailing `°`, `†` or `‡` render as a no-break space,
 so `▲ Income` and `estates °` never wrap apart. Text without those glyphs is untouched.
 
 | field | type | notes |
 |---|---|---|
-| `figure_marks` | array | Non-numeric cell texts that align as **figures**, not as text: `["n.a.", "--", "*"]`. A cell whose trimmed text equals an entry exactly (case counts) is printed verbatim and aligned as a number is, and does not make its column a text column. Absent, every non-numeric cell is a text cell, as above. |
+| `figure_marks` | boolean \| array | Non-numeric cell texts (marks) that align as **figures**, not as text. Absent or `true`, the standard set: `*`, `**`, `-`, `--`, `—`, `–`, `~`, `n.a.`, `N/A`, `NA`, `n/a`, `(D)`, `(X)`, `(Z)`, `§`, `†`, `¶`. An array adds its texts to the standard set (`["‡"]`); `false` turns marks off, so every non-numeric cell is a text cell. A cell whose trimmed text equals a mark exactly (case counts) is printed verbatim and, in a column that holds at least one number, aligned as a number is, on screen and in the PNG export; it does not make its column a text column. A number such as `-5` stays a number. In a column with no number (only text, marks or blanks) a mark is a text cell, as above. |
 
 ### Cells, footnotes & emphasis
 

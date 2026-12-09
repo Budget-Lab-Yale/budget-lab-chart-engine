@@ -96,6 +96,17 @@ function glueMarkers(s: string): string {
   return s.replace(LEADING_MARKER, "$1\u00a0").replace(TRAILING_MARKER, "$1\u00a0$2");
 }
 
+/** The cell texts that align as figures when `figure_marks` is absent or `true`; an array adds to
+ *  them, `false` turns marks off. */
+export const STANDARD_FIGURE_MARKS: readonly string[] = [
+  "*", "**", "-", "--", "\u2014", "\u2013", "~", "n.a.", "N/A", "NA", "n/a", "(D)", "(X)", "(Z)", "\u00a7", "\u2020", "\u00b6",
+];
+
+function figureMarkSet(opt: TableSpec["figure_marks"]): Set<string> {
+  if (opt === false) return new Set();
+  return new Set([...STANDARD_FIGURE_MARKS, ...(Array.isArray(opt) ? opt : [])]);
+}
+
 /** The spec one pane draws with. Where every row shares one `pane` value, `format.panes[pane]`
  *  merges over `format.default`, and a per-pane `footnotes[pane]` map is that pane's list. Rows of
  *  several panes, or no pane: per-pane maps are dropped, never printed as objects. A spec with
@@ -402,8 +413,9 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
     return style != null ? { style } : {};
   };
   // figure_marks: exact cell texts that align as figures (centred, like a number) instead of as
-  // left-aligned text.
-  const figureMarks = new Set(spec.figure_marks ?? []);
+  // left-aligned text, in a column that holds numbers (see the text-column pass below).
+  const figureMarks = figureMarkSet(spec.figure_marks);
+  const markCells = new Set<Cell>();
 
   const buildCells = (path: string[], groupPath: string[], label: string): Cell[] => {
     const inner = cellIndex.get(path.join(SEP));
@@ -424,6 +436,7 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
       const rule = resolveFormat({ leafKey: leaf.lastValue, groupKeys: groupPath, rowLabel: label, spec });
       const text = isMark ? rawTrim : isText ? glueMarkers(rawTrim) : formatCell(value, rule);
       const cell: Cell = isText ? { value: null, text, isText: true } : { value, text };
+      if (isMark) markCells.add(cell);
 
       // Emphasis: row in emphasis_rows OR emphasis_column truthy on the source row.
       const colEmph = spec.emphasis_column && r ? isTruthy(r[spec.emphasis_column]) : false;
@@ -527,17 +540,20 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
     : [];
 
   // Mark a leaf as a text column when all its non-empty cells are text (no numbers) — drives
-  // left alignment of both the cells and the column header.
+  // left alignment of both the cells and the column header. A mark aligns as a figure only in a
+  // column that holds a number; elsewhere it is built as a text cell exactly as with marks off,
+  // so a text column's dash stays left-aligned text.
   leaves.forEach((leaf, i) => {
-    let hasText = false;
-    let hasNum = false;
-    for (const b of body) {
-      if (b.kind !== "row") continue;
-      const c = b.row.cells[i];
-      if (c?.isText) hasText = true;
-      else if (c && c.value != null) hasNum = true;
+    const cells = body.flatMap((b) => (b.kind === "row" && b.row.cells[i] ? [b.row.cells[i]!] : []));
+    const hasNum = cells.some((c) => c.value != null);
+    if (!hasNum) {
+      for (const c of cells) {
+        if (!markCells.has(c)) continue;
+        c.text = glueMarkers(c.text);
+        c.isText = true;
+      }
     }
-    if (hasText && !hasNum) leaf.isText = true;
+    if (!hasNum && cells.some((c) => c.isText)) leaf.isText = true;
   });
 
   return {

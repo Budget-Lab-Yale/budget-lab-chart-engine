@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 //
-// Opt-in table options: figure_marks, format.panes, per-pane footnotes and pane_column_width.
+// Table options: figure_marks (on by default), and the opt-in format.panes, per-pane footnotes and pane_column_width.
 // Each test checks the option against the same spec without it, so a test fails if the option
 // does nothing, and the spec without it must keep its existing shape.
 //
 // Text measurement: getContext is stubbed to null, so every measurer uses the
 // `s.length * fontPx * 0.6` fallback (src/table/measure.ts).
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { buildTableModel } from "../../src/table/model";
+import { buildTableModel, STANDARD_FIGURE_MARKS } from "../../src/table/model";
 import { layoutTable, layoutOptionsFromSpec } from "../../src/table/layout";
 import { renderTableHtml } from "../../src/table/render-html";
 import { buildTableExportSvg } from "../../src/embed/export-table-png";
@@ -34,19 +34,94 @@ const R = (grp: string, row: string, value: string, extra: Record<string, string
 
 describe("figure_marks", () => {
   const rows = [R("G", "A", "n.a."), R("G", "B", "5")];
+  const cellsOf = (m: ReturnType<typeof buildTableModel>) =>
+    m.body.flatMap((b) => (b.kind === "row" ? [b.row.cells[0]!] : []));
 
-  it("without it a non-numeric cell is a left-aligned text cell", () => {
+  it("by default a standard mark in a column of numbers is kept verbatim and aligned as a figure", () => {
     const m = buildTableModel(base, rows);
-    const a = m.body[1]!;
-    expect(a.kind === "row" && a.row.cells[0]!.isText).toBe(true);
-  });
-
-  it("a listed text is kept verbatim and aligned as a figure", () => {
-    const m = buildTableModel({ ...base, figure_marks: ["n.a."] }, rows);
-    const a = m.body[1]!;
-    expect(a.kind === "row" && a.row.cells[0]).toEqual({ value: null, text: "n.a." });
+    expect(cellsOf(m)[0]).toEqual({ value: null, text: "n.a." });
     // The column stays a numeric column (not a text column) and centres the mark.
     expect(m.leaves[0]!.isText).toBeFalsy();
+    expect(buildTableModel({ ...base, figure_marks: true }, rows)).toEqual(m);
+  });
+
+  it("figure_marks: false makes every non-numeric cell a text cell", () => {
+    const m = buildTableModel({ ...base, figure_marks: false }, rows);
+    expect(cellsOf(m)[0]).toEqual({ value: null, text: "n.a.", isText: true });
+  });
+
+  it("an array adds marks to the standard set", () => {
+    const m = buildTableModel({ ...base, figure_marks: ["\u2021"] }, [...rows, R("G", "C", "\u2021")]);
+    expect(cellsOf(m)).toEqual([{ value: null, text: "n.a." }, { value: 5, text: "5" }, { value: null, text: "\u2021" }]);
+    // Without the array the added text is a text cell.
+    expect(cellsOf(buildTableModel(base, [...rows, R("G", "C", "\u2021")]))[2]!.isText).toBe(true);
+  });
+
+  it("a mark matches the trimmed text exactly, case included", () => {
+    const m = buildTableModel(base, [R("G", "A", "  n.a. "), R("G", "B", "N.A."), R("G", "C", "5")]);
+    expect(cellsOf(m).slice(0, 2)).toEqual([{ value: null, text: "n.a." }, { value: null, text: "N.A.", isText: true }]);
+  });
+
+  it("every standard mark aligns as a figure in a column of numbers", () => {
+    expect(STANDARD_FIGURE_MARKS).toEqual(["*", "**", "-", "--", "\u2014", "\u2013", "~", "n.a.", "N/A", "NA", "n/a",
+      "(D)", "(X)", "(Z)", "\u00a7", "\u2020", "\u00b6"]);
+    for (const mark of STANDARD_FIGURE_MARKS) {
+      const m = buildTableModel(base, [R("G", "A", mark), R("G", "B", "5")]);
+      expect(cellsOf(m)[0], mark).toEqual({ value: null, text: mark });
+    }
+  });
+
+  it("a negative number still parses as a number, not as the mark -", () => {
+    const m = buildTableModel(base, [R("G", "A", "-5"), R("G", "B", "-")]);
+    expect(cellsOf(m)).toEqual([{ value: -5, text: "-5" }, { value: null, text: "-" }]);
+  });
+
+  it("in a column whose other cells are all text a mark stays a text cell, as with marks off", () => {
+    // The revenue-potential appendix shape: prose cells with glued marker glyphs, and a dash.
+    const text = [R("G", "A", "\u25B2 Base grows"), R("G", "B", "\u2014"), R("G", "C", "estates \u2020")];
+    const m = buildTableModel(base, text);
+    expect(cellsOf(m)).toEqual([
+      { value: null, text: "\u25B2\u00a0Base grows", isText: true },
+      { value: null, text: "\u2014", isText: true },
+      { value: null, text: "estates\u00a0\u2020", isText: true },
+    ]);
+    expect(m.leaves[0]!.isText).toBe(true);
+    expect(m).toEqual(buildTableModel({ ...base, figure_marks: false }, text));
+    // An added mark with a space gets its marker glyph glued there too.
+    const added = buildTableModel({ ...base, figure_marks: ["see †"] }, [...text, R("G", "D", "see †")]);
+    expect(cellsOf(added)[3]).toEqual({ value: null, text: "see †", isText: true });
+  });
+
+  it("a column of marks and blanks only holds no numbers, so its marks stay text cells", () => {
+    const marks = [R("G", "A", "n.a."), R("G", "B", ""), R("G", "C", "--")];
+    const m = buildTableModel(base, marks);
+    expect(cellsOf(m)[0]).toEqual({ value: null, text: "n.a.", isText: true });
+    expect(m.leaves[0]!.isText).toBe(true);
+    expect(m).toEqual(buildTableModel({ ...base, figure_marks: false }, marks));
+  });
+
+  it("the rule is per column: a mark beside a text column still aligns as a figure", () => {
+    const two: TableSpec = { ...base, header: ["col"] };
+    const r = (row: string, col: string, value: string) => ({ grp: "G", row, col, value }) as unknown as TidyRow;
+    const m = buildTableModel(two, [r("A", "num", "n.a."), r("B", "num", "5"), r("A", "txt", "n.a."), r("B", "txt", "words")]);
+    const a = m.body[1]!;
+    expect(a.kind === "row" && a.row.cells).toEqual([{ value: null, text: "n.a." }, { value: null, text: "n.a.", isText: true }]);
+  });
+
+  it("the live table and the PNG export both centre the mark as a figure", () => {
+    // The budget-outlook shape: one n.a. among numbers, centre-aligned column.
+    const spec: TableSpec = { ...base, column_align: "center" };
+    const live = (s: TableSpec) => {
+      const model = buildTableModel(s, rows);
+      const layout = layoutTable(model, { measureText: (t: string) => t.length * 7, ...layoutOptionsFromSpec(s) });
+      return renderTableHtml(model, layout, document, s).querySelector("tbody td")!.className;
+    };
+    expect(live(spec)).toBe("is-num is-align-center");
+    expect(live({ ...spec, figure_marks: false })).toBe("is-text is-align-center");
+    const exported = (s: TableSpec) =>
+      Array.from(buildTableExportSvg(s, rows).querySelectorAll("text")).find((t) => t.textContent === "n.a.")!;
+    expect(exported(base).getAttribute("text-anchor")).toBe("middle");
+    expect(exported({ ...base, figure_marks: false }).getAttribute("text-anchor")).toBe("start");
   });
 });
 
@@ -95,7 +170,8 @@ describe("validation of the table options", () => {
   it("accepts each option and rejects a wrong type", () => {
     const ok: TableSpec = { ...base, figure_marks: ["n.a."], pane_column_width: true };
     expect(validateTableSpec(ok).valid).toBe(true);
-    for (const bad of [{ figure_marks: "n.a." }, { pane_column_width: "yes" }]) {
+    for (const fm of [true, false]) expect(validateTableSpec({ ...base, figure_marks: fm }).valid).toBe(true);
+    for (const bad of [{ figure_marks: "n.a." }, { figure_marks: [1] }, { pane_column_width: "yes" }]) {
       expect(validateTableSpec({ ...base, ...bad }).valid).toBe(false);
     }
   });
