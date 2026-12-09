@@ -87,7 +87,35 @@ function glueMarkers(s: string): string {
   return s.replace(LEADING_MARKER, "$1\u00a0").replace(TRAILING_MARKER, "$1\u00a0$2");
 }
 
-export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
+/** The spec one pane draws with. Where every row shares one `pane` value, `format.panes[pane]`
+ *  merges over `format.default`, and a per-pane `footnotes[pane]` map is that pane's list. Rows of
+ *  several panes, or no pane: per-pane maps are dropped, never printed as objects. A spec with
+ *  neither returns unchanged. */
+function paneSpec(spec: TableSpec, rows: TidyRow[]): TableSpec {
+  const fn = spec.footnotes;
+  const fp = spec.format?.panes;
+  const nested = fn != null && Object.values(fn).some((v) => v != null && typeof v === "object");
+  if (!nested && fp == null) return spec;
+  const vals = spec.pane == null ? [] : [...new Set(rows.map((r) => String(r[spec.pane!] ?? "")))];
+  const pane = vals.length === 1 ? vals[0]! : null;
+  const out: TableSpec = { ...spec };
+  if (fp != null) {
+    const own = pane == null ? undefined : ownValue(fp, pane);
+    const { panes: _panes, ...rest } = spec.format!;
+    out.format = own ? { ...rest, default: { ...(rest.default ?? {}), ...own } } : rest;
+  }
+  if (nested) {
+    const own = pane == null ? undefined : ownValue(fn!, pane);
+    const flat: Record<string, string> = {};
+    if (own != null && typeof own === "object") Object.assign(flat, own);
+    else for (const [k, v] of Object.entries(fn!)) if (typeof v === "string") flat[k] = v;
+    out.footnotes = flat;
+  }
+  return out;
+}
+
+export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel {
+  const spec = paneSpec(specIn, rows);
   const stubCols = spec.stub.map(colOf);
   const headerCols = spec.header;
 
@@ -331,48 +359,55 @@ export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
   const body: TableModel["body"] = [];
   const emittedGroup = new Set<string>();
   const emphasisRows = new Set(spec.emphasis_rows ?? []);
+  // Opt-in row-tree options (all absent ⇒ the loop below behaves exactly as before).
+  // skip_blank_groups: a blank group value is no group (no heading, no indent level), so a column
+  // that is blank for some rows agrees with one left out of `stub` altogether.
+  const skipBlank = spec.skip_blank_groups === true;
+  const groupPathOf = (p: string[]): string[] => {
+    const g = p.slice(0, -1);
+    return skipBlank ? g.filter((v) => v !== "") : g;
+  };
+  // banner_rows: the named row draws in its group heading's place, at the heading's level, and every
+  // other row of the group (sub-groups included) one level under it. A group with a group_note keeps
+  // its heading, which is where the note draws.
+  const bannerRows = spec.banner_rows ?? {};
+  // memo_rows: a row of a group folded by banner_rows or heading_rows that stays at the folded
+  // row's level, beside the total rather than under it.
+  const memoRows = new Set(spec.memo_rows ?? []);
+  // heading_rows: the group heading draws as a bold stub row with empty cells at the heading's
+  // level, its rows one level under it. banner_rows wins where both name a group.
+  const headingRows = new Set(spec.heading_rows ?? []);
+  // figure_marks: exact cell texts that align as figures (centred, like a number) instead of as
+  // left-aligned text.
+  const figureMarks = new Set(spec.figure_marks ?? []);
+  const consumed = new Set<string>();
+  const folded = new Set<string>();
+  // stub_em_indent: a display label's leading run of U+2003 EM SPACE becomes indent levels, so a
+  // label that wraps starts every line at the same place.
+  const indented = (display: string): { label: string; extra: number } => {
+    if (spec.stub_em_indent !== true) return { label: display, extra: 0 };
+    const run = /^\u2003+/.exec(display);
+    return run ? { label: display.slice(run[0].length), extra: run[0].length } : { label: display, extra: 0 };
+  };
 
-  for (const path of stubPaths) {
-    const groupPath = path.slice(0, -1);
-    const label = path[path.length - 1] ?? "";
-
-    // Emit group entries for any not-yet-emitted group level (nested -> one per level).
-    for (let lvl = 0; lvl < groupPath.length; lvl++) {
-      const gLabel = groupPath[lvl] ?? "";
-      const gKey = groupPath.slice(0, lvl + 1).join(SEP);
-      if (!emittedGroup.has(gKey)) {
-        emittedGroup.add(gKey);
-        // Display label may be overridden in the spec (so math/markup can live in YAML); the raw
-        // CSV value `gLabel` stays the key for group_notes, format.groups, and collapsible matching.
-        const group: RowGroup = {
-          label: ownValue(spec.group_labels, gLabel) ?? gLabel,
-          level: lvl,
-          key: groupKeyToken(groupPath.slice(0, lvl + 1)),
-          parents: groupPath.slice(0, lvl).map((_, i) => groupKeyToken(groupPath.slice(0, i + 1))),
-          collapsed: resolveCollapsedDefault(gLabel, spec.collapsible),
-        };
-        const note = ownValue(spec.group_notes, gLabel);
-        if (note != null) group.note = note;
-        body.push({ kind: "group", group });
-      }
-    }
-
-    // Build the row's cells aligned to leaves.
+  const buildCells = (path: string[], groupPath: string[], label: string): Cell[] => {
     const inner = cellIndex.get(path.join(SEP));
-    const cells: Cell[] = leaves.map((leaf) => {
+    return leaves.map((leaf) => {
       const r = inner?.get(leaf.path.join(SEP));
       const raw = r ? r[spec.value] : undefined;
       const value = parseValue(raw);
       const rawTrim = raw?.trim() ?? "";
+      // A figure_marks text is kept verbatim and aligned as a figure (a null numeric cell).
+      const isMark = value == null && rawTrim !== "" && figureMarks.has(rawTrim);
       // A non-empty, non-numeric value is a text cell: kept verbatim, left-aligned, no number
       // formatting or sign coloring. Blank/missing stays a null numeric cell.
-      const isText = value == null && rawTrim !== "";
+      const isText = value == null && rawTrim !== "" && !isMark;
       // format.columns is author-facing (authors write the leaf VALUE, e.g. "% of GDP"), so it must
       // resolve against lastValue, not the possibly-suffixed `key` — matching header_labels/
       // column_labels/sublabels/column_order, all of which resolve against lastValue too. A format
       // rule keyed by a repeated leaf value applies to every leaf sharing that value.
       const rule = resolveFormat({ leafKey: leaf.lastValue, groupKeys: groupPath, rowLabel: label, spec });
-      const text = isText ? glueMarkers(rawTrim) : formatCell(value, rule);
+      const text = isMark ? rawTrim : isText ? glueMarkers(rawTrim) : formatCell(value, rule);
       const cell: Cell = isText ? { value: null, text, isText: true } : { value, text };
 
       // Emphasis: row in emphasis_rows OR emphasis_column truthy on the source row.
@@ -393,15 +428,97 @@ export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
       if (sign !== 0) cell.signClass = sign > 0 ? "pos" : "neg";
       return cell;
     });
+  };
+
+  for (const path of stubPaths) {
+    // A banner row already drawn in its group heading's place.
+    if (consumed.has(path.join(SEP))) continue;
+    const groupPath = groupPathOf(path);
+    const label = path[path.length - 1] ?? "";
+
+    // Emit group entries for any not-yet-emitted group level (nested -> one per level).
+    for (let lvl = 0; lvl < groupPath.length; lvl++) {
+      const gLabel = groupPath[lvl] ?? "";
+      const gKey = groupPath.slice(0, lvl + 1).join(SEP);
+      if (!emittedGroup.has(gKey)) {
+        emittedGroup.add(gKey);
+        const up = groupPath.slice(0, lvl);
+        const hasNote = ownValue(spec.group_notes, gLabel) != null;
+        const bannerLabel = hasNote ? undefined : ownValue(bannerRows, gLabel);
+        if (bannerLabel != null) {
+          const own = groupPath.slice(0, lvl + 1);
+          const hit = stubPaths.find((p) => {
+            const gp = groupPathOf(p);
+            return (p[p.length - 1] ?? "") === bannerLabel && gp.length === own.length && gp.every((g, i) => g === own[i]);
+          });
+          if (hit) {
+            consumed.add(hit.join(SEP));
+            folded.add(gKey);
+            const shown = indented(ownValue(spec.row_labels, bannerLabel) ?? bannerLabel);
+            body.push({
+              kind: "row",
+              row: {
+                stubPath: hit,
+                label: shown.label,
+                level: lvl + shown.extra,
+                groupKeys: up,
+                groupTokens: up.map((_, i) => groupKeyToken(up.slice(0, i + 1))),
+                cells: buildCells(hit, up, bannerLabel),
+                ...(emphasisRows.has(bannerLabel) ? { emphasis: true } : {}),
+              },
+            });
+            continue;
+          }
+        }
+        if (!hasNote && headingRows.has(gLabel)) {
+          folded.add(gKey);
+          body.push({
+            kind: "row",
+            row: {
+              stubPath: groupPath.slice(0, lvl + 1),
+              label: ownValue(spec.group_labels, gLabel) ?? gLabel,
+              level: lvl,
+              groupKeys: up,
+              groupTokens: up.map((_, i) => groupKeyToken(up.slice(0, i + 1))),
+              cells: leaves.map(() => ({ value: null, text: "" })),
+              emphasis: true,
+            },
+          });
+          continue;
+        }
+        // Display label may be overridden in the spec (so math/markup can live in YAML); the raw
+        // CSV value `gLabel` stays the key for group_notes, format.groups, and collapsible matching.
+        const group: RowGroup = {
+          label: ownValue(spec.group_labels, gLabel) ?? gLabel,
+          level: lvl,
+          key: groupKeyToken(groupPath.slice(0, lvl + 1)),
+          parents: groupPath.slice(0, lvl).map((_, i) => groupKeyToken(groupPath.slice(0, i + 1))),
+          collapsed: resolveCollapsedDefault(gLabel, spec.collapsible),
+        };
+        const note = ownValue(spec.group_notes, gLabel);
+        if (note != null) group.note = note;
+        body.push({ kind: "group", group });
+      }
+    }
+
+    // This path may be the banner row just drawn in its group heading's place.
+    if (consumed.has(path.join(SEP))) continue;
+
+    // Build the row's cells aligned to leaves.
+    const cells: Cell[] = buildCells(path, groupPath, label);
+
+    // A memo row of a folded group stays at the folded row's level.
+    const isMemo = memoRows.has(label) && groupPath.length > 0 && folded.has(groupPath.join(SEP));
+    // Display label may be overridden in the spec; raw `label` (above) stays the key for
+    // emphasis_rows, format.rows, and row_order.
+    const shown = indented(ownValue(spec.row_labels, label) ?? label);
 
     body.push({
       kind: "row",
       row: {
         stubPath: path,
-        // Display label may be overridden in the spec; raw `label` (above) stays the key for
-        // emphasis_rows, format.rows, and row_order.
-        label: ownValue(spec.row_labels, label) ?? label,
-        level: groupPath.length,
+        label: shown.label,
+        level: groupPath.length - (isMemo ? 1 : 0) + shown.extra,
         groupKeys: groupPath,
         groupTokens: groupPath.map((_, i) => groupKeyToken(groupPath.slice(0, i + 1))),
         cells,
@@ -413,8 +530,9 @@ export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
     });
   }
 
+  // paneSpec() leaves only string values.
   const footnotes = spec.footnotes
-    ? Object.entries(spec.footnotes).map(([marker, text]) => ({ marker, text }))
+    ? Object.entries(spec.footnotes).map(([marker, text]) => ({ marker, text: text as string }))
     : [];
 
   // Mark a leaf as a text column when all its non-empty cells are text (no numbers) — drives

@@ -28,7 +28,10 @@ function richStrings(spec: TableSpec): Array<{ where: string; value: string }> {
   for (const e of spec.stub ?? []) if (typeof e !== "string") add("stub.label", e.label);
   for (const rec of ["column_labels", "row_labels", "group_labels", "header_labels", "sublabels", "group_notes", "pane_titles", "footnotes"] as const) {
     const m = spec[rec];
-    if (m) for (const [k, v] of Object.entries(m)) add(`${rec}.${k}`, v);
+    if (m) for (const [k, v] of Object.entries(m)) {
+      if (v != null && typeof v === "object") for (const [k2, v2] of Object.entries(v)) add(`${rec}.${k}.${k2}`, v2);
+      else add(`${rec}.${k}`, v);
+    }
   }
   return out;
 }

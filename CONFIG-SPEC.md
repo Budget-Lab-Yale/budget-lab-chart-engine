@@ -2031,6 +2031,7 @@ by a repeated leaf value applies to every leaf sharing that value.
 | `format.columns` | object | `{ <leafKey>: FormatRule }`. |
 | `format.groups` | object | `{ <groupValue>: FormatRule }`. |
 | `format.rows` | object | `{ <rowLabel>: FormatRule }`. |
+| `format.panes` | object | Multi-pane tables (`pane`): `{ <paneValue>: FormatRule }`, merged over `format.default` for that pane's cells, so a pane of percentages and a pane of dollars can share one spec. `columns`, `groups` and `rows` still override it. Ignored on a table without `pane`. |
 | `sign_color` | boolean | Apply sign coloring to all cells (overridable per `FormatRule.signColor`). |
 
 Non-numeric, non-empty values render verbatim as left-aligned **text cells** (no number
@@ -2039,15 +2040,28 @@ line of the word it annotates**: the space after a triangle (`▲ ▼ △ ▽ �
 U+25B2 to U+25C5) and the space before a lone trailing `°`, `†` or `‡` render as a no-break space,
 so `▲ Income` and `estates °` never wrap apart. Text without those glyphs is untouched.
 
+| field | type | notes |
+|---|---|---|
+| `figure_marks` | array | Non-numeric cell texts that align as **figures**, not as text: `["n.a.", "--", "*"]`. A cell whose trimmed text equals an entry exactly (case counts) is printed verbatim and aligned as a number is, and does not make its column a text column. Absent, every non-numeric cell is a text cell, as above. |
+
 ### Cells, footnotes & emphasis
 
 | field | type | notes |
 |---|---|---|
 | `emphasis_rows` | array | Row labels to render bold/highlighted — styles the **whole row, including the stub** (row label cell), identically in HTML and PNG export. |
 | `emphasis_column` | string | CSV column holding a per-cell emphasis flag (`yes`/`1`/`true`). A column the data lacks is a validation error. |
-| `footnotes` | object | `{ <key>: "text" }` (e.g. `{ a: "revised" }`); rendered as a list below the table. |
+| `footnotes` | object | `{ <key>: "text" }` (e.g. `{ a: "revised" }`); rendered as a list below the table. On a multi-pane table (`pane`) a value may instead be a map, `{ <paneValue>: { <key>: "text" } }`: each pane then uses only its own map, so two panes can give the same key different text. The figure-level list, on screen and in the PNG export, is the union of the panes' notes in pane order, the first text for a key that repeats. On a table without `pane` the per-pane maps are ignored, and only the plain `"text"` entries are listed. |
 | `footnote_column` | string | CSV column holding per-cell footnote keys (space- or comma-separated). A column the data lacks is a validation error. |
 | `group_notes` | object | `{ <groupValue>: "note" }` — an italic note under a row-group heading. |
+
+**Row tree options.** These change how stub groups nest. Each is off unless set.
+
+| field | type | notes |
+|---|---|---|
+| `skip_blank_groups` | boolean | A blank group value is no group: it draws no heading and adds no indent level, so its rows sit at the level of the groups beside them. Use it when a group column is filled for some rows and blank for others (a total above several groups). Default false, where a blank value draws a heading with no text. |
+| `banner_rows` | object | `{ <groupValue>: <rowLabel> }`: the group's own total row. That row draws in the group heading's place, at the heading's level, and every other row of the group, sub-groups included, draws one level under it. Keys are the raw CSV values. A group with a `group_notes` entry keeps its heading, where the note draws. A group with no row of that label in it keeps its heading. A folded group has no heading, so `collapsible` does not apply to it. |
+| `heading_rows` | array | Group values whose heading draws as a bold, highlighted stub row with empty cells, at the heading's level, with the group's rows one level under it: one tree, no heading band. The row's label follows `group_labels`. A group with a `group_notes` entry keeps its heading, and `banner_rows` wins where both name a group. |
+| `memo_rows` | array | Row labels (raw CSV values) that stay at the level of a group folded by `banner_rows` or `heading_rows`, beside the total rather than under it. No effect on a row of a group that is not folded. |
 
 ### Layout & interactivity
 
@@ -2056,8 +2070,10 @@ so `▲ Income` and `estates °` never wrap apart. Text without those glyphs is 
 | `stub_width` | number | Px width for the stub (row-label) column. Overrides the computed width. The width holds while the table is at least as wide as its space (the card on screen, the 480 px content width of the PNG export); a narrower single table is stretched to fill that space, and the stub widens in proportion with the data columns. A multi-pane table keeps its stub at this width. |
 | `stub_min_width` | number | Minimum stub width — a floor on the auto-sized width, or (with `stub_wrap`) the width labels wrap toward. |
 | `stub_wrap` | boolean | Allow row labels to wrap onto multiple lines so the stub can be narrower than the longest label. Default false. |
+| `stub_em_indent` | boolean | Read a row label's leading run of U+2003 EM SPACE characters as indent levels: the spaces are removed from the displayed label and each adds one indent step (14 px) on top of the row's group level, on screen and in the PNG export. A label that wraps then starts every line at the same place. Keys (`emphasis_rows`, `format.rows`, `row_order`) still use the raw label. Default false, where the spaces print as text. |
 | `stub_nowrap` | boolean | Keep row labels on one line (the stub is sized to the longest). Default false. |
-| `column_width` | number \| object | Px width for data columns: one number for all, or `{ <leafKey>: px }`. The width holds while the table is at least as wide as its space (the card on screen, the 480 px content width of the PNG export); a narrower single table is stretched to fill that space, and every column widens in proportion. A multi-pane table's PNG stretches its data columns the same way, but on screen a multi-pane table does not size its data columns by these widths: they split the width beside the row-label column equally. On a single table, and in the PNG export of any table, a column whose cells wrap (text cells, or any cell under `column_wrap`) is never narrower than its widest word plus padding: a narrower width is raised to fit that word, so a word is never split across lines on screen or run into the next column in the PNG export. Likewise a banner wider than the columns it spans widens them to fit it, past this width. A triangle or trailing marker counts as part of the word it is attached to (see text cells above). The table can then be wider than its frame; it scrolls horizontally (pin the row labels with `sticky.firstColumn`). A multi-pane table on screen has neither floor: its equal shares do not widen past the card, so a word wider than its share breaks across lines, and a banner wider than the columns it spans does not widen them. |
+| `column_width` | number \| object | Px width for data columns: one number for all, or `{ <leafKey>: px }`. The width holds while the table is at least as wide as its space (the card on screen, the 480 px content width of the PNG export); a narrower single table is stretched to fill that space, and every column widens in proportion. A multi-pane table's PNG stretches its data columns the same way, but on screen a multi-pane table does not size its data columns by these widths: they split the width beside the row-label column equally (set `pane_column_width` to keep them). On a single table, and in the PNG export of any table, a column whose cells wrap (text cells, or any cell under `column_wrap`) is never narrower than its widest word plus padding: a narrower width is raised to fit that word, so a word is never split across lines on screen or run into the next column in the PNG export. Likewise a banner wider than the columns it spans widens them to fit it, past this width. A triangle or trailing marker counts as part of the word it is attached to (see text cells above). The table can then be wider than its frame; it scrolls horizontally (pin the row labels with `sticky.firstColumn`). A multi-pane table on screen has neither floor: its equal shares do not widen past the card, so a word wider than its share breaks across lines, and a banner wider than the columns it spans does not widen them. |
+| `pane_column_width` | boolean | On screen, a multi-pane table keeps the `column_width` of each data column that has one, instead of splitting the width equally, and a pane wider than the card overflows it into the pane's horizontal scroll. Under a `column_width` map, the columns it does not name still share what is left. The PNG export is unchanged: it already sizes these columns by `column_width`. Default false. |
 | `column_wrap` | boolean \| object | Wrap **body** data cells onto multiple lines within the column width: `true` (all data columns) or `{ <leafKey>: true }` (named ones). Default false. Pair with `column_width` to cap the width — without a cap the column sizes to its natural width and nothing wraps. Column headers are unaffected (use `header_max_lines` / the `\\` break token for those). |
 | `column_align` | enum \| object | Horizontal alignment of a data column's body cells **and** its column header, whatever the cell type: `left`, `center` or `right` for every data column, or `{ <leafKey>: left \| center \| right }` for named ones (keyed like the `column_width` map). Omit for the default: numbers centered, text left. The row-label column is unaffected. Applies on screen and in the PNG export. |
 | `header_max_lines` | number | Wrap leaf-column headers to at most N lines. A value below 1 means no limit, as if the field were not set, and a fraction is rounded down (`2.9` allows 2 lines), live and in the PNG. |

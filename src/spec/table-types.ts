@@ -87,15 +87,34 @@ export interface TableSpec {
     columns?: Record<string, FormatRule>;
     groups?: Record<string, FormatRule>;
     rows?: Record<string, FormatRule>;
+    /** Pane value → rule merged over `default` for that pane's cells (multi-pane tables). */
+    panes?: Record<string, FormatRule>;
   };
   /** Group label → explanatory note (displayed under the group heading). */
   group_notes?: Record<string, string>;
   /** Row labels to render bold/highlighted. */
   emphasis_rows?: string[];
+  /** Group value → row label (raw key) of the group's own total row. That row draws in the group
+   *  heading's place, at the heading's level, and every other row of the group one level under it.
+   *  Ignored for a group with a group_note. */
+  banner_rows?: Record<string, string>;
+  /** Row labels (raw keys) that stay at the level of a group folded by banner_rows or heading_rows:
+   *  a memo line beside the total, not a part of it. */
+  memo_rows?: string[];
+  /** Group values whose heading draws as a bold stub row with empty cells, at the heading's level,
+   *  its rows one level under it. Ignored for a group with a group_note; banner_rows wins. */
+  heading_rows?: string[];
+  /** When true, a blank group value is no group: no heading, no indent level. Default false. */
+  skip_blank_groups?: boolean;
+  /** Non-numeric cell texts (exact, after trimming) that align as figures instead of as text. */
+  figure_marks?: string[];
+  /** When true, a row label's leading U+2003 EM SPACE run becomes indent levels. Default false. */
+  stub_em_indent?: boolean;
   /** CSV column name holding per-cell emphasis flag (boolean-like: "yes"/"1"/"true"). */
   emphasis_column?: string;
-  /** Footnote key → text (e.g. { "a": "revised", "b": "estimate" }). */
-  footnotes?: Record<string, string>;
+  /** Footnote key → text (e.g. { "a": "revised", "b": "estimate" }), or, on a multi-pane table,
+   *  pane value → its own such map (each pane lists only its own notes). */
+  footnotes?: Record<string, string | Record<string, string>>;
   /** CSV column name holding footnote keys per cell (comma-separated or space-separated). */
   footnote_column?: string;
   /** Apply color to negative (red) / positive (green) values (applies to all cells; overridable per FormatRule). */
@@ -141,6 +160,9 @@ export interface TableSpec {
   /** Px width for data columns: one number applies to all leaves, or a { leafKey: px } map. A table
    *  narrower than its space is stretched to fill it; see CONFIG-SPEC for how these columns follow. */
   column_width?: number | Record<string, number>;
+  /** When true, a multi-pane table on screen keeps its column_width widths (and scrolls when wider
+   *  than the card) instead of splitting the width equally. Default false. */
+  pane_column_width?: boolean;
   /** Wrap body data cells onto multiple lines within the column width: `true` wraps every data
    * column, or a { leafKey: true } map wraps only the named ones. Default false. Pair with
    * `column_width` to cap the width; without a cap the column sizes to its natural width and nothing

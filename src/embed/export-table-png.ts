@@ -215,10 +215,18 @@ function buildMultiPaneExportSvg(
   if (stretched) laid = layoutPanes(spec, rows, measureText, true, collapsedKeys, MIN_TABLE_CONTENT);
   const sharedTableW = Math.max(...laid.map((l) => l.layout.totalWidth));
 
-  // Figure-level footnotes (spec defines them once; the same set applies to every pane).
-  const figFootnotes = spec.footnotes
-    ? Object.entries(spec.footnotes).map(([marker, text]) => ({ marker, text }))
-    : [];
+  // Figure-level footnotes (spec defines them once; the same set applies to every pane). A
+  // per-pane footnotes map lists the union of the panes' notes, first text per marker, as the live
+  // figure-level list does.
+  const fnSeen = new Map<string, string>();
+  for (const [marker, text] of Object.entries(spec.footnotes ?? {})) {
+    if (typeof text === "string") {
+      if (!fnSeen.has(marker)) fnSeen.set(marker, text);
+    } else if (text != null) {
+      for (const [m2, t2] of Object.entries(text)) if (!fnSeen.has(m2)) fnSeen.set(m2, t2);
+    }
+  }
+  const figFootnotes = [...fnSeen].map(([marker, text]) => ({ marker, text }));
 
   const width = frameWidth(sharedTableW, stretched);
   const { root, bgRect } = createExportRoot(document, width, 1);

@@ -113,6 +113,18 @@ describe.skipIf(!HAS_BROWSER)("live table: stub_width / column_width against the
     }
   });
 
+  it("multi-pane with pane_column_width: the set widths hold, and a pane wider than the card overflows it", async () => {
+    const spec: TableSpec = { ...BASE, pane: "pane", column_width: 120, pane_column_width: true };
+    const tables = await liveTables(spec, rowsFor(EIGHT, ["P", "Q"])); // 100 + 8 x 120 > 700
+    expect(tables).toHaveLength(2);
+    for (const t of tables) {
+      const [stub, ...cells] = t.rows[0]!.widths;
+      expect(stub!).toBeCloseTo(100, 0);
+      for (const c of cells) expect(c).toBeCloseTo(120, 0);
+      expect(t.width).toBeGreaterThan(CARD);
+    }
+  });
+
   // CONFIG-SPEC `column_width`: the widest-word floor holds on a single table and not on a live
   // multi-pane one, whose equal shares ignore it. The single table is the control: same spec, no pane.
   it("a wrapping word wider than its column: a single table widens the column, a multi-pane one breaks the word", async () => {
