@@ -223,7 +223,7 @@ function widestWrappingWord(
     const cell = row.cells[i];
     if (!cell || cell.text === "" || !(wrapsAll || cell.isText)) continue;
     // Measured at the heavier of the two renderings (live CSS vs the export's SVG), so the word fits both.
-    const weight = cell.emphasis || isBoldStyle(row) ? liveEmphasisWeight : liveBodyWeight;
+    const weight = cell.emphasis ? liveEmphasisWeight : heavyRowWeight(row) ?? liveBodyWeight;
     for (const seg of splitBreaks(cell.text)) {
       for (const w of splitRichWords(seg)) widest = Math.max(widest, measure(w, weight));
     }
@@ -266,13 +266,13 @@ export function isTreeTopParent(row: BodyRow): boolean {
   return row.tree?.parent === true && row.tree.depth === 0;
 }
 
-/** The weight a row label is measured at. A row-tree parent and a `row_styles` bold row are
- *  measured at their live weight (styles.ts: top parent and bold --tw-bold, nested parent
- *  --tw-semi), the heavier of their two renderings, so the label fits the stub live and in the PNG.
- *  Every other row, `emphasis_rows` included, measures at the body weight as it always has. */
-function labelMeasureWeight(row: BodyRow): number {
+/** The live weight of a row drawn heavier than body text, label and values alike: a `row_styles`
+ *  bold row and a row-tree top parent --tw-bold, a nested parent --tw-semi (styles.ts). It is the
+ *  heavier of the row's two renderings, so its text is measured at it to fit live and in the PNG.
+ *  Undefined for every other row, `emphasis_rows` included, which measures as it always has. */
+function heavyRowWeight(row: BodyRow): number | undefined {
   if (isBoldStyle(row)) return liveEmphasisWeight;
-  if (row.tree?.parent !== true) return bodyWeight;
+  if (row.tree?.parent !== true) return undefined;
   return row.tree.depth === 0 ? liveEmphasisWeight : liveSemiWeight;
 }
 
@@ -330,7 +330,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     }
     for (const row of bodyRows) {
       const cell = row.cells[i];
-      if (cell) natural = Math.max(natural, richWidth(cell.text, bodyFontPx, bodyWeight, measureText));
+      if (cell) natural = Math.max(natural, richWidth(cell.text, bodyFontPx, heavyRowWeight(row) ?? bodyWeight, measureText));
     }
     return natural + padX;
   });
@@ -367,7 +367,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     } else {
       stubNatural = Math.max(
         stubNatural,
-        richWidth(b.row.label, bodyFontPx, labelMeasureWeight(b.row), measureText) + b.row.level * INDENT_STEP,
+        richWidth(b.row.label, bodyFontPx, heavyRowWeight(b.row) ?? bodyWeight, measureText) + b.row.level * INDENT_STEP,
       );
     }
   }
@@ -380,7 +380,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       // Measure words per hard-break segment so the `\\` token itself is never counted as a word.
       for (const seg of splitBreaks(b.row.label)) {
         for (const w of seg.split(/\s+/).filter(Boolean)) {
-          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, labelMeasureWeight(b.row), measureText) + b.row.level * INDENT_STEP);
+          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, heavyRowWeight(b.row) ?? bodyWeight, measureText) + b.row.level * INDENT_STEP);
         }
       }
     }
@@ -522,14 +522,14 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     // Row height grows to fit the tallest wrapped content: the row label (soft-wrapped when
     // stub_wrap is on, hard-broken on `\\` regardless) and any data cell that wraps — text columns
     // and column_wrap columns soft-wrap to their width; every cell hard-breaks on `\\`.
-    const measureBody = (s: string) => richWidth(s, bodyFontPx, bodyWeight, measureText);
-    const labelWeight = labelMeasureWeight(entry.row);
-    const measureLabel = (s: string) => richWidth(s, bodyFontPx, labelWeight, measureText);
+    // A row drawn heavier than body text measures its label and values at that weight.
+    const rowWeight = heavyRowWeight(entry.row) ?? bodyWeight;
+    const measureRow = (s: string) => richWidth(s, bodyFontPx, rowWeight, measureText);
     let maxLines = 1;
     let stubLines: string[] | undefined;
     if (opts.stubWrap || hasBreak(entry.row.label)) {
       const avail = Math.max(1, stubWidth - padX - entry.row.level * INDENT_STEP);
-      const lines = wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureLabel);
+      const lines = wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureRow);
       if (lines.length > 1) { stubLines = lines; maxLines = Math.max(maxLines, lines.length); }
     }
     let cellLines: (string[] | undefined)[] | undefined;
@@ -537,7 +537,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       if (cell.text === "") return;
       const softWrap = cell.isText || colWrapEnabled(leaves[i]!.lastValue);
       if (!softWrap && !hasBreak(cell.text)) return;
-      const lines = wrapToLines(cell.text, Math.max(1, colW[i]! - padX), softWrap ? 99 : 1, measureBody);
+      const lines = wrapToLines(cell.text, Math.max(1, colW[i]! - padX), softWrap ? 99 : 1, measureRow);
       if (lines.length > 1) {
         if (!cellLines) cellLines = leaves.map(() => undefined);
         cellLines[i] = lines;

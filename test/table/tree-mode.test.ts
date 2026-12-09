@@ -558,4 +558,44 @@ describe("tree styles, live and PNG", () => {
     expect([...new Set(seen)]).toEqual([400]);
     expect(layout.rows.every((e) => !("topGap" in e) || "group" in e)).toBe(true);
   });
+
+  describe("parent values are measured at their live weight", () => {
+    // Width proportional to weight, so a parent's 800 / 700 measure wider than the 16 px cell padding.
+    const byWeight = (s: string, px: number, w: number) => s.length * px * 0.6 * (w / 400);
+    /** Width of the one data column, and its first cell's wrapped lines, per row label. */
+    function measured(rows: TidyRow[], opts: Record<string, unknown> = {}) {
+      const layout = layoutTable(buildTableModel(tree, rows), { measureText: byWeight, ...opts });
+      const entries = layout.rows.filter((e) => "row" in e) as Array<{ row: BodyRow; cellRects: { w: number }[]; cellLines?: (string[] | undefined)[] }>;
+      return {
+        width: entries[0]!.cellRects[0]!.w,
+        lines: new Map(entries.map((e) => [e.row.label, e.cellLines?.[0]])),
+      };
+    }
+    const BIG = "1234567890";
+
+    it("a parent's value sets the column's natural width at its weight", () => {
+      expect(measured([L("Total", "2021", BIG, "0"), L("A", "2021", "1", "1")]).width).toBeCloseTo(byWeight(BIG, 13, 800) + 16, 6);
+      expect(measured([L("Total", "2021", "1", "0"), L("Mid", "2021", BIG, "1"), L("A", "2021", "1", "2")]).width)
+        .toBeCloseTo(byWeight(BIG, 13, 700) + 16, 6);
+      // A leaf's value stays at the body weight.
+      expect(measured([L("Total", "2021", "1", "0"), L("A", "2021", BIG, "1")]).width).toBeCloseTo(byWeight(BIG, 13, 400) + 16, 6);
+    });
+
+    it("a parent's value floors a capped column_wrap column at its weight", () => {
+      const opts = { columnWidth: 10, columnWrap: true };
+      expect(measured([L("Total", "2021", BIG, "0"), L("A", "2021", "1", "1")], opts).width).toBe(Math.ceil(byWeight(BIG, 13, 800)) + 16);
+      expect(measured([L("Total", "2021", "1", "0"), L("Mid", "2021", BIG, "1"), L("A", "2021", "1", "2")], opts).width)
+        .toBe(Math.ceil(byWeight(BIG, 13, 700)) + 16);
+      expect(measured([L("Total", "2021", "1", "0"), L("A", "2021", BIG, "1")], opts).width).toBe(Math.ceil(byWeight(BIG, 13, 500)) + 16);
+    });
+
+    it("a parent's text cell wraps at its weight", () => {
+      // 100 px column, 84 px for text: "aaaa bbbb" is 70.2 px at 400, 122.85 at 700, 140.4 at 800.
+      const rows = [L("Total", "2021", "aaaa bbbb", "0"), L("Mid", "2021", "aaaa bbbb", "1"), L("Leaf", "2021", "aaaa bbbb", "2")];
+      const { lines } = measured(rows, { columnWidth: 100 });
+      expect(lines.get("Total")).toEqual(["aaaa", "bbbb"]);
+      expect(lines.get("Mid")).toEqual(["aaaa", "bbbb"]);
+      expect(lines.get("Leaf")).toBeUndefined();
+    });
+  });
 });

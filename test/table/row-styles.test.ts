@@ -252,5 +252,39 @@ describe("row_styles: layout", () => {
     expect(capped({ A: "bold" })).toBe(Math.ceil(weighted("Superlongword", 13, 800)) + 16);
     expect(capped({ A: "italic" })).toBe(Math.ceil(weighted("Superlongword", 13, 500)) + 16);
     expect(capped()).toBe(Math.ceil(weighted("Superlongword", 13, 500)) + 16);
+    // A column_wrap number column floors the same way.
+    const num = [L("A", "2021", "1234567890")];
+    const wrapCol = (spec: TableSpec) => layoutTable(buildTableModel(spec, num), {
+      measureText: byWeight, columnWidth: 10, columnWrap: true,
+    }).rows.find((e) => "row" in e)!.cellRects[0]!.w;
+    expect(wrapCol({ ...base, row_styles: { A: "bold-italic" } })).toBe(Math.ceil(byWeight("1234567890", 13, 800)) + 16);
+    expect(wrapCol(base)).toBe(Math.ceil(byWeight("1234567890", 13, 500)) + 16);
+  });
+
+  // Width proportional to weight, so 800 measures twice 400: wider than the 16 px cell padding.
+  const byWeight = (s: string, px: number, w: number) => s.length * px * 0.6 * (w / 400);
+  const colWidth = (spec: TableSpec, rows: TidyRow[], opts: Record<string, unknown> = {}) =>
+    layoutTable(buildTableModel(spec, rows), { measureText: byWeight, ...opts }).rows.find((e) => "row" in e)!.cellRects[0]!.w;
+
+  it("a bold row's value sets its column's natural width at the bold weight", () => {
+    const rows = [L("A", "2021", "1234567890"), L("B", "2021", "1")];
+    expect(colWidth({ ...base, row_styles: { A: "bold" } }, rows)).toBeCloseTo(byWeight("1234567890", 13, 800) + 16, 6);
+    expect(colWidth({ ...base, row_styles: { A: "italic" } }, rows)).toBeCloseTo(byWeight("1234567890", 13, 400) + 16, 6);
+    // Unchanged without row_styles, emphasis_rows included.
+    expect(colWidth(base, rows)).toBeCloseTo(byWeight("1234567890", 13, 400) + 16, 6);
+    expect(colWidth({ ...base, emphasis_rows: ["A"] }, rows)).toBeCloseTo(byWeight("1234567890", 13, 400) + 16, 6);
+  });
+
+  it("a bold row's text cell wraps at the bold width", () => {
+    // 100 px column, 84 px for text: "aaaa bbbb" fits at 400 (70.2 px), not at 800 (140.4 px).
+    const rows = [L("A", "2021", "aaaa bbbb")];
+    const lines = (spec: TableSpec) => {
+      const entry = layoutTable(buildTableModel(spec, rows), { measureText: byWeight, columnWidth: 100 })
+        .rows.find((e) => "row" in e)! as { cellLines?: (string[] | undefined)[] };
+      return entry.cellLines?.[0];
+    };
+    expect(lines({ ...base, row_styles: { A: "bold" } })).toEqual(["aaaa", "bbbb"]);
+    expect(lines({ ...base, row_styles: { A: "italic" } })).toBeUndefined();
+    expect(lines(base)).toBeUndefined();
   });
 });
