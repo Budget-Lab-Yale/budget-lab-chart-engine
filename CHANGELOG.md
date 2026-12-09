@@ -25,6 +25,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - `pane_column_width` on a table: on screen, a multi-pane table keeps its `column_width` widths and
   a pane wider than the card overflows into its scroll, instead of an equal split. The PNG export is
   unchanged. Absent, nothing changes.
+- `small_multiples.x_range: per-pane`: each pane on a continuous x-axis draws over its own x range,
+  not the union of every pane's. Default `shared`, the current behaviour. A validation error on a
+  categorical x-axis and on a histogram.
+- `thousands_separator` on a chart: value-axis tick labels group thousands with a comma (`$2,000`,
+  not `$2000`), live and in the PNG export, as does a `{value}` token that falls back to the tick
+  format. Locale-independent. A `tickLabel` hook still wins. A validation error on a timeline and a
+  treemap. Absent, ticks are unchanged.
 
 ## [1.22.0] - 2026-12-08
 

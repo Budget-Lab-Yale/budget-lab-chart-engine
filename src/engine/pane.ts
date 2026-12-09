@@ -1434,7 +1434,7 @@ function assemblePaneResult(
     // pane.formatValue for a keyed annotation's LEGEND row token. Left un-wrapped, the two would
     // resolve `{value}` differently under a `tickLabel` hook: see annotation-legend.ts's invariant
     // comment on why that can never be allowed to happen.
-    formatValue: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes), opts.hooks, {
+    formatValue: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true), opts.hooks, {
       axis: "y",
       ticks: yTicks,
       affixes: valueAffixes,

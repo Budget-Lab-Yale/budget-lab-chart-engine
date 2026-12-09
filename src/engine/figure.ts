@@ -583,10 +583,12 @@ function horizontalPanesLayout(
   return { order, gutter: horizontalPanesGutter(spec, order), series: (v) => sharedPaneSeries(spec, rows, v) };
 }
 
-/** Whether a figure's panes share one x range: every continuous axis, in both modes. A categorical
- *  axis keeps each pane's own categories (panes may legitimately hold different ones), and a
- *  histogram already shares its bin edges (`figureBinThresholds`). */
+/** Whether a figure's panes share one x range: every continuous axis, in both modes, unless
+ *  `small_multiples.x_range: per-pane` asks for each pane's own. A categorical axis keeps each
+ *  pane's own categories (panes may legitimately hold different ones), and a histogram already
+ *  shares its bin edges (`figureBinThresholds`). */
 function sharesXRange(spec: ChartSpec): boolean {
+  if (spec.small_multiples?.x_range === "per-pane") return false;
   return spec.xAxisType !== "categorical" && spec.chartType !== "histogram";
 }
 

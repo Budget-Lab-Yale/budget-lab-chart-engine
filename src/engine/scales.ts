@@ -491,14 +491,25 @@ export function waterfallValueDecimals(data: PreparedRow[], explicit?: number): 
 
 /** A tick formatter that uses the minimum decimal precision needed across the whole
  * tick array — no ".0" when every tick is an integer; one decimal when ticks step by
- * 0.5; etc. Wraps each tick in the chart's value affixes (e.g. "%", "$"). */
+ * 0.5; etc. Wraps each tick in the chart's value affixes (e.g. "%", "$"). `group` (the spec's
+ * `thousands_separator`) puts a comma between each three integer digits: `2,000`, not `2000`. */
 export function makeTickFormatter(
   ticks: number[],
   affixes: ValueAffixes = { prefix: "", suffix: "" },
+  group = false,
 ): (d: number) => string {
   const maxFrac = tickFractionDigits(ticks);
   return (d: number) => {
     if (!Number.isFinite(d)) return "";
-    return applyValueAffixes(d.toFixed(maxFrac), affixes);
+    const s = d.toFixed(maxFrac);
+    return applyValueAffixes(group ? groupThousands(s) : s, affixes);
   };
+}
+
+/** `"-12345.6"` → `"-12,345.6"`: commas in the integer digits of a `toFixed` string. Pure string
+ *  work, not `toLocaleString`, so the output never depends on the host's locale. */
+export function groupThousands(fixed: string): string {
+  const m = /^(-?)(\d+)(\.\d+)?$/.exec(fixed);
+  if (!m) return fixed;
+  return `${m[1]}${m[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${m[3] ?? ""}`;
 }
