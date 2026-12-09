@@ -98,6 +98,28 @@ describe("tree sort — subtrees stay whole", () => {
     expect(order(table)).toEqual(["H", "b", "a", "T", "c", "d", "e", "c2", "c1"]);
   });
 
+  it("a text or figure_marks cell keeps its sibling set in data order", () => {
+    const lines: Line[] = [["T", 0, "", "1"], ["a", 1, "", "5"], ["b", 1, "", "n.a."], ["c", 1, "", "2"], ["U", 0, "", "0"]];
+    const text = mount(lines);
+    header(text, "2023").click();
+    expect(order(text)).toEqual(["U", "T", "a", "b", "c"]);
+    const marks = mount(lines, { ...SPEC, figure_marks: ["n.a."] });
+    header(marks, "2023").click();
+    expect(order(marks)).toEqual(["U", "T", "a", "b", "c"]);
+  });
+
+  it("a memo closes nothing: a deeper memo after a shallower one still travels with its own row", () => {
+    // M (depth 0) belongs to A and N (depth 1) to B; M between them does not cut N off from B.
+    const table = mount([
+      ["A", 0, "", "5"], ["C", 1, "", "2"], ["B", 1, "", "4"], ["M", 0, "memo", "0"], ["N", 1, "memo", "0"], ["Z", 0, "", "1"],
+    ]);
+    const th = header(table, "2023");
+    th.click();
+    expect(order(table)).toEqual(["Z", "A", "C", "B", "N", "M"]);
+    th.click();
+    expect(order(table)).toEqual(["A", "B", "N", "C", "M", "Z"]);
+  });
+
   it("a memo moves only with a row at its depth that no shallower row separates it from", () => {
     // M sits after Y at depth 1; the depth-1 row A above it belongs to X, so M has no such row and
     // stays under Y, where it is. It must not travel with A into X's group.

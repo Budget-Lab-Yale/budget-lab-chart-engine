@@ -149,11 +149,13 @@ interface SortState { key: string | null; dir: "asc" | "desc" | null }
 /**
  * Sort a row tree (`stub_depth`), rows given in data order. The top-level rows and each parent's
  * children sort by `valueOf`, each row moving with its whole subtree, so a group never splits or
- * mixes with another. A sibling set sorts only when every member has a value; otherwise it keeps
+ * mixes with another. A sibling set sorts only when every member has a number (a blank, text,
+ * figure_marks or heading cell has none); otherwise it keeps
  * data order (the rows under it still sort). Ties keep data order.
  *
- * A memo travels with the nearest non-memo row above it at its depth that no shallower row has
- * closed (the total it sits beside) and stays directly after that row's subtree. A memo with no
+ * A memo travels with the nearest non-memo row above it at its depth that no shallower non-memo
+ * row has closed (the total it sits beside; a memo closes nothing, as in treeNodes) and stays
+ * directly after that row's subtree. A memo with no
  * such row (one above the first top-level row, or deeper than the row above it) keeps its slot
  * among the rows under the same parent.
  */
