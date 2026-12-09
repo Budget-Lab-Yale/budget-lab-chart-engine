@@ -82,12 +82,7 @@ export const TABLE_SPEC_SCHEMA = {
     },
     group_notes: { type: "object", additionalProperties: { type: "string" } },
     emphasis_rows: { type: "array", items: { type: "string" } },
-    banner_rows: { type: "object", additionalProperties: { type: "string" } },
-    memo_rows: { type: "array", items: { type: "string" } },
-    heading_rows: { type: "array", items: { type: "string" } },
-    skip_blank_groups: { type: "boolean" },
     figure_marks: { type: "array", items: { type: "string" } },
-    stub_em_indent: { type: "boolean" },
     emphasis_column: { type: "string" },
     // marker -> text, or pane value -> { marker -> text } (that pane's own list).
     footnotes: {

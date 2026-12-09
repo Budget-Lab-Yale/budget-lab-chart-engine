@@ -94,22 +94,8 @@ export interface TableSpec {
   group_notes?: Record<string, string>;
   /** Row labels to render bold/highlighted. */
   emphasis_rows?: string[];
-  /** Group value → row label (raw key) of the group's own total row. That row draws in the group
-   *  heading's place, at the heading's level, and every other row of the group one level under it.
-   *  Ignored for a group with a group_note. */
-  banner_rows?: Record<string, string>;
-  /** Row labels (raw keys) that stay at the level of a group folded by banner_rows or heading_rows:
-   *  a memo line beside the total, not a part of it. */
-  memo_rows?: string[];
-  /** Group values whose heading draws as a bold stub row with empty cells, at the heading's level,
-   *  its rows one level under it. Ignored for a group with a group_note; banner_rows wins. */
-  heading_rows?: string[];
-  /** When true, a blank group value is no group: no heading, no indent level. Default false. */
-  skip_blank_groups?: boolean;
   /** Non-numeric cell texts (exact, after trimming) that align as figures instead of as text. */
   figure_marks?: string[];
-  /** When true, a row label's leading U+2003 EM SPACE run becomes indent levels. Default false. */
-  stub_em_indent?: boolean;
   /** CSV column name holding per-cell emphasis flag (boolean-like: "yes"/"1"/"true"). */
   emphasis_column?: string;
   /** Footnote key → text (e.g. { "a": "revised", "b": "estimate" }), or, on a multi-pane table,

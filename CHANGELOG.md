@@ -7,17 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 ## [Unreleased]
 
 ### Added
-- Table row-tree options, each off unless a spec sets it. `banner_rows` (`{ group: row }`) draws a
-  group's own total row in its heading's place, with the group's other rows one level under it.
-  `heading_rows` draws a group heading as a bold stub row with empty cells, its rows one level
-  under it. `memo_rows` keeps a row of such a folded group at the folded row's level, beside the
-  total. `skip_blank_groups` treats a blank group value as no group (no heading, no indent level).
-  Live and in the PNG export. Tables without them are unchanged.
 - `figure_marks` on a table: non-numeric cell texts (`n.a.`, `--`) that print verbatim but align as
   figures, not as left-aligned text. Absent, every non-numeric cell stays a text cell.
-- `stub_em_indent` on a table: a row label's leading U+2003 EM SPACE run becomes indent levels, so
-  a wrapped label starts each line at the same place, live and in the PNG export. Absent, the spaces
-  print as text.
 - `format.panes` (`{ pane: FormatRule }`, merged over `format.default`) and per-pane `footnotes`
   (`{ pane: { key: text } }`) on a multi-pane table, so panes in different units share one spec and
   each pane lists only its own notes. The PNG export lists the union. Specs without them are

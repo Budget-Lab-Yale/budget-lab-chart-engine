@@ -359,36 +359,9 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
   const body: TableModel["body"] = [];
   const emittedGroup = new Set<string>();
   const emphasisRows = new Set(spec.emphasis_rows ?? []);
-  // Opt-in row-tree options (all absent ⇒ the loop below behaves exactly as before).
-  // skip_blank_groups: a blank group value is no group (no heading, no indent level), so a column
-  // that is blank for some rows agrees with one left out of `stub` altogether.
-  const skipBlank = spec.skip_blank_groups === true;
-  const groupPathOf = (p: string[]): string[] => {
-    const g = p.slice(0, -1);
-    return skipBlank ? g.filter((v) => v !== "") : g;
-  };
-  // banner_rows: the named row draws in its group heading's place, at the heading's level, and every
-  // other row of the group (sub-groups included) one level under it. A group with a group_note keeps
-  // its heading, which is where the note draws.
-  const bannerRows = spec.banner_rows ?? {};
-  // memo_rows: a row of a group folded by banner_rows or heading_rows that stays at the folded
-  // row's level, beside the total rather than under it.
-  const memoRows = new Set(spec.memo_rows ?? []);
-  // heading_rows: the group heading draws as a bold stub row with empty cells at the heading's
-  // level, its rows one level under it. banner_rows wins where both name a group.
-  const headingRows = new Set(spec.heading_rows ?? []);
   // figure_marks: exact cell texts that align as figures (centred, like a number) instead of as
   // left-aligned text.
   const figureMarks = new Set(spec.figure_marks ?? []);
-  const consumed = new Set<string>();
-  const folded = new Set<string>();
-  // stub_em_indent: a display label's leading run of U+2003 EM SPACE becomes indent levels, so a
-  // label that wraps starts every line at the same place.
-  const indented = (display: string): { label: string; extra: number } => {
-    if (spec.stub_em_indent !== true) return { label: display, extra: 0 };
-    const run = /^\u2003+/.exec(display);
-    return run ? { label: display.slice(run[0].length), extra: run[0].length } : { label: display, extra: 0 };
-  };
 
   const buildCells = (path: string[], groupPath: string[], label: string): Cell[] => {
     const inner = cellIndex.get(path.join(SEP));
@@ -431,9 +404,7 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
   };
 
   for (const path of stubPaths) {
-    // A banner row already drawn in its group heading's place.
-    if (consumed.has(path.join(SEP))) continue;
-    const groupPath = groupPathOf(path);
+    const groupPath = path.slice(0, -1);
     const label = path[path.length - 1] ?? "";
 
     // Emit group entries for any not-yet-emitted group level (nested -> one per level).
@@ -442,50 +413,6 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
       const gKey = groupPath.slice(0, lvl + 1).join(SEP);
       if (!emittedGroup.has(gKey)) {
         emittedGroup.add(gKey);
-        const up = groupPath.slice(0, lvl);
-        const hasNote = ownValue(spec.group_notes, gLabel) != null;
-        const bannerLabel = hasNote ? undefined : ownValue(bannerRows, gLabel);
-        if (bannerLabel != null) {
-          const own = groupPath.slice(0, lvl + 1);
-          const hit = stubPaths.find((p) => {
-            const gp = groupPathOf(p);
-            return (p[p.length - 1] ?? "") === bannerLabel && gp.length === own.length && gp.every((g, i) => g === own[i]);
-          });
-          if (hit) {
-            consumed.add(hit.join(SEP));
-            folded.add(gKey);
-            const shown = indented(ownValue(spec.row_labels, bannerLabel) ?? bannerLabel);
-            body.push({
-              kind: "row",
-              row: {
-                stubPath: hit,
-                label: shown.label,
-                level: lvl + shown.extra,
-                groupKeys: up,
-                groupTokens: up.map((_, i) => groupKeyToken(up.slice(0, i + 1))),
-                cells: buildCells(hit, up, bannerLabel),
-                ...(emphasisRows.has(bannerLabel) ? { emphasis: true } : {}),
-              },
-            });
-            continue;
-          }
-        }
-        if (!hasNote && headingRows.has(gLabel)) {
-          folded.add(gKey);
-          body.push({
-            kind: "row",
-            row: {
-              stubPath: groupPath.slice(0, lvl + 1),
-              label: ownValue(spec.group_labels, gLabel) ?? gLabel,
-              level: lvl,
-              groupKeys: up,
-              groupTokens: up.map((_, i) => groupKeyToken(up.slice(0, i + 1))),
-              cells: leaves.map(() => ({ value: null, text: "" })),
-              emphasis: true,
-            },
-          });
-          continue;
-        }
         // Display label may be overridden in the spec (so math/markup can live in YAML); the raw
         // CSV value `gLabel` stays the key for group_notes, format.groups, and collapsible matching.
         const group: RowGroup = {
@@ -501,24 +428,17 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
       }
     }
 
-    // This path may be the banner row just drawn in its group heading's place.
-    if (consumed.has(path.join(SEP))) continue;
-
     // Build the row's cells aligned to leaves.
     const cells: Cell[] = buildCells(path, groupPath, label);
-
-    // A memo row of a folded group stays at the folded row's level.
-    const isMemo = memoRows.has(label) && groupPath.length > 0 && folded.has(groupPath.join(SEP));
-    // Display label may be overridden in the spec; raw `label` (above) stays the key for
-    // emphasis_rows, format.rows, and row_order.
-    const shown = indented(ownValue(spec.row_labels, label) ?? label);
 
     body.push({
       kind: "row",
       row: {
         stubPath: path,
-        label: shown.label,
-        level: groupPath.length - (isMemo ? 1 : 0) + shown.extra,
+        // Display label may be overridden in the spec; raw `label` (above) stays the key for
+        // emphasis_rows, format.rows, and row_order.
+        label: ownValue(spec.row_labels, label) ?? label,
+        level: groupPath.length,
         groupKeys: groupPath,
         groupTokens: groupPath.map((_, i) => groupKeyToken(groupPath.slice(0, i + 1))),
         cells,
