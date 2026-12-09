@@ -86,7 +86,9 @@ function treeDataErrors(spec: TableSpec, rows: TidyRow[]): string[] {
   for (const [paneKey, pane] of panes) {
     const at = spec.pane != null ? `pane "${paneKey}": ` : "";
     let first = true;
-    let prev: { name: string; depth: number } | undefined;
+    // The previous non-memo row: undefined before the first one (so it must be depth 0, even after
+    // leading memos), null after one whose depth was itself invalid (already reported; no cascade).
+    let prev: { name: string; depth: number } | null | undefined;
     for (const row of pane.values()) {
       const isFirst = first;
       first = false;
@@ -101,11 +103,15 @@ function treeDataErrors(spec: TableSpec, rows: TidyRow[]): string[] {
       }
       if (!/^\d+$/.test(row.depth)) {
         errors.push(`${at}stub_depth: row "${row.name}" has depth ${JSON.stringify(row.depth)}; a depth is a whole number, 0 or more`);
+        if (row.role !== "memo") prev = null;
         continue;
       }
       const depth = Number(row.depth);
       if (isFirst && depth !== 0) {
         errors.push(`${at}stub_depth: row "${row.name}" is the first row and has depth ${depth}; the first row's depth is 0`);
+      } else if (prev === undefined && depth !== 0) {
+        errors.push(`${at}stub_depth: row "${row.name}" has depth ${depth}, but no non-memo row is above it; `
+          + "every row up to the first non-memo row has depth 0");
       } else if (prev != null && depth > prev.depth + 1) {
         errors.push(`${at}stub_depth: row "${row.name}" has depth ${depth}, but the row above it, "${prev.name}", has depth ${prev.depth}; `
           + "a row is at most 1 deeper than the previous non-memo row");

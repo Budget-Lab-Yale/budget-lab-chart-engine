@@ -127,6 +127,44 @@ describe("the tree model", () => {
     expect(svgCells(1)).toEqual(["1", "2", "3"]);
   });
 
+  it("a heading in emphasis_rows is tinted across the whole row", () => {
+    const spec: TableSpec = { ...tree, emphasis_rows: ["Income"] };
+    const rows = [L("Income", "2021", "", "0", "heading"), L("A", "2021", "1", "1"), L("A", "2022", "2", "1")];
+    const m = buildTableModel(spec, rows);
+    const heading = rowsOf(m)[0]!;
+    expect(heading.emphasis).toBe(true);
+    expect(heading.cells).toEqual([{ value: null, text: "", emphasis: true }, { value: null, text: "", emphasis: true }]);
+
+    // Live: every value cell carries the tint class, as the stub does.
+    const layout = layoutTable(m, { measureText: (s: string) => s.length * 7, ...layoutOptionsFromSpec(spec) });
+    const table = renderTableHtml(m, layout, document, spec);
+    const tds = Array.from(table.querySelector('tr[data-row="Income"]')!.querySelectorAll("td"));
+    expect(tds.map((td) => td.classList.contains("is-emphasis"))).toEqual([true, true]);
+
+    // PNG export: each value cell draws its tint rect.
+    const row = buildTableExportSvg(spec, rows).querySelectorAll("g.tbl-table-row")[0]!;
+    const cells = Array.from(row.querySelectorAll("g.tbl-table-cell"));
+    expect(cells.map((g) => g.querySelectorAll("rect.tbl-table-cell-emph").length)).toEqual([1, 1]);
+  });
+
+  it("group columns do not regroup the rows", () => {
+    // Main's grouped stub would gather All's rows together (Total, Memo, then Field's); a tree keeps
+    // the memo after the Field block, where the data put it.
+    const spec: TableSpec = { ...tree, stub: ["blk", { label: "row" }] };
+    const B = (blk: string, row: string, value: string, depth: string, role = ""): TidyRow =>
+      ({ blk, row, year: "2021", value, depth, role }) as unknown as TidyRow;
+    const rows = [
+      B("All", "Total", "30", "0"),
+      B("Field", "Field", "", "1", "heading"),
+      B("Field", "Returns", "10", "2"),
+      B("All", "Memo", "5", "0", "memo"),
+    ];
+    expect(dataErrors(spec, rows)).toEqual([]);
+    const m = buildTableModel(spec, rows);
+    expect(kinds(m)).toEqual(["row", "row", "row", "row"]);
+    expect(rowsOf(m).map((r) => [r.label, r.level])).toEqual([["Total", 0], ["Field", 1], ["Returns", 2], ["Memo", 0]]);
+  });
+
   it("repeated labels under different group paths stay separate rows", () => {
     const spec: TableSpec = { ...tree, stub: ["blk", { label: "row" }] };
     const B = (blk: string, row: string, value: string, depth: string, role = ""): TidyRow =>
@@ -241,6 +279,9 @@ describe("tree validation", () => {
     ["blank depth", tree, [L("Total", "2021", "3", "0"), L("A", "2021", "1", "")], /row "A".*depth/],
     ["role total", tree, [L("Total", "2021", "3", "0", "total")], /row "Total".*"total"/],
     ["first row depth 1", tree, [L("Total", "2021", "3", "1")], /row "Total".*depth 1.*0/],
+    ["first non-memo row depth 1 after a memo", tree, [L("Memo", "2021", "3", "0", "memo"), L("A", "2021", "1", "1")], /row "A".*depth 1.*0/],
+    ["a memo at depth 1 before any non-memo row", tree,
+      [L("Memo", "2021", "3", "0", "memo"), L("Memo 2", "2021", "3", "1", "memo"), L("A", "2021", "1", "0")], /row "Memo 2".*depth 1.*0/],
     ["jump 0 to 2", tree, [L("Total", "2021", "3", "0"), L("Deep", "2021", "1", "2")], /row "Deep".*depth 2.*"Total".*depth 0/],
     ["lines disagree on depth", tree,
       [L("Total", "2021", "3", "0"), L("Total", "2022", "3", "0"), L("A", "2021", "1", "1"), L("A", "2022", "1", "2")],
@@ -257,6 +298,12 @@ describe("tree validation", () => {
       expect(errors.join("\n")).toMatch(re);
     });
   }
+
+  it("an invalid depth does not cascade into the rows after it", () => {
+    const errors = dataErrors(tree, [L("Total", "2021", "3", "x"), L("A", "2021", "1", "1")]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/row "Total".*"x"/);
+  });
 
   it("names a group path in the row when there are group columns", () => {
     const spec: TableSpec = { ...tree, stub: ["blk", { label: "row" }] };

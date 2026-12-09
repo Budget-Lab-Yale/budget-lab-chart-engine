@@ -2013,7 +2013,8 @@ table):
 
 - `stub_depth` or `stub_role` names a column the data lacks; a depth that is not a whole number 0
   or more; a role other than `heading`, `memo`, or blank.
-- The first row's depth is not 0; a row more than 1 deeper than the previous non-memo row.
+- A depth other than 0 on the first row, or on any row before the first non-memo row; a row more
+  than 1 deeper than the previous non-memo row.
 - A row whose lines disagree on depth or role.
 - A `heading` row with a non-blank value.
 - `stub_role` without `stub_depth`; `stub_depth` with `group_order`, `row_order`, `group_notes`,

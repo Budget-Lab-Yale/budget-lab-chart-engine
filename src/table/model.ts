@@ -450,8 +450,11 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
           level: node.depth,
           groupKeys: groupPath,
           groupTokens: [],
-          // A heading draws its label only: no value, dash or footnote marker in its cells.
-          cells: node.heading ? leaves.map(() => ({ value: null, text: "" })) : buildCells(path, groupPath, label),
+          // A heading draws its label only: no value, dash or footnote marker in its cells. An
+          // emphasis_rows tint still spans the whole row, as on any row.
+          cells: node.heading
+            ? leaves.map(() => ({ value: null, text: "", ...(emphasisRows.has(label) ? { emphasis: true } : {}) }))
+            : buildCells(path, groupPath, label),
           ...(emphasisRows.has(label) ? { emphasis: true } : {}),
           tree: node,
         },
