@@ -2,7 +2,7 @@
 // The document argument lets callers pass any DOM (browser or jsdom) without importing globals.
 import type { TableModel, BodyRow, RowGroup } from "./model";
 import type { TableLayout } from "./layout";
-import { INDENT_STEP, columnAlignOf, normalizeMaxLines } from "./layout";
+import { INDENT_STEP, columnAlignOf, isTreeTopParent, normalizeMaxLines } from "./layout";
 
 // Base left padding on stub cells, matching the CSS `.tbl-table tbody th` padding and the SVG
 // renderer's PAD_X — so the corner, group headers, and row labels share one left edge.
@@ -239,6 +239,10 @@ export function renderTableHtml(
       // Always emitted: ancestor group tokens, consumed by mount.ts's collapse/expand wiring
       // regardless of spec.collapsible (cheap; matches the group <tr>'s data-group-parents).
       tr.setAttribute("data-group-parents", row.groupTokens.join(" "));
+      // Row-tree structure (stub_depth), styled in styles.ts and drawn the same in the PNG
+      // (render-svg): a top-level parent as a group heading, a nested parent semibold.
+      if (row.tree?.parent) tr.classList.add(isTreeTopParent(row) ? "tbl-tree-top-parent" : "tbl-tree-parent");
+      if (row.tree?.heading) tr.classList.add("tbl-tree-heading");
 
       // Stub label cell
       const stubTh = doc.createElement("th");

@@ -36,7 +36,12 @@ export interface LayoutOptions {
 export interface CellRect { x: number; y: number; w: number; h: number; }
 export interface HeaderEntry { cell: HeaderCell; rect: CellRect; tier: number; lines?: string[]; }
 export type RowEntry =
-  | { row: BodyRow; rect: CellRect; cellRects: CellRect[]; stubLines?: string[]; cellLines?: (string[] | undefined)[] }
+  | {
+      row: BodyRow; rect: CellRect; cellRects: CellRect[]; stubLines?: string[]; cellLines?: (string[] | undefined)[];
+      /** A row tree's top-level parent (`stub_depth`): its top padding, as a group heading's, and
+       *  whether it is the first body row (which draws no rule above it). Absent on every other row. */
+      topGap?: number; isFirst?: boolean;
+    }
   | {
       group: RowGroup; rect: CellRect; noteLines: string[]; topGap: number; isFirst: boolean;
       /** Lines of the group label when it has a `\\` break (absent for a one-line label). */
@@ -67,6 +72,8 @@ const bodyWeight = 400;
 // than the 400 / 700 the export draws. Used only for the word floor, which must hold in both.
 const liveBodyWeight = 500;
 const liveEmphasisWeight = 800;
+// A row tree's nested-parent weight live (styles.ts --tw-semi).
+const liveSemiWeight = 700;
 /** The footnote list's weight, live (`--tw-body`) and in the PNG. */
 export const FOOTNOTE_LIST_WEIGHT = liveBodyWeight;
 const padX = 16;            // total horizontal padding per cell (left + right)
@@ -79,6 +86,9 @@ const spannerGap = 8;
 // add this much to the bottom tier.
 const headerLineHeight = 15;
 const rowHeight = 26;       // one body row's height (HTML td ≈ 13px + 5+5 padding + border)
+// A body cell's top padding (HTML `.tbl-table tbody td` padding 5px). A row tree's top-level parent
+// replaces it with a group heading's top padding, so its row grows by the difference.
+export const ROW_PAD_TOP = 5;
 // Row-group breathing room (HTML: border-top + padding-top 14px above a heading, 4px for the
 // first group; an italic note sits below the label).
 const groupTopGap = 14;
@@ -249,6 +259,21 @@ export function layoutOptionsFromSpec(spec: TableSpec): Partial<LayoutOptions> {
   };
 }
 
+/** A row tree's top-level parent (`stub_depth`): drawn as a group heading (bold, heading colour,
+ *  rule and gap above). */
+export function isTreeTopParent(row: BodyRow): boolean {
+  return row.tree?.parent === true && row.tree.depth === 0;
+}
+
+/** The weight a row label is measured at. A row-tree parent is measured at its live weight
+ *  (styles.ts: top parent --tw-bold, nested parent --tw-semi), the heavier of its two renderings,
+ *  so the label fits the stub live and in the PNG. Every other row, `emphasis_rows` included,
+ *  measures at the body weight as it always has. */
+function labelMeasureWeight(row: BodyRow): number {
+  if (row.tree?.parent !== true) return bodyWeight;
+  return row.tree.depth === 0 ? liveEmphasisWeight : liveSemiWeight;
+}
+
 export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout {
   const { measureText } = opts;
   const leaves = model.leaves;
@@ -340,7 +365,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     } else {
       stubNatural = Math.max(
         stubNatural,
-        richWidth(b.row.label, bodyFontPx, bodyWeight, measureText) + b.row.level * INDENT_STEP,
+        richWidth(b.row.label, bodyFontPx, labelMeasureWeight(b.row), measureText) + b.row.level * INDENT_STEP,
       );
     }
   }
@@ -353,7 +378,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       // Measure words per hard-break segment so the `\\` token itself is never counted as a word.
       for (const seg of splitBreaks(b.row.label)) {
         for (const w of seg.split(/\s+/).filter(Boolean)) {
-          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, bodyWeight, measureText) + b.row.level * INDENT_STEP);
+          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, labelMeasureWeight(b.row), measureText) + b.row.level * INDENT_STEP);
         }
       }
     }
@@ -473,7 +498,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // note); data rows get a stub rect + cellRects. Heights vary per entry. ----
   let y = headerHeight;
   let firstGroupSeen = false;
-  const rows: RowEntry[] = model.body.map((entry) => {
+  const rows: RowEntry[] = model.body.map((entry, entryIdx) => {
     if (entry.kind === "group") {
       const isFirst = !firstGroupSeen;
       firstGroupSeen = true;
@@ -496,11 +521,13 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     // stub_wrap is on, hard-broken on `\\` regardless) and any data cell that wraps — text columns
     // and column_wrap columns soft-wrap to their width; every cell hard-breaks on `\\`.
     const measureBody = (s: string) => richWidth(s, bodyFontPx, bodyWeight, measureText);
+    const labelWeight = labelMeasureWeight(entry.row);
+    const measureLabel = (s: string) => richWidth(s, bodyFontPx, labelWeight, measureText);
     let maxLines = 1;
     let stubLines: string[] | undefined;
     if (opts.stubWrap || hasBreak(entry.row.label)) {
       const avail = Math.max(1, stubWidth - padX - entry.row.level * INDENT_STEP);
-      const lines = wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureBody);
+      const lines = wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureLabel);
       if (lines.length > 1) { stubLines = lines; maxLines = Math.max(maxLines, lines.length); }
     }
     let cellLines: (string[] | undefined)[] | undefined;
@@ -515,13 +542,20 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
         maxLines = Math.max(maxLines, lines.length);
       }
     });
-    const h = maxLines > 1 ? maxLines * STUB_LINE_HEIGHT + (rowHeight - STUB_LINE_HEIGHT) : rowHeight;
+    // A row tree's top-level parent takes a group heading's top padding (the first group's when it
+    // is the first body row) in place of the row's own, so it is that much taller.
+    const topParent = isTreeTopParent(entry.row);
+    const isFirst = entryIdx === 0;
+    const topGap = isFirst ? groupFirstTopGap : groupTopGap;
+    const contentH = maxLines > 1 ? maxLines * STUB_LINE_HEIGHT + (rowHeight - STUB_LINE_HEIGHT) : rowHeight;
+    const h = topParent ? contentH + topGap - ROW_PAD_TOP : contentH;
     const rowRect: CellRect = { x: 0, y, w: stubWidth, h };
     const cellRects: CellRect[] = leaves.map((_, i) => ({ x: colX[i]!, y, w: colW[i]!, h }));
     y += h;
     const rowEntry: Extract<RowEntry, { row: BodyRow }> = { row: entry.row, rect: rowRect, cellRects };
     if (stubLines) rowEntry.stubLines = stubLines;
     if (cellLines) rowEntry.cellLines = cellLines;
+    if (topParent) { rowEntry.topGap = topGap; rowEntry.isFirst = isFirst; }
     return rowEntry;
   });
 

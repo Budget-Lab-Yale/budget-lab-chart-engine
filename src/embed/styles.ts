@@ -953,6 +953,34 @@ tr.tbl-table-group td {
   border-top: none;
   padding-top: 4px;
 }
+/* ---- Row trees (stub_depth) ---- */
+/* A top-level parent reads as a group heading (label and values): bold, heading colour, the hairline
+   rule and the gap above, none as the first body row. A nested parent is semibold in body colour.
+   Leaves and memos keep the body style. The PNG draws the same (render-svg.ts). */
+.tbl-table tbody tr.tbl-tree-top-parent th,
+.tbl-table tbody tr.tbl-tree-top-parent td {
+  font-weight: var(--tw-bold);
+  color: var(--tbl-text-heading);
+  border-top: 1px solid var(--tbl-border);
+  padding-top: 14px;
+}
+.tbl-table tbody tr.tbl-tree-top-parent:first-child th,
+.tbl-table tbody tr.tbl-tree-top-parent:first-child td {
+  border-top: none;
+  padding-top: 4px;
+}
+.tbl-table tbody tr.tbl-tree-parent th,
+.tbl-table tbody tr.tbl-tree-parent td {
+  font-weight: var(--tw-semi);
+  color: var(--tbl-text-body);
+}
+/* The rules above outrank sign colouring and emphasis, which apply on a parent as on any row. */
+.tbl-table tbody tr.tbl-tree-top-parent td.is-pos,
+.tbl-table tbody tr.tbl-tree-parent td.is-pos { color: var(--tbl-cat4); }
+.tbl-table tbody tr.tbl-tree-top-parent td.is-neg,
+.tbl-table tbody tr.tbl-tree-parent td.is-neg { color: var(--tbl-cat5); }
+.tbl-table tbody tr.tbl-tree-parent .is-emphasis { font-weight: var(--tw-bold); }
+
 /* Keep the group title anchored at the left during horizontal scroll (it labels the pinned
    rows), instead of scrolling off and clipping under the sticky first column. Gated on the SAME
    sticky-first flag as the row stubs, so the two behave consistently — without it, a group title

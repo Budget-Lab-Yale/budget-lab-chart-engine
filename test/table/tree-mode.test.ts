@@ -11,6 +11,10 @@ import { layoutTable, layoutOptionsFromSpec } from "../../src/table/layout";
 import { renderTableHtml } from "../../src/table/render-html";
 import { buildTableExportSvg } from "../../src/embed/export-table-png";
 import { validateTableSpec, validateTableData } from "../../src/spec/table-validate";
+import { mountTable } from "../../src/table/mount";
+import { CHART_CSS } from "../../src/embed/styles";
+import { TBL } from "../../src/engine/theme";
+import { tokens } from "../../src/theme/tokens";
 import type { TableSpec } from "../../src/spec/table-types";
 import type { TidyRow } from "../../src/data/index";
 
@@ -341,4 +345,186 @@ describe("tree validation", () => {
       expect(validateTableSpec({ ...plain, [field]: value })).toEqual({ valid: true, errors: [] });
     });
   }
+});
+
+describe("tree styles, live and PNG", () => {
+  // Total and Other are top-level parents (Total is the first body row), Business a nested parent,
+  // Wages / Sole / Part leaves, Memo a memo.
+  const STRUCT: Array<[string, string, string]> = [
+    ["Total", "0", ""], ["Wages", "1", ""], ["Business", "1", ""], ["Sole", "2", ""],
+    ["Memo", "0", "memo"], ["Other", "0", ""], ["Part", "1", ""],
+  ];
+  const styled = (value = (i: number) => String(10 + i)): TidyRow[] =>
+    STRUCT.flatMap(([row, depth, role], i) => [L(row, "2021", value(i), depth, role), L(row, "2022", value(i), depth, role)]);
+
+  function liveRows(spec: TableSpec, rows: TidyRow[]): Map<string, HTMLTableRowElement> {
+    const container = document.createElement("div");
+    mountTable(container, { spec, rows });
+    const trs = Array.from(container.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row]"));
+    return new Map(trs.map((tr) => [tr.getAttribute("data-row")!, tr]));
+  }
+
+  /** Each exported body row by label: the stub <text>, the value <text>s, the rules it draws. */
+  function svgRows(spec: TableSpec, rows: TidyRow[]) {
+    const svg = buildTableExportSvg(spec, rows);
+    const out = new Map<string, { label: Element; values: Element[]; lines: Element[] }>();
+    for (const g of Array.from(svg.querySelectorAll("g.tbl-table-row"))) {
+      const label = Array.from(g.children).find((c) => c.tagName === "text")!;
+      const values = Array.from(g.querySelectorAll("g.tbl-table-cell > text"));
+      const lines = Array.from(g.children).filter((c) => c.tagName === "line");
+      out.set(label.textContent!, { label, values, lines });
+    }
+    const header = Array.from(svg.querySelectorAll("g.tbl-table-header > line")).at(-1)!;
+    return { svg, rows: out, headerRuleY: Number(header.getAttribute("y1")) };
+  }
+  const style = (t: Element) => [t.getAttribute("font-weight"), t.getAttribute("fill")];
+  const rules = (r: { lines: Element[] }) => r.lines.map((l) => l.getAttribute("stroke"));
+
+  it("live rows carry their structural class", () => {
+    const trs = liveRows(tree, styled());
+    const classes = (label: string) => ["tbl-tree-top-parent", "tbl-tree-parent", "tbl-tree-heading"]
+      .filter((c) => trs.get(label)!.classList.contains(c));
+    expect(classes("Total")).toEqual(["tbl-tree-top-parent"]);
+    expect(classes("Other")).toEqual(["tbl-tree-top-parent"]);
+    expect(classes("Business")).toEqual(["tbl-tree-parent"]);
+    for (const leaf of ["Wages", "Sole", "Memo", "Part"]) expect(classes(leaf)).toEqual([]);
+  });
+
+  it("a heading carries the heading class with its parent class", () => {
+    const rows = [L("Income", "2021", "", "0", "heading"), L("Field", "2021", "", "1", "heading"), L("A", "2021", "1", "2")];
+    const trs = liveRows(tree, rows);
+    expect(Array.from(trs.get("Income")!.classList)).toEqual(["tbl-tree-top-parent", "tbl-tree-heading"]);
+    expect(Array.from(trs.get("Field")!.classList)).toEqual(["tbl-tree-parent", "tbl-tree-heading"]);
+    expect(trs.get("A")!.classList.length).toBe(0);
+  });
+
+  it("the stylesheet styles top parents as group headings, with no rule above the first row", () => {
+    const css = CHART_CSS.replace(/\s+/g, " ");
+    expect(css).toContain(
+      ".tbl-table tbody tr.tbl-tree-top-parent th, .tbl-table tbody tr.tbl-tree-top-parent td { " +
+        "font-weight: var(--tw-bold); color: var(--tbl-text-heading); border-top: 1px solid var(--tbl-border); padding-top: 14px; }",
+    );
+    expect(css).toContain(
+      ".tbl-table tbody tr.tbl-tree-top-parent:first-child th, .tbl-table tbody tr.tbl-tree-top-parent:first-child td { " +
+        "border-top: none; padding-top: 4px; }",
+    );
+    expect(css).toMatch(/\.tbl-table tbody tr\.tbl-tree-parent th, \.tbl-table tbody tr\.tbl-tree-parent td \{ font-weight: var\(--tw-semi\);/);
+  });
+
+  it("live and PNG indent tree rows one step per depth", () => {
+    const trs = liveRows(tree, styled());
+    const { rows } = svgRows(tree, styled());
+    for (const [label, depth] of STRUCT) {
+      expect(trs.get(label)!.querySelector("th")!.style.paddingLeft).toBe(`${8 + Number(depth) * 14}px`);
+      expect(Number(rows.get(label)!.label.getAttribute("x"))).toBe(8 + Number(depth) * 14);
+    }
+  });
+
+  it("the PNG draws a top parent as a group heading, a nested parent semibold, a leaf as body", () => {
+    // The group label's own text options, from a grouped table.
+    const grouped: TableSpec = { title: "T", data: "d", value: "value", stub: ["grp", { label: "row" }], header: ["year"] };
+    const groupLabel = buildTableExportSvg(grouped, [{ grp: "G", row: "A", year: "2021", value: "1" }] as unknown as TidyRow[])
+      .querySelector("g.tbl-table-group > text")!;
+    expect(style(groupLabel)).toEqual(["700", TBL.color.heading]);
+
+    const { rows } = svgRows(tree, styled());
+    for (const top of ["Total", "Other"]) {
+      const r = rows.get(top)!;
+      expect(style(r.label)).toEqual(style(groupLabel));
+      expect(r.values.map(style)).toEqual([style(groupLabel), style(groupLabel)]);
+    }
+    const business = rows.get("Business")!;
+    expect(style(business.label)).toEqual(["600", TBL.color.text]);
+    expect(business.values.map(style)).toEqual([["600", TBL.color.text], ["600", TBL.color.text]]);
+    for (const leaf of ["Wages", "Sole", "Memo", "Part"]) {
+      const r = rows.get(leaf)!;
+      expect(style(r.label)).toEqual(["400", TBL.color.text]);
+      expect(r.values.map(style)).toEqual([["400", TBL.color.text], ["400", TBL.color.text]]);
+    }
+  });
+
+  it("the PNG rules off a later top parent with the group rule and gap, and not the first", () => {
+    const { rows, headerRuleY } = svgRows(tree, styled());
+    const other = rows.get("Other")!;
+    // One group-tone rule at the top of Other; the memo above it draws no gridline (one rule there).
+    expect(other.lines.filter((l) => l.getAttribute("stroke") === TBL.color.border)).toHaveLength(1);
+    const rule = other.lines.find((l) => l.getAttribute("stroke") === TBL.color.border)!;
+    expect(rule.getAttribute("y1")).toBe(rule.getAttribute("y2"));
+    expect(rules(rows.get("Memo")!)).toEqual([]);
+    // The label sits the group gap (14, less the row's 5 px pad) further down a normal 26 px row.
+    expect(Number(other.label.getAttribute("y")) - Number(rule.getAttribute("y1"))).toBeCloseTo(9 + 13 + 13 / 3, 6);
+    // The first body row: no rule above it, and the first group's 4 px pad (1 less than a row's).
+    const total = rows.get("Total")!;
+    expect(total.lines.filter((l) => l.getAttribute("stroke") === TBL.color.border)).toEqual([]);
+    expect(Number(total.label.getAttribute("y")) - headerRuleY).toBeCloseTo(-1 + 13 + 13 / 3, 6);
+    // Every other row keeps its gridline below and no rule above.
+    for (const label of ["Wages", "Business", "Sole", "Part"]) {
+      expect(rules(rows.get(label)!)).toEqual([TBL.color.gridline]);
+    }
+  });
+
+  it("a heading top parent draws the same rule above its empty cells", () => {
+    const rows = [L("A", "2021", "1", "0"), L("Income", "2021", "", "0", "heading"), L("B", "2021", "2", "1")];
+    const { rows: drawn } = svgRows(tree, rows);
+    const income = drawn.get("Income")!;
+    const rule = income.lines.find((l) => l.getAttribute("stroke") === TBL.color.border)!;
+    expect([rule.getAttribute("x1"), rule.getAttribute("x2")]).toEqual(["0", drawn.get("B")!.lines[0]!.getAttribute("x2")]);
+    expect(style(income.label)).toEqual(["700", TBL.color.heading]);
+    expect(income.values.map((t) => t.textContent)).toEqual([""]);
+  });
+
+  it("sign colour and emphasis_rows apply on parents as on any row", () => {
+    const spec: TableSpec = { ...tree, sign_color: true, emphasis_rows: ["Business"] };
+    const { rows } = svgRows(spec, styled((i) => (i === 0 ? "-10" : String(10 + i))));
+    // Total's negative values keep the sign colour at the heading weight.
+    expect(rows.get("Total")!.values.map(style)).toEqual([["700", tokens.categorical[4]!.base], ["700", tokens.categorical[4]!.base]]);
+    expect(style(rows.get("Total")!.label)).toEqual(["700", TBL.color.heading]);
+    // An emphasised nested parent is bold, as emphasis is on any row.
+    expect(rows.get("Business")!.label.getAttribute("font-weight")).toBe("700");
+    expect(rows.get("Business")!.values.map((t) => t.getAttribute("font-weight"))).toEqual(["700", "700"]);
+  });
+
+  it("layout gives top parents a top gap and measures each label at its drawn weight", () => {
+    const seen: Array<[string, number]> = [];
+    const measureText = (s: string, px: number, w: number) => {
+      if (px === 13) seen.push([s, w]);
+      return s.length * px * 0.6 * (w > 500 ? 1.5 : 1);
+    };
+    const m = buildTableModel(tree, styled());
+    const layout = layoutTable(m, { measureText });
+    const entry = (label: string) => layout.rows.find((e) => "row" in e && e.row.label === label)! as { rect: { h: number }; topGap?: number };
+    expect([entry("Total").topGap, entry("Total").rect.h]).toEqual([4, 25]);
+    expect([entry("Other").topGap, entry("Other").rect.h]).toEqual([14, 35]);
+    for (const label of ["Wages", "Business", "Sole", "Memo", "Part"]) {
+      expect([entry(label).topGap, entry(label).rect.h]).toEqual([undefined, 26]);
+    }
+    const weights = (label: string) => [...new Set(seen.filter(([s]) => s === label).map(([, w]) => w))];
+    expect(weights("Total")).toEqual([800]);
+    expect(weights("Business")).toEqual([700]);
+    expect(weights("Wages")).toEqual([400]);
+    expect(weights("Memo")).toEqual([400]);
+  });
+
+  it("a bold top-parent label widens an auto-sized stub", () => {
+    const measureText = (s: string, px: number, w: number) => s.length * px * 0.6 * (w > 500 ? 1.5 : 1);
+    const rows = [L("Total income", "2021", "1", "0"), L("Wages", "2021", "1", "1")];
+    const layout = layoutTable(buildTableModel(tree, rows), { measureText });
+    expect(layout.stubWidth).toBeCloseTo(measureText("Total income", 13, 800) + 16, 6);
+    // Wrapping: the widest word is measured at its weight too.
+    const wrapped = layoutTable(buildTableModel(tree, rows), { measureText, stubWrap: true });
+    expect(wrapped.stubWidth).toBeCloseTo(measureText("income", 13, 800) + 16, 6);
+  });
+
+  it("emphasis_rows measurement is unchanged without stub_depth", () => {
+    const { stub_depth: _d, stub_role: _r, ...plain } = tree;
+    const spec: TableSpec = { ...plain, emphasis_rows: ["Total"] };
+    const seen: number[] = [];
+    const measureText = (s: string, px: number, w: number) => {
+      if (s === "Total" && px === 13) seen.push(w);
+      return s.length * px * 0.6;
+    };
+    const layout = layoutTable(buildTableModel(spec, [L("Total", "2021", "1", "0"), L("A", "2021", "1", "1")]), { measureText });
+    expect([...new Set(seen)]).toEqual([400]);
+    expect(layout.rows.every((e) => !("topGap" in e) || "group" in e)).toBe(true);
+  });
 });
