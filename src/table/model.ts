@@ -12,10 +12,14 @@ export interface HeaderCell {
   start: number;
 }
 export interface Cell { value: number | null; text: string; isText?: boolean; emphasis?: boolean; footnote?: string; signClass?: "pos" | "neg" }
+/** A row's place in a row tree (`stub_depth`). See treeNodes for the parent rule. */
+export interface TreeNode { depth: number; parent: boolean; heading: boolean; memo: boolean }
 export interface BodyRow {
   stubPath: string[]; label: string; level: number; groupKeys: string[]; cells: Cell[]; emphasis?: boolean;
   /** Tokens of every ancestor group prefix (deepest last); used to hide a row when collapsing. */
   groupTokens: string[];
+  /** Set only on a row-tree table (`stub_depth`); `level` then equals `tree.depth`. */
+  tree?: TreeNode;
 }   // cells aligned to leaves
 export interface RowGroup {
   label: string; level: number; note?: string;
@@ -112,6 +116,31 @@ function paneSpec(spec: TableSpec, rows: TidyRow[]): TableSpec {
     out.footnotes = flat;
   }
   return out;
+}
+
+/** Structure of a row tree, rows in display order. A memo is never a parent and is skipped when
+ *  finding one; a heading is always a parent; any other row is a parent when the next non-memo row
+ *  is deeper. */
+export function treeNodes(rows: Array<{ depth: number; role: "" | "heading" | "memo" }>): TreeNode[] {
+  const nodes = rows.map((r) => ({ depth: r.depth, parent: r.role === "heading", heading: r.role === "heading", memo: r.role === "memo" }));
+  let prev: TreeNode | undefined;
+  for (const n of nodes) {
+    if (n.memo) continue;
+    if (prev && n.depth > prev.depth) prev.parent = true;
+    prev = n;
+  }
+  return nodes;
+}
+
+/** A row-tree row's depth and role, read from one of its lines. validateTableData rejects anything
+ *  but a whole number and heading/memo/blank; the fallbacks only keep an unvalidated table drawing. */
+function treeInput(spec: TableSpec, r: TidyRow | undefined): { depth: number; role: "" | "heading" | "memo" } {
+  const depth = Number((r?.[spec.stub_depth!] ?? "").trim());
+  const role = spec.stub_role == null ? "" : (r?.[spec.stub_role] ?? "").trim();
+  return {
+    depth: Number.isInteger(depth) && depth >= 0 ? depth : 0,
+    role: role === "heading" || role === "memo" ? role : "",
+  };
 }
 
 export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel {
@@ -304,14 +333,17 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
     inner.set(leafKey, r);
   }
 
-  // Distinct full stub-paths in first-seen order.
+  // Distinct full stub-paths in first-seen order, with each path's first line (a row tree reads its
+  // depth and role there).
   const stubPaths: string[][] = [];
-  const seenStub = new Set<string>();
+  const firstLine = new Map<string, TidyRow>();
   for (const r of rows) {
     const path = stubCols.map((c) => r[c] ?? "");
     const key = path.join(SEP);
-    if (!seenStub.has(key)) { seenStub.add(key); stubPaths.push(path); }
+    if (!firstLine.has(key)) { firstLine.set(key, r); stubPaths.push(path); }
   }
+  // Row tree (stub_depth): data order is display order, so the grouping sort below is skipped.
+  const isTree = spec.stub_depth != null;
 
   // Order-independent grouping + group_order + row_order-within-groups: a single hierarchical
   // comparator over stub-paths. For each group tier (levels 0..groupDepth-1) it ranks by
@@ -328,7 +360,7 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
   // stays byte-identical; a stable sort + first-seen fallbacks make already-contiguous grouped
   // data produce unchanged output too.
   const groupDepth = stubCols.length - 1;
-  if (groupDepth > 0 || rowRank) {
+  if (!isTree && (groupDepth > 0 || rowRank)) {
     const firstSeen = new Map(stubPaths.map((p, i) => [p.join(SEP), i]));
     const firstSeenPrefix: Map<string, number>[] = Array.from({ length: groupDepth }, () => new Map());
     for (const path of stubPaths) {
@@ -403,7 +435,31 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
     });
   };
 
-  for (const path of stubPaths) {
+  if (isTree) {
+    // Group columns identify rows and scope format.groups; they draw no group headings.
+    const nodes = treeNodes(stubPaths.map((p) => treeInput(spec, firstLine.get(p.join(SEP)))));
+    stubPaths.forEach((path, i) => {
+      const node = nodes[i]!;
+      const groupPath = path.slice(0, -1);
+      const label = path[path.length - 1] ?? "";
+      body.push({
+        kind: "row",
+        row: {
+          stubPath: path,
+          label: ownValue(spec.row_labels, label) ?? label,
+          level: node.depth,
+          groupKeys: groupPath,
+          groupTokens: [],
+          // A heading draws its label only: no value, dash or footnote marker in its cells.
+          cells: node.heading ? leaves.map(() => ({ value: null, text: "" })) : buildCells(path, groupPath, label),
+          ...(emphasisRows.has(label) ? { emphasis: true } : {}),
+          tree: node,
+        },
+      });
+    });
+  }
+
+  for (const path of isTree ? [] : stubPaths) {
     const groupPath = path.slice(0, -1);
     const label = path[path.length - 1] ?? "";
 

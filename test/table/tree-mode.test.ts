@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+//
+// Tree mode (`stub_depth`, `stub_role`) in the table model and its validation.
+//
+// A depth column turns the stub into a tree drawn in data order: no group headings, no regrouping,
+// level = depth. A role column marks `heading` rows (label only, empty cells) and `memo` rows
+// (never a parent). Validation names the offending row so an author can find it.
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { buildTableModel, treeNodes, type BodyRow, type TableModel } from "../../src/table/model";
+import { layoutTable, layoutOptionsFromSpec } from "../../src/table/layout";
+import { renderTableHtml } from "../../src/table/render-html";
+import { buildTableExportSvg } from "../../src/embed/export-table-png";
+import { validateTableSpec, validateTableData } from "../../src/spec/table-validate";
+import type { TableSpec } from "../../src/spec/table-types";
+import type { TidyRow } from "../../src/data/index";
+
+// Text measurement falls back to `s.length * fontPx * 0.6` (src/table/measure.ts).
+const realGetContext = HTMLCanvasElement.prototype.getContext;
+beforeAll(() => {
+  HTMLCanvasElement.prototype.getContext = (() => null) as unknown as HTMLCanvasElement["getContext"];
+});
+afterAll(() => {
+  HTMLCanvasElement.prototype.getContext = realGetContext;
+});
+
+const tree: TableSpec = {
+  title: "T", data: "d", value: "value",
+  stub: [{ label: "row" }],
+  header: ["year"],
+  stub_depth: "depth",
+  stub_role: "role",
+  format: { default: { type: "number", decimals: 0 } },
+};
+
+/** One line: a row's value in one year. */
+const L = (row: string, year: string, value: string, depth: string, role = "", extra: Record<string, string> = {}): TidyRow =>
+  ({ row, year, value, depth, role, ...extra }) as unknown as TidyRow;
+
+const rowsOf = (m: TableModel): BodyRow[] => m.body.flatMap((b) => (b.kind === "row" ? [b.row] : []));
+const kinds = (m: TableModel): string[] => m.body.map((b) => b.kind);
+
+/** Data validation of a spec that itself validates. */
+function dataErrors(spec: TableSpec, rows: TidyRow[]): string[] {
+  expect(validateTableSpec(spec)).toEqual({ valid: true, errors: [] });
+  const r = validateTableData(spec, rows);
+  return r.valid ? [] : r.errors;
+}
+
+describe("treeNodes", () => {
+  it("marks parents, headings and memos", () => {
+    const nodes = treeNodes([
+      { depth: 0, role: "" }, { depth: 1, role: "" }, { depth: 1, role: "" }, { depth: 2, role: "" },
+      { depth: 0, role: "memo" }, { depth: 0, role: "heading" }, { depth: 1, role: "" },
+    ]);
+    expect(nodes.map((n) => n.parent)).toEqual([true, false, true, false, false, true, false]);
+    expect(nodes.map((n) => n.memo)).toEqual([false, false, false, false, true, false, false]);
+    expect(nodes.map((n) => n.heading)).toEqual([false, false, false, false, false, true, false]);
+    expect(nodes.map((n) => n.depth)).toEqual([0, 1, 1, 2, 0, 0, 1]);
+  });
+
+  it("skips memos when finding a parent, and a memo is never one", () => {
+    // Total's next non-memo row is deeper, so Total is a parent though a memo sits between them.
+    // The memo itself is followed by a deeper row and is still not a parent.
+    const nodes = treeNodes([{ depth: 0, role: "" }, { depth: 0, role: "memo" }, { depth: 1, role: "" }]);
+    expect(nodes.map((n) => n.parent)).toEqual([true, false, false]);
+  });
+
+  it("a heading with no deeper row after it is still a parent", () => {
+    expect(treeNodes([{ depth: 0, role: "heading" }, { depth: 0, role: "" }]).map((n) => n.parent)).toEqual([true, false]);
+  });
+});
+
+describe("the tree model", () => {
+  it("rows draw in data order", () => {
+    const m = buildTableModel(tree, [L("C", "2021", "1", "0"), L("A", "2021", "2", "1"), L("B", "2021", "3", "1")]);
+    expect(kinds(m)).toEqual(["row", "row", "row"]);
+    expect(rowsOf(m).map((r) => [r.label, r.level])).toEqual([["C", 0], ["A", 1], ["B", 1]]);
+    expect(rowsOf(m).map((r) => r.tree)).toEqual([
+      { depth: 0, parent: true, heading: false, memo: false },
+      { depth: 1, parent: false, heading: false, memo: false },
+      { depth: 1, parent: false, heading: false, memo: false },
+    ]);
+  });
+
+  it("a memo after the parts stays after them", () => {
+    const m = buildTableModel(tree, [
+      L("Total", "2021", "10", "0"), L("Wages", "2021", "6", "1"), L("Business", "2021", "4", "1"),
+      L("Sole", "2021", "4", "2"), L("Memo", "2021", "1", "0", "memo"),
+    ]);
+    const rows = rowsOf(m);
+    expect(rows.map((r) => r.label)).toEqual(["Total", "Wages", "Business", "Sole", "Memo"]);
+    expect(rows.map((r) => r.level)).toEqual([0, 1, 1, 2, 0]);
+    expect(rows.map((r) => r.tree!.parent)).toEqual([true, false, true, false, false]);
+    expect(rows[4]!.tree).toEqual({ depth: 0, parent: false, heading: false, memo: true });
+  });
+
+  it("heading cells are empty", () => {
+    const spec: TableSpec = { ...tree, footnote_column: "fn" };
+    const m = buildTableModel(spec, [
+      // The heading has a line for 2021 only (with a footnote marker); 2022 and 2023 are absent.
+      L("Income", "2021", "", "0", "heading", { fn: "1" }),
+      L("A", "2021", "1", "1", "", { fn: "" }), L("A", "2022", "2", "1", "", { fn: "" }), L("A", "2023", "3", "1", "", { fn: "" }),
+    ]);
+    const [heading, a] = rowsOf(m);
+    expect(m.leaves.map((l) => l.key)).toEqual(["2021", "2022", "2023"]);
+    expect(heading!.cells.map((c) => c.text)).toEqual(["", "", ""]);
+    expect(heading!.cells).toEqual([{ value: null, text: "" }, { value: null, text: "" }, { value: null, text: "" }]);
+    expect(heading!.tree).toEqual({ depth: 0, parent: true, heading: true, memo: false });
+    expect(a!.cells.map((c) => c.text)).toEqual(["1", "2", "3"]);
+
+    // Live: the heading's cells hold no text and no footnote marker.
+    const layout = layoutTable(m, { measureText: (s: string) => s.length * 7, ...layoutOptionsFromSpec(spec) });
+    const table = renderTableHtml(m, layout, document, spec);
+    const cellsOf = (label: string) => Array.from(table.querySelector(`tr[data-row="${label}"]`)!.querySelectorAll("td"));
+    expect(cellsOf("Income").map((td) => td.textContent)).toEqual(["", "", ""]);
+    expect(cellsOf("A").map((td) => td.textContent)).toEqual(["1", "2", "3"]);
+
+    // PNG export: the same.
+    const svg = buildTableExportSvg(spec, [
+      L("Income", "2021", "", "0", "heading", { fn: "1" }),
+      L("A", "2021", "1", "1", "", { fn: "" }), L("A", "2022", "2", "1", "", { fn: "" }), L("A", "2023", "3", "1", "", { fn: "" }),
+    ]);
+    const svgRows = Array.from(svg.querySelectorAll("g.tbl-table-row"));
+    const svgCells = (i: number) => Array.from(svgRows[i]!.querySelectorAll("g.tbl-table-cell")).map((g) => g.textContent);
+    expect(svgRows.map((g) => g.querySelector("text")!.textContent)).toEqual(["Income", "A"]);
+    expect(svgCells(0)).toEqual(["", "", ""]);
+    expect(svgCells(1)).toEqual(["1", "2", "3"]);
+  });
+
+  it("repeated labels under different group paths stay separate rows", () => {
+    const spec: TableSpec = { ...tree, stub: ["blk", { label: "row" }] };
+    const B = (blk: string, row: string, value: string, depth: string, role = ""): TidyRow =>
+      ({ blk, row, year: "2021", value, depth, role }) as unknown as TidyRow;
+    const rows = [
+      B("All", "Total examined", "30", "0"),
+      B("Field", "Field", "", "1", "heading"),
+      B("Field", "Returns examined", "10", "2"),
+      B("Corr", "Corr", "", "1", "heading"),
+      B("Corr", "Returns examined", "20", "2"),
+    ];
+    expect(dataErrors(spec, rows)).toEqual([]);
+    const m = buildTableModel(spec, rows);
+    expect(kinds(m)).toEqual(["row", "row", "row", "row", "row"]);
+    expect(rowsOf(m).map((r) => [r.label, r.level, r.cells[0]!.text])).toEqual([
+      ["Total examined", 0, "30"], ["Field", 1, ""], ["Returns examined", 2, "10"],
+      ["Corr", 1, ""], ["Returns examined", 2, "20"],
+    ]);
+    expect(rowsOf(m).map((r) => r.stubPath)).toEqual([
+      ["All", "Total examined"], ["Field", "Field"], ["Field", "Returns examined"], ["Corr", "Corr"], ["Corr", "Returns examined"],
+    ]);
+  });
+
+  it("group columns still scope format.groups", () => {
+    const spec: TableSpec = {
+      ...tree, stub: ["blk", { label: "row" }],
+      format: { default: { type: "number", decimals: 0 }, groups: { Corr: { decimals: 2 } } },
+    };
+    const B = (blk: string, row: string, value: string, depth: string): TidyRow =>
+      ({ blk, row, year: "2021", value, depth, role: "" }) as unknown as TidyRow;
+    const m = buildTableModel(spec, [B("Field", "Total", "1", "0"), B("Corr", "Total", "1", "0")]);
+    expect(rowsOf(m).map((r) => r.cells[0]!.text)).toEqual(["1", "1.00"]);
+  });
+
+  it("a note-only cell on a parent keeps it a parent with values", () => {
+    const spec: TableSpec = { ...tree, footnote_column: "fn" };
+    const m = buildTableModel(spec, [
+      L("Total", "2021", "", "0", "", { fn: "1" }), L("Total", "2022", "7", "0", "", { fn: "" }),
+      L("A", "2021", "3", "1", "", { fn: "" }), L("A", "2022", "4", "1", "", { fn: "" }),
+    ]);
+    const total = rowsOf(m)[0]!;
+    expect(total.tree).toEqual({ depth: 0, parent: true, heading: false, memo: false });
+    expect(total.cells[0]!.footnote).toBe("1");
+    expect(total.cells[0]!.value).toBeNull();
+    expect(total.cells[1]!.text).toBe("7");
+  });
+
+  it("depth and role are read from a row's first line", () => {
+    const m = buildTableModel(tree, [
+      L("Total", "2021", "1", "0"), L("Total", "2022", "1", "1", "memo"), L("A", "2021", "2", "1"), L("A", "2022", "2", "0", "heading"),
+    ]);
+    expect(rowsOf(m).map((r) => [r.level, r.tree!.parent, r.tree!.heading])).toEqual([[0, true, false], [1, false, false]]);
+  });
+
+  it("each pane is its own tree", () => {
+    const spec: TableSpec = { ...tree, pane: "pane" };
+    const P = (pane: string, row: string, depth: string): TidyRow =>
+      ({ pane, row, year: "2021", value: "1", depth, role: "" }) as unknown as TidyRow;
+    const rows = [P("X", "Total", "0"), P("X", "A", "1"), P("X", "Deep", "2"), P("Y", "Total", "0"), P("Y", "B", "1")];
+    expect(dataErrors(spec, rows)).toEqual([]);
+    const y = buildTableModel(spec, rows.filter((r) => (r as unknown as { pane: string }).pane === "Y"));
+    expect(rowsOf(y).map((r) => [r.label, r.level, r.tree!.parent])).toEqual([["Total", 0, true], ["B", 1, false]]);
+  });
+});
+
+describe("without stub_depth the model is unchanged", () => {
+  it("a two-level grouped table gathers groups and draws a blank group's heading", () => {
+    // main's behaviour (e313181): rows are gathered by group in first-seen order, every group level
+    // emits a heading on first appearance, and a blank group value draws a heading with empty text.
+    const spec: TableSpec = {
+      title: "T", data: "d", value: "value",
+      stub: ["sect", "grp", { label: "row" }],
+      header: ["year"],
+      format: { default: { type: "number", decimals: 0 } },
+    };
+    const S = (sect: string, grp: string, row: string): TidyRow =>
+      ({ sect, grp, row, year: "2021", value: "1", depth: "5", role: "memo" }) as unknown as TidyRow;
+    const m = buildTableModel(spec, [
+      S("S1", "G1", "a"), S("S2", "G2", "d"), S("S1", "G1", "b"), S("S1", "", "c"),
+    ]);
+    expect(m.body.map((b) => (b.kind === "group" ? ["group", b.group.label, b.group.level] : ["row", b.row.label, b.row.level])))
+      .toEqual([
+        ["group", "S1", 0], ["group", "G1", 1], ["row", "a", 2], ["row", "b", 2],
+        ["group", "", 1], ["row", "c", 2],
+        ["group", "S2", 0], ["group", "G2", 1], ["row", "d", 2],
+      ]);
+    expect(rowsOf(m).every((r) => !("tree" in r))).toBe(true);
+  });
+});
+
+describe("tree validation", () => {
+  const good = [L("Total", "2021", "3", "0"), L("A", "2021", "1", "1"), L("B", "2021", "2", "1")];
+
+  it("accepts a well-formed tree", () => {
+    expect(dataErrors(tree, good)).toEqual([]);
+    const { stub_role: _r, ...depthOnly } = tree;
+    const noRole = good.map((r) => { const { role: _x, ...rest } = r as unknown as Record<string, string>; return rest as unknown as TidyRow; });
+    expect(dataErrors(depthOnly, noRole)).toEqual([]);
+  });
+
+  it("measures a jump from the previous non-memo row", () => {
+    // B (depth 2) follows A (depth 1); the depth-0 memo between them does not count.
+    const rows = [L("Total", "2021", "3", "0"), L("A", "2021", "1", "1"), L("M", "2021", "1", "0", "memo"), L("B", "2021", "1", "2")];
+    expect(dataErrors(tree, rows)).toEqual([]);
+  });
+
+  const cases: Array<[string, TableSpec, TidyRow[], RegExp]> = [
+    ["missing depth column", { ...tree, stub_depth: "lvl" }, good, /stub_depth.*"lvl"/],
+    ["missing role column", { ...tree, stub_role: "kind" }, good, /stub_role.*"kind"/],
+    ["depth 1.5", tree, [L("Total", "2021", "3", "0"), L("A", "2021", "1", "1.5")], /row "A".*"1\.5"/],
+    ["negative depth", tree, [L("Total", "2021", "3", "0"), L("A", "2021", "1", "-1")], /row "A".*"-1"/],
+    ["blank depth", tree, [L("Total", "2021", "3", "0"), L("A", "2021", "1", "")], /row "A".*depth/],
+    ["role total", tree, [L("Total", "2021", "3", "0", "total")], /row "Total".*"total"/],
+    ["first row depth 1", tree, [L("Total", "2021", "3", "1")], /row "Total".*depth 1.*0/],
+    ["jump 0 to 2", tree, [L("Total", "2021", "3", "0"), L("Deep", "2021", "1", "2")], /row "Deep".*depth 2.*"Total".*depth 0/],
+    ["lines disagree on depth", tree,
+      [L("Total", "2021", "3", "0"), L("Total", "2022", "3", "0"), L("A", "2021", "1", "1"), L("A", "2022", "1", "2")],
+      /row "A".*depth/],
+    ["lines disagree on role", tree,
+      [L("Total", "2021", "3", "0"), L("A", "2021", "1", "1"), L("A", "2022", "1", "1", "memo")],
+      /row "A".*role/],
+    ["heading with a value", tree, [L("Total", "2021", "5", "0", "heading"), L("A", "2021", "1", "1")], /row "Total".*heading.*"5"/],
+  ];
+  for (const [name, spec, rows, re] of cases) {
+    it(`rejects: ${name}`, () => {
+      const errors = dataErrors(spec, rows);
+      expect(errors.length, JSON.stringify(errors)).toBeGreaterThan(0);
+      expect(errors.join("\n")).toMatch(re);
+    });
+  }
+
+  it("names a group path in the row when there are group columns", () => {
+    const spec: TableSpec = { ...tree, stub: ["blk", { label: "row" }] };
+    const rows = [{ blk: "All", row: "Total", year: "2021", value: "1", depth: "0", role: "" },
+      { blk: "Corr", row: "Returns examined", year: "2021", value: "1", depth: "x", role: "" }] as unknown as TidyRow[];
+    expect(dataErrors(spec, rows).join("\n")).toMatch(/row "Corr \/ Returns examined"/);
+  });
+
+  it("checks each pane's tree on its own", () => {
+    const spec: TableSpec = { ...tree, pane: "pane" };
+    const P = (pane: string, row: string, depth: string): TidyRow =>
+      ({ pane, row, year: "2021", value: "1", depth, role: "" }) as unknown as TidyRow;
+    const errors = dataErrors(spec, [P("X", "Total", "0"), P("Y", "A", "1")]);
+    expect(errors.join("\n")).toMatch(/pane "Y".*row "A".*depth 1/);
+    expect(errors.join("\n")).not.toMatch(/pane "X"/);
+  });
+
+  it("rejects stub_role without stub_depth", () => {
+    const { stub_depth: _d, ...roleOnly } = tree;
+    const r = validateTableSpec(roleOnly);
+    expect(r.valid).toBe(false);
+    expect(r.errors.join("\n")).toMatch(/stub_role.*stub_depth/);
+  });
+
+  for (const [field, value] of [
+    ["group_order", ["G"]], ["row_order", ["A"]], ["group_notes", { G: "n" }], ["group_labels", { G: "g" }],
+    ["collapsible", { default: "expanded" }],
+  ] as const) {
+    it(`rejects stub_depth with ${field}`, () => {
+      const r = validateTableSpec({ ...tree, [field]: value });
+      expect(r.valid).toBe(false);
+      expect(r.errors.join("\n")).toMatch(new RegExp(`stub_depth.*${field}`));
+      // The same field without stub_depth stays valid.
+      const { stub_depth: _d, stub_role: _r, ...plain } = tree;
+      expect(validateTableSpec({ ...plain, [field]: value })).toEqual({ valid: true, errors: [] });
+    });
+  }
+});

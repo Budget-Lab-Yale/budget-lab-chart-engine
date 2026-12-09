@@ -1986,6 +1986,39 @@ text string.
 | `pane_order` | array | Pane render order + inclusion filter. Default: first-seen. |
 | `pane_titles` | object | `{ <paneValue>: "Subheading" }` above each pane. Defaults to the pane value. |
 
+### Row tree (`stub_depth`)
+
+| field | type | notes |
+|---|---|---|
+| `stub_depth` | string | CSV column holding each row's depth, a whole number 0 or more. Turns the stub into a tree drawn in data order. Omit for row groups. |
+| `stub_role` | string | CSV column holding each row's role: `heading`, `memo`, or blank (an ordinary row). Only with `stub_depth`. |
+
+With `stub_depth`:
+
+- A row is identified by its stub path (the group columns, then the row label), so a label may
+  repeat under different group values and each is its own row. Group columns draw no group
+  headings; they still scope `format.groups`.
+- Rows draw in the order their stub path first appears in the data. A multi-pane table has one
+  tree per pane.
+- A row's depth and role are read from its first line, and every line of the row must carry the
+  same ones.
+- A **parent** is a row whose next non-memo row is deeper: a total over its parts is a parent with
+  values. A `heading` row is always a parent. A `memo` row is never a parent, and is skipped when
+  finding parents.
+- A `heading` row draws its label and empty cells: no value, no dash, no footnote marker, on screen
+  and in the PNG export.
+
+Validation errors (an error about a row names it by its stub path, and its pane on a multi-pane
+table):
+
+- `stub_depth` or `stub_role` names a column the data lacks; a depth that is not a whole number 0
+  or more; a role other than `heading`, `memo`, or blank.
+- The first row's depth is not 0; a row more than 1 deeper than the previous non-memo row.
+- A row whose lines disagree on depth or role.
+- A `heading` row with a non-blank value.
+- `stub_role` without `stub_depth`; `stub_depth` with `group_order`, `row_order`, `group_notes`,
+  `group_labels`, or `collapsible` (rows draw in data order, and there are no group headings).
+
 ### Labels
 
 | field | type | notes |

@@ -32,6 +32,12 @@ export interface TableSpec {
   /** Stub columns (row nesting): each entry is a column name or {label: "display name"}.
    *  The last entry holds the row label. */
   stub: Array<string | { label: string }>;
+  /** Row tree: column holding each row's depth (a whole number, 0 or more). The stub draws as a
+   *  tree in data order; group columns identify rows and scope format.groups but draw no group
+   *  headings. Omit for the grouped stub. */
+  stub_depth?: string;
+  /** Row tree: column holding each row's role, "heading", "memo" or blank. Only with stub_depth. */
+  stub_role?: string;
   /** Top-left corner label above the row labels. A string applies to all panes; a { paneValue:
    *  label } map sets it per pane (multi-pane). Omit for a blank corner. */
   stub_header?: string | Record<string, string>;
