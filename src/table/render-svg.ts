@@ -8,6 +8,7 @@
 // Fully deterministic: no Date/random, attributes set in a fixed order. Takes the target
 // `document` via opts so it works under jsdom (tests) and in the browser (export).
 import type { TableModel } from "./model";
+import { isBoldStyle, isItalicStyle } from "./model";
 import type { TableLayout, CellRect, FootnoteLine } from "./layout";
 import { columnAlignOf } from "./layout";
 import type { ColumnAlign } from "../spec/table-types";
@@ -50,6 +51,8 @@ const GROUP_LABEL = { weight: 700, fill: TBL.color.heading };
 // same three steps are --tw-body / --tw-semi / --tw-bold (500 / 700 / 800).
 const BODY_WEIGHT = 400;
 const TREE_NESTED_WEIGHT = 600;
+// A `row_styles` bold row, as emphasis draws bold.
+const BOLD_WEIGHT = 700;
 
 type Measure = (s: string, fontPx: number, weight: number) => number;
 type TextOpts = { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; cls?: string; italic?: boolean };
@@ -180,12 +183,13 @@ export function renderTableSvg(
     x: number,
     firstBaselineY: number,
     lineHeight: number,
-    o: { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number },
+    o: { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; italic?: boolean },
   ): SVGElement[] => {
     if (!lines.some(hasMath)) {
       const t = el("text", {
         x, y: firstBaselineY, "text-anchor": o.anchor,
         "font-family": TBL.font, "font-size": o.size, "font-weight": o.weight, fill: o.fill,
+        ...(o.italic ? { "font-style": "italic" } : {}),
       });
       lines.forEach((ln, li) => {
         const ts = el("tspan", { x, dy: li === 0 ? 0 : lineHeight });
@@ -425,7 +429,10 @@ export function renderTableSvg(
     // Row-tree structure (stub_depth), label and values alike: a top-level parent as a group label,
     // a nested parent semibold; leaves, memos and every row outside a tree in body text.
     const topParent = isTreeTopParent(row);
-    const rowWeight = topParent ? GROUP_LABEL.weight : row.tree?.parent ? TREE_NESTED_WEIGHT : BODY_WEIGHT;
+    const rowWeight = isBoldStyle(row) ? BOLD_WEIGHT
+      : topParent ? GROUP_LABEL.weight : row.tree?.parent ? TREE_NESTED_WEIGHT : BODY_WEIGHT;
+    // row_styles italic, label and values alike (absent otherwise, so unstyled rows draw as before).
+    const italic = isItalicStyle(row) ? { italic: true } : {};
     const rowFill = topParent ? GROUP_LABEL.fill : TBL.color.text;
     // Whole-row emphasis (emphasis_rows) drives the stub weight — NOT emphasis_column, which stays
     // per-cell and never reaches row.emphasis (see model.ts). This is a deliberate behavior change
@@ -456,7 +463,7 @@ export function renderTableSvg(
       const blockH = (stubLines.length - 1) * STUB_LINE_HEIGHT;
       const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
       for (const el2 of drawLines(stubLines, stubX, firstBaseline, STUB_LINE_HEIGHT, {
-        anchor: "start", weight: stubWeight, fill: rowFill, size: BODY_FONT,
+        anchor: "start", weight: stubWeight, fill: rowFill, size: BODY_FONT, ...italic,
       })) rg.appendChild(el2);
     } else {
       const st = drawText(stubX, baseY, row.label, {
@@ -464,6 +471,7 @@ export function renderTableSvg(
         weight: stubWeight,
         fill: rowFill,
         size: BODY_FONT,
+        ...italic,
       });
       if (clipStub) st.setAttribute("clip-path", "url(#tbl-stub-clip)");
       rg.appendChild(st);
@@ -498,10 +506,10 @@ export function renderTableSvg(
           const blockH = (cellLines.length - 1) * STUB_LINE_HEIGHT;
           const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
           drawn.push(...drawLines(cellLines, tx, firstBaseline, STUB_LINE_HEIGHT, {
-            anchor, weight, fill: rowFill, size: BODY_FONT,
+            anchor, weight, fill: rowFill, size: BODY_FONT, ...italic,
           }));
         } else {
-          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: rowFill, size: BODY_FONT }));
+          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: rowFill, size: BODY_FONT, ...italic }));
         }
         // The marker follows the cell's last drawn line, as the live <sup> follows its text.
         if (cell.footnote != null) {
@@ -521,6 +529,7 @@ export function renderTableSvg(
         weight,
         fill,
         size: BODY_FONT,
+        ...italic,
       });
       if (cell.footnote != null) {
         appendFootnoteMarker(t, cell.footnote, { drawn: cell.text, x: num.x, anchor: num.anchor, weight, baseline: baseY });

@@ -20,7 +20,12 @@ export interface BodyRow {
   groupTokens: string[];
   /** Set only on a row-tree table (`stub_depth`); `level` then equals `tree.depth`. */
   tree?: TreeNode;
+  /** The row's `row_styles` entry, label and values alike. */
+  style?: RowStyle;
 }   // cells aligned to leaves
+export type RowStyle = "bold" | "italic" | "bold-italic";
+export const isBoldStyle = (row: BodyRow): boolean => row.style === "bold" || row.style === "bold-italic";
+export const isItalicStyle = (row: BodyRow): boolean => row.style === "italic" || row.style === "bold-italic";
 export interface RowGroup {
   label: string; level: number; note?: string;
   /** Stable, attribute-safe token of this group's own full prefix path (see groupKeyToken). */
@@ -391,6 +396,11 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
   const body: TableModel["body"] = [];
   const emittedGroup = new Set<string>();
   const emphasisRows = new Set(spec.emphasis_rows ?? []);
+  // row_styles, keyed by the raw label like emphasis_rows.
+  const styleOf = (label: string): { style?: RowStyle } => {
+    const style = ownValue(spec.row_styles, label);
+    return style != null ? { style } : {};
+  };
   // figure_marks: exact cell texts that align as figures (centred, like a number) instead of as
   // left-aligned text.
   const figureMarks = new Set(spec.figure_marks ?? []);
@@ -456,6 +466,7 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
             ? leaves.map(() => ({ value: null, text: "", ...(emphasisRows.has(label) ? { emphasis: true } : {}) }))
             : buildCells(path, groupPath, label),
           ...(emphasisRows.has(label) ? { emphasis: true } : {}),
+          ...styleOf(label),
           tree: node,
         },
       });
@@ -505,6 +516,7 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
         // never from emphasis_column — that mechanism stays strictly per-cell (see cell.emphasis
         // above), so a column flag never forces the stub bold/highlighted.
         ...(emphasisRows.has(label) ? { emphasis: true } : {}),
+        ...styleOf(label),
       },
     });
   }

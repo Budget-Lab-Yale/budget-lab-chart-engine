@@ -100,6 +100,9 @@ export interface TableSpec {
   group_notes?: Record<string, string>;
   /** Row labels to render bold/highlighted. */
   emphasis_rows?: string[];
+  /** Row label (raw CSV value, as emphasis_rows) → a whole-row style, label and values, no tint.
+   *  For an exceptional row; hierarchy is shown by `stub_depth`. */
+  row_styles?: Record<string, "bold" | "italic" | "bold-italic">;
   /** Non-numeric cell texts (exact, after trimming) that align as figures instead of as text. */
   figure_marks?: string[];
   /** CSV column name holding per-cell emphasis flag (boolean-like: "yes"/"1"/"true"). */

@@ -13,6 +13,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   With `sort: true`, a column sort keeps each subtree whole: a parent's children sort among
   themselves, a memo stays beside its total, and a set of siblings with a blank, text or heading cell
   keeps data order.
+- `row_styles` on a table (`{ row: "bold" | "italic" | "bold-italic" }`): styles one exceptional
+  row, label and values, live and in the PNG export, with no tint. Hierarchy is shown by
+  `stub_depth`, not by this. Absent, tables are unchanged.
 - `figure_marks` on a table: non-numeric cell texts (`n.a.`, `--`) that print verbatim but align as
   figures, not as left-aligned text. Absent, every non-numeric cell stays a text cell.
 - `format.panes` (`{ pane: FormatRule }`, merged over `format.default`) and per-pane `footnotes`

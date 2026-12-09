@@ -84,6 +84,7 @@ export const TABLE_SPEC_SCHEMA = {
     },
     group_notes: { type: "object", additionalProperties: { type: "string" } },
     emphasis_rows: { type: "array", items: { type: "string" } },
+    row_styles: { type: "object", additionalProperties: { type: "string", enum: ["bold", "italic", "bold-italic"] } },
     figure_marks: { type: "array", items: { type: "string" } },
     emphasis_column: { type: "string" },
     // marker -> text, or pane value -> { marker -> text } (that pane's own list).

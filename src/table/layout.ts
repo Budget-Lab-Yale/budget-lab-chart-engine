@@ -7,6 +7,7 @@
 // exactly the lines this module measured, and the two cannot disagree on line counts (which would
 // otherwise mismatch the reserved height and overlap neighboring rows).
 import type { TableModel, HeaderCell, BodyRow, RowGroup } from "./model";
+import { isBoldStyle } from "./model";
 import type { TableSpec, ColumnAlign } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
@@ -222,7 +223,7 @@ function widestWrappingWord(
     const cell = row.cells[i];
     if (!cell || cell.text === "" || !(wrapsAll || cell.isText)) continue;
     // Measured at the heavier of the two renderings (live CSS vs the export's SVG), so the word fits both.
-    const weight = cell.emphasis ? liveEmphasisWeight : liveBodyWeight;
+    const weight = cell.emphasis || isBoldStyle(row) ? liveEmphasisWeight : liveBodyWeight;
     for (const seg of splitBreaks(cell.text)) {
       for (const w of splitRichWords(seg)) widest = Math.max(widest, measure(w, weight));
     }
@@ -265,11 +266,12 @@ export function isTreeTopParent(row: BodyRow): boolean {
   return row.tree?.parent === true && row.tree.depth === 0;
 }
 
-/** The weight a row label is measured at. A row-tree parent is measured at its live weight
- *  (styles.ts: top parent --tw-bold, nested parent --tw-semi), the heavier of its two renderings,
- *  so the label fits the stub live and in the PNG. Every other row, `emphasis_rows` included,
- *  measures at the body weight as it always has. */
+/** The weight a row label is measured at. A row-tree parent and a `row_styles` bold row are
+ *  measured at their live weight (styles.ts: top parent and bold --tw-bold, nested parent
+ *  --tw-semi), the heavier of their two renderings, so the label fits the stub live and in the PNG.
+ *  Every other row, `emphasis_rows` included, measures at the body weight as it always has. */
 function labelMeasureWeight(row: BodyRow): number {
+  if (isBoldStyle(row)) return liveEmphasisWeight;
   if (row.tree?.parent !== true) return bodyWeight;
   return row.tree.depth === 0 ? liveEmphasisWeight : liveSemiWeight;
 }

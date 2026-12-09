@@ -981,6 +981,15 @@ tr.tbl-table-group td {
 .tbl-table tbody tr.tbl-tree-parent td.is-neg { color: var(--tbl-cat5); }
 .tbl-table tbody tr.tbl-tree-parent .is-emphasis { font-weight: var(--tw-bold); }
 
+/* ---- Row styles (row_styles) ---- */
+/* A whole row, label and values, bold and/or italic, with no tint. Specificity (0,2,3) ties the
+   row-tree rules above and wins by source order, and beats th.tbl-table-stub. Colour is untouched,
+   so sign colouring and a top-level parent's heading colour hold. The PNG draws the same. */
+.tbl-table tbody tr th.is-style-bold,
+.tbl-table tbody tr td.is-style-bold { font-weight: var(--tw-bold); }
+.tbl-table tbody tr th.is-style-italic,
+.tbl-table tbody tr td.is-style-italic { font-style: italic; }
+
 /* Keep the group title anchored at the left during horizontal scroll (it labels the pinned
    rows), instead of scrolling off and clipping under the sticky first column. Gated on the SAME
    sticky-first flag as the row stubs, so the two behave consistently — without it, a group title

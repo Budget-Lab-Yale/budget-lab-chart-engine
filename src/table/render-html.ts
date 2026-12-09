@@ -1,6 +1,7 @@
 // Render a TableModel + TableLayout as a semantic HTML <table> element.
 // The document argument lets callers pass any DOM (browser or jsdom) without importing globals.
 import type { TableModel, BodyRow, RowGroup } from "./model";
+import { isBoldStyle, isItalicStyle } from "./model";
 import type { TableLayout } from "./layout";
 import { INDENT_STEP, columnAlignOf, isTreeTopParent, normalizeMaxLines } from "./layout";
 
@@ -248,6 +249,11 @@ export function renderTableHtml(
       // (render-svg): a top-level parent as a group heading, a nested parent semibold.
       if (row.tree?.parent) tr.classList.add(isTreeTopParent(row) ? "tbl-tree-top-parent" : "tbl-tree-parent");
       if (row.tree?.heading) tr.classList.add("tbl-tree-heading");
+      // row_styles: on the label and every value cell (styles.ts), drawn the same in the PNG.
+      const styleClasses = [
+        ...(isBoldStyle(row) ? ["is-style-bold"] : []),
+        ...(isItalicStyle(row) ? ["is-style-italic"] : []),
+      ];
 
       // Stub label cell
       const stubTh = doc.createElement("th");
@@ -258,6 +264,7 @@ export function renderTableHtml(
       // the row's value cells, so the row reads as one unit. emphasis_column stays per-cell (does
       // not set row.emphasis — see model.ts), so it never reaches here.
       if (row.emphasis) stubTh.classList.add("is-emphasis");
+      if (styleClasses.length) stubTh.classList.add(...styleClasses);
       // Keep the cell's base 8px left padding (matches the corner + group headers) and ADD the
       // nesting indent on top — setting paddingLeft to just the indent would drop the base padding
       // for level-0 rows, leaving them flush at the cell edge while the corner sits at 8px.
@@ -298,6 +305,7 @@ export function renderTableHtml(
         if (cell.emphasis) {
           td.classList.add("is-emphasis");
         }
+        if (styleClasses.length) td.classList.add(...styleClasses);
 
         // Cell text, with footnote superscript if present
         appendRichHtml(td, cell.text, doc);
