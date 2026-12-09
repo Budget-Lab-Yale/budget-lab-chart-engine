@@ -259,6 +259,37 @@ describe("without stub_depth the model is unchanged", () => {
   });
 });
 
+describe("nested group headings", () => {
+  // The cell's CSS padding (8px) is the base and the inner block adds one step per level, so the live
+  // label lands at 8 + level * 14, where the PNG draws it. Chromium geometry, sticky and collapsible
+  // included: test/table/group-indent-live.test.ts.
+  const spec: TableSpec = {
+    title: "T", data: "d", value: "value", stub: ["a", "b", { label: "row" }], header: ["year"],
+    format: { default: { type: "number", decimals: 0 } },
+  };
+  const rows = [["A1", "B1", "r1"], ["A2", "B2", "r2"]]
+    .map(([a, b, row]) => ({ a, b, row, year: "2021", value: "1" }) as unknown as TidyRow);
+
+  it("indent one step per level on the live inner block and in the PNG; level 0 is unchanged", () => {
+    for (const s of [spec, { ...spec, collapsible: {} }]) {
+      const container = document.createElement("div");
+      mountTable(container, { spec: s, rows });
+      const live = Array.from(container.querySelectorAll("tr.tbl-table-group")).map((tr) => {
+        const inner = tr.querySelector<HTMLElement>(".tbl-table-group-inner")!;
+        return [tr.getAttribute("data-level"), inner.style.paddingLeft, inner.getAttribute("style")];
+      });
+      expect(live).toEqual([["0", "", null], ["1", "14px", "padding-left: 14px;"], ["0", "", null], ["1", "14px", "padding-left: 14px;"]]);
+      // PNG: the label (or, collapsible, the caret that leads it) at PAD_X + level * 14.
+      const svg = buildTableExportSvg(s, rows);
+      const png = Array.from(svg.querySelectorAll("g.tbl-table-group")).map((g) => {
+        const caret = g.querySelector("path.tbl-table-caret");
+        return caret ? Number(/^M ([\d.]+)/.exec(caret.getAttribute("d")!)![1]) : Number(g.querySelector("text")!.getAttribute("x"));
+      });
+      expect(png).toEqual([8, 22, 8, 22]);
+    }
+  });
+});
+
 describe("tree validation", () => {
   const good = [L("Total", "2021", "3", "0"), L("A", "2021", "1", "1"), L("B", "2021", "2", "1")];
 

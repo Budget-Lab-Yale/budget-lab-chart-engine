@@ -199,6 +199,11 @@ export function renderTableHtml(
       const inner = doc.createElement("div");
       inner.className = "tbl-table-group-inner";
       if (stubNowrap) inner.classList.add("is-nowrap");
+      // A nested heading indents one step per level, as the PNG draws it (render-svg.ts). The step goes
+      // on the inner block, not the cell: the cell's 8px CSS padding is the base, and the block (caret
+      // and note included) then keeps its indent when it pins under sticky.firstColumn. Level 0 gets no
+      // inline style, so its markup is as before.
+      if (group.level > 0) inner.style.paddingLeft = `${group.level * INDENT_STEP}px`;
 
       if (spec?.collapsible) {
         // Collapsible: the label (+ caret) becomes a real toggle button, keyboard/aria operable.

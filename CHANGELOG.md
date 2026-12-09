@@ -30,6 +30,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   format. Locale-independent. A `tickLabel` hook still wins. A validation error on a timeline and a
   treemap. Absent, ticks are unchanged.
 
+### Fixed
+- Tables with two or more group columns in `stub`: a nested group heading (and its caret and note)
+  now indents one step per level on screen, as the PNG export already drew it. It sat flush left with
+  the top-level heading. Top-level headings are unchanged, and no published table has nested groups.
+
 ## [1.22.0] - 2026-12-08
 
 ### Added
