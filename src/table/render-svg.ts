@@ -33,7 +33,7 @@ import type { TableSpec } from "../spec/table-types";
 import { TBL } from "../engine/theme";
 import { tokens } from "../theme/tokens";
 import { hasMath, hasBreak, renderRichSvgText, richToPlain, richWidth, splitBreaks } from "./richtext";
-import { CELL_UNDERLINE, cellFillOf } from "./cell-styles";
+import { CELL_UNDERLINE, cellFillOf, cellSignOnFill } from "./cell-styles";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -233,13 +233,18 @@ export function renderTableSvg(
   };
   // cell_style_column `underline`: a line under each line of `str` (a `\\` starts a new one, as drawn),
   // the figure's measured width, not its footnote marker's, as the live span (render-html.ts).
+  // `marker` is the footnote marker that follows `str`: on plain text it continues the text's anchored
+  // chunk (appendFootnoteMarker), so a centred or end-anchored figure sits left of `x` by its share of
+  // the marker's width; after rich text the marker is placed on its own and moves nothing.
   const underlineText = (
     str: string, x: number, anchor: "start" | "middle" | "end", baseline: number, weight: number, stroke: string,
+    marker?: string,
   ): SVGElement[] =>
     splitBreaks(str).flatMap((seg, si) => {
       const w = richWidth(seg, BODY_FONT, weight, measure);
       if (w <= 0) return [];
-      const x1 = anchor === "middle" ? x - w / 2 : anchor === "end" ? x - w : x;
+      const wm = marker != null && !hasMath(str) && !hasBreak(str) ? measure(marker, CELL_MARKER.size, weight) : 0;
+      const x1 = anchor === "middle" ? x - (w + wm) / 2 : anchor === "end" ? x - w - wm : x;
       const y = baseline + si * RICH_BODY_LINE + CELL_UNDERLINE.offset + CELL_UNDERLINE.thickness / 2;
       return [el("line", {
         class: "tbl-table-cell-underline", x1, y1: y, x2: x1 + w, y2: y, stroke, "stroke-width": CELL_UNDERLINE.thickness,
@@ -516,8 +521,9 @@ export function renderTableSvg(
       }
       const cellItalic = cell.styles?.includes("italic") ? { italic: true } : italic;
       const underline = cell.styles?.includes("underline") === true;
-      const fill =
-        cell.signClass === "pos" ? SIGN_POS : cell.signClass === "neg" ? SIGN_NEG : rowFill;
+      // On a fill, the sign colour is the darker tier that holds 4.5:1 there (cell-styles.ts).
+      const fill = cellSignOnFill(cell.styles, cell.signClass)
+        ?? (cell.signClass === "pos" ? SIGN_POS : cell.signClass === "neg" ? SIGN_NEG : rowFill);
       const weight = cell.emphasis ? 700 : rowWeight;
       const cellLines = entry.cellLines?.[i];
       const align = columnAlignOf(spec, model.leaves[i]!.lastValue);
@@ -532,11 +538,14 @@ export function renderTableSvg(
             anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic,
           }));
           if (underline) {
-            cellLines.forEach((ln, li) => lines.push(...underlineText(ln, tx, anchor, firstBaseline + li * STUB_LINE_HEIGHT, weight, rowFill)));
+            cellLines.forEach((ln, li) => lines.push(...underlineText(
+              ln, tx, anchor, firstBaseline + li * STUB_LINE_HEIGHT, weight, rowFill,
+              li === cellLines.length - 1 ? cell.footnote : undefined,
+            )));
           }
         } else {
           drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic }));
-          if (underline) lines.push(...underlineText(cell.text, tx, anchor, baseY, weight, rowFill));
+          if (underline) lines.push(...underlineText(cell.text, tx, anchor, baseY, weight, rowFill, cell.footnote));
         }
         // The marker follows the cell's last drawn line, as the live <sup> follows its text.
         if (cell.footnote != null) {
@@ -562,7 +571,7 @@ export function renderTableSvg(
         appendFootnoteMarker(t, cell.footnote, { drawn: cell.text, x: num.x, anchor: num.anchor, weight, baseline: baseY });
       }
       cg.appendChild(t);
-      if (underline) for (const ln of underlineText(cell.text, num.x, num.anchor, baseY, weight, fill)) cg.appendChild(ln);
+      if (underline) for (const ln of underlineText(cell.text, num.x, num.anchor, baseY, weight, fill, cell.footnote)) cg.appendChild(ln);
       rg.appendChild(cg);
     });
 

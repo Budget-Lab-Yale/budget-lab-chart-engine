@@ -6,9 +6,10 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import type { Browser, Page } from "playwright";
 import { PNG } from "pngjs";
-import { BUNDLE_PATH } from "./setup/global-build";
+import { BUNDLE_PATH, EXPORT_BUNDLE_PATH } from "./setup/global-build";
 import { CHART_CSS } from "../src/embed/styles";
-import { CELL_FILLS, CELL_UNDERLINE } from "../src/table/cell-styles";
+import { FIGTREE_FONT_FACE } from "../src/embed/assets";
+import { CELL_FILLS, CELL_SIGN_ON_FILL, CELL_UNDERLINE } from "../src/table/cell-styles";
 import type { TableSpec } from "../src/spec/table-types";
 import type { TidyRow } from "../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
@@ -106,5 +107,82 @@ describe.skipIf(!HAS_BROWSER)("live cell styles in Chromium", () => {
     const lineTop = runs[1]![0];
     expect(Math.abs(lineTop - (digitsBottom + 1) - CELL_UNDERLINE.offset)).toBeLessThanOrEqual(1);
     expect(runs[1]![1] - runs[1]![0] + 1).toBe(CELL_UNDERLINE.thickness);
+  });
+});
+
+// The PNG's underline against the figure it underlines, and sign colour on a fill, in one page with
+// Figtree loaded: the live table mounted and the export SVG laid out inline below it.
+const NOTED: TableSpec = {
+  ...SPEC, stub_depth: "depth", sign_color: true, footnote_column: "note", footnotes: { a: "From a note.", "12": "Twelve." },
+};
+const NOTED_ROWS = [
+  { row: "Total", depth: "0", year: "FY2022", value: "1000", style: "fill-1", note: "" },
+  { row: "Total", depth: "0", year: "FY2023", value: "-20", style: "fill-3", note: "" },
+  { row: "Part A", depth: "1", year: "FY2022", value: "450", style: "underline", note: "a" },
+  { row: "Part A", depth: "1", year: "FY2023", value: "4,038,061", style: "underline", note: "12" },
+].map((r) => ({ em: "", hover: "", ...r }) as unknown as TidyRow);
+
+async function openWithExport(spec: TableSpec): Promise<Page> {
+  const p = await browser.newPage({ viewport: { width: 800, height: 900 }, deviceScaleFactor: 1 });
+  await p.setContent(
+    `<!doctype html><html><head><style>${FIGTREE_FONT_FACE}\n${CHART_CSS}</style></head>` +
+      `<body style="margin:0;padding:20px"><div id="t" style="width:700px"></div>` +
+      `<script>${readFileSync(EXPORT_BUNDLE_PATH, "utf8")}</script></body></html>`,
+    { waitUntil: "load" },
+  );
+  await p.evaluate(async ({ spec, rows }) => {
+    await document.fonts.load("500 13px Figtree");
+    const w = window as unknown as { BudgetLabExport: {
+      mountTable: (el: Element, opts: unknown) => void;
+      buildTableExportSvg: (spec: unknown, rows: unknown) => SVGSVGElement;
+    } };
+    w.BudgetLabExport.mountTable(document.getElementById("t")!, { spec, rows, width: 700 });
+    document.body.appendChild(w.BudgetLabExport.buildTableExportSvg(spec, rows));
+    await document.fonts.ready;
+  }, { spec, rows: NOTED_ROWS });
+  return p;
+}
+
+/** Each PNG underline beside the span its figure (the text before the marker) occupies. */
+async function underlineVsFigure(spec: TableSpec) {
+  const p = await openWithExport(spec);
+  try {
+    return await p.evaluate(() => Array.from(document.querySelectorAll("svg g.tbl-table-cell")).flatMap((g) => {
+      const line = g.querySelector("line.tbl-table-cell-underline");
+      if (!line) return [];
+      const text = g.querySelector("text") as SVGTextContentElement;
+      const marker = text.querySelector("tspan.tbl-table-fn-marker")!;
+      const n = text.getNumberOfChars() - marker.textContent!.length; // the figure's characters
+      return [{
+        figure: [text.getStartPositionOfChar(0).x, text.getEndPositionOfChar(n - 1).x],
+        line: [Number(line.getAttribute("x1")), Number(line.getAttribute("x2"))],
+      }];
+    }));
+  } finally {
+    await p.close();
+  }
+}
+
+describe.skipIf(!HAS_BROWSER)("PNG underline and sign colour on a fill, in Chromium", () => {
+  for (const align of [undefined, "right"] as const) {
+    it(`the PNG underline spans the figure, not its marker (${align ?? "centred"})`, async () => {
+      const got = await underlineVsFigure(align ? { ...NOTED, column_align: align } : NOTED);
+      expect(got.length).toBe(2);
+      for (const { figure, line } of got) {
+        expect(Math.abs(line[0]! - figure[0]!)).toBeLessThanOrEqual(1);
+        expect(Math.abs(line[1]! - figure[1]!)).toBeLessThanOrEqual(1);
+      }
+    });
+  }
+
+  it("a signed figure on a fill takes the fill's sign colour live, over a row-tree parent's", async () => {
+    const p = await openWithExport(NOTED);
+    try {
+      const colour = (col: string) => p.$eval(`#t tbody tr[data-row="Total"] td[data-col="${col}"]`, (el) => getComputedStyle(el).color);
+      expect(await colour("FY2022")).toBe(rgb(CELL_SIGN_ON_FILL["fill-1"].pos));
+      expect(await colour("FY2023")).toBe(rgb(CELL_SIGN_ON_FILL["fill-3"].neg));
+    } finally {
+      await p.close();
+    }
   });
 });

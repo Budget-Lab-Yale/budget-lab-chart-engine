@@ -12,7 +12,7 @@ import { mountTable } from "../src/table/mount";
 import { CHART_CSS } from "../src/embed/styles";
 import { TBL } from "../src/engine/theme";
 import { tokens } from "../src/theme/tokens";
-import { CELL_FILLS } from "../src/table/cell-styles";
+import { CELL_FILLS, CELL_SIGN_ON_FILL } from "../src/table/cell-styles";
 import type { TableSpec } from "../src/spec/table-types";
 import type { TidyRow } from "../src/data/index";
 
@@ -41,6 +41,16 @@ const ROWS: TidyRow[] = [
   L("Part B", "FY2022", "n.a.", "italic"), L("Part B", "FY2023", "1.5", "fill-2", "FY2009 book: 2,677,235", "2"),
   L("Part C", "FY2022", "7", "fill-1 italic"), L("Part C", "FY2023", "8", "fill-3"),
 ];
+
+const lum = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((s) => (s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+const contrast = (a: string, b: string) => {
+  const [x, y] = [lum(a), lum(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
 
 function live(spec: TableSpec, rows: TidyRow[]): HTMLElement {
   const c = document.createElement("div");
@@ -115,10 +125,18 @@ describe("cell_style_column: live", () => {
     const c = live(SPEC, ROWS);
     const cell = td(c, "Part B", "FY2023");
     expect(cell.getAttribute("title")).toBe("FY2009 book: 2,677,235");
-    expect(cell.getAttribute("aria-label")).toBe("1.50 (FY2009 book: 2,677,235)");
+    expect(cell.getAttribute("aria-label")).toBe("1.50, FY2009 book: 2,677,235");
     expect(cell.getAttribute("tabindex")).toBe("0");
     const quiet = td(c, "Part A", "FY2022");
     for (const a of ["title", "aria-label", "tabindex"]) expect(quiet.hasAttribute(a)).toBe(false);
+  });
+
+  it("the aria-label keeps the cell's footnote marker between the value and the hover text", () => {
+    const rows = [L("A", "FY2022", "450", "", "Earlier: 440"), L("B", "FY2022", "7", "", "Earlier: 6")]
+      .map((r, i) => ({ ...r, note: ["a", "1, 2"][i] }) as unknown as TidyRow);
+    const c = live({ ...SPEC, footnote_column: "note", footnotes: { a: "A.", "1": "One.", "2": "Two." } }, rows);
+    expect(td(c, "A", "FY2022").getAttribute("aria-label")).toBe("450, note a, Earlier: 440");
+    expect(td(c, "B", "FY2022").getAttribute("aria-label")).toBe("7, notes 1, 2, Earlier: 6");
   });
 
   it("cell_decimals_column sets one cell's decimals over the column's rule", () => {
@@ -189,12 +207,29 @@ describe("cell_style_column: PNG export", () => {
     const x = Number(text.getAttribute("x"));
     const y = Number(text.getAttribute("y"));
     const w = "450".length * 13 * 0.6; // the measure fallback
-    expect(Number(line.getAttribute("x1"))).toBeCloseTo(x - w / 2);
-    expect(Number(line.getAttribute("x2"))).toBeCloseTo(x + w / 2);
+    const wm = "a".length * 13 * 0.7 * 0.6; // the marker, at 0.7 of the body size
+    // The marker continues the centred chunk, so the figure starts (w + wm) / 2 left of centre.
+    expect(Number(line.getAttribute("x1"))).toBeCloseTo(x - (w + wm) / 2);
+    expect(Number(line.getAttribute("x2"))).toBeCloseTo(x - (w + wm) / 2 + w);
     expect(Number(line.getAttribute("y1"))).toBeGreaterThan(y);
     expect(line.getAttribute("y1")).toBe(line.getAttribute("y2"));
     expect(line.getAttribute("stroke")).toBe(text.getAttribute("fill"));
     expect(svgCells(SPEC, ROWS).get("Part A|FY2022")!.g.querySelector("line")).toBeNull();
+  });
+
+  it("end-anchored, the underline ends where the marker begins; with no marker, at the anchor", () => {
+    const rows = ROWS.map((r) => ({ ...r, note: (r as unknown as { row: string }).row === "Part A" ? "a" : "" }) as unknown as TidyRow);
+    const spec: TableSpec = { ...SPEC, column_align: "right", footnote_column: "note", footnotes: { a: "From a note." } };
+    const w = "450".length * 13 * 0.6;
+    const wm = 13 * 0.7 * 0.6;
+    const marked = svgCells(spec, rows).get("Part A|FY2023")!;
+    expect(marked.text.getAttribute("text-anchor")).toBe("end");
+    const x = Number(marked.text.getAttribute("x"));
+    const line = marked.g.querySelector("line")!;
+    expect([Number(line.getAttribute("x1")), Number(line.getAttribute("x2"))]).toEqual([x - w - wm, x - wm].map((v) => expect.closeTo(v)));
+    const plain = svgCells({ ...spec, footnote_column: undefined }, rows).get("Part A|FY2023")!;
+    const pl = plain.g.querySelector("line")!;
+    expect([Number(pl.getAttribute("x1")), Number(pl.getAttribute("x2"))]).toEqual([x - w, x].map((v) => expect.closeTo(v)));
   });
 
   it("draws no hover text", () => {
@@ -217,18 +252,61 @@ describe("cell columns left blank draw exactly as without them", () => {
   it("export", () => {
     expect(buildTableExportSvg(SPEC, blank).outerHTML).toBe(buildTableExportSvg(BASE, blank).outerHTML);
   });
+  it("sign-coloured, live and export", () => {
+    const signed = [...blank, L("Neg", "FY2022", "-5"), L("Neg", "FY2023", "3")];
+    expect(live({ ...SPEC, sign_color: true }, signed).innerHTML).toBe(live({ ...BASE, sign_color: true }, signed).innerHTML);
+    expect(buildTableExportSvg({ ...SPEC, sign_color: true }, signed).outerHTML)
+      .toBe(buildTableExportSvg({ ...BASE, sign_color: true }, signed).outerHTML);
+  });
+});
+
+describe("sign colour on a fill", () => {
+  const SIGN_BASE = { pos: tokens.categorical[3]!.base, neg: tokens.categorical[4]!.base };
+  const rows = (["fill-1", "fill-2", "fill-3", ""] as const).flatMap((f) => [
+    L(f || "none", "FY2022", "5", f), L(f || "none", "FY2023", "-5", f),
+  ]);
+  const spec: TableSpec = { ...SPEC, sign_color: true };
+
+  it("every sign colour reaches 4.5:1 on every fill, as a house tier of its hue", () => {
+    const scale = (hue: "green" | "red") => Object.values(tokens.scales[hue]);
+    for (const k of ["fill-1", "fill-2", "fill-3"] as const) {
+      const { pos, neg } = CELL_SIGN_ON_FILL[k];
+      expect(contrast(pos, CELL_FILLS[k].fill)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(neg, CELL_FILLS[k].fill)).toBeGreaterThanOrEqual(4.5);
+      expect([SIGN_BASE.pos, ...scale("green")]).toContain(pos);
+      expect([SIGN_BASE.neg, ...scale("red")]).toContain(neg);
+    }
+    // The base where it already reaches 4.5:1, else the nearest darker tier that does.
+    expect(CELL_SIGN_ON_FILL).toEqual({
+      "fill-1": { pos: "#127B2C", neg: SIGN_BASE.neg },
+      "fill-2": { pos: "#006213", neg: SIGN_BASE.neg },
+      "fill-3": { pos: "#006213", neg: SIGN_BASE.neg },
+    });
+  });
+
+  it("the export draws a filled cell's sign in that colour and an unfilled one as before", () => {
+    const cells = svgCells(spec, rows);
+    for (const k of ["fill-1", "fill-2", "fill-3"] as const) {
+      expect(cells.get(`${k}|FY2022`)!.text.getAttribute("fill")).toBe(CELL_SIGN_ON_FILL[k].pos);
+      expect(cells.get(`${k}|FY2023`)!.text.getAttribute("fill")).toBe(CELL_SIGN_ON_FILL[k].neg);
+    }
+    expect(cells.get("none|FY2022")!.text.getAttribute("fill")).toBe(SIGN_BASE.pos);
+    expect(cells.get("none|FY2023")!.text.getAttribute("fill")).toBe(SIGN_BASE.neg);
+  });
+
+  it("the stylesheet sets the same colours on a filled cell only", () => {
+    const css = CHART_CSS.replace(/\s+/g, " ");
+    for (const k of ["fill-1", "fill-2", "fill-3"] as const) {
+      for (const s of ["pos", "neg"] as const) {
+        expect(css).toContain(`.tbl-table tbody tr td.is-cell-${k}.is-${s} { color: ${CELL_SIGN_ON_FILL[k][s]}; }`);
+      }
+    }
+    const c = live(spec, rows);
+    expect(Array.from(td(c, "fill-1", "FY2022").classList)).toEqual(["is-num", "is-pos", "is-cell-fill-1"]);
+  });
 });
 
 describe("CELL_FILLS", () => {
-  const lum = (hex: string) => {
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-      .map((s) => (s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4));
-    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-  };
-  const contrast = (a: string, b: string) => {
-    const [x, y] = [lum(a), lum(b)];
-    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-  };
   it("is a light green, blue and red, each at least 4.5:1 with body ink", () => {
     expect(Object.keys(CELL_FILLS)).toEqual(["fill-1", "fill-2", "fill-3"]);
     for (const { fill, label } of Object.values(CELL_FILLS)) {

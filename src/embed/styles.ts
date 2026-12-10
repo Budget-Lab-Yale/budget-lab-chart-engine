@@ -16,7 +16,7 @@
 import { TOKENS_CSS } from "../theme/tokens";
 import { ICON_BOX } from "../engine/icon";
 import { CROSSHAIR_HIT_CLASSES } from "../engine/hover-classes";
-import { CELL_FILLS, CELL_UNDERLINE } from "../table/cell-styles";
+import { CELL_FILLS, CELL_SIGN_ON_FILL, CELL_UNDERLINE } from "../table/cell-styles";
 
 /** The click-to-select cursor rule's targets: the marks plus every hover overlay, from the one
  *  list crosshair.ts appends (a hand-kept list here had dropped two of the four). */
@@ -1016,6 +1016,10 @@ tr.tbl-table-group td {
 }
 ${(Object.keys(CELL_FILLS) as Array<keyof typeof CELL_FILLS>).map((k) =>
   `.tbl-table tbody tr td.is-cell-${k} { background: ${CELL_FILLS[k].fill} !important; }`).join("\n")}
+/* Sign colouring on a fill: the darker tier of the hue that holds 4.5:1 there (cell-styles.ts).
+   Specificity (0,4,3) beats the row-tree parent sign rules. Unfilled cells keep cat4 / cat5. */
+${(Object.keys(CELL_SIGN_ON_FILL) as Array<keyof typeof CELL_SIGN_ON_FILL>).flatMap((k) => (["pos", "neg"] as const).map((s) =>
+  `.tbl-table tbody tr td.is-cell-${k}.is-${s} { color: ${CELL_SIGN_ON_FILL[k][s]}; }`)).join("\n")}
 
 /* Keep the group title anchored at the left during horizontal scroll (it labels the pinned
    rows), instead of scrolling off and clipping under the sticky first column. Gated on the SAME

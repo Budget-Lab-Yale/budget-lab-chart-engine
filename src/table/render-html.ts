@@ -327,12 +327,15 @@ export function renderTableHtml(
 }
 
 /** A value cell's `cell_style_column` classes and `cell_hover_column` text: the hover text as the
- *  cell's `title`, read after its value in `aria-label`, and focusable so a keyboard reaches it. */
+ *  cell's `title`, and focusable so a keyboard reaches it. Its `aria-label`, which replaces the cell's
+ *  content as its accessible name, reads the value, then its footnote marker, then the hover text:
+ *  "450, note a, FY2009 book: 2,677,235". */
 function applyCellExtras(td: HTMLTableCellElement, cell: Cell): void {
   for (const s of cell.styles ?? []) td.classList.add(`is-cell-${s}`);
   if (cell.hover == null) return;
   td.title = cell.hover;
-  td.setAttribute("aria-label", `${richToPlain(cell.text)} (${cell.hover})`);
+  const note = cell.footnote == null ? [] : [`${/[\s,]/.test(cell.footnote) ? "notes" : "note"} ${cell.footnote}`];
+  td.setAttribute("aria-label", [richToPlain(cell.text), ...note, cell.hover].join(", "));
   td.tabIndex = 0;
 }
 
