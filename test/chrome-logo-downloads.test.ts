@@ -16,7 +16,24 @@ vi.mock("../src/embed/export-png", async (importOriginal) => {
   return { ...mod, exportChartPng: vi.fn(async () => {}) };
 });
 
+// A control row whose pick "x" for control `m` rewrites the title, so a setState runs the card's
+// header rebuild (card-shell.ts refreshChrome). Every other state draws the spec as given.
+const ctl = vi.hoisted(() => ({ ctx: null as ControlRowCtx | null }));
+vi.mock("../src/spec/controls", async (importOriginal) => {
+  const m = await importOriginal<typeof import("../src/spec/controls")>();
+  return {
+    ...m,
+    applyControls: (spec: ChartSpec, rows: TidyRow[], state: ViewState) =>
+      state.controls?.m === "x" ? { spec: { ...spec, title: "Picked x" }, rows } : m.applyControls(spec, rows, state),
+  };
+});
+vi.mock("../src/engine/live/toggles-ui", () => ({
+  mountTogglesUi: (_row: HTMLElement, ctx: ControlRowCtx) => { ctl.ctx = ctx; },
+}));
+
 import { mountChart, type MountOptions } from "../src/engine/render-live";
+import type { ControlRowCtx } from "../src/engine/live/control-row";
+import type { ViewState } from "../src/spec/view-state";
 import { mountTable } from "../src/table/mount";
 import { buildExportSvg, exportChartPng } from "../src/embed/export-png";
 import { LOGO_DATA_URL } from "../src/embed/assets";
@@ -105,7 +122,23 @@ describe("CONFIG-SPEC chrome.logo: false leaves the logo off the live card", () 
     expect(mount(noLogo(LINE_SPEC), LINE_ROWS, { screenChrome: { logo: true } }).querySelector(".figure-logo")).toBeNull();
   });
 
-  it("a control-row or title-selector redraw keeps it off", () => {
+  it("a control-row change that rebuilds the header keeps it off", () => {
+    const spec = noLogo({ ...LINE_SPEC, annotation_toggles: [{ id: "rec", label: "Recessions" }] } as ChartSpec);
+    const c = mount(spec, LINE_ROWS);
+    expect(c.querySelector(".figure-logo")).toBeNull();
+    const header = c.querySelector(".figure-header");
+    ctl.ctx!.setState({ controls: { m: "x" } });
+    expect(c.querySelector(".figure-header")).not.toBe(header);
+    expect(c.querySelector(".figure-title")!.textContent).toBe("Picked x");
+    expect(c.querySelector(".figure-logo")).toBeNull();
+    // ...and the same rebuild without chrome.logo keeps the logo.
+    const shown = mount({ ...spec, chrome: undefined }, LINE_ROWS);
+    ctl.ctx!.setState({ controls: { m: "x" } });
+    expect(shown.querySelector(".figure-title")!.textContent).toBe("Picked x");
+    expect(shown.querySelector(".figure-logo")).not.toBeNull();
+  });
+
+  it("a title-selector change keeps it off", () => {
     const spec = noLogo({
       ...LINE_SPEC,
       title: "Hires in {u}",
@@ -166,6 +199,36 @@ describe("CONFIG-SPEC chrome.logo: false leaves the logo off the live card", () 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("CONFIG-SPEC: with the logo hidden the title takes the full width", () => {
+  const padRight = (c: HTMLElement): string => {
+    const style = document.createElement("style");
+    style.textContent = CHART_CSS;
+    document.head.appendChild(style);
+    try {
+      return getComputedStyle(c.querySelector(".figure-title")!).paddingRight;
+    } finally {
+      style.remove();
+    }
+  };
+  const table = (screenChrome?: MountOptions["screenChrome"]): HTMLElement => {
+    const c = document.createElement("div");
+    document.body.appendChild(c);
+    mountTable(c, { spec: TABLE_SPEC, rows: TABLE_ROWS, screenChrome });
+    return c;
+  };
+
+  it("a chart: 146px reserved beside the logo, none without it (either switch)", () => {
+    expect(padRight(mount(LINE_SPEC, LINE_ROWS))).toBe("146px");
+    expect(padRight(mount(noLogo(LINE_SPEC), LINE_ROWS))).toBe("0px");
+    expect(padRight(mount(LINE_SPEC, LINE_ROWS, { screenChrome: { logo: false } }))).toBe("0px");
+  });
+
+  it("a table with screenChrome.logo: false too", () => {
+    expect(padRight(table())).toBe("146px");
+    expect(padRight(table({ logo: false }))).toBe("0px");
   });
 });
 

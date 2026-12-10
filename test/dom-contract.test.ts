@@ -327,6 +327,14 @@ describe("DOM contract: card chrome", () => {
     expect(el(c, "h3", "figure-title")).not.toBeNull();
     expect(el(c, "p", "figure-subtitle")).not.toBeNull();
   });
+  it("a chart spec's chrome.logo: false removes figure-logo", () => {
+    expect(el(mountLine({}, { chrome: { logo: false } }), "div", "figure-logo")).toBeNull();
+  });
+  it("on a chart, screenChrome data and image both false remove figure-downloads", () => {
+    const c = mountLine({ screenChrome: { data: false, image: false } });
+    expect(c.querySelector(".figure-downloads")).toBeNull();
+    expect(c.querySelector(".figure-download-btn")).toBeNull();
+  });
 });
 
 describe("DOM contract: figure-canvas, figure-canvas-scroll, figure-legend-slot, figure-x-axis-title, figure-y-axis-title", () => {

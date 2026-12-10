@@ -677,6 +677,11 @@ ${SELECTABLE_CURSOR_SELECTOR} {
      the title text wraps before it. */
   padding-right: 146px;
 }
+/* No logo (screenChrome.logo or the spec's chrome.logo false): the title is the titlebar's last
+   child and takes the full width. */
+.figure-titlebar .figure-title:last-child {
+  padding-right: 0;
+}
 
 /* =========================================================================
  * Logo
