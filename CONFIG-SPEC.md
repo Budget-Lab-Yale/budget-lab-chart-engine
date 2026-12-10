@@ -410,8 +410,9 @@ keyed `group:<index>` (the group's position in `series_groups`, counting from 0)
   the midpoint. With an odd class count the middle class is neutral and holds every value equal to
   the midpoint: 5 classes are `hues[0]` `700` and `100`, grey, `hues[1]` `100` and `700`. With an
   even count the midpoint is a break, no class is neutral, and a value equal to the midpoint takes
-  the lightest `hues[1]` shade. When every value equals the midpoint, or there are no values, the
-  scale is instead a single neutral class, whatever the count. `quantile` places the breaks at
+  the lightest `hues[1]` shade. With `quantile` or `equal` breaks, when every value equals the
+  midpoint, or there are no values, the scale is instead a single neutral class, whatever the count;
+  a list of breaks keeps every class. `quantile` places the breaks at
   quantiles of the values' distance from the midpoint; with
   an odd count, if so many values sit at the midpoint that the middle class's quantile is 0, the
   middle class instead reaches half way to the nearest value off the midpoint, and an outer break
