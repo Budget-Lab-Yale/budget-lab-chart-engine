@@ -196,3 +196,40 @@ export function resolveActiveOptionColor(
   }
   return undefined;
 }
+
+// `%` directives in a d3 time format: an optional padding modifier, then the directive character.
+const TIME_DIRECTIVE_RE = /%([-_0]?)(.)/g;
+
+/** `year` as `format` (a `tooltip_x_format`) prints it, when the format's only directives are `%Y`,
+ *  `%y` and `%%` (each with an optional `-`, `_` or `0` padding modifier on `%y`): `FY%Y` prints
+ *  `FY2005`. Any other directive, or no format, prints the bare year. The explorer range control's
+ *  `{<id>}` title token reads it (spec/controls.ts), which cannot reach d3's formatter (src/engine). */
+export function formatYearLabel(year: number, format: string | undefined): string {
+  const bare = String(year);
+  if (format == null) return bare;
+  TIME_DIRECTIVE_RE.lastIndex = 0;
+  for (const m of format.matchAll(TIME_DIRECTIVE_RE)) if (!"Yy%".includes(m[2]!)) return bare;
+  return format.replace(TIME_DIRECTIVE_RE, (_all, pad: string, d: string) => {
+    if (d === "%") return "%";
+    if (d === "Y") return bare;
+    const yy = String(((year % 100) + 100) % 100);
+    return pad === "-" ? yy : yy.padStart(2, pad === "_" ? " " : "0");
+  });
+}
+
+/** A from-to year range as the range control's title token prints it: `formatYearLabel` of each
+ *  bound joined by `-`, the second without the text the first starts with before its digits
+ *  (`FY%Y`: `FY1995-2025`). One year prints once. */
+export function yearRangeLabel(from: number, to: number, format: string | undefined): string {
+  const a = formatYearLabel(from, format);
+  if (from === to) return a;
+  const b = formatYearLabel(to, format);
+  const lead = /^\D*/.exec(a)![0];
+  return `${a}-${lead && b.startsWith(lead) ? b.slice(lead.length) : b}`;
+}
+
+/** `title` with each `{key}` token whose key is an own key of `values` replaced by its value. Every
+ *  other braced text, a title selector's token included, is left as written. */
+export function substituteTitleTokens(title: string, values: Record<string, string>): string {
+  return title.replace(TOKEN_RE, (all, key: string) => ownValue(values, key) ?? all);
+}

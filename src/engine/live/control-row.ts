@@ -4,6 +4,7 @@
 // (controls-ui.ts, toggles-ui.ts) and reports a change through `setState`.
 import type { ChartSpec } from "../../spec/types.js";
 import type { ViewState } from "../../spec/view-state.js";
+import type { TidyRow } from "../../data/index.js";
 import { mountControlsUi } from "./controls-ui.js";
 import { mountTogglesUi } from "./toggles-ui.js";
 
@@ -11,6 +12,8 @@ import { mountTogglesUi } from "./toggles-ui.js";
 export interface ControlRowCtx {
   /** The host's spec, before the view state is applied. */
   spec: ChartSpec;
+  /** The host's rows, before the view state is applied. */
+  rows: TidyRow[];
   /** The mount's one view state. Read it; change it only through `setState`. */
   state: ViewState;
   /** Merge `patch` into `state` and redraw the card under it, reporting onRender with phase

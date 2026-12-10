@@ -40,7 +40,7 @@ export interface SelectorChange {
 
 /** One option's DATA for the inline-select widget below: display label + the RAW (unresolved)
  *  color, if any, that tints the trigger label while this option is active. */
-interface InlineSelectItem {
+export interface InlineSelectItem {
   id: string;
   label: string;
   color?: string;
@@ -64,7 +64,7 @@ interface InlineSelectItem {
  * draw() loop can't clobber the user's open popover / focus — so this instance updates its own
  * label/aria state in place on selection, rather than relying on a future rebuild.
  */
-function buildInlineSelect(
+export function buildInlineSelect(
   doc: Document,
   items: InlineSelectItem[],
   initialActiveId: string,

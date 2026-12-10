@@ -172,7 +172,8 @@ every option, beside the one industry chosen, and an `all: true` option draws ev
   the rows it draws, so a stack's or an area's totals, a waterfall's running path and a histogram's
   bar heights (`histogram.normalize` included) count only rows drawn together. The axis therefore
   fits every option and does not move when the selection changes; an explicit
-  `yAxisPolicy.min`/`max` still sets its end. A numeric or date x-axis spans every row, a histogram
+  `yAxisPolicy.min`/`max` still sets its end. A chart with explorer `controls` measures the active
+  selection only (see [Explorer controls](#explorer-controls-controls)). A numeric or date x-axis spans every row, a histogram
   bins every option at the same edges, and `x_ticks: data` puts ticks on every row's x values; under
   `small_multiples.x_range: per-pane`, each pane's x-axis spans, and `x_ticks: data` ticks, every row
   of that pane under any option. A categorical axis shows only the categories of the rows drawn.
@@ -193,7 +194,8 @@ every option, beside the one industry chosen, and an `all: true` option draws ev
   page as in the PNG.
 - **Export and download.** The PNG export draws the rows of the selection it is given (else the
   defaults); the card's **Download image** hands it the selection on screen. **Download data** (CSV)
-  returns every row, whatever the selection.
+  returns every row, whatever the selection (on a chart with explorer `controls`, every row the
+  controls leave).
 
 `column` must name a column at least one row has (rows without it count as blank). Every option
 without `all: true` must match at least one row's `column` cell exactly. At most one option per
@@ -205,6 +207,52 @@ on a `scatter` or `dotplot` with its own `columns.shape`, whose shape `shape_ord
 (without `shape_order`, whose shape cell is not blank);
 on small multiples, such a row in a pane the figure draws. The error names the first selection that keeps none. With more than 10,000
 combinations the spec is a validation error rather than left unchecked.
+
+### Explorer controls (`controls`)
+
+Controls drawn in the card's control row, between the subtitle and the plot, that change what the
+chart draws. Each pick redraws the chart, and the card's **Download image** hands the PNG export the
+picks on screen; the export draws the chart under them but no control row. A scripted export
+(`buildExportSvg`) draws each control at its default unless given the picks.
+
+| field | type | notes |
+|---|---|---|
+| `controls` | array | Each `{kind, id, label, default?}`. `kind` is `menu` or `range`. `id` (letters, digits, `_` and `-`) must differ from every other control's id and from every `title_selectors` key. `label` is the text in front of the control. |
+| `controls[].options` | array | `menu` only, at least one. Each `{id, label, column_value?, patch?}`. Option ids must be unique within the menu. |
+| `controls[].options[].patch` | object | `{subtitle?, note?, value_prefix?, value_suffix?, value_format?, color_scale?}`: the spec fields this option replaces while it is chosen. No other key is accepted. `value_format` takes `{decimals?, prefix?, suffix?}`. `color_scale` takes `{type?, hue?, hues?, midpoint?, classes?, breaks?}` (see [Colour scale](#colour-scale-color_scale)) and replaces the chart's `color_scale`, or `map.color_scale` when the map has one. |
+| `controls[].column` | string | `menu` only. A data column. The chart draws only the rows whose cell in it is exactly the chosen option's `column_value`, else its `id`. A blank cell matches no option. |
+| `controls[].default` | string or array | `menu`: the id of the option chosen at first, which must be one of the options; by default the first option. `range`: `[from, to]`, two whole years written as numbers or strings, with `from` not after `to`; by default the span of the data's x years. |
+
+**Menu.** A menu is the inline title selector's widget (see [Inline title selector](#inline-title-selector)): a
+boxed label with a caret, opening a list of the options' labels. A `{<id>}` token in `title`
+prints the chosen option's `label`.
+
+**Range.** `kind: range` picks a span of x years with two menus, **From** and **To**. Each lists every
+x year in the data once: a date's calendar year or, on a numeric x-axis, the x value rounded down.
+**To** lists only the years from **From** on, and choosing a **From** later than **To** moves **To**
+to it. A range needs a numeric, temporal or quarterly x-axis (validated).
+- **Rows.** The chart draws the rows whose x year lies within `[from, to]`. On a numeric x-axis,
+  that means the rows whose x value lies within it.
+- **x-axis.** The x-axis spans the rows drawn. An `annotations.xAxis` marker or an
+  `annotations.points` callout outside that span is dropped. A band wholly outside it is dropped, and a
+  band that crosses its edge is cut there. So no annotation widens the axis past the rows drawn.
+- **Numeric line, area or scatter.** A range of more than one year also sets `xAxisPolicy.min` and
+  `max` to `[from, to]`, kept within any bounds the spec sets itself, and the x-axis spans exactly
+  that.
+- **One year.** A line chart left with a single x value draws its points as markers, as
+  `points: true` does.
+- **Title token.** A `{<id>}` token in `title` prints `<from>-<to>`, or the year once when `from` equals
+  `to`. When the spec's `tooltip_x_format` uses no directives other than `%Y`, `%y` and `%%`, each year
+  is printed in that format, and the second year drops the text the first one has before its digits:
+  `FY%Y` prints `FY1995-2025`. Any other format prints the bare years.
+
+**Value axis.** With `controls`, the value axis fits the rows drawn and changes with the picks. With
+a filtering title selector as well, it fits the rows of the active selection, not every selection
+(see **Filtering rows** under [Inline title selector](#inline-title-selector)).
+
+**Download data** serves the rows the controls leave.
+
+`test/controls-menu-range.test.ts` gates this section.
 
 ### Axes
 
@@ -2000,11 +2048,12 @@ without the option, logo, note and source included. `test/screen-chrome.test.ts`
 
 #### `downloadRows`
 
-`MountOptions.downloadRows` sets what the chart card's Data button serves in place of the mounted
-rows: an array of rows, or a function the button calls on each click that returns rows or a string.
-Rows are written as CSV as the mounted rows would be; a string is served verbatim as the CSV file.
+`MountOptions.downloadRows` sets what the chart card's Data button serves in place of the rows
+drawn (the mounted rows, less any that explorer `controls` leave out): an array of rows, or a
+function the button calls on each click that returns rows or a string.
+Rows are written as CSV as the rows drawn would be; a string is served verbatim as the CSV file.
 If the function throws, nothing is downloaded and the button reads "Failed" for a moment. The Image
-button still exports the mounted rows. Small-multiples figures take it too.
+button still exports the chart drawn from the mounted rows. Small-multiples figures take it too.
 `test/download-rows.test.ts` gates this section.
 
 #### `validateChart`

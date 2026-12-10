@@ -18,7 +18,7 @@ import { isHorizontalDumbbell as isHorizontalDumbbellSpec } from "../spec/dumbbe
 import { figurePaneValues } from "../spec/panes";
 import { pinnedXBounds } from "../spec/x-bounds";
 import { horizontalPanes, horizontalPaneCount } from "../spec/facet-groups";
-import { hasRowFilter, filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "../spec/title";
+import { hasRowFilter, filterRowsBySelections, filteringSelections, resolveSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "../spec/title";
 import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
@@ -746,9 +746,19 @@ function selectionProbe(spec: ChartSpec, rows: TidyRow[], opts: RenderOptions): 
 }
 
 /** Every selection a value axis is measured over (R15), or none past SELECTOR_COMBINATION_LIMIT,
- *  which validation refuses; the caller then falls back to the axis over every row. */
-function measuredSelections(spec: ChartSpec): Iterable<Record<string, string>> {
+ *  which validation refuses; the caller then falls back to the axis over every row. A spec with
+ *  explorer `controls` measures only the active selection (`opts.selections`, else the defaults):
+ *  its value axis fits the rows drawn. */
+function measuredSelections(spec: ChartSpec, opts: RenderOptions): Iterable<Record<string, string>> {
+  if (spec.controls?.length) return [resolveSelections(spec, opts.selections)];
   return selectionCount(spec) > SELECTOR_COMBINATION_LIMIT ? [] : filteringSelections(spec);
+}
+
+/** Whether a render measures its selections' value axes afresh rather than reading or filling the
+ *  per rows-and-spec cache (SelectionDomains): when it forces an option the probes inherit, and
+ *  under explorer `controls`, whose axis follows the active selection (measuredSelections). */
+function measuresAfresh(spec: ChartSpec, opts: RenderOptions): boolean {
+  return forcesValueDomain(spec, opts) || !!spec.controls?.length;
 }
 
 /**
@@ -798,13 +808,14 @@ export function selectorFilterOptions(
   let yDomain = opts.yDomain;
   if (!yDomain) {
     const measure = (): [number, number] => {
-      const probes = [...measuredSelections(spec)].flatMap(
+      const probes = [...measuredSelections(spec, opts)].flatMap(
         (sel) => selectionProbe(spec, filterRowsBySelections(spec, rows, sel), { ...opts, ...xOpts }) ?? [],
       );
       return probes.length ? unionValueDomain(probes) : probe.yDomain;
     };
-    // A caller's own bins, x range or pane can move the axis, so such a render measures afresh.
-    yDomain = forcesValueDomain(spec, opts) ? measure() : (selectionDomainsFor(rows, spec).chart ??= measure());
+    // A caller's own bins, x range or pane can move the axis, and so can the selection under
+    // `controls`: such a render measures afresh (measuresAfresh).
+    yDomain = measuresAfresh(spec, opts) ? measure() : (selectionDomainsFor(rows, spec).chart ??= measure());
   }
   return {
     rows: kept,
@@ -1123,10 +1134,10 @@ export function renderFigure(
   // probe's and so the axis drawn, and is not kept for later renders. A pane no selection could be
   // measured in (past SELECTOR_COMBINATION_LIMIT) is left to its all-rows probe.
   const selectionYDomains = (xOpts: Partial<RenderOptions>): NonNullable<SelectionDomains["figure"]> => {
-    const entry: SelectionDomains = forcesValueDomain(spec, opts) ? {} : selectionDomainsFor(inputRows, spec);
+    const entry: SelectionDomains = measuresAfresh(spec, opts) ? {} : selectionDomainsFor(inputRows, spec);
     if (entry.figure) return entry.figure;
     const byPane = new Map<string, PaneResult[]>();
-    for (const sel of measuredSelections(spec)) {
+    for (const sel of measuredSelections(spec, opts)) {
       const kept = filterRowsBySelections(spec, allRows, sel);
       for (const value of figurePaneValues(spec, kept, facetField)) {
         const p = selectionProbe(

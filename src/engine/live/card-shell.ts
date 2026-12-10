@@ -283,6 +283,7 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // reading it; the selector widgets' own labels are theirs to change.
   buildControlRow(card, {
     spec,
+    rows: opts.rows,
     state: view,
     doc,
     setState: (patch) => {

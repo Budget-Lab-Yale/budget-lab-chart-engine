@@ -7,7 +7,7 @@
 //   tbl-tooltip / tbl-tooltip-head / tbl-tooltip-row / tbl-tooltip-swatch /
 //   tbl-tooltip-label / tbl-tooltip-value,
 //   inline-select-wrap / inline-select / inline-select-caret / inline-select-popover (title
-//   selector widget),
+//   selector widget), figure-controls / figure-control (explorer controls),
 //   tbl-toggles / tbl-toggle / tbl-toggle-box (annotation_toggles checkboxes).
 // Base font/color variables and body defaults are included so the standalone HTML
 // renders correctly without any external stylesheet.
@@ -236,6 +236,32 @@ body {
   border: solid var(--tbl-bg);
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
+/* Explorer controls (spec controls) in the card's control row: each a muted label, then one or
+   two inline-select widgets set in body text rather than the title's. */
+.figure-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 20px;
+  margin: 0 0 10px;
+}
+.figure-control {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--tbl-text-heading);
+}
+.figure-control-label,
+.figure-control-range-label {
+  font-size: 13px;
+  font-weight: var(--tw-semi);
+  color: var(--tbl-text-muted);
+}
+.figure-control-range {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
 }
 
 /* =========================================================================
