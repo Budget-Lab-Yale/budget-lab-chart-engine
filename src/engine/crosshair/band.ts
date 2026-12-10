@@ -3,6 +3,7 @@
 import { TBL } from "../theme";
 import { categoryText } from "../../spec/section-key";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
+import { ownValue } from "../../spec/own-key";
 import { resolveHatch } from "../hatch";
 import { recolourIcons, type IconSpec } from "../icon";
 import type { TotalRow } from "../../spec/bar-stack";
@@ -378,7 +379,11 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     accenter?.accent(category);
 
     if (!tip) return; // chrome.tooltip: false — highlight shown, no card.
-    if (!withCard) { card.release(); return; }
+    // A card with no rows (every value at the category blank) is a bare header: not shown.
+    if (!withCard || !resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder).series.length) {
+      card.release();
+      return;
+    }
 
     // The key set for THIS category (see iconsByCategory). Falling back to `opts.icons` keeps a
     // category with no rect of its own on the palette colour rather than on a neighbour's.
@@ -503,10 +508,16 @@ export interface SecondaryBandOptions {
   /** Gap (px) between a bar's tip and its value pill. Default 6. */
   pillGap?: number;
   /** Waterfall mode (vertical only). When set: EVERY category shades on hover (even total/skip
-   *  steps that carry no `_y`), and only `deltaCats` categories get a value pill — drawn CENTERED
-   *  in the bar and SIGNED (explicit + on gains). Total/skip steps shade without a pill (their
-   *  value is the always-on running-total label). */
-  waterfall?: { deltaCats: Set<string> };
+   *  steps that carry no `_y`); a `deltaCats` category gets a value pill CENTERED in the bar and
+   *  SIGNED (explicit + on gains), and a `totalLevels` category one centred pill with its level,
+   *  unsigned (a blank-valued total draws the running total, so its level is not its row's `_y`).
+   *  A skip step shades without a pill. */
+  waterfall?: { deltaCats: Set<string>; totalLevels?: Map<string, number> };
+  /** Prefix each value pill with what it is: `category` names the hovered category (a horizontal
+   *  bar or stack, whose pill sits at the bar's tip away from its row label), `series` the pill's
+   *  series through `seriesLabels` (a bar or stack of more than one series). Both: "<category>,
+   *  <series>: <value>". Unset: the value alone. */
+  pillNames?: { category?: boolean; series?: boolean };
   /** `chrome.valuePills: false` — suppress only the per-series value pills; the shaded band region
    *  and the accented category label still render. Default true. */
   showPills?: boolean;
@@ -556,7 +567,18 @@ export function attachSecondaryBandCursor(
     if (!valByCat.has(r._xc)) valByCat.set(r._xc, new Map());
     valByCat.get(r._xc)!.set(seriesKeyOf(r), r._y);
   }
-  const texts = categoryHoverTexts(opts.rows, seriesKeyOf);
+  const hoverTexts = categoryHoverTexts(opts.rows, seriesKeyOf);
+  /** The pill text for `(category, series)`'s value: the row's own text or the formatted value,
+   *  behind the names `pillNames` asks for. */
+  const texts = {
+    label(category: string, series: string, v: number, format: (v: number) => string): string {
+      const text = hoverTexts.label(category, series, v, format);
+      const who: string[] = [];
+      if (opts.pillNames?.category) who.push(categoryText(category));
+      if (opts.pillNames?.series) who.push(ownValue(opts.seriesLabels, series) ?? series);
+      return who.length ? `${who.join(", ")}: ${text}` : text;
+    },
+  };
   const horizontal = opts.horizontal === true;
   const rectsByCat = buildRectsByCategory(svgEl, opts, horizontal);
 
@@ -711,13 +733,21 @@ export function attachSecondaryBandCursor(
     // column region and the accented x-axis category pill (above) still render.
     if (opts.showPills !== false) {
       if (opts.waterfall) {
-        // Delta steps: a signed value pill CENTERED in the bar. Total/skip steps shade only.
+        // Delta steps: a signed value pill CENTERED in the bar. Total steps: their level, centred
+        // and unsigned. Skip steps shade only.
         if (opts.waterfall.deltaCats.has(category)) {
           for (const x of valid) {
             const cy = x.rect.y + x.rect.h / 2;
             // A row's own text is shown as written: it carries its own sign, or none.
             const text = texts.label(category, x.rect.series, x.v, (v) => `${v >= 0 ? "+" : ""}${yFormat(v)}`);
             addCoordPill(g, doc, x.rect.cx, cy, "middle", text, pillColor(x.rect), weight);
+          }
+        }
+        const level = opts.waterfall.totalLevels?.get(category);
+        if (level != null && Number.isFinite(level)) {
+          for (const rect of rectsByCat.get(category) ?? []) {
+            const text = texts.label(category, rect.series, level, yFormat);
+            addCoordPill(g, doc, rect.cx, rect.y + rect.h / 2, "middle", text, pillColor(rect), weight);
           }
         }
       } else if (opts.isStacked) {

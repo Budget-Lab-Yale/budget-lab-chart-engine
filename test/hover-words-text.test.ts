@@ -150,7 +150,7 @@ describe("tooltip_value_words", () => {
     ]);
     const pills = mountHover(spec({ chartType: "stacked", xAxisType: "categorical", ...WORDS }), r);
     hoverNthBar(pills.svgs[0]!, 0);
-    expect(coordTexts(pills.svgs[0]!)).toEqual(expect.arrayContaining(["$641.7 billion", "$22.9 million"]));
+    expect(coordTexts(pills.svgs[0]!)).toEqual(expect.arrayContaining(["S: $641.7 billion", "T: $22.9 million"]));
     document.body.innerHTML = "";
     const card = mountHover(spec({ chartType: "stacked", xAxisType: "categorical", barStack: { hover: "tooltip" }, ...WORDS }), r);
     hoverNthBar(card.svgs[0]!, 0);
@@ -321,7 +321,7 @@ describe("tooltip_text_column", () => {
     ]);
     const pills = mountHover(spec({ chartType: "stacked", xAxisType: "categorical", ...TEXT }), r);
     hoverNthBar(pills.svgs[0]!, 0);
-    expect(coordTexts(pills.svgs[0]!)).toEqual(expect.arrayContaining(["ten", "$5.00"]));
+    expect(coordTexts(pills.svgs[0]!)).toEqual(expect.arrayContaining(["S: ten", "T: $5.00"]));
     document.body.innerHTML = "";
     mountHover(spec({ chartType: "stacked", xAxisType: "categorical", barStack: { hover: "tooltip" }, ...TEXT }), r);
     hoverNthBar(document.querySelector<SVGSVGElement>(".figure-canvas svg")!, 0);

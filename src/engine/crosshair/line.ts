@@ -7,7 +7,7 @@ import type { IconSpec } from "../icon";
 import type { OverlayTooltipLine } from "../overlays";
 import type { XAxisType, ValueAffixes } from "../../spec/types";
 import type { CrosshairHoverCtx } from "../../spec/hooks";
-import { type CardHooks, HoverTexts, getSharedTooltip, tooltipOwnership, buildLineTooltipHtml, resolveLineSeriesValues } from "./card";
+import { type CardHooks, HoverTexts, getSharedTooltip, tooltipOwnership, buildLineTooltipHtml, resolveLineSeriesValues, overlayTooltipRows } from "./card";
 import { spreadLabelYs } from "./layout-math";
 import {
   COORD_PILL_H,
@@ -250,7 +250,12 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
     guide!.setAttribute("opacity", "1");
 
     if (!tip) return; // chrome.tooltip: false — guide shown, no card.
-    if (!withCard) { card.release(); return; }
+    // A card with no rows is a bare x header (an x every series leaves blank, such as a break row
+    // under a dashed marker): not shown. An `overlays[].tooltip` row at the x is a row.
+    const hasRows =
+      resolveLineSeriesValues(snap, bySeries, seriesOrder).series.length > 0 ||
+      overlayTooltipRows(opts.overlays, snap, yFormat, seriesLabels) !== "";
+    if (!withCard || !hasRows) { card.release(); return; }
 
     const html = buildLineTooltipHtml(snap, bySeries, {
       xFormat,

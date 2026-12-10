@@ -96,6 +96,7 @@ export const DATA_KEY_REFERENCES: readonly KeyRefRule[] = [
   // A histogram's legend swatch is a chip, which carries no dash (icon.ts), and its bars no stroke.
   { field: "series_styles", domain: "series", readBy: notHistogram, refs: (s) => list("series_styles", s.series_styles) },
   { field: "series_labels", domain: "series", refs: (s) => list("series_labels", s.series_labels) },
+  { field: "no_hover_series", domain: "series", refs: (s) => list("no_hover_series", s.no_hover_series) },
   {
     field: "series_groups[].series", domain: "series",
     refs: (s) => each(s.series_groups, (g, i) => (Array.isArray(g.series) ? list(`series_groups[${i}].series`, g.series) : [])),

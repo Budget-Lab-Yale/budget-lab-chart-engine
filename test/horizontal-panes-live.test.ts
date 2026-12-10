@@ -140,13 +140,20 @@ function stripOf(svg: SVGSVGElement): [number, number] | null {
   return [top, top + Number(r.getAttribute("height"))];
 }
 
-/** Each value pill a pane draws: its printed text and its rect's absolute centre y. */
-function pillsOf(svg: SVGSVGElement): Array<{ text: string; y: number }> {
+/** Each value pill a pane draws: its printed value, the name before it (a horizontal bar's pill
+ *  reads "<row>: <value>", a grouped one's "<row>, <series>: <value>"), and its rect's absolute
+ *  centre y. */
+function pillsOf(svg: SVGSVGElement): Array<{ text: string; name: string; y: number }> {
   if (!coordShown(svg)) return [];
-  return [...svg.querySelectorAll("g.tbl-coord rect.tbl-coord-pill")].map((r) => ({
-    text: r.nextElementSibling?.textContent ?? "",
-    y: translateOf(r)[1] + Number(r.getAttribute("y")) + Number(r.getAttribute("height")) / 2,
-  }));
+  return [...svg.querySelectorAll("g.tbl-coord rect.tbl-coord-pill")].map((r) => {
+    const printed = r.nextElementSibling?.textContent ?? "";
+    const at = printed.lastIndexOf(": ");
+    return {
+      text: printed.slice(at + 2),
+      name: at < 0 ? "" : printed.slice(0, at),
+      y: translateOf(r)[1] + Number(r.getAttribute("y")) + Number(r.getAttribute("height")) / 2,
+    };
+  });
 }
 
 const lastHover = (m: Mounted): HoverCtx | null | undefined => m.hovers.filter((c) => c != null).at(-1);
@@ -234,6 +241,7 @@ describe("CONFIG-SPEC Events: onHover on horizontal panes — coordinated across
       expect(strip![1]).toBeLessThan(ys.get("Energy")!);
       const pills = pillsOf(svg);
       expect(pills.map((p) => p.text), `pane ${i}`).toEqual(want[i]);
+      expect(pills.map((p) => p.name), `pane ${i}`).toEqual(["Food"]);
       for (const p of pills) expect(Math.abs(p.y - food)).toBeLessThanOrEqual(0.5);
     });
     const label = [...m.svgs[0]!.querySelectorAll("g.tbl-cat-label text")].find((t) => t.textContent === "Food")!;
@@ -271,6 +279,7 @@ describe("CONFIG-SPEC Events: onHover on horizontal panes — coordinated across
     [[1, 2], [1.5, 2.5]].forEach(([base], i) => {
       const pills = pillsOf(m.svgs[i]!);
       expect(pills.map((p) => p.text).sort()).toEqual([(base! + 2).toFixed(2), (base! + 2.25).toFixed(2)].sort());
+      expect(pills.map((p) => p.name).sort()).toEqual(["Housing, High", "Housing, Low"]);
       // Two bars around the row's centre, each pill on its own bar inside the strip.
       const strip = stripOf(m.svgs[i]!)!;
       for (const p of pills) expect(p.y > strip[0] && p.y < strip[1]).toBe(true);

@@ -302,7 +302,8 @@ describe("a dropped in-bar label must not also cost the segment its pill", () =>
     // Band 1 is "Small". Its value must appear SOMEWHERE after hovering it -- it is in no bar.
     expect(textMarkCount(svg, "6.90")).toBe(0);
     hoverBand(svg, 1);
-    expect(textMarkCount(svg, "6.90")).toBe(2);
+    // Each pill names its series (a stack of two).
+    expect(textMarkCount(svg, "one: 6.90") + textMarkCount(svg, "two: 6.90")).toBe(2);
   });
 
   it("every label dropped (15 equal series) keeps the pills", () => {

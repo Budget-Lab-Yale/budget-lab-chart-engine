@@ -18,9 +18,10 @@
 //      standalone chart never coordinates, with one exception: a band chart in pills hover mode
 //      drives its own coordinated cursor, a bus of one (`emitOnly` + the full secondary).
 //   2. Orientation. A standalone band or dumbbell reads `orientation` (and, horizontal, the row strip
-//      from the left edge + the label accent). A pane is vertical, except a band pane of horizontal
-//      panes (spec/facet-groups.ts horizontalPanes: a horizontal bar or stack with `columns.facet`),
-//      which reads it as a standalone chart does; its tooltip-mode echo strips the row too. Such a
+//      from the left edge + the label accent, and the category name on a band's value pill). A pane
+//      is vertical, except a band pane of horizontal panes (spec/facet-groups.ts horizontalPanes: a
+//      horizontal bar or stack with `columns.facet`), which reads it as a standalone chart does; its
+//      tooltip-mode echo strips the row too. Such a
 //      pane also draws nothing on a row it has no value for (`emptyRowsInert`, primary and echo): a
 //      pane whose cells are all blank there. A horizontal dumbbell has no panes (`columns.facet` is
 //      rejected on it).
@@ -46,7 +47,7 @@ import type { PreparedRow } from "../marks/index.js";
 import { pointDodgeOffsets } from "../marks/point.js";
 import type { TreemapTileInfo } from "../marks/treemap.js";
 import { attachTreemapHover } from "../treemap-hover.js";
-import { groupThousands, waterfallValueDecimals } from "../scales.js";
+import { computeWaterfallSteps, groupThousands, waterfallValueDecimals } from "../scales.js";
 import { applyValueAffixes, formatNumericX, resolveXValueAffixes } from "../util.js";
 import { valueWords } from "../number-words.js";
 import { FACETED_CAT_LABEL_PX } from "../axes.js";
@@ -106,6 +107,11 @@ function hoverValueFormat(spec: ChartSpec, affixes: ValueAffixes, decimals = spe
  *  one, so without the field every hover row is as it was. */
 const hoverText = (r: PreparedRow): { _hoverText?: string } => (r._hoverText != null ? { _hoverText: r._hoverText } : {});
 
+/** `no_hover_series`: the series that draw but take no hover, or null when the spec lists none. */
+function noHoverSeriesOf(spec: ChartSpec): ReadonlySet<string> | null {
+  return spec.no_hover_series?.length ? new Set(spec.no_hover_series) : null;
+}
+
 const CALENDAR_INTERVALS = ["day", "week", "month", "quarter", "year"] as const;
 
 /** Everything the scatter card needs, derived ONCE from what the render resolved.
@@ -135,6 +141,7 @@ function scatterPointHoverOptions(a: {
 }): Parameters<typeof attachPointHover>[1] {
   const { spec, symbolScale } = a;
   const hasShape = !!spec.columns?.shape;
+  const noHover = noHoverSeriesOf(spec);
   return {
     tooltipContainer: a.tooltipContainer,
     ...(a.icons ? { icons: a.icons } : {}),
@@ -147,6 +154,7 @@ function scatterPointHoverOptions(a: {
       ...(r._hoverText != null ? { hoverText: r._hoverText } : {}),
     })),
     selector: hasShape ? 'g[aria-label="dot"] path' : 'g[aria-label="dot"] circle',
+    ...(noHover ? { noHoverSeries: noHover } : {}),
     colors: a.colors,
     seriesLabels: a.seriesLabels,
     shapeLabels: spec.shape_labels,
@@ -374,6 +382,11 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
   // coordinated cursor. With a yFormat always handed in, no attach falls back to its host-locale
   // default here.
   const yFormat = hoverValueFormat(spec, i.valueAffixes);
+  // `no_hover_series`: the rows every hover reads. A listed series still draws (and still counts
+  // toward a band chart's categories and a waterfall's steps, read off `dataInScope` below), but no
+  // card row, pill, dot or `onHover` value comes from it.
+  const noHover = noHoverSeriesOf(spec);
+  const hoverRows = noHover ? i.dataInScope.filter((r) => !noHover.has(r.series)) : i.dataInScope;
   const tooltipHook = i.hooks?.tooltip;
   const facet = i.facet !== undefined ? { facet: i.facet } : {};
   // What every primary hover takes for the host: the two card hooks, the pane's facet, the notifier.
@@ -458,7 +471,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // the categorical-line crosshair — no bars required. A coordinated pane shades the hovered
       // band and shows per-series value pills on EVERY pane. No click-to-pin.
       const coordinated = pane && i.onResolve != null;
-      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...hoverText(r) }));
+      const rows = hoverRows.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...hoverText(r) }));
       // Multi-series dot plots dodge horizontally; the pills and coordinated dots must use the same
       // offsets so they land over the actual points (panes dodge at the pane gap).
       const dodge = i.seriesOrder.length > 1 ? pointDodgeOffsets(i.seriesOrder, pane) : undefined;
@@ -530,7 +543,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // pane drives the band echo on the others.
       const coordinated = pane && i.onResolve != null;
       const horizontal = !pane && isHorizontalDumbbell(spec);
-      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...(r._section != null ? { _section: r._section } : {}), ...hoverText(r) }));
+      const rows = hoverRows.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...(r._section != null ? { _section: r._section } : {}), ...hoverText(r) }));
       const dbMarkers = new Map(i.seriesOrder.map((s) => [s, ownValue(spec.series_marker, s) ?? "filled"] as const));
       const dbFills = new Map(i.seriesOrder.map((s) => [s, dbMarkers.get(s) === "ink" ? TBL.color.heading : (i.colors.get(s) || TBL.color.blue)] as const));
       return plan({
@@ -586,7 +599,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // resolves the category from bar rects an area chart does not draw. Coordinated panes
       // hit-test + emit only; the secondary draws guide + per-series dot + value pill.
       const coordinated = pane && i.onResolve != null;
-      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...hoverText(r) }));
+      const rows = hoverRows.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...hoverText(r) }));
       return plan({
         primary: {
           kind: "catline",
@@ -646,7 +659,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // `section`); the pills and the secondary ignore it. Horizontal panes read the figure's.
       const sectionOf = (r: PreparedRow): string | undefined =>
         (r._xc != null ? i.rowSectionOf?.get(r._xc) : undefined) ?? r._section;
-      const rows = i.dataInScope.map((r) => {
+      const rows = hoverRows.map((r) => {
         const section = sectionOf(r);
         return { _xc: r._xc, series: r.series, _y: r._y, ...(section != null ? { _section: section } : {}), ...hoverText(r) };
       });
@@ -670,6 +683,11 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                     return k !== "total" && k !== "skip";
                   })
                   .map((r) => r._xc as string),
+              ),
+              // A total step's pill reads its level: the walk's, since a blank-valued total draws
+              // the running total and so has no `_y` of its own.
+              totalLevels: new Map(
+                computeWaterfallSteps(i.dataInScope).filter((s) => s.kind === "total").map((s) => [s.cat, s.level] as const),
               ),
             }
           : undefined;
@@ -701,6 +719,12 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // siblings to echo on.
       const coord = !useTooltip && (!pane || i.onResolve != null);
       const echoWithCard = useTooltip && pane && i.onResolve != null;
+      // A pill says what it is: a horizontal bar's names its row (the pill sits at the bar's tip,
+      // away from the row label), and a bar or stack of several series names its series.
+      const pillNames = {
+        ...(horizontal ? { category: true } : {}),
+        ...(!waterfall && i.seriesOrder.length > 1 ? { series: true } : {}),
+      };
       return plan({
         primary: {
           kind: "band",
@@ -769,6 +793,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 yFormat: pillYFormat,
                 horizontal,
                 showPills: chromePills,
+                ...(Object.keys(pillNames).length ? { pillNames } : {}),
                 // Horizontal: shade into the left label gutter + bold the hovered row label (no
                 // pill). Vertical: shade stops at the baseline; the x-axis category name gets its
                 // own frosted pill from attachSecondaryBandCursor's addCoordCategoryHighlight.
@@ -805,7 +830,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // plain per-pane card.
       const coordinated =
         pane && i.onResolve != null && (spec.small_multiples?.mode ?? "shared") !== "per-pane";
-      const rows = i.dataInScope.map((r) => ({ _x0: r._x0, _x1: r._x1, series: r.series, _y: r._y }));
+      const rows = hoverRows.map((r) => ({ _x0: r._x0, _x1: r._x1, series: r.series, _y: r._y }));
       return plan({
         primary: {
           kind: "histogram",
@@ -854,7 +879,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // Rows past a pinned xAxisPolicy bound are clipped out of the frame, so neither crosshair may
       // snap to them (the guide would sit in the margin, the card read an undrawn row). Identity
       // without a pinned bound.
-      const rows = i.dataInScope
+      const rows = hoverRows
         .filter((r) => !xPastPinnedBound(spec, r._xn))
         .map((r) => ({ time: r.time, series: r.series, value: r._y, ...hoverText(r) }));
       return plan({

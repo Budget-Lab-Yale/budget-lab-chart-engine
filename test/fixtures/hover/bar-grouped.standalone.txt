@@ -9,13 +9,13 @@
   <text class="tbl-coord-axis-label-text" x="224.5" y="390.5" dy="0.32em" text-anchor="middle" fill="#1A1A2E" font-size="10.5" font-weight="700">
     "A"
   </text>
-  <rect class="tbl-coord-pill" x="146.98" y="52.678571428571445" width="34.04" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-pill" x="133.96" y="52.678571428571445" width="60.08" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-pill-text" x="164" y="60.428571428571445" dy="0.32em" text-anchor="middle" fill="#0072B2" font-size="10.5" font-weight="700">
-    "6.00"
+    "Up: 6.00"
   </text>
-  <rect class="tbl-coord-pill" x="266.98" y="155.53571428571428" width="34.04" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-pill" x="247.45" y="155.53571428571428" width="73.1" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-pill-text" x="284" y="163.28571428571428" dy="0.32em" text-anchor="middle" fill="#E69F00" font-size="10.5" font-weight="700">
-    "4.00"
+    "Down: 4.00"
   </text>
 </g>
 # onHover (last payload)

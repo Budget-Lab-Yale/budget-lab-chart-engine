@@ -284,7 +284,11 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     }
 
     if (!tip) return; // chrome.tooltip: false — guide/highlight shown, no card.
-    if (!withCard) { card.release(); return; }
+    // A card with no rows (every value at the category blank) is a bare header: not shown.
+    if (!withCard || !resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder).series.length) {
+      card.release();
+      return;
+    }
 
     const html = buildBandTooltipHtml(category, opts.rows, {
       seriesLabels: opts.seriesLabels,

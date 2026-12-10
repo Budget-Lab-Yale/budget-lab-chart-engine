@@ -226,7 +226,7 @@ const histRows = (f: boolean): TidyRow[] => {
 
 /** A waterfall carries a `kind` column (total / delta / skip) — that is its production shape, and
  *  it is what splits the two waterfall rows below: a delta step gets a signed value pill, a
- *  total/skip step shades only (its number is the always-on running-total label).
+ *  total step a pill with its level (a skip step shades only).
  *
  *  There is no `series` column here because a waterfall does not need one (it is single-series by
  *  construction). It used to also CHANGE the row: `buildRectsByCategory` reads each bar's
@@ -447,9 +447,9 @@ const EXPECTED: Record<string, Cell> = {
   "bar (plain) · 2-pane":                 { card: false, cardRows: [],                        pills: true,  guide: false, dot: false, region: true,  axisLabel: true  },
   "bar (grouped) · standalone":           { card: false, cardRows: [],                        pills: true,  guide: false, dot: false, region: true,  axisLabel: true  },
   "bar (grouped) · 2-pane":               { card: false, cardRows: [],                        pills: true,  guide: false, dot: false, region: true,  axisLabel: true  },
-  // Waterfall: pill on a DELTA step only; a total/skip step shades without a number.
-  "waterfall (total step) · standalone":  { card: false, cardRows: [],                        pills: false, guide: false, dot: false, region: true,  axisLabel: true  },
-  "waterfall (total step) · 2-pane":      { card: false, cardRows: [],                        pills: false, guide: false, dot: false, region: true,  axisLabel: true  },
+  // Waterfall: a pill on a delta step (signed) and on a total step (its level).
+  "waterfall (total step) · standalone":  { card: false, cardRows: [],                        pills: true,  guide: false, dot: false, region: true,  axisLabel: true  },
+  "waterfall (total step) · 2-pane":      { card: false, cardRows: [],                        pills: true,  guide: false, dot: false, region: true,  axisLabel: true  },
   "waterfall (delta step) · standalone":  { card: false, cardRows: [],                        pills: true,  guide: false, dot: false, region: true,  axisLabel: true  },
   "waterfall (delta step) · 2-pane":      { card: false, cardRows: [],                        pills: true,  guide: false, dot: false, region: true,  axisLabel: true  },
   // Stacked: DATA-dependent. No net dot → pills; a genuine negative → a card, faceted or not.
@@ -558,7 +558,7 @@ const paneEcho = (svg: SVGSVGElement): PaneEcho => {
 const SIBLING_ECHO: Record<string, PaneEcho> = {
   "bar (plain)":              { pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
   "bar (grouped)":            { pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
-  "waterfall (total step)":   { pills: false, guide: false, dot: false, region: true,  axisLabel: false },
+  "waterfall (total step)":   { pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
   "waterfall (delta step)":   { pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
   "stacked (all positive)":   { pills: true,  guide: false, dot: false, region: true,  axisLabel: false },
   // A net-dot stack hovers with the card and STILL coordinates (issue #32): the sibling echo is a
