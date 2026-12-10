@@ -125,21 +125,34 @@ export function buildColorScale(cfg: ColorScaleSpec, values: number[]): ColorSca
     breaks = [...explicit];
   } else if (diverging) {
     // Distances from the midpoint, split the same way on both sides and mirrored. An odd count
-    // takes a centre class (the nearest 1/n share, or width) and k classes a side; an even count k
-    // a side with the midpoint as a break.
+    // takes a neutral centre class and k classes a side; an even count k a side with the midpoint
+    // as a break. Every value at the midpoint (reach 0): one neutral class.
     const dist = finite.map((v) => Math.abs(v - mid)).sort((a, b) => a - b);
-    const at = (q: number): number => (mode === "equal" ? reach * q : dist.length ? quantileOf(dist, q) : 0);
+    const at = (q: number): number => (mode === "equal" ? reach * q : quantileOf(dist, q));
     const k = Math.floor(n / 2);
-    const out = n % 2 === 1
-      ? Array.from({ length: k }, (_, j) => at((1 + 2 * j) / n))
-      : [0, ...Array.from({ length: k - 1 }, (_, j) => at((j + 1) / k))];
+    let out: number[];
+    if (reach === 0) out = [];
+    else if (n % 2 === 1) {
+      // The centre class must hold every value AT the midpoint: when its quantile collapses to 0
+      // (many values there), it reaches half way to the nearest value off the midpoint instead.
+      const centre = at(1 / n) || dist.find((d) => d > 0)! / 2;
+      out = [centre, ...Array.from({ length: k - 1 }, (_, j) => at((3 + 2 * j) / n)).filter((d) => d > centre)];
+    } else {
+      out = [0, ...Array.from({ length: k - 1 }, (_, j) => at((j + 1) / k))];
+    }
     breaks = unique(out.flatMap((d) => [mid - d, mid + d]));
   } else {
     const [lo, hi] = domain;
-    const raw = Array.from({ length: n - 1 }, (_, j) =>
-      mode === "equal" ? lo + ((j + 1) * (hi - lo)) / n : finite.length ? quantileOf(finite, (j + 1) / n) : lo);
-    // A break at or below the lowest value would leave the first class empty.
-    breaks = unique(raw).filter((b) => b > lo);
+    const distinct = unique(finite);
+    if (mode === "quantile" && distinct.length <= n) {
+      // No more distinct values than classes: each its own class.
+      breaks = distinct.slice(1);
+    } else {
+      const raw = Array.from({ length: n - 1 }, (_, j) =>
+        mode === "equal" ? lo + ((j + 1) * (hi - lo)) / n : quantileOf(finite, (j + 1) / n));
+      // A break at or below the lowest value would leave the first class empty.
+      breaks = unique(raw).filter((b) => b > lo);
+    }
   }
 
   const classes = breaks.length + 1;

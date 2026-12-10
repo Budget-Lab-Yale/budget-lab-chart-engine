@@ -130,6 +130,63 @@ describe("diverging scale", () => {
   });
 });
 
+describe("diverging neutral class", () => {
+  const AMBER = rampScale("amber", 7);
+  const BLUE = rampScale("blue", 7);
+
+  it("explicit breaks: the class with the midpoint strictly inside is neutral; none when the midpoint is a break", () => {
+    const a = buildColorScale({ type: "diverging", breaks: [-5, 5, 10] }, [-8, 0, 12]);
+    expect(a.steps.map((st) => st.fill)).toEqual([tier("amber", 400), GREY_50, tier("blue", 100), tier("blue", 700)]);
+    expect(a.color(0)!.fill).toBe(GREY_50);
+    const b = buildColorScale({ type: "diverging", breaks: [0, 5, 10, 20] }, [-8, 0, 12]);
+    expect(b.steps.map((st) => st.fill)).not.toContain(GREY_50);
+    // A value on a break belongs to the class above: 0 opens the lowest hues[1] class.
+    expect(b.color(0)!.fill).toBe(b.steps[1]!.fill);
+    expect(BLUE).toContain(b.color(0)!.fill);
+    expect(b.steps[0]!.fill).toBe(tier("amber", 400));
+  });
+
+  it("odd count: many values at the midpoint still draw neutral, values off it do not", () => {
+    // 51 states, 11 exactly 0, the rest +-2..+-40.
+    const values = [...(Array(11).fill(0) as number[]), ...range(1, 20).flatMap((i) => [2 * i, -2 * i])];
+    expect(values).toHaveLength(51);
+    const s = buildColorScale({ type: "diverging" }, values);
+    expect(s.breaks).toEqual([-20, -1, 1, 20]);
+    expect(s.color(0)!.fill).toBe(GREY_50);
+    expect(s.color(2)!.fill).toBe(tier("blue", 100));
+    expect(s.color(-2)!.fill).toBe(tier("amber", 100));
+    expect(s.color(40)!.fill).toBe(tier("blue", 700));
+  });
+
+  it("odd count: an outer break that collapses into the neutral class is dropped", () => {
+    const values = [...(Array(40).fill(0) as number[]), 3, -3, 5, -5, 7, -7, 9, -9, 11, -11, 13];
+    const s = buildColorScale({ type: "diverging" }, values);
+    // Distance quantiles at 1/5 and 3/5 are both 0: neutral reaches half way to 3.
+    expect(s.breaks).toEqual([-1.5, 1.5]);
+    expect(s.color(0)!.fill).toBe(GREY_50);
+    expect(s.color(3)!.fill).toBe(tier("blue", 400));
+    expect(s.color(-13)!.fill).toBe(tier("amber", 400));
+  });
+
+  it("every value at the midpoint: one neutral class, odd or even count, either mode", () => {
+    for (const cfg of [{}, { classes: 4 }, { breaks: "equal" as const }, { classes: 6, breaks: "equal" as const }]) {
+      const s = buildColorScale({ type: "diverging", midpoint: 2, ...cfg }, Array(51).fill(2) as number[]);
+      expect(s.breaks).toEqual([]);
+      expect(s.steps.map((st) => st.fill)).toEqual([GREY_50]);
+      expect(s.color(2)!.fill).toBe(GREY_50);
+      expect(buildColorScale({ type: "diverging", ...cfg }, []).steps.map((st) => st.fill)).toEqual([GREY_50]);
+    }
+  });
+
+  it("even count: the midpoint is a break and a value on it takes the lightest hues[1] shade", () => {
+    const s = buildColorScale({ type: "diverging", classes: 4 }, [...(Array(11).fill(0) as number[]), ...range(1, 20).flatMap((i) => [2 * i, -2 * i])]);
+    expect(s.breaks).toContain(0);
+    expect(s.steps.map((st) => st.fill)).not.toContain(GREY_50);
+    expect(s.color(0)!.fill).toBe(tier("blue", 100));
+    expect(AMBER).toContain(s.color(-2)!.fill);
+  });
+});
+
 describe("continuous scale", () => {
   it("blends through the ramp's tiers: distinct fills at 0, 0.5 and 1 of the domain", () => {
     const s = buildColorScale({ classes: "continuous" }, [0, 40, 100]);
@@ -267,6 +324,32 @@ describe("degenerate values (Review Focus 2)", () => {
     expect(s.steps).toHaveLength(3);
     expect(new Set(values.map((v) => classOf(s, v)))).toEqual(new Set([0, 1, 2]));
     expect(s.steps.map((st) => st.fill)).toEqual(rampScale("blue", 3));
+  });
+
+  it("quantile with no more distinct values than classes: each distinct value its own class", () => {
+    for (const values of [[1, 2, 10], [1, 2, 3, 3, 3, 3, 3, 3, 3, 3], [1, 1, 1, 1, 2, 3]]) {
+      const s = buildColorScale({}, values);
+      sane(s);
+      const distinct = [...new Set(values)];
+      expect(s.steps).toHaveLength(distinct.length);
+      expect(s.breaks).toEqual(distinct.slice(1));
+      expect(distinct.map((v) => classOf(s, v))).toEqual(distinct.map((_, i) => i));
+    }
+  });
+
+  it("quantile with more distinct values than classes: heavy ties merge breaks", () => {
+    const s = buildColorScale({}, [...(Array(10).fill(1) as number[]), 2, 3, 4, 5, 6, 7]);
+    sane(s);
+    expect(s.breaks).toEqual([4]);
+    expect(s.steps).toHaveLength(2);
+  });
+
+  it("equal keeps every class of the split, even empty ones", () => {
+    const s = buildColorScale({ breaks: "equal" }, [1, 2, 10]);
+    sane(s);
+    expect(s.steps).toHaveLength(5);
+    [2.8, 4.6, 6.4, 8.2].forEach((b, i) => expect(s.breaks[i]).toBeCloseTo(b, 10));
+    expect(buildColorScale({ breaks: "equal" }, [4, 4, 4]).steps.map((st) => st.fill)).toEqual([tier("blue", 400)]);
   });
 
   it("all negative on sequential: lightest the most negative", () => {
