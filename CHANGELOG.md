@@ -9,7 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 ### Added
 - `stub_depth` and `stub_role` on a table: a depth column (and an optional `heading` / `memo` role
   column) turns the stub into a row tree drawn in data order, with no group headings. A heading row
-  draws empty cells. Validation names any row that breaks the tree. Absent, tables are unchanged.
+  draws empty cells. Styles follow the tree, live and in the PNG export: each depth indents 14 px,
+  a depth-0 parent draws bold in the heading colour with a rule and gap above (none as the first
+  row), a nested parent semibold, leaves and memos in the body style, so no per-row style is needed
+  to show the hierarchy. Validation names any row that breaks the tree. Absent, tables are unchanged.
   With `sort: true`, a column sort keeps each subtree whole: a parent's children sort among
   themselves, a memo stays beside its total, and a set of siblings with a blank, text or heading cell
   keeps data order.

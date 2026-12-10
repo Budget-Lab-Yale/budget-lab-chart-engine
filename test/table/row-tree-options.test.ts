@@ -10,6 +10,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { buildTableModel, STANDARD_FIGURE_MARKS } from "../../src/table/model";
 import { layoutTable, layoutOptionsFromSpec } from "../../src/table/layout";
 import { renderTableHtml } from "../../src/table/render-html";
+import { mountTable } from "../../src/table/mount";
 import { buildTableExportSvg } from "../../src/embed/export-table-png";
 import { validateTableSpec } from "../../src/spec/table-validate";
 import type { TableSpec } from "../../src/spec/table-types";
@@ -122,6 +123,24 @@ describe("figure_marks", () => {
       Array.from(buildTableExportSvg(s, rows).querySelectorAll("text")).find((t) => t.textContent === "n.a.")!;
     expect(exported(base).getAttribute("text-anchor")).toBe("middle");
     expect(exported({ ...base, figure_marks: false }).getAttribute("text-anchor")).toBe("start");
+  });
+
+  it("on a multi-pane table a column's numbers are judged per pane, live and in the PNG", () => {
+    // The same leaf column: Counts holds a number beside its mark, Shares only a mark and a blank.
+    const paned: TableSpec = { ...base, stub: [{ label: "row" }], pane: "pane" };
+    const rs = [
+      { pane: "Counts", row: "A", per: "2026", value: "n.a." }, { pane: "Counts", row: "B", per: "2026", value: "5" },
+      { pane: "Shares", row: "A", per: "2026", value: "n.a." }, { pane: "Shares", row: "B", per: "2026", value: "" },
+    ] as unknown as TidyRow[];
+    const c = document.createElement("div");
+    mountTable(c, { spec: paned, rows: rs, width: 700 });
+    const liveMarks = Array.from(c.querySelectorAll("table.tbl-table"), (t) =>
+      Array.from(t.querySelectorAll("td")).find((td) => td.textContent === "n.a.")!.classList.contains("is-text"));
+    expect(liveMarks).toEqual([false, true]);
+    const anchors = Array.from(buildTableExportSvg(paned, rs).querySelectorAll("text"))
+      .filter((t) => t.textContent === "n.a.")
+      .map((t) => t.getAttribute("text-anchor"));
+    expect(anchors).toEqual(["middle", "start"]);
   });
 });
 

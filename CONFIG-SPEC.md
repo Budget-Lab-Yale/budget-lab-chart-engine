@@ -170,8 +170,9 @@ every option, beside the one industry chosen, and an `all: true` option draws ev
   bar heights (`histogram.normalize` included) count only rows drawn together. The axis therefore
   fits every option and does not move when the selection changes; an explicit
   `yAxisPolicy.min`/`max` still sets its end. A numeric or date x-axis spans every row, a histogram
-  bins every option at the same edges, and `x_ticks: data` puts ticks on every row's x values. A
-  categorical axis shows only the categories of the rows drawn.
+  bins every option at the same edges, and `x_ticks: data` puts ticks on every row's x values; under
+  `small_multiples.x_range: per-pane`, each pane's x-axis spans, and `x_ticks: data` ticks, every row
+  of that pane under any option. A categorical axis shows only the categories of the rows drawn.
 - **Colours and legend.** Palette positions, `series_ramp` shades, a `barStack.mono` stack's shades
   and a point chart's `columns.shape` markers are assigned over every row, so a series keeps its
   colour (and a shape its marker) under every option. `series_order` still filters and orders. The legend lists only the
@@ -1949,6 +1950,12 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `tbl-table-spanner` | the element inside an `is-spanner` cell | wherever `is-spanner` is (so absent under `spanner_rules: false`) |
 | `tbl-table-header-clamp` | the element inside a leaf-column header | a table with `header_max_lines` |
 | `is-emphasis` | added to the row-label `<th>` and the `<td>`s of an emphasised row | a table with `emphasis_rows` |
+| `tbl-tree-top-parent` | added to the `<tr>` of a depth-0 parent | a table with `stub_depth` |
+| `tbl-tree-parent` | added to the `<tr>` of a parent deeper than 0 | a table with `stub_depth` |
+| `tbl-tree-heading` | added to the `<tr>` of a `heading` row, beside its `tbl-tree-top-parent` or `tbl-tree-parent` | a table with `stub_depth` and `stub_role` |
+| `is-style-bold`, `is-style-italic` | added to the row-label `<th>` and every `<td>` of a row in `row_styles`: `bold` adds the first, `italic` the second, `bold-italic` both | a table with `row_styles` |
+| `tbl-table-pane-subtitle` | the `<div>` holding a pane's subtitle, in that pane | a multi-pane table with `pane_subtitles` |
+| `tbl-pane-footnotes` | added to the `tbl-table-footnotes` `<div>` holding a pane's own footnote list, in that pane; the figure-level list does not carry it | a multi-pane table whose `footnotes` give that pane a map |
 
 A paned table carries the table classes in each pane.
 
@@ -1967,9 +1974,10 @@ rework of any hook, event, class, or option named on this page can still break a
 
 A table renders from **tidy/long** data: one CSV row per cell, identified by its stub (row) and
 header (column) coordinates plus a value. Stub entries nest to form the row hierarchy (all but the
-last → row groups; last → the row label). Header entries nest to form the column hierarchy (all but
-the last → banner tiers; last → the leaf column). The value column holds a number, a blank, or a
-text string.
+last → row groups; last → the row label), except under `stub_depth`, where a depth column draws the
+rows as a tree and the earlier entries draw no group headings (see [Row tree](#row-tree-stub_depth)).
+Header entries nest to form the column hierarchy (all but the last → banner tiers; last → the leaf
+column). The value column holds a number, a blank, or a text string.
 
 ### Required
 
@@ -1977,7 +1985,7 @@ text string.
 |---|---|---|
 | `title` | string | Table title. |
 | `data` | string | Path to the tidy CSV. |
-| `stub` | array | Row-nesting columns. Each entry is a CSV column name or `{label: "..."}`; the **last** entry is the row label, earlier ones are nested row groups. |
+| `stub` | array | Row-nesting columns. Each entry is a CSV column name or `{label: "..."}`; the **last** entry is the row label, earlier ones are nested row groups (under `stub_depth`, columns that identify a row and draw no group headings). |
 | `header` | array | Column-nesting CSV column names; the **last** is the leaf column, earlier ones are banner tiers. |
 | `value` | string | CSV column holding each cell's value (number, blank, or text). |
 
@@ -2011,6 +2019,12 @@ With `stub_depth`:
   finding parents.
 - A `heading` row draws its label and empty cells: no value, no dash, no footnote marker, on screen
   and in the PNG export.
+- A row's style is fixed by its place in the tree, on screen and in the PNG export. Each level of
+  depth indents the row label 14 px further. A depth-0 parent draws, label and values, bold in the
+  heading colour, with a rule and a gap above it as a row-group heading has, except as the table's
+  first row. A parent at a greater depth draws semibold, and leaves and `memo` rows draw in the
+  body style. Sign colouring and `emphasis_rows` still apply on a parent as on any row. Show the
+  hierarchy with `stub_depth` alone: there is no need to set per-row styles for it.
 
 Validation errors (an error about a row names it by its stub path, and its pane on a multi-pane
 table):
@@ -2075,15 +2089,15 @@ by a repeated leaf value applies to every leaf sharing that value.
 | `sign_color` | boolean | Apply sign coloring to all cells (overridable per `FormatRule.signColor`). |
 
 Non-numeric, non-empty values render verbatim as left-aligned **text cells** (no number
-formatting), except a mark (`figure_marks`, below) in a column that holds numbers;
-`column_align` overrides the alignment. In a text cell a **marker glyph stays on the
+formatting), except a mark (`figure_marks`, below) in a column that holds numbers (in that pane, on
+a multi-pane table); `column_align` overrides the alignment. In a text cell a **marker glyph stays on the
 line of the word it annotates**: the space after a triangle (`▲ ▼ △ ▽ ▶ ◀` and their small forms,
 U+25B2 to U+25C5) and the space before a lone trailing `°`, `†` or `‡` render as a no-break space,
 so `▲ Income` and `estates °` never wrap apart. Text without those glyphs is untouched.
 
 | field | type | notes |
 |---|---|---|
-| `figure_marks` | boolean \| array | Non-numeric cell texts (marks) that align as **figures**, not as text. Absent or `true`, the standard set: `*`, `**`, `-`, `--`, `—`, `–`, `~`, `n.a.`, `N/A`, `NA`, `n/a`, `(D)`, `(X)`, `(Z)`, `§`, `†`, `¶`. An array adds its texts to the standard set (`["‡"]`); `false` turns marks off, so every non-numeric cell is a text cell. A cell whose trimmed text equals a mark exactly (case counts) is printed verbatim and, in a column that holds at least one number, aligned as a number is, on screen and in the PNG export; it does not make its column a text column. A number such as `-5` stays a number. In a column with no number (only text, marks or blanks) a mark is a text cell, as above. |
+| `figure_marks` | boolean \| array | Non-numeric cell texts (marks) that align as **figures**, not as text. Absent or `true`, the standard set: `*`, `**`, `-`, `--`, `—`, `–`, `~`, `n.a.`, `N/A`, `NA`, `n/a`, `(D)`, `(X)`, `(Z)`, `§`, `†`, `¶`. An array adds its texts to the standard set (`["‡"]`); `false` turns marks off, so every non-numeric cell is a text cell. A cell whose trimmed text equals a mark exactly (case counts) is printed verbatim and, in a column that holds at least one number, aligned as a number is, on screen and in the PNG export; it does not make its column a text column. A number such as `-5` stays a number. In a column with no number (only text, marks or blanks) a mark is a text cell, as above. On a multi-pane table (`pane`) each pane's column is judged on its own cells: a mark aligns as a figure in a pane whose column holds a number and is a text cell in a pane whose column holds none. |
 
 ### Cells, footnotes & emphasis
 
