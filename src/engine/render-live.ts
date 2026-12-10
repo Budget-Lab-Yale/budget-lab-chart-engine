@@ -126,8 +126,9 @@ export interface MountOptions {
    *  to `false`. For a host page that draws its own chrome around the card. Live-only — the PNG
    *  export re-renders from the spec and still draws the logo, note and source. */
   screenChrome?: ScreenChrome;
-  /** What the Data button serves in place of the mounted rows: rows, or a function called on each
-   *  click that returns rows or a CSV string (served verbatim). The Image button is unaffected. */
+  /** What the Data button serves in place of the rows drawn (the mounted rows under the view state,
+   *  spec/view-state.ts applyViewState): rows, or a function called on each click that returns rows
+   *  or a CSV string (served verbatim). The Image button is unaffected. */
   downloadRows?: DownloadRows;
   /** Live only: the height in px the whole card (header, legend, chart, footer) should come to.
    *  After each draw, and whenever the card's size changes at the width drawn, the card's content
@@ -251,12 +252,23 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
     body.reselect(refiltered);
   };
 
-  // A control row change: a redraw under the new state, reported as a "reselect".
+  // A control row change: a redraw under the new state, reported as a "reselect". On an area chart
+  // it is treated as a selector with `column` moving to another option: the pins and the restack
+  // order are cleared before the one draw (a pinned series may be gone, and the stack with it).
   shell.onViewChange = () => {
     if (life.disposed) return;
     life.invalidate();
-    if (swapForView()) body.draw(card.clientWidth || lastWidth, "reselect");
-    else body.reselect(false);
+    const area = spec.chartType === "area";
+    if (swapForView()) {
+      if (area) life.clearPins();
+      body.draw(card.clientWidth || lastWidth, "reselect");
+      return;
+    }
+    if (area) {
+      body.rowsChanged();
+      life.clearPins();
+    }
+    body.reselect(area);
   };
 
   // Re-render on width change. For right-legend, observe the OUTER card (stable width set by

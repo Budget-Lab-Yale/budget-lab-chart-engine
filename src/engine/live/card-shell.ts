@@ -70,23 +70,39 @@ function createRenderReporter(
   };
 }
 
-/** The note + source line and the Data/Image buttons below a chart or figure card, less any part
- *  MountOptions.screenChrome turns off. Built from the host's spec and rows, so the Image button
- *  exports what the spec draws, whatever body the live card shows. */
-function appendCardFooter(
-  card: HTMLElement,
+/** The Data/Image buttons below a chart or figure card, or undefined when MountOptions.screenChrome
+ *  turns them off. Built from the host's spec and rows with the live `view`, so the Image button
+ *  exports what the card draws (buildExportSvg applies the view itself), whatever body the live card
+ *  shows. The Data button serves `downloadRows` when given, else the rows `drawnRows` returns. */
+function buildCardActions(
   doc: Document,
   opts: MountOptions,
   view: ViewState,
-): void {
+  drawnRows: () => MountOptions["rows"],
+): HTMLElement | undefined {
   const { spec, rows, screenChrome: show = {} } = opts;
-  renderSourceLine(card, {
-    note: show.note === false ? undefined : spec.note,
-    source: show.source === false ? undefined : spec.source,
-    actions: show.downloads === false
-      ? undefined
-      : buildDownloadActions(doc, spec, rows, opts.downloadName, view, opts.hooks, opts.downloadRows),
+  return show.downloads === false
+    ? undefined
+    : buildDownloadActions(doc, spec, rows, opts.downloadName, view, opts.hooks, opts.downloadRows ?? drawnRows);
+}
+
+/** The note + source line below a chart or figure card, holding `actions`, from `shown` (the spec
+ *  drawn), less any part MountOptions.screenChrome turns off: its `.figure-meta`, not yet in the
+ *  card, or null when it has nothing to draw. */
+function buildCardFooter(
+  doc: Document,
+  opts: MountOptions,
+  shown: ChartSpec,
+  actions: HTMLElement | undefined,
+): HTMLElement | null {
+  const show = opts.screenChrome ?? {};
+  const holder = doc.createElement("div");
+  renderSourceLine(holder, {
+    note: show.note === false ? undefined : shown.note,
+    source: show.source === false ? undefined : shown.source,
+    actions,
   });
+  return holder.firstElementChild as HTMLElement | null;
 }
 
 /** True when a title-selector change moves the rows drawn: the selector filters (`column`) and its
@@ -113,7 +129,8 @@ export interface CardShell {
    *  both as given. A body is built from it; a body whose pair it no longer returns is replaced. */
   viewOpts(): MountOptions;
   /** Called after a control row's `setState` updated `view` (not after a title-selector change,
-   *  which is `onSelectorChange`). Assigned by the mount: it redraws with phase "reselect". */
+   *  which is `onSelectorChange`), once the header and footer show the new spec's text. Assigned by
+   *  the mount: it redraws with phase "reselect". */
   onViewChange: (() => void) | undefined;
   legendSlot: HTMLElement;
   reporter: RenderReporter;
@@ -153,8 +170,9 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
 
   // Inline title selectors: the mount owns ONE selections object for its whole life. The
   // header's widget change handler mutates it in place, so the PNG download (below) and any
-  // later reads see the live state; the header itself is built once and never rebuilt by a
-  // redraw, so the control + its state survive the engine's own re-renders.
+  // later reads see the live state; the header itself is never rebuilt by a redraw, so the control +
+  // its state survive the engine's own re-renders. Only a control row change that moves the title or
+  // subtitle text rebuilds it (refreshChrome), and its selectors read this same object.
   const selections = resolveSelections(spec, opts.selections);
   const view: ViewState = { ...defaultViewState(spec), selections };
   const shell: CardShell = {
@@ -178,22 +196,55 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
     closeTitleSelectors: () => {},
   };
 
+  // The header's title and subtitle, and the footer's note and source, are those of the spec drawn
+  // (applyViewState's, `shown`), as the PNG export prints them: a control can patch them, or put its
+  // pick in the title. A control row change that moves them rebuilds that part (refreshChrome).
+  let shown = shell.viewOpts().spec;
+
   // Header: eyebrow above a title row (title left, logo baseline-aligned top-right); subtitle
-  // below (live/title-select.ts).
-  shell.closeTitleSelectors = buildFigureHeader(
-    card, doc, spec, opts.eyebrow,
-    spec.title_selectors
-      ? {
-          selectors: spec.title_selectors,
-          selections,
-          onSelect: opts.onSelect,
-          seriesColors: spec.series_colors,
-          afterChange: (change) => shell.onSelectorChange?.(change),
-          isDisposed: life.isDisposed,
-        }
-      : undefined,
-    opts.screenChrome?.logo !== false,
-  );
+  // below (live/title-select.ts). Appended to the card; returns the header element.
+  const buildHeader = (s: ChartSpec): Element => {
+    shell.closeTitleSelectors = buildFigureHeader(
+      card, doc, s, opts.eyebrow,
+      s.title_selectors
+        ? {
+            selectors: s.title_selectors,
+            selections,
+            onSelect: opts.onSelect,
+            seriesColors: s.series_colors,
+            afterChange: (change) => shell.onSelectorChange?.(change),
+            isDisposed: life.isDisposed,
+          }
+        : undefined,
+      opts.screenChrome?.logo !== false,
+    );
+    return card.lastElementChild!;
+  };
+  let header = buildHeader(shown);
+
+  // The footer: the note, the source and the download buttons, built once and moved into each
+  // rebuilt footer. A body goes before the footer (null when it has none: at the card's end).
+  const actions = buildCardActions(doc, opts, view, () => shell.viewOpts().rows);
+  let footer = buildCardFooter(doc, opts, shown, actions);
+
+  /** Rebuild the header and the footer where the spec drawn under the new state moved their text. */
+  const refreshChrome = (): void => {
+    const next = shell.viewOpts().spec;
+    if (next.title !== shown.title || next.subtitle !== shown.subtitle) {
+      shell.closeTitleSelectors();
+      const old = header;
+      header = buildHeader(next);
+      card.replaceChild(header, old);
+    }
+    if (next.note !== shown.note || next.source !== shown.source) {
+      const old = footer;
+      footer = buildCardFooter(doc, opts, next, actions);
+      if (old && footer) card.replaceChild(footer, old);
+      else if (old) old.remove();
+      else if (footer) card.appendChild(footer);
+    }
+    shown = next;
+  };
 
   // The control row, after the subtitle and before the legend and plot (control-row.ts). A patch's
   // `selections` merge into the one selections object, so the header's selectors and the export keep
@@ -207,6 +258,7 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
       const { selections: picked, ...rest } = patch;
       if (picked) Object.assign(selections, picked);
       Object.assign(view, rest);
+      refreshChrome();
       shell.onViewChange?.();
     },
   });
@@ -219,10 +271,7 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // subtitle.
   appendAxisTitleEl(card, doc, "figure-y-axis-title", spec.y_axis_title ?? null);
 
-  // The footer's first node, null when it has none: a body goes before it.
-  const beforeFooter = card.lastChild;
-  appendCardFooter(card, doc, opts, view);
-  const footer = beforeFooter ? beforeFooter.nextSibling : card.firstChild;
+  if (footer) card.appendChild(footer);
   shell.insertBody = (node) => { card.insertBefore(node, footer); };
 
   container.appendChild(card);

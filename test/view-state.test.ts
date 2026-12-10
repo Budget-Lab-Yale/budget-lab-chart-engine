@@ -17,6 +17,8 @@ const h = vi.hoisted(() => ({
   ctx: null as ControlRowCtx | null,
   hide: false,
   dropRent: false,
+  dropLast: false,
+  patchText: false,
   lastExport: null as SVGSVGElement | null,
 }));
 
@@ -24,10 +26,12 @@ vi.mock("../src/spec/annotation-toggles", async (importOriginal) => {
   const m = await importOriginal<typeof import("../src/spec/annotation-toggles")>();
   return {
     ...m,
-    applyToggles: vi.fn((spec: ChartSpec, state: ViewState) =>
-      h.hide && state.toggles?.rec === false
+    applyToggles: vi.fn((spec: ChartSpec, state: ViewState) => {
+      if (h.patchText && state.toggles?.rec === false) return { ...spec, note: `${spec.note ?? ""} Bands hidden.`.trim() };
+      return h.hide && state.toggles?.rec === false
         ? { ...spec, annotations: { ...spec.annotations, bands: [] } }
-        : m.applyToggles(spec, state)),
+        : m.applyToggles(spec, state);
+    }),
   };
 });
 // The same for applyControls, which can move rows: `h.dropRent` drops the "Rent" rows once a
@@ -36,10 +40,21 @@ vi.mock("../src/spec/controls", async (importOriginal) => {
   const m = await importOriginal<typeof import("../src/spec/controls")>();
   return {
     ...m,
-    applyControls: vi.fn((spec: ChartSpec, rows: TidyRow[], state: ViewState) =>
-      h.dropRent && state.controls?.m === "x"
+    applyControls: vi.fn((spec: ChartSpec, rows: TidyRow[], state: ViewState) => {
+      // `h.patchText`: the title token `{m}` prints the pick ("all" by default), and pick "x" patches
+      // the subtitle, as Task 7's applyControls will.
+      if (h.patchText) {
+        const m = (state.controls?.m as string | undefined) ?? "all";
+        return {
+          spec: { ...spec, title: spec.title?.replace("{m}", m), ...(m === "x" ? { subtitle: "Percent of GDP" } : {}) },
+          rows,
+        };
+      }
+      if (h.dropLast && state.controls?.m === "x") return { spec, rows: rows.slice(0, -1) };
+      return h.dropRent && state.controls?.m === "x"
         ? { spec, rows: rows.filter((r) => (r as unknown as { c: string }).c !== "Rent") }
-        : m.applyControls(spec, rows, state)),
+        : m.applyControls(spec, rows, state);
+    }),
   };
 });
 vi.mock("../src/engine/live/toggles-ui", () => ({
@@ -62,6 +77,7 @@ import { mountTogglesUi } from "../src/engine/live/toggles-ui";
 import { buildExportSvg, exportChartPng } from "../src/embed/export-png";
 import { mountChart, type RenderCtx } from "../src/engine/render-live";
 import { LINE_SPEC, LINE_ROWS } from "./helpers/card-chrome-fixtures";
+import { rowsToCsv } from "../src/data/csv-browser";
 
 const ROWS: TidyRow[] = LINE_ROWS;
 const TOGGLED: ChartSpec = {
@@ -102,6 +118,8 @@ beforeEach(() => {
   h.ctx = null;
   h.hide = false;
   h.dropRent = false;
+  h.dropLast = false;
+  h.patchText = false;
   h.lastExport = null;
   vi.mocked(applyToggles).mockClear();
   vi.mocked(mountTogglesUi).mockClear();
@@ -300,5 +318,150 @@ describe("buildExportSvg selections and view", () => {
     h.hide = true;
     expect(buildExportSvg(TOGGLED, ROWS, { view: { toggles: { rec: false } } }).outerHTML).not.toContain("Downturn");
     expect(buildExportSvg(TOGGLED, ROWS, { view: { toggles: { rec: true } } }).outerHTML).toContain("Downturn");
+  });
+});
+
+describe("follow-up: the card's text, the Data button and area pins follow the view state", () => {
+  /** An element's text, each title selector read as its active label (not its caret and options). */
+  const text = (c: HTMLElement, cls: string): string | null => {
+    const el = c.querySelector(`.${cls}`);
+    if (!el) return null;
+    const copy = el.cloneNode(true) as Element;
+    copy.querySelectorAll(".inline-select-wrap").forEach((w) =>
+      w.replaceWith(w.querySelector(".inline-select-label")!.textContent ?? ""));
+    return copy.textContent;
+  };
+  const exportText = (spec: ChartSpec, state: ViewState): string => buildExportSvg(spec, ROWS, { view: state }).textContent ?? "";
+
+  it("the live title, subtitle, note and source are those buildExportSvg prints for the same state", () => {
+    h.patchText = true;
+    const spec = {
+      ...TOGGLED,
+      title: "By {dim}, {m}",
+      title_selectors: { dim: { options: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }] } },
+    } as ChartSpec;
+    const phases: RenderCtx["phase"][] = [];
+    const c = host();
+    mountChart(c, { spec, rows: ROWS, width: 700, height: 400, onRender: (r) => phases.push(r.phase) });
+    // At mount: the default state's title.
+    expect(text(c, "figure-title")).toBe("By Alpha, all");
+    expect(text(c, "figure-subtitle")).toBe("Percent");
+    expect(text(c, "figure-note")).toBe("Test note.");
+
+    h.ctx!.setState({ controls: { m: "x" }, toggles: { rec: false } });
+    const state = h.ctx!.state;
+    expect(text(c, "figure-title")).toBe("By Alpha, x");
+    expect(text(c, "figure-subtitle")).toBe("Percent of GDP");
+    expect(text(c, "figure-note")).toBe("Test note. Bands hidden.");
+    expect(text(c, "figure-source")).toBe("Source: Test Source");
+    const printed = exportText(spec, state);
+    for (const cls of ["figure-subtitle", "figure-note"]) expect(printed).toContain(text(c, cls));
+    expect(printed).toContain("By Alpha, x");
+    expect(printed).toContain("Test Source");
+
+    // One header and one footer, in their places: header first, footer after the plot.
+    expect(c.querySelectorAll(".figure-header")).toHaveLength(1);
+    expect(c.querySelectorAll(".figure-meta")).toHaveLength(1);
+    const card = c.querySelector(".figure-card")!;
+    expect(card.firstElementChild!.classList.contains("figure-header")).toBe(true);
+    expect(card.lastElementChild!.classList.contains("figure-meta")).toBe(true);
+    expect(before(c.querySelector(".figure-header")!, c.querySelector(".figure-controls")!)).toBe(true);
+    // The download buttons moved into the rebuilt footer.
+    expect(c.querySelectorAll(".figure-meta .figure-download-btn")).toHaveLength(2);
+
+    // The rebuilt title's selector still drives the chart, and the title keeps the control's pick.
+    phases.length = 0;
+    c.querySelector<HTMLButtonElement>(".inline-select")!.click();
+    c.querySelectorAll<HTMLLIElement>(".inline-select-popover li")[1]!.click();
+    expect(h.ctx!.state.selections).toEqual({ dim: "b" });
+    expect(text(c, "figure-title")).toBe("By Beta, x");
+    expect(phases).toEqual(["reselect"]);
+  });
+
+  it("a footer the state adds goes after the plot; one it empties is removed", () => {
+    h.patchText = true;
+    const spec = { ...TOGGLED, note: undefined, source: undefined } as ChartSpec;
+    const c = host();
+    mountChart(c, { spec, rows: ROWS, width: 700, height: 400, screenChrome: { downloads: false } });
+    expect(c.querySelector(".figure-meta")).toBeNull();
+    h.ctx!.setState({ toggles: { rec: false } });
+    expect(text(c, "figure-note")).toBe("Bands hidden.");
+    const card = c.querySelector(".figure-card")!;
+    expect(card.lastElementChild!.classList.contains("figure-meta")).toBe(true);
+    expect(before(c.querySelector(".figure-canvas-scroll")!, c.querySelector(".figure-meta")!)).toBe(true);
+    h.ctx!.setState({ toggles: { rec: true } });
+    expect(c.querySelector(".figure-meta")).toBeNull();
+  });
+
+  /** Click Data and return the CSV it serves. */
+  async function clickData(c: HTMLElement): Promise<string> {
+    const blobs: Blob[] = [];
+    const orig = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = ((b: Blob) => { blobs.push(b); return "blob:x"; }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = () => {};
+    try {
+      c.querySelector<HTMLButtonElement>('.figure-download-btn[aria-label="Download data (CSV)"]')!.click();
+    } finally {
+      URL.createObjectURL = orig.create;
+      URL.revokeObjectURL = orig.revoke;
+    }
+    expect(blobs).toHaveLength(1);
+    return blobs[0]!.text();
+  }
+
+  it("the Data button serves the rows drawn under the state; downloadRows still wins", async () => {
+    h.dropRent = true;
+    const c = host();
+    mountChart(c, { spec: PANES, rows: PANE_ROWS, width: 900 });
+    expect(await clickData(c)).toBe(rowsToCsv(PANE_ROWS));
+    h.ctx!.setState({ controls: { m: "x" } });
+    const kept = PANE_ROWS.filter((r) => (r as unknown as { c: string }).c !== "Rent");
+    expect(await clickData(c)).toBe(rowsToCsv(kept));
+
+    const given = host();
+    mountChart(given, { spec: PANES, rows: PANE_ROWS, width: 900, downloadRows: PANE_ROWS });
+    h.ctx!.setState({ controls: { m: "x" } });
+    expect(await clickData(given)).toBe(rowsToCsv(PANE_ROWS));
+  });
+
+  describe("area: a control change clears the pins and the restack order before its one draw", () => {
+    const AREA = { ...LINE_SPEC, chartType: "area", annotation_toggles: TOGGLED.annotation_toggles } as ChartSpec;
+    const legendItem = (c: HTMLElement, s: string): HTMLElement | undefined =>
+      [...c.querySelectorAll<HTMLElement>(".tbl-legend-item")].find((b) => b.getAttribute("data-series") === s);
+    const bottom = (c: HTMLElement): string | null | undefined =>
+      c.querySelector('g[aria-label="area"] path[data-series]')?.getAttribute("data-series");
+
+    for (const [name, moveRows] of [["rows move", true], ["rows stay", false]] as const) {
+      it(name, () => {
+        h.dropLast = moveRows;
+        const seen: string[][] = [];
+        const phases: RenderCtx["phase"][] = [];
+        const c = host();
+        mountChart(c, {
+          spec: AREA, rows: ROWS, width: 700, height: 400,
+          onLegendSelect: (s) => seen.push(s.active), onRender: (r) => phases.push(r.phase),
+        });
+        const first = bottom(c);
+        legendItem(c, "B")!.click();
+        expect(bottom(c)).toBe("B");
+        expect(first).not.toBe("B");
+        const before = seen.length;
+        phases.length = 0;
+        h.ctx!.setState({ controls: { m: "x" } });
+        expect(legendItem(c, "B")!.getAttribute("aria-pressed")).toBe("false");
+        expect(bottom(c)).toBe(first);
+        expect(seen.slice(before)).toEqual([[]]);
+        expect(phases).toEqual(["reselect"]);
+      });
+    }
+
+    it("a line chart keeps its pin", () => {
+      h.dropLast = true;
+      const c = host();
+      mountChart(c, { spec: TOGGLED, rows: ROWS, width: 700, height: 400 });
+      legendItem(c, "B")!.click();
+      h.ctx!.setState({ controls: { m: "x" } });
+      expect(legendItem(c, "B")!.getAttribute("aria-pressed")).toBe("true");
+    });
   });
 });
