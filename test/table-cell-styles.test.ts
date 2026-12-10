@@ -109,7 +109,8 @@ describe("cell_style_column: live", () => {
     const c = live({ ...SPEC, footnote_column: "note", footnotes: { a: "From a note." } }, rows);
     const cell = td(c, "Part A", "FY2023");
     expect(cell.classList.contains("is-cell-underline")).toBe(true);
-    expect(cell.innerHTML).toBe('<span class="tbl-table-cell-underline">450</span><sup>a</sup>');
+    // The marker links to its note on screen (table-notes-hook), outside the underline.
+    expect(cell.innerHTML).toMatch(/^<span class="tbl-table-cell-underline">450<\/span><sup><a href="#[^"]+-note-a" aria-label="Note a">a<\/a><\/sup>$/);
   });
 
   it("the stylesheet draws each style, and a fill outranks emphasis and the hover tints", () => {
