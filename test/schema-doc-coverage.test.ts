@@ -57,7 +57,7 @@ const V123_PENDING_CHART = [
   "xAxisPolicy.bands[].toggle",
 ];
 const V123_PENDING_TABLE = [
-  "cell_style_column", "cell_hover_column", "cell_decimals_column", "key", "header_footnotes",
+  "key", "header_footnotes",
   "row_footnotes", "corner_footnote", "chrome",
 ];
 for (const [schema, roots] of [[CHART_SPEC_SCHEMA, V123_PENDING_CHART], [TABLE_SPEC_SCHEMA, V123_PENDING_TABLE]] as const) {

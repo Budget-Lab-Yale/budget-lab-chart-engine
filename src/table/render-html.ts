@@ -1,6 +1,6 @@
 // Render a TableModel + TableLayout as a semantic HTML <table> element.
 // The document argument lets callers pass any DOM (browser or jsdom) without importing globals.
-import type { TableModel, BodyRow, RowGroup } from "./model";
+import type { TableModel, BodyRow, RowGroup, Cell } from "./model";
 import { isBoldStyle, isItalicStyle } from "./model";
 import type { TableLayout } from "./layout";
 import { INDENT_STEP, columnAlignOf, isTreeTopParent, normalizeMaxLines } from "./layout";
@@ -10,7 +10,7 @@ import { INDENT_STEP, columnAlignOf, isTreeTopParent, normalizeMaxLines } from "
 const STUB_BASE_PAD = 8;
 import type { TableSpec } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
-import { appendRichHtml } from "./richtext";
+import { appendRichHtml, richToPlain } from "./richtext";
 
 // The model row each rendered data <tr> was built from. `data-row` is the display label, which
 // repeats across groups (and `row_labels` can map two raw labels to one), so it is not an identity.
@@ -304,9 +304,11 @@ export function renderTableHtml(
           td.classList.add("is-emphasis");
         }
         if (styleClasses.length) td.classList.add(...styleClasses);
+        applyCellExtras(td, cell);
 
         // Cell text, with footnote superscript if present
         appendRichHtml(td, cell.text, doc);
+        underlineCellText(td, cell, doc);
         if (cell.footnote != null) {
           const sup = doc.createElement("sup");
           sup.textContent = cell.footnote;
@@ -322,4 +324,24 @@ export function renderTableHtml(
   table.appendChild(tbody);
 
   return table;
+}
+
+/** A value cell's `cell_style_column` classes and `cell_hover_column` text: the hover text as the
+ *  cell's `title`, read after its value in `aria-label`, and focusable so a keyboard reaches it. */
+function applyCellExtras(td: HTMLTableCellElement, cell: Cell): void {
+  for (const s of cell.styles ?? []) td.classList.add(`is-cell-${s}`);
+  if (cell.hover == null) return;
+  td.title = cell.hover;
+  td.setAttribute("aria-label", `${richToPlain(cell.text)} (${cell.hover})`);
+  td.tabIndex = 0;
+}
+
+/** An underlined cell draws its line under the figure only: the text moves into a span (styles.ts),
+ *  so the footnote marker appended after it is not underlined, as the PNG draws it (render-svg). */
+function underlineCellText(td: HTMLTableCellElement, cell: Cell, doc: Document): void {
+  if (!cell.styles?.includes("underline")) return;
+  const span = doc.createElement("span");
+  span.className = "tbl-table-cell-underline";
+  span.append(...Array.from(td.childNodes));
+  td.appendChild(span);
 }

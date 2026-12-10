@@ -33,6 +33,7 @@ import type { TableSpec } from "../spec/table-types";
 import { TBL } from "../engine/theme";
 import { tokens } from "../theme/tokens";
 import { hasMath, hasBreak, renderRichSvgText, richToPlain, richWidth, splitBreaks } from "./richtext";
+import { CELL_UNDERLINE, cellFillOf } from "./cell-styles";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -230,6 +231,20 @@ export function renderTableSvg(
     }
     target.appendChild(markerTspan(doc, marker, CELL_MARKER, place));
   };
+  // cell_style_column `underline`: a line under each line of `str` (a `\\` starts a new one, as drawn),
+  // the figure's measured width, not its footnote marker's, as the live span (render-html.ts).
+  const underlineText = (
+    str: string, x: number, anchor: "start" | "middle" | "end", baseline: number, weight: number, stroke: string,
+  ): SVGElement[] =>
+    splitBreaks(str).flatMap((seg, si) => {
+      const w = richWidth(seg, BODY_FONT, weight, measure);
+      if (w <= 0) return [];
+      const x1 = anchor === "middle" ? x - w / 2 : anchor === "end" ? x - w : x;
+      const y = baseline + si * RICH_BODY_LINE + CELL_UNDERLINE.offset + CELL_UNDERLINE.thickness / 2;
+      return [el("line", {
+        class: "tbl-table-cell-underline", x1, y1: y, x2: x1 + w, y2: y, stroke, "stroke-width": CELL_UNDERLINE.thickness,
+      })];
+    });
   // Hairline rule in the lighter border tone, used for the inline flanking rules on banner cells.
   const spannerLine = (x1: number, y1: number, x2: number, y2: number): SVGElement =>
     rule(x1, y1, x2, y2, TBL.color.border);
@@ -494,6 +509,13 @@ export function renderTableSvg(
           }),
         );
       }
+      // cell_style_column: a fill over any emphasis tint (as live), italic beside row_styles italic.
+      const cellFill = cellFillOf(cell.styles);
+      if (cellFill != null) {
+        cg.appendChild(el("rect", { class: "tbl-table-cell-fill", x: cr.x, y: cr.y, width: cr.w, height: cr.h, fill: cellFill }));
+      }
+      const cellItalic = cell.styles?.includes("italic") ? { italic: true } : italic;
+      const underline = cell.styles?.includes("underline") === true;
       const fill =
         cell.signClass === "pos" ? SIGN_POS : cell.signClass === "neg" ? SIGN_NEG : rowFill;
       const weight = cell.emphasis ? 700 : rowWeight;
@@ -502,14 +524,19 @@ export function renderTableSvg(
       if (cell.isText) {
         const { x: tx, anchor } = align ? alignedX(cr, align) : { x: cr.x + PAD_X, anchor: "start" as const };
         const drawn: SVGElement[] = [];
+        const lines: SVGElement[] = []; // underlines, drawn after the text
         if (cellLines && cellLines.length > 1) {
           const blockH = (cellLines.length - 1) * STUB_LINE_HEIGHT;
           const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
           drawn.push(...drawLines(cellLines, tx, firstBaseline, STUB_LINE_HEIGHT, {
-            anchor, weight, fill: rowFill, size: BODY_FONT, ...italic,
+            anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic,
           }));
+          if (underline) {
+            cellLines.forEach((ln, li) => lines.push(...underlineText(ln, tx, anchor, firstBaseline + li * STUB_LINE_HEIGHT, weight, rowFill)));
+          }
         } else {
-          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: rowFill, size: BODY_FONT, ...italic }));
+          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic }));
+          if (underline) lines.push(...underlineText(cell.text, tx, anchor, baseY, weight, rowFill));
         }
         // The marker follows the cell's last drawn line, as the live <sup> follows its text.
         if (cell.footnote != null) {
@@ -519,7 +546,7 @@ export function renderTableSvg(
             ? { drawn: cellLines[cellLines.length - 1]!, x: tx, anchor, weight, baseline: midY + blockH / 2 + BODY_FONT / 3 }
             : { drawn: cell.text, x: tx, anchor, weight, baseline: baseY });
         }
-        for (const d of drawn) cg.appendChild(d);
+        for (const d of [...drawn, ...lines]) cg.appendChild(d);
         rg.appendChild(cg);
         return;
       }
@@ -529,12 +556,13 @@ export function renderTableSvg(
         weight,
         fill,
         size: BODY_FONT,
-        ...italic,
+        ...cellItalic,
       });
       if (cell.footnote != null) {
         appendFootnoteMarker(t, cell.footnote, { drawn: cell.text, x: num.x, anchor: num.anchor, weight, baseline: baseY });
       }
       cg.appendChild(t);
+      if (underline) for (const ln of underlineText(cell.text, num.x, num.anchor, baseY, weight, fill)) cg.appendChild(ln);
       rg.appendChild(cg);
     });
 

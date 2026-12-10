@@ -2028,6 +2028,8 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `tbl-tree-parent` | added to the `<tr>` of a parent deeper than 0 | a table with `stub_depth` |
 | `tbl-tree-heading` | added to the `<tr>` of a `heading` row, beside its `tbl-tree-top-parent` or `tbl-tree-parent` | a table with `stub_depth` and `stub_role` |
 | `is-style-bold`, `is-style-italic` | added to the row-label `<th>` and every `<td>` of a row in `row_styles`: `bold` adds the first, `italic` the second, `bold-italic` both | a table with `row_styles` |
+| `is-cell-italic`, `is-cell-underline`, `is-cell-fill-1`, `is-cell-fill-2`, `is-cell-fill-3` | added to a value `<td>`, one per style its `cell_style_column` entry names | a table with `cell_style_column` |
+| `tbl-table-cell-underline` | the `<span>` holding the figure inside an `is-cell-underline` cell | wherever `is-cell-underline` is |
 | `tbl-table-pane-subtitle` | the `<div>` holding a pane's subtitle, in that pane | a multi-pane table with `pane_subtitles` |
 | `tbl-pane-footnotes` | added to the `tbl-table-footnotes` `<div>` holding a pane's own footnote list, in that pane; the figure-level list does not carry it | a multi-pane table whose `footnotes` give that pane a map |
 
@@ -2141,7 +2143,8 @@ by a repeated leaf value applies to every leaf sharing that value.
 
 ### Number formats
 
-`format` resolves per cell with precedence **default → column → group → row**. Each rule is a
+`format` resolves per cell with precedence **default → column → group → row**; a cell's own
+`cell_decimals_column` entry (see Cell styles) then sets its decimals over all of them. Each rule is a
 `FormatRule`:
 
 | FormatRule field | type | notes |
@@ -2183,6 +2186,18 @@ so `▲ Income` and `estates °` never wrap apart. Text without those glyphs is 
 | `footnotes` | object | `{ <key>: "text" }` (e.g. `{ a: "revised" }`); rendered as a list below the table. On a multi-pane table (`pane`) a value may instead be a map, `{ <paneValue>: { <key>: "text" } }`: that pane's notes are listed directly under that pane, on screen and in the PNG export, so two panes can give the same key different text. Plain `"text"` entries are listed once, below the last pane. A key that is both a plain entry and a key inside a per-pane map is a validation error naming the key and the pane. A map for a pane the table does not draw (one left out of `pane_order`) is not listed. On a table without `pane` the per-pane maps are ignored, and only the plain `"text"` entries are listed. |
 | `footnote_column` | string | CSV column holding per-cell footnote keys (space- or comma-separated). A column the data lacks is a validation error. |
 | `group_notes` | object | `{ <groupValue>: "note" }` — an italic note under a row-group heading. |
+
+### Cell styles
+
+Three optional CSV columns style, annotate and format one cell at a time. Like `footnote_column`,
+each is read on the cell's own data row, beside `value`. A blank entry does nothing, and a column the
+data lacks is a validation error.
+
+| field | type | notes |
+|---|---|---|
+| `cell_style_column` | string | CSV column naming each cell's styles, space-separated: `italic`, `underline`, `fill-1` (light green), `fill-2` (light blue), `fill-3` (light red). A style is named, never a colour: the engine sets the three tints, each pale enough for body text at 4.5:1 or more. A cell may take several styles but only one fill. Live and in the PNG export, `italic` sets the cell's figure in italics, `underline` draws a solid line under the figure (not under its footnote marker), and a fill tints the whole cell, over an `emphasis_rows` or `emphasis_column` tint and the row and column hover tints. A style changes neither the cell's type nor its alignment: a styled number stays a number in its column's alignment, and a styled mark (`figure_marks`) or blank keeps the figure alignment. Any other value, or two fills on one cell, is a validation error naming the value and the cell. |
+| `cell_hover_column` | string | CSV column holding each cell's hover text. A cell with text shows it as its tooltip (`title`), carries it after the value in its `aria-label` (`1.50 (FY2009 book: 2,677,235)`), and takes keyboard focus (`tabindex="0"`). The PNG export does not draw it. |
+| `cell_decimals_column` | string | CSV column holding each cell's decimal places, a whole number from 0 to 6. It sets that cell's `decimals` over every `format` scope, and its sign colour follows the figure it prints; the rest of the rule (`type`, `thousands`, `prefix`, `suffix`) still applies. Text and mark cells are unchanged. Any other value is a validation error. |
 
 ### Layout & interactivity
 
@@ -2506,7 +2521,8 @@ column (if `columns.point_label` is set), the section column (if `columns.sectio
 waterfall the kind column (if `columns.kind` is set).
 
 **Tables** also use tidy/long data: one row per cell, with the `stub`, `header`, and `value`
-columns (plus optional `pane`, `emphasis_column`, `footnote_column`). The `value` column may hold
+columns (plus optional `pane`, `emphasis_column`, `footnote_column`, `cell_style_column`,
+`cell_hover_column`, `cell_decimals_column`). The `value` column may hold
 numbers, blanks, or text strings.
 
 Validation parses every row and fails on malformed x-values, missing required columns, or

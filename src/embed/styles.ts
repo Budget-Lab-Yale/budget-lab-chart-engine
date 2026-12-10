@@ -16,6 +16,7 @@
 import { TOKENS_CSS } from "../theme/tokens";
 import { ICON_BOX } from "../engine/icon";
 import { CROSSHAIR_HIT_CLASSES } from "../engine/hover-classes";
+import { CELL_FILLS, CELL_UNDERLINE } from "../table/cell-styles";
 
 /** The click-to-select cursor rule's targets: the marks plus every hover overlay, from the one
  *  list crosshair.ts appends (a hand-kept list here had dropped two of the four). */
@@ -1000,6 +1001,21 @@ tr.tbl-table-group td {
 .tbl-table tbody tr td.is-style-bold { font-weight: var(--tw-bold); }
 .tbl-table tbody tr th.is-style-italic,
 .tbl-table tbody tr td.is-style-italic { font-style: italic; }
+
+/* ---- Cell styles (cell_style_column) ---- */
+/* One value cell italic, underlined (the figure, not its footnote marker: render-html.ts wraps it)
+   or filled with one of three engine tints. A fill is !important at a higher specificity than
+   .is-emphasis and the row and column hover tints, so it holds through all three. Colour, weight and
+   alignment are untouched. The PNG draws the same (render-svg.ts). */
+.tbl-table tbody tr td.is-cell-italic { font-style: italic; }
+.tbl-table tbody tr td.is-cell-underline > .tbl-table-cell-underline {
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-thickness: ${CELL_UNDERLINE.thickness}px;
+  text-underline-offset: ${CELL_UNDERLINE.offset}px;
+}
+${(Object.keys(CELL_FILLS) as Array<keyof typeof CELL_FILLS>).map((k) =>
+  `.tbl-table tbody tr td.is-cell-${k} { background: ${CELL_FILLS[k].fill} !important; }`).join("\n")}
 
 /* Keep the group title anchored at the left during horizontal scroll (it labels the pinned
    rows), instead of scrolling off and clipping under the sticky first column. Gated on the SAME

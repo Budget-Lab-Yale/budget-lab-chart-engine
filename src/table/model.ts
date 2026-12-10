@@ -1,7 +1,8 @@
-import type { TableSpec } from "../spec/table-types";
+import type { CellStyle, TableSpec } from "../spec/table-types";
 import type { TidyRow } from "../data/index";
 import { ownValue } from "../spec/own-key";
 import { resolveFormat, formatCell, formattedSign } from "./format";
+import { cellDecimalsOf, cellStylesOf } from "./cell-styles";
 
 export interface LeafColumn { key: string; path: string[]; lastValue: string; label: string; sublabel?: string; isText?: boolean; }
 export interface HeaderCell {
@@ -11,7 +12,15 @@ export interface HeaderCell {
    *  cannot place them; this is the cell's column. */
   start: number;
 }
-export interface Cell { value: number | null; text: string; isText?: boolean; emphasis?: boolean; footnote?: string; signClass?: "pos" | "neg" }
+export interface Cell {
+  value: number | null; text: string; isText?: boolean; emphasis?: boolean; footnote?: string; signClass?: "pos" | "neg";
+  /** `cell_style_column` styles, in CELL_STYLES order; set only when the cell names one. */
+  styles?: CellStyle[];
+  /** `cell_hover_column` text; set only when non-blank. */
+  hover?: string;
+  /** `cell_decimals_column` decimals, which `text` was formatted with; set only when given. */
+  decimals?: number;
+}
 /** A row's place in a row tree (`stub_depth`). See treeNodes for the parent rule. */
 export interface TreeNode { depth: number; parent: boolean; heading: boolean; memo: boolean }
 export interface BodyRow {
@@ -434,7 +443,10 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
       // resolve against lastValue, not the possibly-suffixed `key` — matching header_labels/
       // column_labels/sublabels/column_order, all of which resolve against lastValue too. A format
       // rule keyed by a repeated leaf value applies to every leaf sharing that value.
-      const rule = resolveFormat({ leafKey: leaf.lastValue, groupKeys: groupPath, rowLabel: label, spec });
+      const resolved = resolveFormat({ leafKey: leaf.lastValue, groupKeys: groupPath, rowLabel: label, spec });
+      // cell_decimals_column: the last word on decimals, after default, column, group and row.
+      const decimals = spec.cell_decimals_column && r ? cellDecimalsOf(r[spec.cell_decimals_column]) : undefined;
+      const rule = decimals == null ? resolved : { ...resolved, decimals };
       const text = isMark ? rawTrim : isText ? glueMarkers(rawTrim) : formatCell(value, rule);
       const cell: Cell = isText ? { value: null, text, isText: true } : { value, text };
       if (isMark) markCells.add(cell);
@@ -448,6 +460,18 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
         const fn = r[spec.footnote_column];
         if (fn != null && fn.trim() !== "") cell.footnote = fn.trim();
       }
+
+      // Per-cell styles and hover text. Neither changes the cell's type, so a styled mark or blank
+      // keeps its figure alignment.
+      if (spec.cell_style_column && r) {
+        const styles = cellStylesOf(r[spec.cell_style_column]);
+        if (styles.length) cell.styles = styles;
+      }
+      if (spec.cell_hover_column && r) {
+        const hover = r[spec.cell_hover_column]?.trim();
+        if (hover) cell.hover = hover;
+      }
+      if (decimals != null) cell.decimals = decimals;
 
       // Sign coloring. `rule.signColor` already folds in the global default (resolveFormat), so a
       // per-column `signColor:false` correctly wins over global `sign_color:true`. Test the resolved
