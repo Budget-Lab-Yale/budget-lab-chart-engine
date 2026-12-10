@@ -3,7 +3,7 @@
 
 import type { ChartSpec } from "../spec/types.js";
 import type { RenderHooks } from "../spec/hooks.js";
-import { applyViewState, type ViewState } from "../spec/view-state.js";
+import { applyViewState, defaultViewState, type ViewState } from "../spec/view-state.js";
 import { filterRowsBySelections, resolveSelections, resolveTitleText } from "../spec/title.js";
 import type { TidyRow } from "../data/index.js";
 import { renderChart, renderFigure } from "../engine/index.js";
@@ -614,8 +614,10 @@ function finalPassOpts(
  * Either way the exported title is plain text — a raw braced token never prints.
  *
  * `view` is the live mount's view state (spec/view-state.ts): the figure is drawn from what
- * applyViewState makes of `spec` and `rows` under it, as the live card draws it. Omitted, it is
- * drawn under each control's default. `selections` is merged over `view.selections`.
+ * applyViewState makes of `spec` and `rows` under it, as the live card draws it. It is laid over
+ * the spec's defaults (defaultViewState) id by id, so a control or toggle it leaves out, or an
+ * omitted `view`, draws at its default, as the live card first draws it. `selections` is merged
+ * over `view.selections`.
  */
 export function buildExportSvg(
   spec: ChartSpec,
@@ -623,7 +625,14 @@ export function buildExportSvg(
   opts: ExportStateOpts & { hooks?: RenderHooks; frame?: ExportFrame } = {},
 ): SVGSVGElement {
   spec = normalizeSpec(spec);
-  ({ spec, rows } = applyViewState(spec, rows, { ...opts.view, selections: exportSelections(opts) }));
+  const defaults = defaultViewState(spec);
+  ({ spec, rows } = applyViewState(spec, rows, {
+    ...defaults,
+    ...opts.view,
+    controls: { ...defaults.controls, ...opts.view?.controls },
+    toggles: { ...defaults.toggles, ...opts.view?.toggles },
+    selections: exportSelections(opts) ?? defaults.selections,
+  }));
   const frame = opts.frame;
   if (frame && (!(frame.width >= 320) || !(frame.height >= 240)))
     throw new Error(`export frame must be at least 320×240 (got ${frame.width}×${frame.height})`);

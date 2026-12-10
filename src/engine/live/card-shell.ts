@@ -105,6 +105,21 @@ function buildCardFooter(
   return holder.firstElementChild as HTMLElement | null;
 }
 
+/** A key for what applyViewState reads from `view`: the controls, the toggles and the series colours,
+ *  each map in key order. Not the title-selector `selections`, which the body and the header apply
+ *  (filterRowsBySelections, the accent, the title's widgets), so a selector change keeps the body
+ *  and its legend pins. */
+function viewKey(view: ViewState): string {
+  const sorted = (m: Record<string, unknown> | undefined): unknown =>
+    m ? Object.keys(m).sort().map((k) => [k, m[k]]) : null;
+  return JSON.stringify([sorted(view.controls), sorted(view.toggles), sorted(view.seriesColors)]);
+}
+
+/** JSON of `m` with its keys in order, for comparing two series-colour maps. */
+function mapKey(m: Record<string, string> | undefined): string {
+  return JSON.stringify(m ? Object.keys(m).sort().map((k) => [k, m[k]]) : null);
+}
+
 /** True when a title-selector change moves the rows drawn: the selector filters (`column`) and its
  *  value actually changed. A selector without `column`, or the active option picked again, leaves
  *  the rows (and the legend pins) as they were. */
@@ -126,7 +141,8 @@ export interface CardShell {
    *  change the rest through their `setState`. The Image button exports it (`view`). */
   view: ViewState;
   /** `opts` with the spec and rows applyViewState draws under `view`: `opts` itself when it leaves
-   *  both as given. A body is built from it; a body whose pair it no longer returns is replaced. */
+   *  both as given. The same object for as long as the controls, toggles and series colours are
+   *  unchanged (viewKey), so a body built from it is replaced only when they move. */
   viewOpts(): MountOptions;
   /** Called after a control row's `setState` updated `view` (not after a title-selector change,
    *  which is `onSelectorChange`), once the header and footer show the new spec's text. Assigned by
@@ -175,6 +191,8 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // subtitle text rebuilds it (refreshChrome), and its selectors read this same object.
   const selections = resolveSelections(spec, opts.selections);
   const view: ViewState = { ...defaultViewState(spec), selections };
+  // viewOpts' last result and the viewKey it was computed for.
+  let applied: { key: string; opts: MountOptions } | undefined;
   const shell: CardShell = {
     doc,
     card,
@@ -183,8 +201,12 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
     selections,
     view,
     viewOpts: () => {
+      const key = viewKey(view);
+      if (applied?.key === key) return applied.opts;
       const drawn = applyViewState(opts.spec, opts.rows, view);
-      return drawn.spec === opts.spec && drawn.rows === opts.rows ? opts : { ...opts, spec: drawn.spec, rows: drawn.rows };
+      const next = drawn.spec === opts.spec && drawn.rows === opts.rows ? opts : { ...opts, spec: drawn.spec, rows: drawn.rows };
+      applied = { key, opts: next };
+      return next;
     },
     onViewChange: undefined,
     legendSlot: doc.createElement("div"),
@@ -223,20 +245,28 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   let header = buildHeader(shown);
 
   // The footer: the note, the source and the download buttons, built once and moved into each
-  // rebuilt footer. A body goes before the footer (null when it has none: at the card's end).
+  // rebuilt footer. A body goes before the footer (null when it has none: at the card's end). Built
+  // after the control row, whose widgets may set the state as they are drawn.
   const actions = buildCardActions(doc, opts, view, () => shell.viewOpts().rows);
-  let footer = buildCardFooter(doc, opts, shown, actions);
+  let footer: HTMLElement | null = null;
+  // Until the footer is in the card, a setState only updates `view`; the card catches up below.
+  let ready = false;
 
-  /** Rebuild the header and the footer where the spec drawn under the new state moved their text. */
+  /** Rebuild the header (its title, subtitle or the series colours its selector labels take) and,
+   *  once it is built, the footer, where the spec drawn under the new state moved them. */
   const refreshChrome = (): void => {
     const next = shell.viewOpts().spec;
-    if (next.title !== shown.title || next.subtitle !== shown.subtitle) {
+    if (
+      next.title !== shown.title ||
+      next.subtitle !== shown.subtitle ||
+      mapKey(next.series_colors) !== mapKey(shown.series_colors)
+    ) {
       shell.closeTitleSelectors();
       const old = header;
       header = buildHeader(next);
       card.replaceChild(header, old);
     }
-    if (next.note !== shown.note || next.source !== shown.source) {
+    if (ready && (next.note !== shown.note || next.source !== shown.source)) {
       const old = footer;
       footer = buildCardFooter(doc, opts, next, actions);
       if (old && footer) card.replaceChild(footer, old);
@@ -247,6 +277,7 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   };
 
   // The control row, after the subtitle and before the legend and plot (control-row.ts). A patch's
+  // `selections`, `controls` and `toggles` merge per id; its `seriesColors` replaces the map whole.
   // `selections` merge into the one selections object, so the header's selectors and the export keep
   // reading it; the selector widgets' own labels are theirs to change.
   buildControlRow(card, {
@@ -255,13 +286,18 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
     doc,
     setState: (patch) => {
       if (life.disposed) return;
-      const { selections: picked, ...rest } = patch;
-      if (picked) Object.assign(selections, picked);
-      Object.assign(view, rest);
+      if (patch.selections) Object.assign(selections, patch.selections);
+      if (patch.controls) view.controls = { ...view.controls, ...patch.controls };
+      if (patch.toggles) view.toggles = { ...view.toggles, ...patch.toggles };
+      if (patch.seriesColors) view.seriesColors = patch.seriesColors;
+      if (!ready) return;
       refreshChrome();
       shell.onViewChange?.();
     },
   });
+  // A widget may have set the state while the row was drawn: the header follows it now, the footer
+  // is built from it below.
+  refreshChrome();
 
   // Legend slot above the body (a single chart's top legend, a figure's legend).
   shell.legendSlot.className = "figure-legend-slot";
@@ -271,7 +307,9 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // subtitle.
   appendAxisTitleEl(card, doc, "figure-y-axis-title", spec.y_axis_title ?? null);
 
+  footer = buildCardFooter(doc, opts, shown, actions);
   if (footer) card.appendChild(footer);
+  ready = true;
   shell.insertBody = (node) => { card.insertBefore(node, footer); };
 
   container.appendChild(card);

@@ -13,9 +13,11 @@ export interface ControlRowCtx {
   spec: ChartSpec;
   /** The mount's one view state. Read it; change it only through `setState`. */
   state: ViewState;
-  /** Merge `patch` into `state` (each key given replaces that key's value; `selections` merge into
-   *  the title selectors' object, whose widgets keep their own labels) and redraw the card under it,
-   *  reporting onRender with phase "reselect". A no-op once the mount is torn down. */
+  /** Merge `patch` into `state` and redraw the card under it, reporting onRender with phase
+   *  "reselect". `controls`, `toggles` and `selections` merge id by id (`selections` into the title
+   *  selectors' object, whose widgets keep their own labels); `seriesColors` replaces the whole map.
+   *  Called while the row is being built, it only updates `state`, and the card first draws under
+   *  it. A no-op once the mount is torn down. */
   setState(patch: Partial<ViewState>): void;
   doc: Document;
 }

@@ -19,6 +19,9 @@ const h = vi.hoisted(() => ({
   dropRent: false,
   dropLast: false,
   patchText: false,
+  fresh: false,
+  tint: false,
+  setOnMount: null as Partial<ViewState> | null,
   lastExport: null as SVGSVGElement | null,
 }));
 
@@ -27,10 +30,18 @@ vi.mock("../src/spec/annotation-toggles", async (importOriginal) => {
   return {
     ...m,
     applyToggles: vi.fn((spec: ChartSpec, state: ViewState) => {
-      if (h.patchText && state.toggles?.rec === false) return { ...spec, note: `${spec.note ?? ""} Bands hidden.`.trim() };
-      return h.hide && state.toggles?.rec === false
-        ? { ...spec, annotations: { ...spec.annotations, bands: [] } }
-        : m.applyToggles(spec, state);
+      // `h.fresh`: a new object on every call, as a real apply function returns.
+      if (h.fresh) return { ...spec };
+      let s = spec;
+      // `h.hide`: every band whose toggle group is unchecked is dropped.
+      const bands = spec.annotations?.bands;
+      if (h.hide && bands) {
+        const kept = bands.filter((b) => !(b.toggle && state.toggles?.[b.toggle] === false));
+        if (kept.length !== bands.length) s = { ...s, annotations: { ...s.annotations, bands: kept } };
+      }
+      // `h.patchText`: unchecking `rec` adds a note sentence.
+      if (h.patchText && state.toggles?.rec === false) s = { ...s, note: `${s.note ?? ""} Bands hidden.`.trim() };
+      return s === spec ? m.applyToggles(spec, state) : s;
     }),
   };
 });
@@ -43,6 +54,8 @@ vi.mock("../src/spec/controls", async (importOriginal) => {
     applyControls: vi.fn((spec: ChartSpec, rows: TidyRow[], state: ViewState) => {
       // `h.patchText`: the title token `{m}` prints the pick ("all" by default), and pick "x" patches
       // the subtitle, as Task 7's applyControls will.
+      // `h.tint`: pick "x" gives the series "Alpha" a colour, which tints the title selector's label.
+      if (h.tint && state.controls?.m === "x") return { spec: { ...spec, series_colors: { Alpha: "blue" } }, rows };
       if (h.patchText) {
         const m = (state.controls?.m as string | undefined) ?? "all";
         return {
@@ -58,7 +71,11 @@ vi.mock("../src/spec/controls", async (importOriginal) => {
   };
 });
 vi.mock("../src/engine/live/toggles-ui", () => ({
-  mountTogglesUi: vi.fn((_row: HTMLElement, ctx: ControlRowCtx) => { h.ctx = ctx; }),
+  mountTogglesUi: vi.fn((_row: HTMLElement, ctx: ControlRowCtx) => {
+    h.ctx = ctx;
+    // A widget that sets the state as it is drawn.
+    if (h.setOnMount) ctx.setState(h.setOnMount);
+  }),
 }));
 vi.mock("../src/embed/export-png", async (importOriginal) => {
   const m = await importOriginal<typeof import("../src/embed/export-png")>();
@@ -73,6 +90,7 @@ vi.mock("../src/embed/export-png", async (importOriginal) => {
 
 import { applyViewState, defaultViewState } from "../src/spec/view-state";
 import { applyToggles } from "../src/spec/annotation-toggles";
+import { applyControls } from "../src/spec/controls";
 import { mountTogglesUi } from "../src/engine/live/toggles-ui";
 import { buildExportSvg, exportChartPng } from "../src/embed/export-png";
 import { mountChart, type RenderCtx } from "../src/engine/render-live";
@@ -120,8 +138,12 @@ beforeEach(() => {
   h.dropRent = false;
   h.dropLast = false;
   h.patchText = false;
+  h.fresh = false;
+  h.tint = false;
+  h.setOnMount = null;
   h.lastExport = null;
   vi.mocked(applyToggles).mockClear();
+  vi.mocked(applyControls).mockClear();
   vi.mocked(mountTogglesUi).mockClear();
   vi.mocked(exportChartPng).mockClear();
 });
@@ -463,5 +485,123 @@ describe("follow-up: the card's text, the Data button and area pins follow the v
       h.ctx!.setState({ controls: { m: "x" } });
       expect(legendItem(c, "B")!.getAttribute("aria-pressed")).toBe("true");
     });
+  });
+});
+
+describe("fix round 1", () => {
+  const legendItem = (c: HTMLElement, s: string): HTMLElement | undefined =>
+    [...c.querySelectorAll<HTMLElement>(".tbl-legend-item")].find((b) => b.getAttribute("data-series") === s);
+  const bottom = (c: HTMLElement): string | null | undefined =>
+    c.querySelector('g[aria-label="area"] path[data-series]')?.getAttribute("data-series");
+  const canvas = (c: HTMLElement): string => c.querySelector(".figure-canvas")!.innerHTML;
+  // Two toggle groups (rec off by default) and two menus.
+  const TWO = {
+    ...LINE_SPEC,
+    annotation_toggles: [{ id: "rec", label: "Recessions", default: false }, { id: "law", label: "Changes in law" }],
+    annotations: {
+      bands: [
+        { start: "2020-03-01", end: "2020-06-01", label: "Downturn", toggle: "rec" },
+        { start: "2020-08-01", end: "2020-10-01", label: "Lawband", toggle: "law" },
+      ],
+    },
+    controls: [
+      { kind: "menu", id: "m", label: "M", default: "b", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
+      { kind: "menu", id: "n", label: "N", options: [{ id: "p", label: "P" }, { id: "q", label: "Q" }] },
+    ],
+  } as unknown as ChartSpec;
+
+  it("a new applied object on every call: a title-selector change keeps the body, the area pin and the stack order", () => {
+    h.fresh = true;
+    const spec = {
+      ...LINE_SPEC,
+      chartType: "area",
+      title: "Rates, {u}",
+      title_selectors: { u: { options: [{ id: "x", label: "X" }, { id: "y", label: "Y" }] } },
+      annotation_toggles: TOGGLED.annotation_toggles,
+    } as unknown as ChartSpec;
+    const c = host();
+    mountChart(c, { spec, rows: ROWS, width: 700, height: 400 });
+    const scroll = c.querySelector(".figure-canvas-scroll");
+    legendItem(c, "B")!.click();
+    expect(bottom(c)).toBe("B");
+    vi.mocked(applyToggles).mockClear();
+    c.querySelector<HTMLButtonElement>(".inline-select")!.click();
+    c.querySelectorAll<HTMLLIElement>(".inline-select-popover li")[1]!.click();
+    expect(c.querySelector(".figure-canvas-scroll")).toBe(scroll);
+    expect(legendItem(c, "B")!.getAttribute("aria-pressed")).toBe("true");
+    expect(bottom(c)).toBe("B");
+    expect(applyToggles).not.toHaveBeenCalled();
+    // A change of the state itself still applies it again and builds a new body.
+    h.ctx!.setState({ toggles: { rec: false } });
+    expect(applyToggles).toHaveBeenCalled();
+    expect(c.querySelector(".figure-canvas-scroll")).not.toBe(scroll);
+  });
+
+  it("buildExportSvg with no view draws the live card's default state; a partial view keeps the other defaults", () => {
+    h.hide = true;
+    const c = host();
+    mountChart(c, { spec: TWO, rows: ROWS, width: 700, height: 400 });
+    expect(canvas(c)).not.toContain("Downturn");
+    expect(canvas(c)).toContain("Lawband");
+    const out = (view?: ViewState): string => buildExportSvg(TWO, ROWS, view ? { view } : {}).outerHTML;
+    expect(out()).not.toContain("Downturn");
+    expect(out()).toContain("Lawband");
+    expect(vi.mocked(applyControls).mock.calls.at(-1)![2].controls).toEqual({ m: "b", n: "p" });
+    // Partial: `law` off, `rec` keeps its default (off); `n` picked, `m` keeps its default.
+    const partial = out({ toggles: { law: false }, controls: { n: "q" } });
+    expect(partial).not.toContain("Downturn");
+    expect(partial).not.toContain("Lawband");
+    expect(vi.mocked(applyControls).mock.calls.at(-1)![2].controls).toEqual({ m: "b", n: "q" });
+    expect(vi.mocked(applyToggles).mock.calls.at(-1)![1].toggles).toEqual({ rec: false, law: false });
+    expect(out({ toggles: { rec: true } })).toContain("Downturn");
+  });
+
+  it("setState merges controls and toggles id by id; seriesColors replaces the whole map", () => {
+    const c = host();
+    mountChart(c, { spec: TWO, rows: ROWS, width: 700, height: 400 });
+    const ctx = h.ctx!;
+    expect(ctx.state.toggles).toEqual({ rec: false, law: true });
+    expect(ctx.state.controls).toEqual({ m: "b", n: "p" });
+    ctx.setState({ toggles: { rec: true } });
+    ctx.setState({ controls: { n: "q" } });
+    expect(ctx.state.toggles).toEqual({ rec: true, law: true });
+    expect(ctx.state.controls).toEqual({ m: "b", n: "q" });
+    ctx.setState({ toggles: { law: false }, controls: { m: "a" } });
+    expect(ctx.state.toggles).toEqual({ rec: true, law: false });
+    expect(ctx.state.controls).toEqual({ m: "a", n: "q" });
+    ctx.setState({ seriesColors: { A: "blue" } });
+    ctx.setState({ seriesColors: { B: "red" } });
+    expect(ctx.state.seriesColors).toEqual({ B: "red" });
+  });
+
+  it("a widget that sets the state while the row is drawn: the card first draws under it", () => {
+    h.hide = true;
+    h.patchText = true;
+    h.setOnMount = { toggles: { rec: false } };
+    const c = host();
+    expect(() => mountChart(c, { spec: TOGGLED, rows: ROWS, width: 700, height: 400 })).not.toThrow();
+    expect(h.ctx!.state.toggles).toEqual({ rec: false });
+    expect(c.querySelector(".figure-note")!.textContent).toBe("Test note. Bands hidden.");
+    expect(canvas(c)).not.toContain("Downturn");
+    const card = c.querySelector(".figure-card")!;
+    expect(card.lastElementChild!.classList.contains("figure-meta")).toBe(true);
+    expect(c.querySelectorAll(".figure-meta")).toHaveLength(1);
+    expect(buildExportSvg(TOGGLED, ROWS, { view: h.ctx!.state }).textContent).toContain("Test note. Bands hidden.");
+  });
+
+  it("a change of series_colors rebuilds the header, so the title selector's label takes the new tint", () => {
+    h.tint = true;
+    const spec = {
+      ...TOGGLED,
+      title: "By {dim}",
+      title_selectors: { dim: { options: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }] } },
+    } as ChartSpec;
+    const c = host();
+    mountChart(c, { spec, rows: ROWS, width: 700, height: 400 });
+    const label = (): HTMLElement => c.querySelector<HTMLElement>(".inline-select-label")!;
+    expect(label().style.color).toBe("");
+    h.ctx!.setState({ controls: { m: "x" } });
+    expect(label().style.color).not.toBe("");
+    expect(c.querySelectorAll(".figure-header")).toHaveLength(1);
   });
 });
