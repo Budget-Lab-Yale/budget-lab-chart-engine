@@ -51,7 +51,7 @@ const UNDOCUMENTED = new Map<string, string>();
  *  its root here. */
 const V123_PENDING_CHART = [
   "map", "annotation_toggles", "controls", "series_notes",
-  "no_hover_series", "end_labels", "category_legend", "chrome.logo",
+  "no_hover_series", "end_labels", "category_legend",
   "annotations.xAxis[].toggle", "annotations.bands[].toggle",
   "annotations.points[].toggle", "xAxisPolicy.markers[].toggle",
   "xAxisPolicy.bands[].toggle",

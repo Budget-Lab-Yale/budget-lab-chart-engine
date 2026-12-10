@@ -70,10 +70,10 @@ function createRenderReporter(
   };
 }
 
-/** The Data/Image buttons below a chart or figure card, or undefined when MountOptions.screenChrome
- *  turns them off. Built from the host's spec and rows with the live `view`, so the Image button
- *  exports what the card draws (buildExportSvg applies the view itself), whatever body the live card
- *  shows. The Data button serves `downloadRows` when given, else the rows `drawnRows` returns. */
+/** The Data/Image buttons below a chart or figure card, less any MountOptions.screenChrome turns off
+ *  (`data`, `image`), or undefined when it turns off both (`downloads`, or `data` and `image`).
+ *  Built from the host's spec and rows with the live `view`, so the Image button exports what the
+ *  card draws (buildExportSvg applies the view itself), whatever body the live card shows. The Data button serves `downloadRows` when given, else the rows `drawnRows` returns. */
 function buildCardActions(
   doc: Document,
   opts: MountOptions,
@@ -81,9 +81,9 @@ function buildCardActions(
   drawnRows: () => MountOptions["rows"],
 ): HTMLElement | undefined {
   const { spec, rows, screenChrome: show = {} } = opts;
-  return show.downloads === false
+  return show.downloads === false || (show.data === false && show.image === false)
     ? undefined
-    : buildDownloadActions(doc, spec, rows, opts.downloadName, view, opts.hooks, opts.downloadRows ?? drawnRows);
+    : buildDownloadActions(doc, spec, rows, opts.downloadName, view, opts.hooks, opts.downloadRows ?? drawnRows, show);
 }
 
 /** The note + source line below a chart or figure card, holding `actions`, from `shown` (the spec
@@ -224,7 +224,8 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   let shown = shell.viewOpts().spec;
 
   // Header: eyebrow above a title row (title left, logo baseline-aligned top-right); subtitle
-  // below (live/title-select.ts). Appended to the card; returns the header element.
+  // below (live/title-select.ts). Appended to the card; returns the header element. No logo when
+  // MountOptions.screenChrome.logo or the spec's chrome.logo is false (live only: the export keeps it).
   const buildHeader = (s: ChartSpec): Element => {
     shell.closeTitleSelectors = buildFigureHeader(
       card, doc, s, opts.eyebrow,
@@ -238,7 +239,7 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
             isDisposed: life.isDisposed,
           }
         : undefined,
-      opts.screenChrome?.logo !== false,
+      opts.screenChrome?.logo !== false && s.chrome?.logo !== false,
     );
     return card.lastElementChild!;
   };

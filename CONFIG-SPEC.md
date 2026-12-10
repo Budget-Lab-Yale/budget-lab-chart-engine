@@ -895,8 +895,9 @@ shape-encoding legend. When color and shape encode different fields, each legend
 | `legend` | boolean | Set `false` to hide the legend entirely (top/right/figure/PNG export alike) while keeping multi-series coloring, tooltips, and crosshair. Click-to-pin/dim is consequently unavailable, since it's driven through the legend. Default true. Not bar-specific — applies to any chart type with a legend, a grouped treemap included. |
 | `chrome.tooltip` | boolean | Turn the floating hover-tooltip card off, from the spec itself rather than a stylesheet — so the PNG export (which re-renders from the spec, never sees CSS) agrees. Hit-testing and the band/point highlight are untouched; only the card is suppressed — on a treemap, the hovered tile's outline and the dimming of the other tiles stay. Applies to any chart type that has a tooltip — which is a real restriction, not a formality: on a chart whose hover is the coordinated cursor or the value pills rather than a card (see `small_multiples.coordinated_cursor` and `barStack.hover`) there is no card to suppress and this switch is a no-op, pills included. Use `chrome.valuePills` for those. Default true. Not bar-specific. The card itself is capped at 320px wide and **wraps** a row label longer than that onto further lines rather than clipping it — including a label with no space or hyphen to break at, which is broken mid-word rather than run out through the border. A row's value is joined to its label by a non-breaking space, so a wrap does not separate them. A long series name, category name, overlay label or (on a `scatter`) axis title therefore makes the card taller, never wider, and never leaves its number outside the card. Wrapping is live-DOM CSS: a PNG export has no card, so nothing about it changes in a download. |
 | `chrome.valuePills` | boolean | Turn off the per-segment value pills a reader sees hovering a band (bar, stacked-bar), and the legend-gesture value pills (bar, stacked-bar, dot-plot). On a **faceted** figure it also covers the coordinated cursor's per-series pills, on the hovered pane as well as on the echoed panes. Only the pills go: the guide line, the band/bin highlight, the per-series hover dots, the hovered pane's category echo, and hit-testing are untouched. Default true — **except where `valueLabels.show` has painted the numbers into EVERY segment** (a stacked chart that is not diverging, not a small-multiples pane, and with no segment too thin for its label), where the default flips to **off** so the hover does not repeat them. One skipped segment label keeps the default at true for the whole chart, so that segment still gets a number. That is a change of default, not an override: `true` here still wins and shows both, and `false` still suppresses them anywhere. |
+| `chrome.logo` | boolean | Set `false` to leave the logo off the **live** card, for a page that shows its own branding: on every chart type, `timeline` and `treemap` included, on a small-multiples figure, and on the page `tbl-chart render` writes. It does from the spec what `MountOptions.screenChrome.logo: false` does (see `screenChrome` under Customisation); with either one `false` there is no logo. Live-only: the PNG export still draws the logo. Default true. `test/chrome-logo-downloads.test.ts` gates this row. |
 
-Of the hover switches, `chrome` is deliberately just these two. It also accepts `chrome.logo`, a boolean, on every chart type; a treemap accepts `chrome.tooltip` and `chrome.logo` only, and a timeline `chrome.logo` only. There is no `chrome.netMarker` or `chrome.legend`: each already has an owning field, and adding a second one here would just be a second formula for the same decision — use `barStack.netDisplay: none` for the net marker (see above) and the top-level `legend: false` (directly above) for the legend.
+Of the hover switches, `chrome` is deliberately just `tooltip` and `valuePills`. `chrome.logo` (above) is not a hover switch; it is accepted on every chart type; a treemap accepts `chrome.tooltip` and `chrome.logo` only, and a timeline `chrome.logo` only. There is no `chrome.netMarker` or `chrome.legend`: each already has an owning field, and adding a second one here would just be a second formula for the same decision — use `barStack.netDisplay: none` for the net marker (see above) and the top-level `legend: false` (directly above) for the legend.
 
 #### Why `bar` and `stacked` refuse a continuous axis
 
@@ -1916,13 +1917,17 @@ unchanged by it. `test/card-height.test.ts` gates this section.
 #### `screenChrome`
 
 `MountOptions.screenChrome` leaves parts of the live card out, for a page that draws its own chrome
-around it: `{ logo, source, note, downloads }`, each a boolean, each shown unless set to `false`.
-`downloads: false` removes the Data and Image buttons. With `note`, `source` and `downloads` all
-`false`, the line below the card is not drawn. Absent, as an empty object, or with every flag
-`true`, the card is exactly as without it. `mountTable` takes the same option; there, a
-`collapsible.control: footer` Collapse-all button stays when `downloads` is `false`. Live-only: the
-Image button exports exactly what it would without the option, logo, note and source included.
-`test/screen-chrome.test.ts` gates this section.
+around it: `{ logo, source, note, downloads, data, image }`, each a boolean, each shown unless set
+to `false`. `downloads: false` removes the Data and Image buttons. On a chart, `data: false` removes
+only the Data button and `image: false` only the Image button; both `false` is `downloads: false`,
+and `downloads: false` removes both buttons whatever `data` and `image` say. A chart spec's
+`chrome.logo: false` hides the logo as `logo: false` does: with either one `false` there is no logo.
+With `note`, `source` and `downloads` all `false`, the line below the card is not drawn. Absent, as
+an empty object, or with every flag `true`, the card is exactly as without it. `mountTable` takes
+the same option but ignores `data` and `image`; there, a `collapsible.control: footer` Collapse-all
+button stays when `downloads` is `false`. Live-only: the Image button exports exactly what it would
+without the option, logo, note and source included. `test/screen-chrome.test.ts` and
+`test/chrome-logo-downloads.test.ts` gate this section.
 
 #### `mountTable`
 
@@ -2026,13 +2031,13 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `figure-titlebar` | `<div>` holding the title and the logo | chart and table |
 | `figure-title` | the title `<h3>`; on a table mounted with `headingLevel`, the `h<n>` it names | chart and table |
 | `figure-subtitle` | the subtitle `<p>` | chart and table with a subtitle |
-| `figure-logo` | `<div>` holding the logo `<svg>` | chart and table; absent when `MountOptions.screenChrome.logo` is `false` |
+| `figure-logo` | `<div>` holding the logo `<svg>` | chart and table; absent when `MountOptions.screenChrome.logo` is `false`, or on a chart whose spec sets `chrome.logo: false` |
 | `figure-meta` | `<div>` holding the note, source and downloads | chart and table; absent when there is no note, source or downloads to draw (for instance `screenChrome` setting `note`, `source` and `downloads` all `false`) |
 | `figure-meta-text` | `<div>` holding the note and source | wherever `figure-meta` is |
 | `figure-note` | the note `<p>` | chart and table with a note; absent when `screenChrome.note` is `false` |
 | `figure-source` | the source `<p>` | chart and table with a source; absent when `screenChrome.source` is `false` |
 | `figure-source-prefix` | the `Source: ` `<span>` inside `figure-source` | wherever `figure-source` is |
-| `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false`, except on a table with `collapsible.control: footer`, where it stays and holds only the Collapse-all button |
+| `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false` (on a chart, also when `data` and `image` are both `false`), except on a table with `collapsible.control: footer`, where it stays and holds only the Collapse-all button |
 | `figure-download-btn` | each download `<button>`, and the footer Collapse-all `<button>` of a table with `collapsible.control: footer` | wherever `figure-downloads` is |
 | `figure-controls` | the control row `<div>`, after the subtitle and before the legend and plot; screen only, the PNG export draws no control row | chart with `controls` or `annotation_toggles`; absent otherwise |
 | `figure-legend-slot` | `<div>` above the plot that holds the legend; with `legendPosition: "right"` it stays but is empty, and the legend is in `figure-legend-slot--right` | standalone chart |

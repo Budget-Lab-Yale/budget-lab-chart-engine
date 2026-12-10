@@ -122,9 +122,10 @@ export interface MountOptions {
    *  mount's lifetime — a fresh element passed in on every re-render leaves the previous one's
    *  empty `.tbl-tooltip` div behind, since `getSharedTooltip` keys its cache by this reference. */
   tooltipContainer?: HTMLElement;
-  /** Leave parts of the live card out: `{ logo, source, note, downloads }`, each shown unless set
-   *  to `false`. For a host page that draws its own chrome around the card. Live-only — the PNG
-   *  export re-renders from the spec and still draws the logo, note and source. */
+  /** Leave parts of the live card out: `{ logo, source, note, downloads, data, image }`, each shown
+   *  unless set to `false` (`data` / `image`: one download button each). The spec's `chrome.logo:
+   *  false` also hides the logo. For a host page that draws its own chrome around the card.
+   *  Live-only — the PNG export re-renders from the spec and still draws the logo, note and source. */
   screenChrome?: ScreenChrome;
   /** What the Data button serves in place of the rows drawn (the mounted rows under the view state,
    *  spec/view-state.ts applyViewState): rows, or a function called on each click that returns rows

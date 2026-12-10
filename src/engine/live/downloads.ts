@@ -7,6 +7,7 @@ import { resolveTitleText } from "../../spec/title.js";
 import type { TidyRow } from "../../data/index.js";
 import { rowsToCsv } from "../../data/csv-browser.js";
 import { exportChartPng } from "../../embed/export-png.js";
+import type { ScreenChrome } from "../source-line.js";
 
 /** MountOptions.downloadRows: what the Data button serves in place of the mounted rows. A function
  *  is called on each click; a string it returns is served as the CSV verbatim. */
@@ -52,7 +53,9 @@ function downloadSlug(spec: ChartSpec): string {
  *  `view` is the mount's LIVE view state (its `selections` mutated in place by the inline-select
  *  widget's change handler, the rest by the control row), so the PNG export always draws the current
  *  picks and prints the currently-chosen option labels in its title — not the defaults captured at
- *  mount time. */
+ *  mount time.
+ *
+ *  `show.data: false` / `show.image: false` (MountOptions.screenChrome) leave that button out. */
 export function buildDownloadActions(
   doc: Document,
   spec: ChartSpec,
@@ -61,6 +64,7 @@ export function buildDownloadActions(
   view?: ViewState,
   hooks?: RenderHooks,
   downloadRows?: DownloadRows,
+  show: Pick<ScreenChrome, "data" | "image"> = {},
 ): HTMLElement {
   const base = slugOverride || downloadSlug(spec);
   const downloads = doc.createElement("div");
@@ -95,7 +99,7 @@ export function buildDownloadActions(
     }
     dataBtn.disabled = false;
   });
-  downloads.appendChild(dataBtn);
+  if (show.data !== false) downloads.appendChild(dataBtn);
 
   const imgBtn = doc.createElement("button");
   imgBtn.type = "button";
@@ -118,7 +122,7 @@ export function buildDownloadActions(
     imgLabel.textContent = original;
     imgBtn.disabled = false;
   });
-  downloads.appendChild(imgBtn);
+  if (show.image !== false) downloads.appendChild(imgBtn);
 
   return downloads;
 }

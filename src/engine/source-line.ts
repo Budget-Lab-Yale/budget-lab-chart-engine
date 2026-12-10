@@ -8,12 +8,15 @@ import { parseInlineLinks } from "../spec/rich-text";
 
 /** MountOptions.screenChrome (charts and tables): a part set to `false` is not built on the live
  *  card; absent or `true`, it is shown. Live-only: the PNG export re-renders from the spec and draws
- *  every part regardless. */
+ *  every part regardless. `downloads: false` removes both buttons; `data` and `image` remove one
+ *  each, on a chart card only (mountTable does not read them). */
 export interface ScreenChrome {
   logo?: boolean;
   source?: boolean;
   note?: boolean;
   downloads?: boolean;
+  data?: boolean;
+  image?: boolean;
 }
 
 /** Append `s` to `parent`, as text plus anchors for any links it holds.
