@@ -89,7 +89,8 @@ export interface MountOptions {
   onHover?: (ctx: HoverCtx | null) => void;
   /** Fires after every (re-)render of the chart body: once at mount, once after each width-driven
    *  resize redraw, once after a title-selector change forces a redraw (for its color accent, and
-   *  for a selector with `column` the rows it keeps),
+   *  for a selector with `column` the rows it keeps), once after a change in the control row
+   *  (`controls`, `annotation_toggles`) redraws under the new view state (also `phase: "reselect"`),
    *  and once after an area chart's legend-driven click-to-restack forces its own redraw
    *  (`phase: "restack"` — pinning/unpinning a series moves it to the bottom of the stack and
    *  re-renders; guarded by `suppressRestack` so the focus hand-back inside that redraw does not
@@ -182,6 +183,7 @@ export type ChartHandle = (() => void) & {
  * Card structure (see live/chart-body.ts for the body's two legend variants):
  *   div.figure-card
  *     div.figure-header            eyebrow + (title | logo) + subtitle
+ *     div.figure-controls          controls + annotation toggles (live/control-row.ts), when the spec has any
  *     div.figure-legend-slot       (top-legend lives here)
  *     <body>                       live/chart-body.ts, or a figure's live/grid-body.ts
  *     div.figure-meta              note + source + Data/Image download buttons
@@ -202,11 +204,31 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
   // styles.ts) to the axis type rather than the chart type — see .x-numeric there for why.
   const shell = createCardShell(container, opts, `figure-card chart-${spec.chartType} x-${spec.xAxisType}`);
   const { card, life } = shell;
-  const body = createChartBody(shell, opts, cardHeight);
+  // The body draws the spec and rows applyViewState makes of the host's under the mount's view
+  // state (shell.viewOpts). A resize or a restack draws under the state it was built for; a change of
+  // the state, or a title-selector change after which applyViewState returns another pair, builds a
+  // new body in its place (as the horizontal-panes controller swaps its bodies).
+  let drawnOpts = shell.viewOpts();
+  let body = createChartBody(shell, drawnOpts, cardHeight);
   body.attach();
 
   const initialCardWidth = card.clientWidth || opts.width || 720;
+  let lastWidth = initialCardWidth;
   body.draw(initialCardWidth, "mount");
+
+  /** Replace the body when applyViewState no longer returns the pair it draws; true when it did. The
+   *  new body is attached, not drawn, and the commit invalidated so it draws at the same width. */
+  const swapForView = (): boolean => {
+    const next = shell.viewOpts();
+    if (next.spec === drawnOpts.spec && next.rows === drawnOpts.rows) return false;
+    body.detach();
+    body.teardown();
+    drawnOpts = next;
+    body = createChartBody(shell, next, cardHeight);
+    life.invalidate();
+    body.attach();
+    return true;
+  };
 
   // A title-selector change forces draw() past its same-width/same-legendPos early return,
   // mirroring the area click-to-restack pattern (`life.invalidate()` then a fresh draw at the
@@ -217,6 +239,11 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
     if (life.disposed) return;
     life.invalidate();
     const refiltered = changesRows(spec, change);
+    if (swapForView()) {
+      if (refiltered) life.clearPins();
+      body.draw(card.clientWidth || lastWidth, "reselect");
+      return;
+    }
     if (refiltered) {
       body.rowsChanged();
       life.clearPins();
@@ -224,11 +251,22 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
     body.reselect(refiltered);
   };
 
+  // A control row change: a redraw under the new state, reported as a "reselect".
+  shell.onViewChange = () => {
+    if (life.disposed) return;
+    life.invalidate();
+    if (swapForView()) body.draw(card.clientWidth || lastWidth, "reselect");
+    else body.reselect(false);
+  };
+
   // Re-render on width change. For right-legend, observe the OUTER card (stable width set by
   // layout column, unaffected by inner SVG widening → no feedback loop). For top-legend,
   // canvasScroll is equivalent, but we observe card uniformly so the legendPos computation
   // always has access to the full outer width.
-  shell.observeWidth((w) => { body.draw(w, "resize"); });
+  shell.observeWidth((w) => {
+    lastWidth = w;
+    body.draw(w, "resize");
+  });
 
   const teardown = (): void => {
     // Teardown leaves the card on the page: take a programmatic hover down first, as the detach
@@ -239,7 +277,10 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
     body.teardown();
     shell.closeTitleSelectors();
   };
-  return Object.assign(teardown, { setHover: body.setHover, clearHover: body.clearHover });
+  return Object.assign(teardown, {
+    setHover: (target: number | string | null, o?: SetHoverOptions) => { body.setHover(target, o); },
+    clearHover: () => { body.clearHover(); },
+  });
 }
 
 /** Mount a small-multiples figure: the card shell around a pane grid (live/grid-body.ts). */
@@ -249,10 +290,21 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
   // scatter never carried the chart-type class this replaces, so this is a fix, not just a rename.
   const shell = createCardShell(container, opts, `figure-card x-${spec.xAxisType}`);
   const { card, life } = shell;
-  const body = createGridBody(shell, opts, cardHeight);
+  // As mountChart's: the grid draws shell.viewOpts(), and is rebuilt when that pair moves.
+  let drawnOpts = shell.viewOpts();
+  let body = createGridBody(shell, drawnOpts, cardHeight);
   body.attach();
 
   const initialWidth = card.clientWidth || opts.width || 720;
+  const swapForView = (): void => {
+    const next = shell.viewOpts();
+    if (next.spec === drawnOpts.spec && next.rows === drawnOpts.rows) return;
+    body.detach();
+    body.teardown();
+    drawnOpts = next;
+    body = createGridBody(shell, next, cardHeight);
+    body.attach();
+  };
   // On a selection change, re-render the grid so the accent tracks the active option. Reset the
   // width-keyed guard (sig is width-only) so the same-width re-render isn't skipped. A change that
   // moves the rows drawn clears the pins too, as mountChart's.
@@ -260,6 +312,14 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     if (life.disposed) return;
     life.invalidate();
     if (changesRows(spec, change)) life.clearPins();
+    swapForView();
+    body.draw(card.clientWidth || initialWidth, "reselect");
+  };
+  // A control row change: a redraw under the new state, reported as a "reselect".
+  shell.onViewChange = () => {
+    if (life.disposed) return;
+    life.invalidate();
+    swapForView();
     body.draw(card.clientWidth || initialWidth, "reselect");
   };
   body.draw(initialWidth, "mount");
@@ -273,5 +333,8 @@ function mountFigure(container: HTMLElement, opts: MountOptions, cardHeight: num
     body.teardown();
     shell.closeTitleSelectors();
   };
-  return Object.assign(teardown, { setHover: body.setHover, clearHover: body.clearHover });
+  return Object.assign(teardown, {
+    setHover: (target: number | string | null, o?: SetHoverOptions) => { body.setHover(target, o); },
+    clearHover: () => { body.clearHover(); },
+  });
 }

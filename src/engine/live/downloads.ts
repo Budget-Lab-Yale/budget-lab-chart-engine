@@ -2,6 +2,7 @@
 // from render-live.ts.
 import type { ChartSpec } from "../../spec/types.js";
 import type { RenderHooks } from "../../spec/hooks.js";
+import type { ViewState } from "../../spec/view-state.js";
 import { resolveTitleText } from "../../spec/title.js";
 import type { TidyRow } from "../../data/index.js";
 import { rowsToCsv } from "../../data/csv-browser.js";
@@ -48,15 +49,16 @@ function downloadSlug(spec: ChartSpec): string {
 /** Data (CSV) + Image (PNG) download buttons for the source line. Filenames use the chart's folder
  *  slug (from the URL) rather than the title, which makes for unwieldy filenames.
  *
- *  `selections` is the mount's LIVE title-selector selections object (mutated in place by the
- *  inline-select widget's change handler), so the PNG export always prints the currently-chosen
- *  option labels in its title — not the defaults captured at mount time. */
+ *  `view` is the mount's LIVE view state (its `selections` mutated in place by the inline-select
+ *  widget's change handler, the rest by the control row), so the PNG export always draws the current
+ *  picks and prints the currently-chosen option labels in its title — not the defaults captured at
+ *  mount time. */
 export function buildDownloadActions(
   doc: Document,
   spec: ChartSpec,
   rows: TidyRow[],
   slugOverride?: string,
-  selections?: Record<string, string>,
+  view?: ViewState,
   hooks?: RenderHooks,
   downloadRows?: DownloadRows,
 ): HTMLElement {
@@ -106,7 +108,7 @@ export function buildDownloadActions(
     imgBtn.disabled = true;
     imgLabel.textContent = "…";
     try {
-      await exportChartPng(spec, rows, { filename: `${base}.png`, selections, hooks });
+      await exportChartPng(spec, rows, { filename: `${base}.png`, selections: view?.selections, view, hooks });
     } catch (err) {
       console.error("Image export failed:", err);
       imgLabel.textContent = "Failed";

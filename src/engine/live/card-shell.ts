@@ -2,16 +2,19 @@
 // mountChart, mountFigure and the horizontal-panes controller (render-live.ts, live/hpanes-controller.ts).
 // It holds the card, its lifecycle, the header with its title selectors (built once, never rebuilt by a
 // redraw), the legend slot, the y-axis title, the note/source/download footer, the width observer and
-// the onRender reporting. A body (live/chart-body.ts, live/grid-body.ts) draws between the y-axis title
-// and the footer. Moved from render-live.ts.
+// the onRender reporting, and the mount's one view state with the control row that changes it. A body
+// (live/chart-body.ts, live/grid-body.ts) draws between the y-axis title and the footer. Moved from
+// render-live.ts.
 import type { ChartSpec } from "../../spec/types.js";
 import type { HoverCtx } from "../../spec/hooks.js";
 import { ownValue } from "../../spec/own-key.js";
 import { resolveSelections } from "../../spec/title.js";
+import { applyViewState, defaultViewState, type ViewState } from "../../spec/view-state.js";
 import { renderSourceLine } from "../source-line.js";
 import { LiveLifecycle } from "./lifecycle.js";
 import { buildFigureHeader, type SelectorChange } from "./title-select.js";
 import { buildDownloadActions } from "./downloads.js";
+import { buildControlRow } from "./control-row.js";
 import { appendAxisTitleEl } from "./axis-chrome.js";
 import { readPlotGeometry } from "./plot-geometry.js";
 import type { MountOptions, RenderCtx } from "../render-live.js";
@@ -74,7 +77,7 @@ function appendCardFooter(
   card: HTMLElement,
   doc: Document,
   opts: MountOptions,
-  selections: Record<string, string>,
+  view: ViewState,
 ): void {
   const { spec, rows, screenChrome: show = {} } = opts;
   renderSourceLine(card, {
@@ -82,7 +85,7 @@ function appendCardFooter(
     source: show.source === false ? undefined : spec.source,
     actions: show.downloads === false
       ? undefined
-      : buildDownloadActions(doc, spec, rows, opts.downloadName, selections, opts.hooks, opts.downloadRows),
+      : buildDownloadActions(doc, spec, rows, opts.downloadName, view, opts.hooks, opts.downloadRows),
   });
 }
 
@@ -103,6 +106,15 @@ export interface CardShell {
   hoverNotifier: (ctx: HoverCtx | null) => void;
   /** The mount's ONE selections object, mutated in place by the header's selectors. */
   selections: Record<string, string>;
+  /** The mount's ONE view state: `selections` is the object above, and the control row's widgets
+   *  change the rest through their `setState`. The Image button exports it (`view`). */
+  view: ViewState;
+  /** `opts` with the spec and rows applyViewState draws under `view`: `opts` itself when it leaves
+   *  both as given. A body is built from it; a body whose pair it no longer returns is replaced. */
+  viewOpts(): MountOptions;
+  /** Called after a control row's `setState` updated `view` (not after a title-selector change,
+   *  which is `onSelectorChange`). Assigned by the mount: it redraws with phase "reselect". */
+  onViewChange: (() => void) | undefined;
   legendSlot: HTMLElement;
   reporter: RenderReporter;
   /** Called on a title-selector change, after the header has updated `selections`. Assigned by the
@@ -144,12 +156,19 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // later reads see the live state; the header itself is built once and never rebuilt by a
   // redraw, so the control + its state survive the engine's own re-renders.
   const selections = resolveSelections(spec, opts.selections);
+  const view: ViewState = { ...defaultViewState(spec), selections };
   const shell: CardShell = {
     doc,
     card,
     life,
     hoverNotifier,
     selections,
+    view,
+    viewOpts: () => {
+      const drawn = applyViewState(opts.spec, opts.rows, view);
+      return drawn.spec === opts.spec && drawn.rows === opts.rows ? opts : { ...opts, spec: drawn.spec, rows: drawn.rows };
+    },
+    onViewChange: undefined,
     legendSlot: doc.createElement("div"),
     reporter,
     onSelectorChange: undefined,
@@ -176,6 +195,22 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
     opts.screenChrome?.logo !== false,
   );
 
+  // The control row, after the subtitle and before the legend and plot (control-row.ts). A patch's
+  // `selections` merge into the one selections object, so the header's selectors and the export keep
+  // reading it; the selector widgets' own labels are theirs to change.
+  buildControlRow(card, {
+    spec,
+    state: view,
+    doc,
+    setState: (patch) => {
+      if (life.disposed) return;
+      const { selections: picked, ...rest } = patch;
+      if (picked) Object.assign(selections, picked);
+      Object.assign(view, rest);
+      shell.onViewChange?.();
+    },
+  });
+
   // Legend slot above the body (a single chart's top legend, a figure's legend).
   shell.legendSlot.className = "figure-legend-slot";
   card.appendChild(shell.legendSlot);
@@ -186,7 +221,7 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
 
   // The footer's first node, null when it has none: a body goes before it.
   const beforeFooter = card.lastChild;
-  appendCardFooter(card, doc, opts, selections);
+  appendCardFooter(card, doc, opts, view);
   const footer = beforeFooter ? beforeFooter.nextSibling : card.firstChild;
   shell.insertBody = (node) => { card.insertBefore(node, footer); };
 

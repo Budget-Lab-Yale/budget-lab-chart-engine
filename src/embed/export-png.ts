@@ -3,6 +3,7 @@
 
 import type { ChartSpec } from "../spec/types.js";
 import type { RenderHooks } from "../spec/hooks.js";
+import { applyViewState, type ViewState } from "../spec/view-state.js";
 import { filterRowsBySelections, resolveSelections, resolveTitleText } from "../spec/title.js";
 import type { TidyRow } from "../data/index.js";
 import { renderChart, renderFigure } from "../engine/index.js";
@@ -512,7 +513,7 @@ interface ExportMetaInput {
 /** Read BEFORE the metadata pass. */
 function resolveExportMetaInput(
   spec: ChartSpec,
-  opts: { selections?: Record<string, string>; hooks?: RenderHooks },
+  opts: ExportStateOpts & { hooks?: RenderHooks },
   width: number,
 ): ExportMetaInput {
   // `afterRender` is stripped for the metadata pass only: its SVG(s) are discarded (only the
@@ -521,7 +522,24 @@ function resolveExportMetaInput(
   // actually returned. Every other hook is a pure formatter (idempotent), so passing them through
   // unchanged there is harmless.
   const metaHooks = opts.hooks?.afterRender ? { ...opts.hooks, afterRender: undefined } : opts.hooks;
-  return { width, metaHooks, accentColor: resolveAccent(spec, opts.selections), selections: opts.selections };
+  const selections = exportSelections(opts);
+  return { width, metaHooks, accentColor: resolveAccent(spec, selections), selections };
+}
+
+/** What the caller says to draw the figure under: the live view state, and the title-selector
+ *  selections on their own (as before `view` existed). */
+interface ExportStateOpts {
+  selections?: Record<string, string>;
+  view?: ViewState;
+}
+
+/** The title-selector selections the export draws: `opts.selections` merged over
+ *  `opts.view.selections`, read afresh at each read point. Either alone is returned as given, the same
+ *  object; `undefined` (spec defaults) when neither is. */
+function exportSelections(opts: ExportStateOpts): Record<string, string> | undefined {
+  const fromView = opts.view?.selections;
+  const given = opts.selections;
+  return fromView && given && fromView !== given ? { ...fromView, ...given } : (given ?? fromView);
 }
 
 /** The accent for the caller's `selections` (`undefined` = spec defaults): the one the live mount
@@ -547,9 +565,9 @@ interface ExportFinalInput {
 
 function resolveExportFinalInput(
   spec: ChartSpec,
-  opts: { selections?: Record<string, string> },
+  opts: ExportStateOpts,
 ): ExportFinalInput {
-  const selections = opts.selections;
+  const selections = exportSelections(opts);
   return { selections, accentColor: resolveAccent(spec, selections) };
 }
 
@@ -594,13 +612,18 @@ function finalPassOpts(
  * `selections` (active title-selector option ids, from the live mount) resolves any `{token}`
  * in the title to the ACTIVE option's label; omitted, tokens resolve with the spec defaults.
  * Either way the exported title is plain text — a raw braced token never prints.
+ *
+ * `view` is the live mount's view state (spec/view-state.ts): the figure is drawn from what
+ * applyViewState makes of `spec` and `rows` under it, as the live card draws it. Omitted, it is
+ * drawn under each control's default. `selections` is merged over `view.selections`.
  */
 export function buildExportSvg(
   spec: ChartSpec,
   rows: TidyRow[],
-  opts: { selections?: Record<string, string>; hooks?: RenderHooks; frame?: ExportFrame } = {},
+  opts: ExportStateOpts & { hooks?: RenderHooks; frame?: ExportFrame } = {},
 ): SVGSVGElement {
   spec = normalizeSpec(spec);
+  ({ spec, rows } = applyViewState(spec, rows, { ...opts.view, selections: exportSelections(opts) }));
   const frame = opts.frame;
   if (frame && (!(frame.width >= 320) || !(frame.height >= 240)))
     throw new Error(`export frame must be at least 320×240 (got ${frame.width}×${frame.height})`);
@@ -1147,9 +1170,9 @@ export function triggerDownload(blob: Blob, filename: string): void {
 export async function exportChartPng(
   spec: ChartSpec,
   rows: TidyRow[],
-  opts: { filename?: string; selections?: Record<string, string>; hooks?: RenderHooks } = {},
+  opts: { filename?: string; selections?: Record<string, string>; view?: ViewState; hooks?: RenderHooks } = {},
 ): Promise<void> {
-  const svgElement = buildExportSvg(spec, rows, { selections: opts.selections, hooks: opts.hooks });
+  const svgElement = buildExportSvg(spec, rows, { selections: opts.selections, view: opts.view, hooks: opts.hooks });
   const width = parseInt(svgElement.getAttribute("width") ?? String(W), 10);
   const height = parseInt(svgElement.getAttribute("height") ?? String(H), 10);
   const blob = await rasterize(svgElement, width, height);

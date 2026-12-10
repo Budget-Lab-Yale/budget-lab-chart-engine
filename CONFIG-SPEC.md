@@ -1995,6 +1995,7 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `figure-source-prefix` | the `Source: ` `<span>` inside `figure-source` | wherever `figure-source` is |
 | `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false`, except on a table with `collapsible.control: footer`, where it stays and holds only the Collapse-all button |
 | `figure-download-btn` | each download `<button>`, and the footer Collapse-all `<button>` of a table with `collapsible.control: footer` | wherever `figure-downloads` is |
+| `figure-controls` | the control row `<div>`, after the subtitle and before the legend and plot; screen only, the PNG export draws no control row | chart with `controls` or `annotation_toggles`; absent otherwise |
 | `figure-legend-slot` | `<div>` above the plot that holds the legend; with `legendPosition: "right"` it stays but is empty, and the legend is in `figure-legend-slot--right` | standalone chart |
 | `figure-canvas-scroll` | the scroll-wrapper `<div>` around the plot (chart) or the table | standalone chart and table |
 | `figure-canvas` | the `<div>` holding the re-rendered `<svg>`, inside `figure-canvas-scroll` | standalone chart |
