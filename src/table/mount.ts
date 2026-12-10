@@ -6,8 +6,8 @@ import type { TidyRow } from "../data/index.js";
 import type { TableModel, TreeNode } from "./model.js";
 import type { TableLayout } from "./layout.js";
 import { buildTableModel } from "./model.js";
-import { layoutTable, layoutOptionsFromSpec } from "./layout.js";
-import { renderTableHtml, bodyRowOf, fillFootnoteListHtml, linkFootnoteMarkers, captionTable, noteId } from "./render-html.js";
+import { layoutTable, layoutOptionsFromSpec, normalizeMaxLines } from "./layout.js";
+import { renderTableHtml, bodyRowOf, fillFootnoteListHtml, linkFootnoteMarkers, captionTable, noteId, fitMarkedHeaders } from "./render-html.js";
 import { splitPanes, layoutPanes } from "./panes.js";
 import { paneFootnoteLists } from "./pane-footnotes.js";
 import { buildFigureHeader } from "../engine/live/title-select.js";
@@ -581,6 +581,12 @@ function floorsColumns(spec: TableSpec, rows: TidyRow[]): boolean {
     buildTableModel(spec, p.rows).body.some((b) => b.kind === "row" && b.row.cells.some((c) => c.isText)));
 }
 
+/** True when the table has a header marker under a line cap, which the mount lays out itself
+ *  (fitMarkedHeaders) at each draw, resize and font load. */
+function fitsHeaders(spec: TableSpec): boolean {
+  return spec.header_footnotes != null && normalizeMaxLines(spec.header_max_lines) != null;
+}
+
 /** Run `redraw` once the document's fonts have loaded, if they have not already. */
 function redrawWhenFontsLoad(doc: Document, card: HTMLElement, redraw: () => void): void {
   const fonts = (doc as Document & { fonts?: FontFaceSet }).fonts;
@@ -692,6 +698,7 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
     const layoutKey = JSON.stringify(layout);
     const current = canvasScroll.querySelector("table");
     if (layoutKey === drawnLayout && current) {
+      if (fitsHeaders(spec)) fitMarkedHeaders(current, measureText);
       markFit(canvasScroll, current, spec);
       if (phase !== "mount") report(phase, false);
       return;
@@ -731,6 +738,7 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
     // After the sort wiring, which moves a sortable header's content into a button.
     const listed = new Set(model.footnotes.map((f) => f.marker));
     linkFootnoteMarkers(table, (m) => (listed.has(m) ? noteId(prefix, m) : undefined));
+    if (fitsHeaders(spec)) fitMarkedHeaders(table, measureText);
     markFit(canvasScroll, table, spec);
     if (phase !== "mount") report(phase, true);
   }
@@ -756,6 +764,12 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
 
   draw("mount");
   if (floorsColumns(spec, rows)) redrawWhenFontsLoad(doc, card, () => draw("fonts"));
+  if (fitsHeaders(spec)) {
+    redrawWhenFontsLoad(doc, card, () => {
+      const t = canvasScroll.querySelector("table");
+      if (t) fitMarkedHeaders(t, measureText);
+    });
+  }
 
   // Source/notes footer with Data download.
   appendTableFooter(
@@ -768,6 +782,9 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
   );
 
   container.appendChild(card);
+  // The first draw ran detached, with no widths to fit the marked headers to.
+  const drawn = canvasScroll.querySelector("table");
+  if (drawn && fitsHeaders(spec)) fitMarkedHeaders(drawn, measureText);
   // The mount's report waits a microtask, as mountChart's does, so the card is attached (the event
   // reaches the host) and a throwing onRender cannot throw out of mountTable.
   queueMicrotask(() => report("mount", true));
@@ -903,6 +920,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     stretchPanes();
     for (const scroll of paneScrolls) {
       const table = scroll.querySelector("table");
+      if (table && fitsHeaders(spec)) fitMarkedHeaders(table, measureText);
       if (table) markFit(scroll, table, spec);
     }
   }
@@ -967,6 +985,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
 
   drawAll("mount");
   if (floorsColumns(spec, rows)) redrawWhenFontsLoad(doc, card, () => drawAll("fonts"));
+  if (fitsHeaders(spec)) redrawWhenFontsLoad(doc, card, fitPanes);
 
   // PNG export threading: the union of every pane's collapsed keys. Keys are stub-path tokens, so
   // a group value shared across panes maps to the same key in each — the export applies the union
@@ -984,6 +1003,12 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
 
   container.appendChild(card);
   stretchPanes(); // the card is measurable now; the first draw ran detached
+  if (fitsHeaders(spec)) {
+    for (const scroll of paneScrolls) {
+      const table = scroll.querySelector("table");
+      if (table) fitMarkedHeaders(table, measureText);
+    }
+  }
   queueMicrotask(() => report("mount", true)); // as the single table's
 
   let ro: ResizeObserver | undefined;

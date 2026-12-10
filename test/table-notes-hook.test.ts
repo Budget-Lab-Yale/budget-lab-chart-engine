@@ -14,6 +14,11 @@ import { mountTable, type TableRenderCtx, type MountTableOptions } from "../src/
 import { buildTableExportSvg } from "../src/embed/export-table-png";
 import { serializeExportSvg } from "./helpers/export-golden";
 import { withoutTableLiveAdditions } from "./helpers/table-live-additions";
+import { makeMeasureText } from "../src/table/measure";
+import { richWidth } from "../src/table/richtext";
+import { wrapWithMarker, HEADER_MARKER_SIZE, BODY_MARKER_SIZE, layoutTable, layoutOptionsFromSpec } from "../src/table/layout";
+import { buildTableModel } from "../src/table/model";
+import { tableExportLayout } from "../src/embed/export-table-png";
 import { SINGLE, SINGLE_ROWS, PANES, PANES_ROWS } from "./table/fixtures/notes-hook-specs";
 import type { TableSpec } from "../src/spec/table-types";
 import type { TidyRow } from "../src/data/index";
@@ -113,7 +118,7 @@ describe("onRender and tbl-render", () => {
     expect(calls.every((c) => c.table[0] === card.querySelector("table"))).toBe(true);
   });
 
-  it("fires fonts with rebuilt: true when a column-floored table redraws on font load", async () => {
+  it("fires fonts with rebuilt: false when the font-load redraw finds the layout unchanged", async () => {
     let loaded!: () => void;
     const ready = new Promise<void>((r) => { loaded = r; });
     Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading", ready } });
@@ -127,6 +132,30 @@ describe("onRender and tbl-render", () => {
       await flush();
       // The layout under the fallback measurer is unchanged, so the redraw returns early.
       expect(calls.map((c) => [c.phase, c.rebuilt])).toEqual([["mount", true], ["fonts", false]]);
+    } finally {
+      delete (document as unknown as { fonts?: unknown }).fonts;
+    }
+  });
+
+  it("fires fonts with rebuilt: true when the font-load redraw lays out anew", async () => {
+    let loaded!: () => void;
+    const ready = new Promise<void>((r) => { loaded = r; });
+    Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loading", ready } });
+    try {
+      const spec: TableSpec = { ...SINGLE, column_width: 60, column_wrap: true };
+      const calls: TableRenderCtx[] = [];
+      const { card } = mount({ spec, onRender: (ctx) => calls.push(ctx) });
+      await flush();
+      const before = card.querySelector("table");
+      // A layout that differs at font load (here through the spec object the mount holds, as a
+      // webfont's wider glyphs would) rebuilds.
+      spec.column_width = 70;
+      loaded();
+      await ready;
+      await flush();
+      expect(calls.map((c) => [c.phase, c.rebuilt])).toEqual([["mount", true], ["fonts", true]]);
+      expect(calls[1]!.table[0]).toBe(card.querySelector("table"));
+      expect(calls[1]!.table[0]).not.toBe(before);
     } finally {
       delete (document as unknown as { fonts?: unknown }).fonts;
     }
@@ -261,6 +290,140 @@ describe("heading, row-label and corner markers", () => {
     const hash = (s: TableSpec, r: TidyRow[]) => createHash("sha256").update(serializeExportSvg(buildTableExportSvg(s, r))).digest("hex");
     expect(hash(SINGLE, SINGLE_ROWS)).toBe(BASELINE.singleExport);
     expect(hash(PANES, PANES_ROWS)).toBe(BASELINE.panesExport);
+  });
+});
+
+describe("marker width: wrapping, clamping and alignment", () => {
+  const measure = makeMeasureText(); // the fallback, s.length * fontPx * 0.6, with getContext stubbed
+  const header = (s: string) => richWidth(s, 12, 700, measure);
+
+  it("each marker counts in its column's width", () => {
+    const base: TableSpec = { ...SINGLE, sort: false, collapsible: undefined, stub_header: "A very long corner label here" };
+    const lay = (s: TableSpec) => layoutTable(buildTableModel(s, SINGLE_ROWS), { measureText: measure, ...layoutOptionsFromSpec(s) });
+    const plain = lay(base);
+    const corner = lay({ ...base, corner_footnote: "a,b" });
+    expect(corner.stubWidth).toBeCloseTo(plain.stubWidth + measure("a,b", HEADER_MARKER_SIZE, 700), 5);
+    const noCorner: TableSpec = { ...base, stub_header: undefined, row_labels: { "$25k+": "A much longer row label" } };
+    const row = lay({ ...noCorner, row_footnotes: { "$25k+": "1,2" } });
+    expect(row.stubWidth).toBeCloseTo(lay(noCorner).stubWidth + measure("1,2", BODY_MARKER_SIZE, 400), 5);
+    const wide: TableSpec = { ...base, header_labels: { "2001": "A long column heading" } };
+    const head = lay({ ...wide, header_footnotes: { "2001": "1,3" } });
+    expect(head.colW[0]).toBeCloseTo(lay(wide).colW[0]! + measure("1,3", HEADER_MARKER_SIZE, 700), 5);
+  });
+
+  it("wrapWithMarker glues the marker to the last word, which then wraps with it", () => {
+    const markW = measure("12", HEADER_MARKER_SIZE, 700);
+    // A width "Total returns" fits alone but not with the marker after it.
+    const avail = header("Total returns") + markW / 2;
+    expect(wrapWithMarker("Total returns", 0, avail, 9, header)).toEqual(["Total returns"]);
+    expect(wrapWithMarker("Total returns", markW, avail, 9, header)).toEqual(["Total", "returns"]);
+  });
+
+  it("wrapWithMarker clamps with an ellipsis that leaves the marker room", () => {
+    const markW = measure("1,3", HEADER_MARKER_SIZE, 700);
+    const label = "Adjusted gross income bracket total amount";
+    const avail = 90;
+    const lines = wrapWithMarker(label, markW, avail, 2, header);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]!.endsWith("\u2026")).toBe(true);
+    for (const ln of lines.slice(0, 1)) expect(header(ln)).toBeLessThanOrEqual(avail);
+    expect(header(lines[1]!) + markW).toBeLessThanOrEqual(avail);
+  });
+
+  const long: TableSpec = {
+    ...SINGLE, sort: false, collapsible: undefined, header_max_lines: 2, column_width: 90,
+    header_labels: { "2001": "Adjusted gross income bracket total amount" },
+    header_footnotes: { "2001": "1,3" },
+  };
+
+  it("PNG: a header clamped from 3 lines into 2 ends in an ellipsis, then the marker", () => {
+    const svg = buildTableExportSvg(long, SINGLE_ROWS);
+    const marker = Array.from(svg.querySelectorAll(".tbl-table-header tspan.tbl-table-fn-marker"))[0]!;
+    expect(marker.textContent).toBe("1,3");
+    const text = marker.parentElement!;
+    const lines = Array.from(text.children).filter((c) => c !== marker).map((c) => c.textContent);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]!.endsWith("\u2026")).toBe(true);
+    // The layout reserved the marker's width on that line, inside the column.
+    const layout = tableExportLayout(buildTableModel(long, SINGLE_ROWS), long, measure);
+    const entry = layout.header[layout.header.length - 1]!.find((e) => e.cell.leafKey === "2001")!;
+    expect(entry.lines).toEqual(lines);
+    expect(header(lines[1]!) + measure("1,3", HEADER_MARKER_SIZE, 700)).toBeLessThanOrEqual(entry.rect.w - 16);
+  });
+
+  it("live: a marked, clamped header is laid out at its cell's width, its marker after the ellipsis", () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "TH" ? 90 : 700; // jsdom has no stylesheet: no padding, 12 px, weight 700
+    });
+    try {
+      const { card } = mount({ spec: long });
+      const inner = card.querySelector('thead th[data-col="2001"] .tbl-table-header-clamp')!;
+      expect(inner.classList.contains("is-fitted")).toBe(true);
+      expect(inner.querySelectorAll("br")).toHaveLength(1);
+      const last = inner.lastElementChild!;
+      expect(last.tagName).toBe("SUP");
+      expect(last.textContent).toBe("1,3");
+      const textLines = inner.textContent!.slice(0, -"1,3".length);
+      const expected = wrapWithMarker(
+        "Adjusted gross income bracket total amount", measure("1,3", 12 * 0.7, 700), 90, 2, header,
+      );
+      expect(textLines).toBe(expected.join(""));
+      expect(textLines.endsWith("\u2026")).toBe(true);
+    } finally {
+      width.mockRestore();
+    }
+  });
+
+  it("live: without a width (detached) the header keeps its label and marker as rendered", () => {
+    const { card } = mount({ spec: long });
+    const inner = card.querySelector('thead th[data-col="2001"] .tbl-table-header-clamp')!;
+    expect(inner.classList.contains("is-fitted")).toBe(false);
+    expect(inner.textContent).toBe("Adjusted gross income bracket total amount1,3");
+  });
+
+  it("stub_wrap: the row-label marker wraps with the last word, and the PNG draws it there", () => {
+    // Wide enough (100 + 2 x 200 px) that the PNG keeps the natural layout rather than stretching it.
+    const s: TableSpec = { ...SINGLE, stub_wrap: true, stub_width: 100, column_width: 200, row_footnotes: { "$25k+": "1,2,3" },
+      row_labels: { "$25k+": "Returns of $25,000 or more" } };
+    const svg = buildTableExportSvg(s, SINGLE_ROWS);
+    const marked = Array.from(svg.querySelectorAll(".tbl-table-row > text"))
+      .find((x) => x.querySelector("tspan.tbl-table-fn-marker"))!;
+    const lines = Array.from(marked.children).filter((c) => !c.classList.contains("tbl-table-fn-marker")).map((c) => c.textContent);
+    // The layout wraps with the marker glued to "more" (wrapWithMarker), at the PNG's stub width.
+    const model = buildTableModel(s, SINGLE_ROWS);
+    const layout = tableExportLayout(model, s, measure);
+    const row = layout.rows.find((r) => "row" in r && r.row.label.startsWith("Returns"))!;
+    expect("row" in row && row.stubLines).toEqual(lines);
+    const avail = layout.stubWidth - 16 - ("row" in row ? row.row.level : 0) * 14; // padding, indent
+    const rowMeasure = (x: string) => richWidth(x, 13, 400, measure);
+    const glued = wrapWithMarker("Returns of $25,000 or more", measure("1,2,3", BODY_MARKER_SIZE, 400), avail, 99, rowMeasure);
+    expect("row" in row && row.stubLines).toEqual(glued);
+    // "or more" fits a line alone but not with the marker after it, so "more" goes down with it.
+    expect(glued.slice(-2)).toEqual(["or", "more"]);
+    expect(wrapWithMarker("Returns of $25,000 or more", 0, avail, 99, rowMeasure).slice(-1)).toEqual(["or more"]);
+  });
+
+  it("PNG: a rich header's marker aligns with its label as one run, centred or right-aligned", () => {
+    const label = "Rate \\(\\sigma\\)";
+    for (const align of ["center", "right"] as const) {
+      const s: TableSpec = {
+        ...SINGLE, sort: false, collapsible: undefined, column_width: 120, header_labels: { "2001": label },
+        header_footnotes: { "2001": "1" }, column_align: align,
+      };
+      const svg = buildTableExportSvg(s, SINGLE_ROWS);
+      const marker = svg.querySelector(".tbl-table-header tspan.tbl-table-fn-marker")!;
+      const text = marker.parentElement!;
+      const w = header(label);
+      const markW = measure("1", HEADER_MARKER_SIZE, 700);
+      const model = buildTableModel(s, SINGLE_ROWS);
+      const layout = tableExportLayout(model, s, measure);
+      const rect = layout.header[layout.header.length - 1]!.find((e) => e.cell.leafKey === "2001")!.rect;
+      const start = Number(text.firstElementChild!.getAttribute("x"));
+      const end = Number(marker.getAttribute("x")) + markW;
+      expect(end - start).toBeCloseTo(w + markW, 5);
+      if (align === "center") expect((start + end) / 2).toBeCloseTo(rect.x + rect.w / 2, 5);
+      else expect(end).toBeCloseTo(rect.x + rect.w - 8, 5);
+    }
   });
 });
 

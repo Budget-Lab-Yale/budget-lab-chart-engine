@@ -3,18 +3,52 @@
 import type { TableModel, BodyRow, RowGroup, Cell } from "./model";
 import { isBoldStyle, isItalicStyle } from "./model";
 import type { TableLayout } from "./layout";
-import { INDENT_STEP, columnAlignOf, isTreeTopParent, normalizeMaxLines } from "./layout";
+import { INDENT_STEP, columnAlignOf, isTreeTopParent, normalizeMaxLines, wrapWithMarker } from "./layout";
 
 // Base left padding on stub cells, matching the CSS `.tbl-table tbody th` padding and the SVG
 // renderer's PAD_X — so the corner, group headers, and row labels share one left edge.
 const STUB_BASE_PAD = 8;
 import type { TableSpec } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
-import { appendRichHtml, richToPlain } from "./richtext";
+import { appendRichHtml, richToPlain, richWidth } from "./richtext";
 
 // The model row each rendered data <tr> was built from. `data-row` is the display label, which
 // repeats across groups (and `row_labels` can map two raw labels to one), so it is not an identity.
 const bodyRows = new WeakMap<Element, BodyRow>();
+
+// A leaf header with a marker under header_max_lines: its label, marker and line cap, for
+// fitMarkedHeaders. The -webkit-line-clamp would hide a marker that follows clamped text.
+const markedHeaders = new WeakMap<Element, { label: string; maxLines: number }>();
+
+/** Lay out each marked, clamped leaf header of `table` (header_footnotes under header_max_lines) at
+ *  its cell's width now: the lines wrapWithMarker gives (as the PNG layout does), one per line, then
+ *  the marker, which so always shows after them (after the ellipsis of a clamped label). A cell with
+ *  no width yet (detached, hidden) keeps the label as rendered. Live only; run after every draw and
+ *  resize, and when the fonts load. */
+export function fitMarkedHeaders(table: HTMLTableElement, measure: (s: string, fontPx: number, weight: number) => number): void {
+  const view = table.ownerDocument.defaultView;
+  if (!view) return;
+  for (const th of Array.from(table.querySelectorAll("thead th"))) {
+    const m = markedHeaders.get(th);
+    const inner = th.querySelector(".tbl-table-header-clamp");
+    const sup = inner?.querySelector(":scope > sup:not(.tbl-math)");
+    if (!m || !inner || !sup) continue;
+    const cs = view.getComputedStyle(th);
+    const avail = (th as HTMLElement).clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    if (!(avail > 0)) continue;
+    const px = parseFloat(cs.fontSize) || 12;
+    const weight = parseFloat(cs.fontWeight) || 700;
+    const markW = measure(sup.textContent ?? "", px * 0.7, weight);
+    const lines = wrapWithMarker(m.label, markW, avail, m.maxLines, (s) => richWidth(s, px, weight, measure));
+    inner.replaceChildren();
+    lines.forEach((ln, i) => {
+      if (i > 0) inner.appendChild(table.ownerDocument.createElement("br"));
+      appendRichHtml(inner, ln, table.ownerDocument);
+    });
+    inner.appendChild(sup);
+    inner.classList.add("is-fitted");
+  }
+}
 
 /** The model row a data <tr> produced by renderTableHtml was rendered from (undefined otherwise). */
 export function bodyRowOf(tr: Element): BodyRow | undefined {
@@ -214,7 +248,10 @@ export function renderTableHtml(
         inner.className = "tbl-table-header-clamp";
         inner.style.setProperty("--tbl-header-lines", String(headerMaxLines));
         appendRichHtml(inner, hCell.text, doc);
-        if (headMarker) inner.appendChild(markerSup(doc, headMarker));
+        if (headMarker) {
+          inner.appendChild(markerSup(doc, headMarker));
+          markedHeaders.set(th, { label: hCell.text, maxLines: headerMaxLines! });
+        }
         th.appendChild(inner);
       } else {
         appendRichHtml(th, hCell.text, doc);

@@ -37,6 +37,12 @@ export interface LayoutOptions {
    *  width after every floor. Multi-pane `pane_column_width` uses it to give a column the widest
    *  width it has in any pane. */
   leafWidths?: ReadonlyMap<string, number>;
+  /** Footnote markers after a leaf header's label, by leaf value (`header_footnotes`). */
+  headerMarkers?: Readonly<Record<string, string>>;
+  /** Footnote markers after a row label, by raw row label (`row_footnotes`). */
+  rowMarkers?: Readonly<Record<string, string>>;
+  /** Footnote markers after the corner label (`corner_footnote`). */
+  cornerMarker?: string;
 }
 
 /** A leaf's identity across panes: its full header path. Not `leaf.key`, whose `~n` suffix for a
@@ -136,6 +142,38 @@ const NOTE_WRAP_MAX_LINES = 4;
 /** Soft-wrap without a line cap (wrapSegment's cap makes its last line absorb the overflow). */
 const UNLIMITED_LINES = 99;
 const ELLIPSIS = "\u2026";
+
+/** A heading's footnote marker size: the live `.tbl-table sup` is 0.7em of its cell's type. */
+export const HEADER_MARKER_SIZE = TBL.size.legend * 0.7;
+export const BODY_MARKER_SIZE = 13 * 0.7;
+
+/** Stands for a marker glued to the end of a label while it is wrapped (a private-use character). */
+const MARK = "\uE000";
+
+/** `measure`, counting a trailing MARK as `markW` px. */
+function gluedMeasure(measure: (s: string) => number, markW: number): (s: string) => number {
+  return (s) => (s.endsWith(MARK) ? measure(s.slice(0, -1)) + markW : measure(s));
+}
+
+/** A label's width with a `markW` px marker after its last line (each `\\` segment measured alone). */
+function markedWidth(label: string, markW: number, measure: (s: string) => number): number {
+  if (!hasBreak(label)) return measure(label) + markW;
+  const segs = splitBreaks(label);
+  return Math.max(...segs.map((seg, i) => measure(seg) + (i === segs.length - 1 ? markW : 0)));
+}
+
+/** A label with a `markW` px footnote marker after it, wrapped to `maxWidth` as the browser wraps
+ *  `label<sup>marker</sup>`: the marker is glued to the last word, so that word and the marker move
+ *  to a new line together. Past `maxLines` lines it is clamped with an ellipsis that leaves the
+ *  marker room after it, so the marker always shows. The lines do not include the marker. Used by
+ *  the layout (PNG) and the live table's header fit (mount.ts), so both break a label alike. */
+export function wrapWithMarker(
+  label: string, markW: number, maxWidth: number, maxLines: number, measure: (s: string) => number,
+): string[] {
+  const all = wrapToLines(label + MARK, maxWidth, UNLIMITED_LINES, gluedMeasure(measure, markW))
+    .map((ln) => (ln.endsWith(MARK) ? ln.slice(0, -1) : ln));
+  return all.length > maxLines ? clampWithEllipsis(all, maxLines, maxWidth - markW, measure) : all;
+}
 
 /** Lines a string draws on when only its hard breaks split it (1 when it has none). */
 export function breakLineCount(s: string): number {
@@ -274,7 +312,15 @@ export function layoutOptionsFromSpec(spec: TableSpec): Partial<LayoutOptions> {
     ...(spec.stub_min_width != null ? { stubMinWidth: spec.stub_min_width } : {}),
     // stub_nowrap wins over stub_wrap, as it does in the live table (render-html) and the SVG clip.
     ...(spec.stub_wrap != null ? { stubWrap: spec.stub_wrap && spec.stub_nowrap !== true } : {}),
+    ...(spec.header_footnotes != null ? { headerMarkers: spec.header_footnotes } : {}),
+    ...(spec.row_footnotes != null ? { rowMarkers: spec.row_footnotes } : {}),
+    ...(spec.corner_footnote ? { cornerMarker: spec.corner_footnote } : {}),
   };
+}
+
+/** A body row's `row_footnotes` markers, keyed by its raw label (the last stub value). */
+function rowMarkerOf(opts: LayoutOptions, row: BodyRow): string | undefined {
+  return ownValue(opts.rowMarkers, row.stubPath[row.stubPath.length - 1] ?? "") || undefined;
 }
 
 /** A row tree's top-level parent (`stub_depth`): drawn as a group heading (bold, heading colour,
@@ -341,7 +387,10 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       // Rounded up: the browser compares the same width, and a sub-pixel shortfall would wrap it.
       return word > 0 ? Math.max(override, Math.ceil(word) + padX) : override;
     }
-    let natural = headerMaxLines != null ? 0 : measureHeader(leaf.label);
+    const headMark = ownValue(opts.headerMarkers, leaf.lastValue);
+    let natural = headerMaxLines != null ? 0
+      : headMark ? markedWidth(leaf.label, measureText(headMark, HEADER_MARKER_SIZE, headerWeight), measureHeader)
+      : measureHeader(leaf.label);
     if (leaf.sublabel != null) {
       natural = Math.max(natural, richWidth(leaf.sublabel, headerFontPx, bodyWeight, measureText));
     }
@@ -374,7 +423,11 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // ---- Stub width = max(group labels, row labels + indent) + padding. ----
   // With stub_nowrap the longest label must fit on one line — same natural-width computation,
   // but the renderers add `white-space:nowrap` so it isn't clipped.
-  let stubNatural = measureHeader(model.stubHeader);
+  // A corner or row-label marker (corner_footnote, row_footnotes) counts in the width, after the
+  // label's last line, so it does not run past the column.
+  let stubNatural = opts.cornerMarker
+    ? markedWidth(model.stubHeader, measureText(opts.cornerMarker, HEADER_MARKER_SIZE, headerWeight), measureHeader)
+    : measureHeader(model.stubHeader);
   for (const b of model.body) {
     if (b.kind === "group") {
       stubNatural = Math.max(
@@ -382,10 +435,12 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
         richWidth(b.group.label, bodyFontPx, headerWeight, measureText) + b.group.level * INDENT_STEP,
       );
     } else {
-      stubNatural = Math.max(
-        stubNatural,
-        richWidth(b.row.label, bodyFontPx, heavyRowWeight(b.row) ?? bodyWeight, measureText) + b.row.level * INDENT_STEP,
-      );
+      const weight = heavyRowWeight(b.row) ?? bodyWeight;
+      const rowMark = rowMarkerOf(opts, b.row);
+      const w = rowMark
+        ? markedWidth(b.row.label, measureText(rowMark, BODY_MARKER_SIZE, weight), (s) => richWidth(s, bodyFontPx, weight, measureText))
+        : richWidth(b.row.label, bodyFontPx, weight, measureText);
+      stubNatural = Math.max(stubNatural, w + b.row.level * INDENT_STEP);
     }
   }
   // Widest single (unbreakable) word among row labels — the narrowest the stub can wrap to without
@@ -395,9 +450,15 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     for (const b of model.body) {
       if (b.kind !== "row") continue;
       // Measure words per hard-break segment so the `\\` token itself is never counted as a word.
-      for (const seg of splitBreaks(b.row.label)) {
-        for (const w of seg.split(/\s+/).filter(Boolean)) {
-          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, heavyRowWeight(b.row) ?? bodyWeight, measureText) + b.row.level * INDENT_STEP);
+      // A row-label marker is glued to the last word, so that word is measured with it.
+      const rowMark = rowMarkerOf(opts, b.row);
+      const markW = rowMark ? measureText(rowMark, BODY_MARKER_SIZE, heavyRowWeight(b.row) ?? bodyWeight) : 0;
+      const segs = splitBreaks(b.row.label);
+      for (const [si, seg] of segs.entries()) {
+        const words = seg.split(/\s+/).filter(Boolean);
+        for (const [wi, w] of words.entries()) {
+          const glued = si === segs.length - 1 && wi === words.length - 1 ? markW : 0;
+          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, heavyRowWeight(b.row) ?? bodyWeight, measureText) + glued + b.row.level * INDENT_STEP);
         }
       }
     }
@@ -452,7 +513,10 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     if (headerMaxLines == null && !hasBreak(leaf.label)) return null;
     const avail = Math.max(1, colW[i]! - padX);
     let lines: string[];
-    if (headerMaxLines != null) {
+    const headMark = ownValue(opts.headerMarkers, leaf.lastValue);
+    if (headerMaxLines != null && headMark) {
+      lines = wrapWithMarker(leaf.label, measureText(headMark, HEADER_MARKER_SIZE, headerWeight), avail, headerMaxLines, measureHeader);
+    } else if (headerMaxLines != null) {
       const all = wrapToLines(leaf.label, avail, UNLIMITED_LINES, measureHeader);
       lines = all.length > headerMaxLines ? clampWithEllipsis(all, headerMaxLines, avail, measureHeader) : all;
     } else {
@@ -554,7 +618,10 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     let stubLines: string[] | undefined;
     if (opts.stubWrap || hasBreak(entry.row.label)) {
       const avail = Math.max(1, stubWidth - padX - entry.row.level * INDENT_STEP);
-      const lines = wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureRow);
+      const rowMark = opts.stubWrap ? rowMarkerOf(opts, entry.row) : undefined;
+      const lines = rowMark
+        ? wrapWithMarker(entry.row.label, measureText(rowMark, BODY_MARKER_SIZE, rowWeight), avail, UNLIMITED_LINES, measureRow)
+        : wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureRow);
       if (lines.length > 1) { stubLines = lines; maxLines = Math.max(maxLines, lines.length); }
     }
     let cellLines: (string[] | undefined)[] | undefined;

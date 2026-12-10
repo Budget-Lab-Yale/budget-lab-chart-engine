@@ -1932,8 +1932,9 @@ Image button exports exactly what it would without the option, logo, note and so
   with the same `detail` is dispatched from the card root, as with `mountChart`'s `onRender`, so a
   published page can listen without a callback. `ctx` is `{ table, phase, rebuilt }`. `table` is
   every `<table>` on screen, one per pane, in order. `phase` is `"mount"` (once, one microtask after
-  `mountTable` returns), `"resize"` (the card's width changed; a card with no width draws nothing
-  and fires nothing), `"fonts"` (the page's webfonts finished loading, for a table with
+  `mountTable` returns), `"resize"` (the card's ResizeObserver fired: once when it starts observing,
+  just after the mount, and again whenever the card's size changes, its height included, as when a
+  collapse shortens it; while the card has no width nothing is drawn and nothing fires), `"fonts"` (the page's webfonts finished loading, for a table with
   `column_width` and wrapping cells: text cells, or `column_wrap`), `"sort"` (a click on a sortable
   header) or `"collapse"` (a group's caret, or the Collapse-all button). `rebuilt` is `true` when
   the draw replaced the `<table>` elements with new ones, so anything a host added to the old ones
@@ -2226,9 +2227,9 @@ so `▲ Income` and `estates °` never wrap apart. Text without those glyphs is 
 | `emphasis_column` | string | CSV column holding a per-cell emphasis flag (`yes`/`1`/`true`). A column the data lacks is a validation error. |
 | `footnotes` | object | `{ <key>: "text" }` (e.g. `{ a: "revised" }`); rendered as a list below the table. On a multi-pane table (`pane`) a value may instead be a map, `{ <paneValue>: { <key>: "text" } }`: that pane's notes are listed directly under that pane, on screen and in the PNG export, so two panes can give the same key different text. Plain `"text"` entries are listed once, below the last pane. A key that is both a plain entry and a key inside a per-pane map is a validation error naming the key and the pane. A map for a pane the table does not draw (one left out of `pane_order`) is not listed. On a table without `pane` the per-pane maps are ignored, and only the plain `"text"` entries are listed. |
 | `footnote_column` | string | CSV column holding per-cell footnote keys (space- or comma-separated). A column the data lacks is a validation error. |
-| `header_footnotes` | object | `{ <leafKey>: "<markers>" }` (e.g. `{ "2001": "1,3" }`) — footnote markers drawn after a column header's label, as a cell's markers are drawn, on screen and in the PNG export. Keyed like the `column_width` map; on a multi-pane table it marks that column in every pane. A key no column has does nothing. |
-| `row_footnotes` | object | `{ <rowValue>: "<markers>" }` — footnote markers drawn after a row's label, on screen and in the PNG export. Keyed by the raw CSV row label, as `row_styles` is; with row groups it marks every row with that label. |
-| `corner_footnote` | string | Footnote markers drawn after the top-left corner label (`stub_header`), or alone in the corner without one, on screen and in the PNG export; on a multi-pane table, in every pane's corner. |
+| `header_footnotes` | object | `{ <leafKey>: "<markers>" }` (e.g. `{ "2001": "1,3" }`) — footnote markers drawn after a column header's label, as a cell's markers are drawn, on screen and in the PNG export. Keyed like the `column_width` map; on a multi-pane table it marks that column in every pane. A key no column has does nothing. The marker counts in the column's width, and under `header_max_lines` it stays with the label's last word when the label wraps; a label clamped to `header_max_lines` ends in an ellipsis with the marker after it, on screen and in the PNG export. |
+| `row_footnotes` | object | `{ <rowValue>: "<markers>" }` — footnote markers drawn after a row's label, on screen and in the PNG export. Keyed by the raw CSV row label, as `row_styles` is; with row groups it marks every row with that label. The marker counts in the row-label column's width, and with `stub_wrap` it wraps with the label's last word. |
+| `corner_footnote` | string | Footnote markers drawn after the top-left corner label (`stub_header`), or alone in the corner without one, on screen and in the PNG export; on a multi-pane table, in every pane's corner. The marker counts in the row-label column's width. |
 | `group_notes` | object | `{ <groupValue>: "note" }` — an italic note under a row-group heading. |
 
 **Marker links and the caption (on screen only).** On screen a footnote marker, in a cell, a column

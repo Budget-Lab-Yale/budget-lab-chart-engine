@@ -32,25 +32,25 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => closeBrowser(browser), CLOSE_HOOK_TIMEOUT_MS);
 
-async function open(s: TableSpec = spec, rs: TidyRow[] = rows): Promise<Page> {
+async function open(s: TableSpec = spec, rs: TidyRow[] = rows, width = 700): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 760, height: 900 } });
   await page.setContent(
     `<!doctype html><html><head><style>${FIGTREE_FONT_FACE}\n${CHART_CSS}</style></head>` +
-      `<body style="margin:0;padding:20px"><div id="t" style="width:700px"></div>` +
+      `<body style="margin:0;padding:20px"><div id="t" style="width:${width}px"></div>` +
       `<script>${readFileSync(EXPORT_BUNDLE_PATH, "utf8")}</script></body></html>`,
     { waitUntil: "load" },
   );
-  await page.evaluate(async ({ spec, rows }) => {
+  await page.evaluate(async ({ spec, rows, width }) => {
     await document.fonts.load("700 12px Figtree");
     const w = window as unknown as { BudgetLabExport: {
       mountTable: (el: Element, opts: unknown) => void;
       buildTableExportSvg: (spec: unknown, rows: unknown) => SVGSVGElement;
     } };
-    w.BudgetLabExport.mountTable(document.getElementById("t")!, { spec, rows, width: 700 });
+    w.BudgetLabExport.mountTable(document.getElementById("t")!, { spec, rows, width });
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     document.body.appendChild(w.BudgetLabExport.buildTableExportSvg(spec, rows));
     await document.fonts.ready;
-  }, { spec: s, rows: rs });
+  }, { spec: s, rows: rs, width });
   return page;
 }
 
@@ -184,4 +184,156 @@ describe.skipIf(!HAS_BROWSER)("marker links and caption", () => {
     }
   });
 
+  it("a long title in a narrow card neither widens the table nor moves a cell, single or multi-pane", async () => {
+    const title = "Revenue effects of the policy options under the November 2026 baseline, fiscal years 2027 to 2036";
+    const paneRows = [...rows.map((r) => ({ ...(r as object), pane: "A" })), ...rows.map((r) => ({ ...(r as object), pane: "B" }))] as unknown as TidyRow[];
+    for (const [s, rs] of [
+      [{ ...spec, title }, rows],
+      [{ ...spec, title, pane: "pane" }, paneRows],
+    ] as Array<[TableSpec, TidyRow[]]>) {
+      const page = await open(s, rs, 320);
+      try {
+        const r = await page.evaluate(() => {
+          const card = document.querySelector(".figure-card")!;
+          const boxes = () => Array.from(card.querySelectorAll("table, tr, th, td, .figure-canvas-scroll")).map((e) => {
+            const b = e.getBoundingClientRect();
+            return [b.left, b.top, b.width, b.height, (e as HTMLElement).scrollWidth].join(",");
+          }).join(" ");
+          const caps = Array.from(card.querySelectorAll("table > caption"));
+          const before = boxes();
+          for (const c of caps) c.remove();
+          return { caps: caps.length, same: before === boxes(), texts: caps.map((c) => c.textContent) };
+        });
+        expect(r.caps).toBe(s.pane ? 2 : 1);
+        expect(r.texts[0]!.startsWith(title)).toBe(true);
+        expect(r.same).toBe(true);
+      } finally {
+        await page.close();
+      }
+    }
+  });
+});
+
+describe.skipIf(!HAS_BROWSER)("a marked header under header_max_lines", () => {
+  const label = "Adjusted gross income bracket total amount reported";
+  const clamped: TableSpec = { ...spec, header_max_lines: 2, header_labels: { "2001": label } };
+
+  it("live: clamped from 3 lines into 2, the marker shows after the ellipsis, inside its cell", async () => {
+    const page = await open(clamped, rows, 300);
+    try {
+      const r = await page.evaluate((label) => {
+        const th = document.querySelector('.figure-card thead th[data-col="2001"]') as HTMLElement;
+        const inner = th.querySelector(".tbl-table-header-clamp") as HTMLElement;
+        const sup = inner.querySelector(":scope > sup") as HTMLElement;
+        // The label alone, unfitted, takes more than two lines at this width.
+        const probe = document.createElement("span");
+        probe.className = "tbl-table-header-clamp";
+        probe.style.cssText = "display:block;-webkit-line-clamp:none;white-space:normal";
+        probe.textContent = label;
+        th.appendChild(probe);
+        const natural = Math.round(probe.getBoundingClientRect().height / parseFloat(getComputedStyle(probe).lineHeight || "14"));
+        probe.remove();
+        const s = sup.getBoundingClientRect();
+        const box = inner.getBoundingClientRect();
+        const cell = th.getBoundingClientRect();
+        return {
+          fitted: inner.classList.contains("is-fitted"),
+          brs: inner.querySelectorAll("br").length,
+          text: inner.textContent!.slice(0, -sup.textContent!.length),
+          natural,
+          shown: s.width > 0 && s.bottom <= box.bottom + 0.5 && s.top >= box.top - 0.5 && s.right <= cell.right + 0.5,
+          overflow: inner.scrollHeight - inner.clientHeight,
+        };
+      }, label);
+      expect(r.natural).toBeGreaterThanOrEqual(3);
+      expect(r.fitted).toBe(true);
+      expect(r.brs).toBe(1);
+      expect(r.text.endsWith("\u2026")).toBe(true);
+      expect(r.shown).toBe(true);
+      expect(r.overflow).toBeLessThanOrEqual(1);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it("PNG: the same header ends in an ellipsis, then the marker, inside its column", async () => {
+    const page = await open(clamped, rows, 300);
+    try {
+      const r = await page.evaluate(() => {
+        const svg = document.body.querySelector(":scope > svg")!;
+        const marker = svg.querySelector(".tbl-table-header tspan.tbl-table-fn-marker") as SVGTextContentElement;
+        const text = marker.parentElement as unknown as SVGTextContentElement;
+        const lines = Array.from(text.children).filter((c) => c !== marker).map((c) => c.textContent!);
+        const end = marker.getEndPositionOfChar(marker.textContent!.length - 1).x;
+        // The leaf column: the header bg rect under the text.
+        const rects = Array.from(svg.querySelectorAll(".tbl-table-header rect.tbl-table-header-bg"));
+        const x = text.getStartPositionOfChar(0).x;
+        const col = rects.map((rc) => ({ x: Number(rc.getAttribute("x")), w: Number(rc.getAttribute("width")) }))
+          .find((c) => x >= c.x && x <= c.x + c.w)!;
+        return { lines, end, right: col.x + col.w };
+      });
+      expect(r.lines).toHaveLength(2);
+      expect(r.lines[1]!.endsWith("\u2026")).toBe(true);
+      expect(r.end).toBeLessThanOrEqual(r.right);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it("stub_wrap: a row label's marker stays on the line of its last word", async () => {
+    const s: TableSpec = { ...spec, stub_wrap: true, stub_width: 70, row_labels: { "Under $25k": "Returns under $25,000 filed" } };
+    const page = await open(s, rows, 320);
+    try {
+      const r = await page.evaluate(() => {
+        const th = Array.from(document.querySelectorAll(".figure-card tbody th.tbl-table-stub")).find((e) => e.querySelector("sup"))!;
+        const sup = th.querySelector("sup")!;
+        const range = document.createRange();
+        const textNode = Array.from(th.childNodes).find((n) => n.nodeType === Node.TEXT_NODE)!;
+        range.setStart(textNode, textNode.textContent!.length - "filed".length);
+        range.setEnd(textNode, textNode.textContent!.length);
+        const word = range.getBoundingClientRect();
+        const m = sup.getBoundingClientRect();
+        const lines = new Set(Array.from((() => { const rr = document.createRange(); rr.selectNodeContents(textNode); return rr.getClientRects(); })()).map((b) => Math.round(b.top))).size;
+        return { sameLine: m.top < word.bottom && m.bottom > word.top, lines };
+      });
+      expect(r.lines).toBeGreaterThan(1);
+      expect(r.sameLine).toBe(true);
+    } finally {
+      await page.close();
+    }
+  });
+});
+
+describe.skipIf(!HAS_BROWSER)("onRender phases in Chromium", () => {
+  it("fires resize after the mount (first observation) and after a collapse (the card's height)", async () => {
+    const page = await browser.newPage({ viewport: { width: 760, height: 900 } });
+    try {
+      await page.setContent(
+        `<!doctype html><html><head><style>${FIGTREE_FONT_FACE}\n${CHART_CSS}</style></head>` +
+          `<body style="margin:0;padding:20px"><div id="t" style="width:700px"></div>` +
+          `<script>${readFileSync(EXPORT_BUNDLE_PATH, "utf8")}</script></body></html>`,
+        { waitUntil: "load" },
+      );
+      const grouped: TableSpec = { ...spec, stub: [{ label: "grp" }, { label: "row" }], collapsible: { default: "expanded" } };
+      const grows = rows.map((r) => ({ ...(r as object), grp: "Group" })) as unknown as TidyRow[];
+      const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+      await page.evaluate(async ({ spec, rows }) => {
+        // The webfont loaded first, so no draw re-lays the table for it (that would be a rebuild).
+        await Promise.all(["500 13px Figtree", "700 13px Figtree", "800 12px Figtree", "800 13px Figtree"].map((f) => document.fonts.load(f)));
+        const w = window as unknown as { calls: string[]; BudgetLabExport: { mountTable: (el: Element, opts: unknown) => void } };
+        w.calls = [];
+        w.BudgetLabExport.mountTable(document.getElementById("t")!, {
+          spec, rows, onRender: (c: { phase: string; rebuilt: boolean }) => w.calls.push(`${c.phase}:${c.rebuilt}`),
+        });
+      }, { spec: grouped, rows: grows });
+      await frames();
+      const calls = () => page.evaluate(() => (window as unknown as { calls: string[] }).calls);
+      expect(await calls()).toEqual(["mount:true", "resize:false"]);
+      await page.click("button.tbl-table-group-toggle");
+      await frames();
+      expect(await calls()).toEqual(["mount:true", "resize:false", "collapse:false", "resize:false"]);
+    } finally {
+      await page.close();
+    }
+  });
 });

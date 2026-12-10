@@ -828,6 +828,11 @@ ${SELECTABLE_CURSOR_SELECTOR} {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* A header with a footnote marker under the clamp, laid out by the mount (fitMarkedHeaders): its
+   lines are set, one per <br>, with the marker after the last, so nothing may wrap again. */
+.tbl-table thead th .tbl-table-header-clamp.is-fitted {
+  white-space: nowrap;
+}
 
 /* Banner cells (colSpan > 1): centered label flanked by hairline rules extending to the cell's
    edges, showing the columns the banner governs. Leaf headers (colSpan 1) are unaffected. */
@@ -1219,7 +1224,9 @@ td.is-neg {
 
 /* The <caption> naming each table, for assistive technology only: the title above prints it. It
    stays in flow, 1px tall with a -1px margin, so it takes no room: taken out of flow (absolute or
-   fixed), it moved the first body row of a border-collapse table by half a pixel in Chromium. */
+   fixed), it moved the first body row of a border-collapse table by half a pixel in Chromium. Its
+   text wraps and contain: inline-size gives it no intrinsic width, so a long title cannot widen the
+   table (a caption's min-content width is a floor on the table's). */
 .tbl-visually-hidden {
   height: 1px;
   margin: 0 0 -1px;
@@ -1228,7 +1235,7 @@ td.is-neg {
   overflow: hidden;
   clip: rect(0 0 0 0);
   clip-path: inset(50%);
-  white-space: nowrap;
+  contain: inline-size;
 }
 
 /* ---- Inline math: sub/superscripts + stacked sub+super ---- */

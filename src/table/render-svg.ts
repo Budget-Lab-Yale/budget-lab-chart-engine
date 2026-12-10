@@ -128,9 +128,11 @@ function markerTspan(doc: Document, marker: string, g: MarkerGeometry, at?: { x?
 }
 
 /** A heading marker (header_footnotes, row_footnotes, corner_footnote) after the label `target`
- *  drew. `drawn` is that <text>'s last line and `baseline` that line's baseline. After plain text the
- *  marker continues the text, rising by dy; after rich text (math or a `\\`) it is placed right of
- *  the last line's measured width, as appendFootnoteMarker places a cell's. */
+ *  drew. `drawn` is that <text>'s last line and `baseline` its first line's baseline. After plain
+ *  text the marker continues the text, rising by dy, and the text anchor places label and marker as
+ *  one run. After rich text (math or a `\\`), which places every tspan itself, the marker is placed
+ *  right of the last line's measured width and, when centred or right-aligned, that line moves left
+ *  by half or all of the marker's width, so label and marker align as one run, as they do live. */
 function appendHeadingMarker(
   doc: Document,
   target: SVGElement,
@@ -143,9 +145,22 @@ function appendHeadingMarker(
   if (hasMath(at.drawn) || hasBreak(at.drawn)) {
     const segs = splitBreaks(at.drawn);
     const w = richWidth(segs[segs.length - 1]!, at.size, at.weight, measure);
-    const start = at.anchor === "middle" ? at.x - w / 2 : at.anchor === "end" ? at.x - w : at.x;
+    const markW = measure(marker, g.size, at.weight);
+    const shift = at.anchor === "middle" ? markW / 2 : at.anchor === "end" ? markW : 0;
+    const start = (at.anchor === "middle" ? at.x - w / 2 : at.anchor === "end" ? at.x - w : at.x) - shift;
     // renderRichSvgText's line height is the font size + 3.
-    place = { x: start + w, y: at.baseline + (segs.length - 1) * (at.size + 3) };
+    const lineY = at.baseline + (segs.length - 1) * (at.size + 3);
+    place = { x: start + w, y: lineY };
+    if (shift) {
+      // The last line's tspans (scripts sit within half a line of its baseline), and the <text>'s
+      // own x when that line is its first.
+      for (const ts of Array.from(target.children)) {
+        if (Math.abs(Number(ts.getAttribute("y")) - lineY) < (at.size + 3) / 2) {
+          ts.setAttribute("x", String(Number(ts.getAttribute("x")) - shift));
+        }
+      }
+      if (segs.length === 1) target.setAttribute("x", String(Number(target.getAttribute("x")) - shift));
+    }
   }
   target.appendChild(markerTspan(doc, marker, g, place));
 }
