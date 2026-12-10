@@ -564,6 +564,42 @@ annotations:
     - { y: 0.29, label: "Threshold (0.29)", color: grey, legend: true }
 ```
 
+### Annotation toggles (`annotation_toggles`)
+
+Checkboxes that show or hide groups of annotations. Each group is one checkbox, and an
+`annotations.xAxis`, `annotations.bands` or `annotations.points` entry joins a group by naming its
+`id` in `toggle`. The legacy `xAxisPolicy.markers` and `xAxisPolicy.bands` entries take `toggle` the
+same way; `annotations.yAxis` entries take no `toggle`.
+
+| field | type | notes |
+|---|---|---|
+| `annotation_toggles` | array | The groups, one checkbox each, in this order, in the control row (`figure-controls`) between the subtitle and the plot. Each `{id, label, default?, note?}`. |
+| `annotation_toggles[].id` | string | The id an entry's `toggle` names. Unique among the groups. |
+| `annotation_toggles[].label` | string | The checkbox's text. |
+| `annotation_toggles[].default` | boolean | Checked when the figure first draws. Default `true`. A PNG export given no state draws every group at its default. |
+| `annotation_toggles[].note` | string | A sentence added to `note` while the group is checked: after the note's own text and after the sentences of checked groups listed before it. With no `note`, the sentences are the note. |
+| `annotations.xAxis[].toggle`, `annotations.bands[].toggle`, `annotations.points[].toggle`, `xAxisPolicy.markers[].toggle`, `xAxisPolicy.bands[].toggle` | string | The group this entry belongs to. While the group is unchecked the entry is not drawn, in the plot or as a `legend: true` row. An entry with no `toggle` is always drawn. |
+
+Each checkbox is a `<button role="checkbox">` carrying `aria-checked`: Tab reaches it, and a click,
+Space or Enter checks or unchecks it and redraws the chart (`onRender` phase `"reselect"`). The
+state holds across a resize and a title-selector change. The PNG download draws the annotations and
+note sentences the checkboxes leave, but not the checkboxes.
+
+Validation rejects two groups with one `id`, a `toggle` that names no group, a group that no entry
+names, and `annotation_toggles` on a chart with no `xAxis`, `bands` or `points` entries.
+
+```yaml
+annotations:
+  xAxis:
+    - { x: "2001", label: EGTRRA, toggle: laws }
+    - { x: "2003", label: JGTRRA, toggle: laws }
+  bands:
+    - { start: "2007", end: "2009", label: Great Recession, toggle: recessions }
+annotation_toggles:
+  - { id: laws, label: Changes in law, note: Lines mark changes in law. }
+  - { id: recessions, label: Recessions, default: false }
+```
+
 ### X-axis rug
 
 `rug` draws a thin strip of **solid interval blocks** between the x-axis line and its tick labels —

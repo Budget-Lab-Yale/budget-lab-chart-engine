@@ -50,11 +50,8 @@ const UNDOCUMENTED = new Map<string, string>();
  *  with everything under it; the lane that implements one documents it in CONFIG-SPEC and deletes
  *  its root here. */
 const V123_PENDING_CHART = [
-  "map", "annotation_toggles", "controls", "series_notes",
+  "map", "controls", "series_notes",
   "end_labels", "category_legend",
-  "annotations.xAxis[].toggle", "annotations.bands[].toggle",
-  "annotations.points[].toggle", "xAxisPolicy.markers[].toggle",
-  "xAxisPolicy.bands[].toggle",
 ];
 const V123_PENDING_TABLE = [
   "key", "chrome",

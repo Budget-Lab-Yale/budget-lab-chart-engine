@@ -7,7 +7,8 @@
 //   tbl-tooltip / tbl-tooltip-head / tbl-tooltip-row / tbl-tooltip-swatch /
 //   tbl-tooltip-label / tbl-tooltip-value,
 //   inline-select-wrap / inline-select / inline-select-caret / inline-select-popover (title
-//   selector widget).
+//   selector widget),
+//   tbl-toggles / tbl-toggle / tbl-toggle-box (annotation_toggles checkboxes).
 // Base font/color variables and body defaults are included so the standalone HTML
 // renders correctly without any external stylesheet.
 // Intentionally omitted: scroll wrapper, y-axis overlay, downloads,
@@ -175,6 +176,65 @@ body {
 .inline-select-popover li.is-active {
   color: var(--tbl-navy);
   font-weight: var(--tw-semi);
+}
+
+/* annotation_toggles checkboxes (live/toggles-ui.ts), in the figure-controls row: one
+   <button role="checkbox"> per group, typed and padded as a legend item, with a drawn box that
+   fills navy and shows a tick while aria-checked is true. Screen only. */
+.tbl-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 4px 0 2px -6px;
+}
+.tbl-toggle {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 4px 8px 3px 6px;
+  margin: 0;
+  font: var(--tw-body) 12px/1.2 var(--tbl-font-sans-compact, var(--tbl-font-sans));
+  color: var(--tbl-text-body);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.tbl-toggle:hover,
+.tbl-toggle:focus-visible {
+  background: var(--tbl-bg-subtle);
+  color: var(--tbl-text-heading);
+  outline: none;
+}
+.tbl-toggle:focus-visible .tbl-toggle-box {
+  box-shadow: 0 0 0 2px var(--tbl-bg), 0 0 0 3px var(--tbl-navy);
+}
+.tbl-toggle-box {
+  position: relative;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--tbl-text-muted);
+  border-radius: 2px;
+  background: var(--tbl-bg);
+}
+.tbl-toggle[aria-checked="true"] .tbl-toggle-box {
+  border-color: var(--tbl-navy);
+  background: var(--tbl-navy);
+}
+.tbl-toggle[aria-checked="true"] .tbl-toggle-box::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 0.5px;
+  width: 3px;
+  height: 6px;
+  border: solid var(--tbl-bg);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
 }
 
 /* =========================================================================
