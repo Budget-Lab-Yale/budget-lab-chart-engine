@@ -5,7 +5,7 @@
 // crosshair/overlay layers to read.
 import { Plot } from "./vendor";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
-import { tblPlotDefaults, gridAndYLabels, wrapToWidth, fittedSectionGapPx } from "./axes";
+import { tblPlotDefaults, gridAndYLabels, wrapToWidth, fittedSectionGapPx, keepTickLabelsInside } from "./axes";
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
@@ -650,6 +650,7 @@ export function assemblePlot({
           fontSize: TBL.size.axis,
           fontWeight: 500,
           ...(fyFaceted ? { className: X_TICK_LABEL_CLASS } : {}),
+          render: keepTickLabelsInside(),
         }),
       );
     }
@@ -665,6 +666,7 @@ export function assemblePlot({
           fontSize: TBL.size.axis,
           fontWeight: 500,
           ...(fyFaceted ? { className: X_TICK_LABEL_TOP_CLASS } : {}),
+          render: keepTickLabelsInside(),
         }),
       );
     }

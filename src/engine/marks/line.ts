@@ -22,6 +22,30 @@ import { resolveSeriesGroups } from "../../spec/series-groups";
  *  selectors. */
 export const SHADE_CLASS = "tbl-shade";
 
+/** Stamped on the dots that mark a lone line point (`lonePoints`). */
+export const LONE_POINT_CLASS = "tbl-lone-point";
+
+/** The points of `rows` with no defined neighbour in their series, in row order (the order Plot
+ *  joins them in): a gap or the series' end on either side. Plot draws each as a one-point subpath
+ *  (`M x,yZ`), which renders about 1px wide, so the line builder marks it with a dot. */
+export function lonePoints(rows: PreparedRow[], defined: (r: PreparedRow) => boolean): PreparedRow[] {
+  const bySeries = new Map<string, PreparedRow[]>();
+  for (const r of rows) {
+    const list = bySeries.get(r.series);
+    if (list) list.push(r);
+    else bySeries.set(r.series, [r]);
+  }
+  const lone: PreparedRow[] = [];
+  for (const list of bySeries.values()) {
+    list.forEach((r, i) => {
+      const before = i > 0 && defined(list[i - 1] as PreparedRow);
+      const after = i < list.length - 1 && defined(list[i + 1] as PreparedRow);
+      if (defined(r) && !before && !after) lone.push(r);
+    });
+  }
+  return lone;
+}
+
 
 export function buildLineMarks(
   data: PreparedRow[],
@@ -183,6 +207,28 @@ export function buildLineMarks(
   // area fade, or a future non-dash treatment).
   const projDashed = spec.projected_style?.dashed !== false;
 
+  // Lone points (see `lonePoints`): a dot of the line's colour, radius 1.5x its stroke width, painted
+  // just after its line group. Skipped under `points`, whose markers already show every point. Found
+  // per series over its whole row list, not per projected run: a projected run borrows its actual
+  // neighbour, so a one-point run is not alone.
+  const loneSeriesOrder: string[] = [];
+  const pushLoneDots = (rows: PreparedRow[], strokeWidth: number): void => {
+    if (spec.points) return;
+    const lone = lonePoints(rows, definedY);
+    if (!lone.length) return;
+    overlay.push(
+      Plot.dot(lone, {
+        x: xField,
+        y: "_y",
+        fill: "series",
+        r: strokeWidth * 1.5,
+        className: LONE_POINT_CLASS,
+        ...clipOpt,
+      }),
+    );
+    loneSeriesOrder.push(...lone.map((r) => r.series));
+  };
+
   for (const tier of tiers) {
     const dashedData = tier.rows.filter((r) => dashedNames.has(r.series));
     const solidData = tier.rows.filter((r) => !dashedNames.has(r.series));
@@ -202,6 +248,7 @@ export function buildLineMarks(
         }),
       );
       seriesOrder.push(...encounterOrder(dashedData));
+      pushLoneDots(dashedData, tier.dashedWidth);
     }
     // Projected-run split (task 12): a per-row `_projected` flag (spec.projected_field) splits
     // ONLY the solid group into maximal actual/projected runs per series, so the projected date
@@ -245,6 +292,7 @@ export function buildLineMarks(
         );
         seriesOrder.push(...encounterOrder(actualRows, "_seg"));
       }
+      pushLoneDots(solidData, tier.solidWidth);
     } else if (solidData.length) {
       overlay.push(
         Plot.line(solidData, {
@@ -258,6 +306,7 @@ export function buildLineMarks(
         }),
       );
       seriesOrder.push(...encounterOrder(solidData));
+      pushLoneDots(solidData, tier.solidWidth);
     }
   }
 
@@ -295,6 +344,9 @@ export function buildLineMarks(
   // marks (so their paths sort later in DOM order) and assemble-plot.ts's tagging loop bounds by
   // `i < seriesOrder.length`, leaving those later indices untouched by this entry.
   const tagging = [{ selector: 'g[aria-label="line"] path', seriesOrder }];
+  if (loneSeriesOrder.length) {
+    tagging.push({ selector: `.${LONE_POINT_CLASS} circle`, seriesOrder: loneSeriesOrder });
+  }
   // Shade fills get data-series too, so legend hover/pin/dim covers them with no extra wiring.
   if (shadeSeriesOrder.length) {
     tagging.push({

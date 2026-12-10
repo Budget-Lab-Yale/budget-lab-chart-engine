@@ -104,6 +104,47 @@ export function gridAndYLabels(
   return marks;
 }
 
+/** A Plot `render` transform for a row of centred tick labels along x: a label whose estimated box
+ *  (`measuredLabelWidth`, centred on its tick) crosses the svg's right edge anchors `end`, its end on
+ *  that edge. Only the last tick sits that close to the edge, so in practice only it moves, and by the
+ *  least that keeps it inside rather than ending at its own tick, which would run it into its
+ *  neighbour. Runs inside Plot's render, so the live chart and the PNG export (which re-renders the
+ *  spec) both get it; a row that fits is left exactly as Plot drew it. The LEFT edge is deliberately
+ *  not handled: a single chart's left margin is at least TBL_MARGIN_LEFT (or the category gutter), so
+ *  no tick label reaches it, and the only svgs whose left edge a label crosses are the non-leftmost
+ *  panes of a figure, where that edge is interior and the label spills into the gap between panes,
+ *  centred on its tick as it should be. (A pane cannot tell its interior RIGHT edge from the figure's,
+ *  so a label crossing it moves in too.) */
+export function keepTickLabelsInside(fontSize: number = TBL.size.axis) {
+  return function (
+    this: unknown,
+    index: ArrayLike<number>,
+    scales: unknown,
+    values: { text?: ArrayLike<unknown> },
+    dimensions: { width: number },
+    context: unknown,
+    next: (...args: unknown[]) => SVGGElement | null,
+  ): SVGGElement | null {
+    const g = next(index, scales, values, dimensions, context);
+    if (!g) return g;
+    const groupX = Number(/translate\(([-\d.e]+)/.exec(g.getAttribute("transform") ?? "")?.[1] ?? 0);
+    const width = dimensions.width;
+    Array.from(g.querySelectorAll("text")).forEach((t, j) => {
+      const m = /translate\(([-\d.e]+)/.exec(t.getAttribute("transform") ?? "");
+      if (!m) return;
+      const own = Number(m[1]);
+      const i = index[j] as number;
+      const text = values.text != null ? String(values.text[i] ?? "") : (t.textContent ?? "");
+      const half = measuredLabelWidth(text, fontSize) / 2;
+      const x = own + groupX;
+      if (!(x + half > width)) return;
+      t.setAttribute("text-anchor", "end");
+      t.setAttribute("transform", (t.getAttribute("transform") as string).replace(m[0], `translate(${width - groupX}`));
+    });
+    return g;
+  };
+}
+
 // X-axis tick labels (numeric): left-anchored at each tick, just below the bottom
 // gridline. `ticks` is Plot's: the tick values, or a target count (`xAxisPolicy.tickCount`).
 export function tblXAxis(
@@ -123,6 +164,7 @@ export function tblXAxis(
       fontWeight: 500,
       tickFormat: xTickFormat,
       ...(ticks ? { ticks } : {}),
+      render: keepTickLabelsInside(),
     }),
   ];
 }
@@ -350,8 +392,55 @@ export function tblTemporalXAxis(
 /** How categorical band labels are laid out to avoid collision, in escalating order:
  *  - "single": one horizontal line (default);
  *  - "wrap":   multi-WORD labels break onto two lines (single-word labels stay one line);
- *  - "rotate": labels turn 45° (last resort, when even wrapped labels would overlap). */
+ *  - "rotate": labels turn 45° (last resort, when even wrapped labels would overlap). A year axis
+ *    (`isYearAxis`) never tilts: in this mode it draws flat and shows every k-th label
+ *    (`yearLabelsShown`), so "rotate" reads "crowded past wrapping" for it. */
 export type BandLabelMode = "single" | "wrap" | "rotate";
+
+/** A category that names a year: a bare `YYYY` or a fiscal `FYYYYY`. */
+const YEAR_CATEGORY = /^(?:FY)?\d{4}$/;
+/** Clear space (px) a year label needs to the next one shown. */
+const YEAR_LABEL_GAP = 4;
+
+/** Whether every category on the axis is a year (`YEAR_CATEGORY`). Such an axis is thinned, never
+ *  tilted, when its labels crowd. */
+export function isYearAxis(categories: string[]): boolean {
+  return categories.length > 0 && categories.every((c) => YEAR_CATEGORY.test(c));
+}
+
+/** The px between adjacent year labels: the band step at the category axes' 0.2 inner and outer
+ *  padding. A categorical line's point scale spaces them wider, so this errs towards clearing. */
+function yearLabelPitch(plotWidth: number, n: number): number {
+  return plotWidth / (n + 0.2);
+}
+
+/** Whether a year axis' labels collide flat: the widest estimated label plus YEAR_LABEL_GAP exceeds
+ *  the pitch. */
+function yearLabelsCrowd(categories: string[], plotWidth: number): boolean {
+  return maxBandLabelWidth(categories) + YEAR_LABEL_GAP > yearLabelPitch(plotWidth, categories.length);
+}
+
+/** Which labels a crowded year axis shows: every k-th from the first, k the smallest step at which
+ *  the shown labels clear (widest label + YEAR_LABEL_GAP), and the last label too when it clears the
+ *  first. The last replaces the stride label before it, which it would meet; it never replaces the
+ *  first. Without a width every label shows. */
+export function yearLabelsShown(categories: string[], plotWidth: number | undefined): boolean[] {
+  const n = categories.length;
+  const shown = new Array<boolean>(n).fill(true);
+  if (!(plotWidth! > 0) || n < 2) return shown;
+  const k = Math.max(1, Math.ceil((maxBandLabelWidth(categories) + YEAR_LABEL_GAP) / yearLabelPitch(plotWidth!, n)));
+  if (k === 1) return shown;
+  for (let i = 0; i < n; i++) shown[i] = i % k === 0;
+  const last = n - 1;
+  if (!shown[last]) {
+    const before = last - (last % k);
+    if (before > 0) {
+      shown[before] = false;
+      shown[last] = true;
+    }
+  }
+  return shown;
+}
 
 export function tblBandXAxis(
   categories: string[],
@@ -362,16 +451,26 @@ export function tblBandXAxis(
    *  line, dot plot) via x-adapter.ts's single-band "x" path — only bar/stacked callers pass true,
    *  so line/dotplot output (out of this task's scope) stays byte-identical. */
   tagCategoryLabels = false,
+  /** The plot's data width (px): a crowded year axis thins to it (`yearLabelsShown`). */
+  plotWidth?: number,
 ): Mark[] {
   const cls = { className: tagCategoryLabels ? CAT_LABEL_CLASS : undefined };
   const textOf = (s: string): string => (mode === "wrap" ? wrapBandLabel(s) : s);
+  // A crowded year axis draws flat and hides the labels it skips. Hidden, not dropped: every
+  // category keeps its <text>, because the hover tagging stamps data-category by index and the
+  // categorical-line crosshair reads each category's centre off its label.
+  const thinYears = mode === "rotate" && isYearAxis(categories);
+  const shown = thinYears ? yearLabelsShown(categories, plotWidth) : [];
+  const byCategory = new Map(categories.map((c, i) => [c, shown[i]]));
+  const hide = <T,>(category: (d: T) => string) =>
+    shown.includes(false) ? { fillOpacity: { value: (d: T) => (byCategory.get(category(d)) ? 1 : 0), scale: null } } : {};
   // Per-mode layout props. Rotated labels are CENTER-anchored and turned 45° (counter-clockwise,
   // reading bottom-left → top-right): center-anchoring keeps each label's bounding-box center on
   // its tick — so the categorical-line crosshair, which reads label centers, stays accurate —
   // while the turn shrinks the horizontal footprint to avoid collisions. Wrapped labels stack
   // two lines downward from the axis (lineAnchor "top"). `dy` clears the axis in each case.
   const modeProps =
-    mode === "rotate"
+    mode === "rotate" && !thinYears
       ? { rotate: -45, textAnchor: "middle" as const, dy: rotatedLabelDy(categories) }
       : mode === "wrap"
         ? { textAnchor: "middle" as const, lineAnchor: "top" as const, dy: 9 }
@@ -391,6 +490,7 @@ export function tblBandXAxis(
         fontSize: TBL.size.axis,
         fontWeight: 500,
         ...modeProps,
+        ...hide((d: { c: string }) => d.c),
         ...cls,
       }),
     ];
@@ -409,6 +509,7 @@ export function tblBandXAxis(
       fontSize: TBL.size.axis,
       fontWeight: 500,
       ...modeProps,
+      ...hide((d: string) => d),
       ...cls,
     }),
   ];
@@ -454,9 +555,12 @@ export function wrapBandLabel(label: string): string {
 /** Choose the band-label layout for the available width. Labels are centered on their ticks, so
  *  adjacent labels collide when a label is wider than its per-category slot (`plotWidth / n`).
  *  When that happens, prefer wrapping multi-word labels to two lines; only rotate if even the
- *  wrapped labels would overlap. <2 categories or non-positive width → "single". */
+ *  wrapped labels would overlap. A year axis (`isYearAxis`) skips wrapping and is "rotate" — drawn
+ *  flat and thinned — once its labels crowd (`yearLabelsCrowd`). <2 categories or non-positive
+ *  width → "single". */
 export function bandLabelMode(categories: string[], plotWidth: number): BandLabelMode {
   if (categories.length < 2 || !(plotWidth > 0)) return "single";
+  if (isYearAxis(categories)) return yearLabelsCrowd(categories, plotWidth) ? "rotate" : "single";
   const step = plotWidth / categories.length;
   if (maxBandLabelWidth(categories) <= step) return "single";
   const wrappedMax = Math.max(...categories.map(wrappedLabelWidth));
@@ -468,12 +572,13 @@ function rotatedLabelDy(categories: string[]): number {
   return Math.round(maxBandLabelWidth(categories) * 0.355 + 12);
 }
 
-/** Bottom margin to fit each band-label layout (vs the ~22px single-line default). */
+/** Bottom margin to fit each band-label layout (vs the ~22px single-line default). A year axis in
+ *  "rotate" mode draws flat (see tblBandXAxis), so it takes the single-line margin. */
 export function bandLabelMarginBottom(categories: string[], mode: BandLabelMode): number {
   // A 45° label drops by ~sin(45)·width below the axis; reserve that (plus a little padding) so it
   // isn't clipped by the frame. Cap high enough for realistic long labels (~24 chars) — beyond that
   // the author should shorten the category or rely on pane titles rather than have a giant margin.
-  if (mode === "rotate") return Math.round(Math.min(120, 18 + maxBandLabelWidth(categories) * 0.71));
+  if (mode === "rotate" && !isYearAxis(categories)) return Math.round(Math.min(120, 18 + maxBandLabelWidth(categories) * 0.71));
   if (mode === "wrap") return 36; // room for a second line
   return 22;
 }
