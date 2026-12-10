@@ -34,6 +34,7 @@ import { TBL } from "../engine/theme";
 import { tokens } from "../theme/tokens";
 import { hasMath, hasBreak, renderRichSvgText, richToPlain, richWidth, splitBreaks } from "./richtext";
 import { CELL_UNDERLINE, cellFillOf, cellSignOnFill } from "./cell-styles";
+import { ownValue } from "../spec/own-key";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -107,6 +108,9 @@ type MarkerGeometry = { size: number; rise: number };
 const CELL_MARKER: MarkerGeometry = { size: BODY_FONT * 0.7, rise: BODY_FONT / 3 + 1 };
 // The footnote list's marker, as the live list's <sup> (see layout.ts).
 const LIST_MARKER: MarkerGeometry = { size: FOOTNOTE_MARKER_SIZE, rise: FOOTNOTE_MARKER_RISE };
+// A column header's or the corner's marker (header_footnotes, corner_footnote): `.tbl-table sup`
+// under the 12 px header, by the cell marker's rule.
+const HEADER_MARKER: MarkerGeometry = { size: HEADER_FONT * 0.7, rise: HEADER_FONT / 3 + 1 };
 
 /** A footnote marker as a superscript <tspan>, shared by the cells and the footnote list. With `at`
  *  it is placed on that line (x optional, so it can continue the text): its y is the line's
@@ -121,6 +125,29 @@ function markerTspan(doc: Document, marker: string, g: MarkerGeometry, at?: { x?
   if (!at) ts.setAttribute("dy", String(-g.rise));
   ts.textContent = marker;
   return ts;
+}
+
+/** A heading marker (header_footnotes, row_footnotes, corner_footnote) after the label `target`
+ *  drew. `drawn` is that <text>'s last line and `baseline` that line's baseline. After plain text the
+ *  marker continues the text, rising by dy; after rich text (math or a `\\`) it is placed right of
+ *  the last line's measured width, as appendFootnoteMarker places a cell's. */
+function appendHeadingMarker(
+  doc: Document,
+  target: SVGElement,
+  marker: string,
+  g: MarkerGeometry,
+  at: { drawn: string; x: number; anchor: "start" | "middle" | "end"; baseline: number; weight: number; size: number },
+  measure: Measure,
+): void {
+  let place: { x: number; y: number } | undefined;
+  if (hasMath(at.drawn) || hasBreak(at.drawn)) {
+    const segs = splitBreaks(at.drawn);
+    const w = richWidth(segs[segs.length - 1]!, at.size, at.weight, measure);
+    const start = at.anchor === "middle" ? at.x - w / 2 : at.anchor === "end" ? at.x - w : at.x;
+    // renderRichSvgText's line height is the font size + 3.
+    place = { x: start + w, y: at.baseline + (segs.length - 1) * (at.size + 3) };
+  }
+  target.appendChild(markerTspan(doc, marker, g, place));
 }
 
 /** The footnote list as SVG: one <text> per line of `lines` (footnoteListLines), the first
@@ -325,6 +352,13 @@ export function renderTableSvg(
             }),
           );
         }
+        // header_footnotes: the marker follows the label's last line (the bottom line).
+        const headMarker = leaf ? ownValue(spec?.header_footnotes, leaf.lastValue) : undefined;
+        if (headMarker) {
+          appendHeadingMarker(doc, headerG.lastChild as SVGElement, headMarker, HEADER_MARKER, {
+            drawn: lines[lines.length - 1] ?? "", x: hx, anchor, baseline: leafLabelBottom, weight: 700, size: HEADER_FONT,
+          }, measure);
+        }
         if (leaf?.sublabel != null) {
           headerG.appendChild(
             drawText(hx, sublabelBaseline, leaf.sublabel, {
@@ -364,17 +398,24 @@ export function renderTableSvg(
       }
     }
   }
-  // Stub corner label (stub_header), left-aligned and bottom-aligned with the leaf headers.
-  if (model.stubHeader) {
+  // Stub corner label (stub_header), left-aligned and bottom-aligned with the leaf headers, then
+  // its corner_footnote marker (drawn alone when there is no label).
+  const cornerMarker = spec?.corner_footnote;
+  if (model.stubHeader || cornerMarker) {
     const cornerLines = breakLineCount(model.stubHeader);
-    headerG.appendChild(
-      drawText(PAD_X, leafLabelBottom - (cornerLines - 1) * HEADER_LINE_HEIGHT, model.stubHeader, {
-        anchor: "start",
-        weight: 700,
-        fill: TBL.color.heading,
-        size: HEADER_FONT,
-      }),
-    );
+    const cornerTop = leafLabelBottom - (cornerLines - 1) * HEADER_LINE_HEIGHT;
+    const corner = drawText(PAD_X, cornerTop, model.stubHeader, {
+      anchor: "start",
+      weight: 700,
+      fill: TBL.color.heading,
+      size: HEADER_FONT,
+    });
+    if (cornerMarker) {
+      appendHeadingMarker(doc, corner, cornerMarker, HEADER_MARKER, {
+        drawn: model.stubHeader, x: PAD_X, anchor: "start", baseline: cornerTop, weight: 700, size: HEADER_FONT,
+      }, measure);
+    }
+    headerG.appendChild(corner);
   }
   // Inter-tier rules are OFF by default; drawn (in the medium border tone) only when
   // header_tier_rules is enabled, at the actual tier boundaries.
@@ -478,13 +519,21 @@ export function renderTableSvg(
 
     // Stub label, left-aligned, indented by level. Wrapped onto multiple lines when the layout
     // wrapped it (stub_wrap); otherwise a single line, clipped to the column when capped.
+    // row_footnotes (keyed by the raw label): the marker follows the label's last line.
     const stubLines = entry.stubLines;
+    const rowMarker = ownValue(spec?.row_footnotes, row.stubPath[row.stubPath.length - 1] ?? "");
     if (stubLines && stubLines.length > 1) {
       const blockH = (stubLines.length - 1) * STUB_LINE_HEIGHT;
       const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
       for (const el2 of drawLines(stubLines, stubX, firstBaseline, STUB_LINE_HEIGHT, {
         anchor: "start", weight: stubWeight, fill: rowFill, size: BODY_FONT, ...italic,
       })) rg.appendChild(el2);
+      if (rowMarker) {
+        appendHeadingMarker(doc, rg.lastChild as SVGElement, rowMarker, CELL_MARKER, {
+          drawn: stubLines[stubLines.length - 1]!, x: stubX, anchor: "start", weight: stubWeight, size: BODY_FONT,
+          baseline: firstBaseline + blockH,
+        }, measure);
+      }
     } else {
       const st = drawText(stubX, baseY, row.label, {
         anchor: "start",
@@ -493,6 +542,11 @@ export function renderTableSvg(
         size: BODY_FONT,
         ...italic,
       });
+      if (rowMarker) {
+        appendHeadingMarker(doc, st, rowMarker, CELL_MARKER, {
+          drawn: row.label, x: stubX, anchor: "start", baseline: baseY, weight: stubWeight, size: BODY_FONT,
+        }, measure);
+      }
       if (clipStub) st.setAttribute("clip-path", "url(#tbl-stub-clip)");
       rg.appendChild(st);
     }

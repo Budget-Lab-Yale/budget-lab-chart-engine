@@ -1923,6 +1923,29 @@ around it: `{ logo, source, note, downloads }`, each a boolean, each shown unles
 Image button exports exactly what it would without the option, logo, note and source included.
 `test/screen-chrome.test.ts` gates this section.
 
+#### `mountTable`
+
+`mountTable(container, { spec, rows, ... })` mounts a table card and returns its teardown. Besides
+`eyebrow`, `downloadName` and `screenChrome` (above), it takes two live-only options:
+
+- `onRender(ctx)` is called after every draw of the table, and a bubbling `tbl-render` CustomEvent
+  with the same `detail` is dispatched from the card root, as with `mountChart`'s `onRender`, so a
+  published page can listen without a callback. `ctx` is `{ table, phase, rebuilt }`. `table` is
+  every `<table>` on screen, one per pane, in order. `phase` is `"mount"` (once, one microtask after
+  `mountTable` returns), `"resize"` (the card's width changed; a card with no width draws nothing
+  and fires nothing), `"fonts"` (the page's webfonts finished loading, for a table with
+  `column_width` and wrapping cells: text cells, or `column_wrap`), `"sort"` (a click on a sortable
+  header) or `"collapse"` (a group's caret, or the Collapse-all button). `rebuilt` is `true` when
+  the draw replaced the `<table>` elements with new ones, so anything a host added to the old ones
+  is gone, and `false` when it kept them: a resize or font load that left the layout as it was, a
+  sort (rows move in place) or a collapse (rows hide in place). After the teardown has been called
+  nothing fires, including a `"mount"` call still waiting on its microtask.
+- `headingLevel` (`2` to `6`) makes the title an `h<n>` instead of the default `h3`, and on a
+  multi-pane table makes each pane title an `h<n+1>` (`h6` at most) instead of a `<div>`. Any other
+  value throws at mount.
+
+`test/table-notes-hook.test.ts` gates this section.
+
 #### `downloadRows`
 
 `MountOptions.downloadRows` sets what the chart card's Data button serves in place of the mounted
@@ -1999,7 +2022,7 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 |---|---|---|
 | `figure-card` | the card root `<div>` | chart and table |
 | `figure-titlebar` | `<div>` holding the title and the logo | chart and table |
-| `figure-title` | the title `<h3>` | chart and table |
+| `figure-title` | the title `<h3>`; on a table mounted with `headingLevel`, the `h<n>` it names | chart and table |
 | `figure-subtitle` | the subtitle `<p>` | chart and table with a subtitle |
 | `figure-logo` | `<div>` holding the logo `<svg>` | chart and table; absent when `MountOptions.screenChrome.logo` is `false` |
 | `figure-meta` | `<div>` holding the note, source and downloads | chart and table; absent when there is no note, source or downloads to draw (for instance `screenChrome` setting `note`, `source` and `downloads` all `false`) |
@@ -2047,6 +2070,9 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `tbl-table-cell-underline` | the `<span>` holding the figure inside an `is-cell-underline` cell | wherever `is-cell-underline` is |
 | `tbl-table-pane-subtitle` | the `<div>` holding a pane's subtitle, in that pane | a multi-pane table with `pane_subtitles` |
 | `tbl-pane-footnotes` | added to the `tbl-table-footnotes` `<div>` holding a pane's own footnote list, in that pane; the figure-level list does not carry it | a multi-pane table whose `footnotes` give that pane a map |
+| `tbl-table-footnotes` | the `<div>` holding a footnote list: one `<div>` per note, with the id its markers link to | a table with footnotes |
+| `tbl-pane-title` | a pane's title: a `<div>`, or with `headingLevel` the heading one level below the title | a multi-pane table, each pane with a non-empty title |
+| `tbl-visually-hidden` | the `<caption>` first in each `<table>` | table |
 
 A paned table carries the table classes in each pane.
 
@@ -2200,7 +2226,23 @@ so `▲ Income` and `estates °` never wrap apart. Text without those glyphs is 
 | `emphasis_column` | string | CSV column holding a per-cell emphasis flag (`yes`/`1`/`true`). A column the data lacks is a validation error. |
 | `footnotes` | object | `{ <key>: "text" }` (e.g. `{ a: "revised" }`); rendered as a list below the table. On a multi-pane table (`pane`) a value may instead be a map, `{ <paneValue>: { <key>: "text" } }`: that pane's notes are listed directly under that pane, on screen and in the PNG export, so two panes can give the same key different text. Plain `"text"` entries are listed once, below the last pane. A key that is both a plain entry and a key inside a per-pane map is a validation error naming the key and the pane. A map for a pane the table does not draw (one left out of `pane_order`) is not listed. On a table without `pane` the per-pane maps are ignored, and only the plain `"text"` entries are listed. |
 | `footnote_column` | string | CSV column holding per-cell footnote keys (space- or comma-separated). A column the data lacks is a validation error. |
+| `header_footnotes` | object | `{ <leafKey>: "<markers>" }` (e.g. `{ "2001": "1,3" }`) — footnote markers drawn after a column header's label, as a cell's markers are drawn, on screen and in the PNG export. Keyed like the `column_width` map; on a multi-pane table it marks that column in every pane. A key no column has does nothing. |
+| `row_footnotes` | object | `{ <rowValue>: "<markers>" }` — footnote markers drawn after a row's label, on screen and in the PNG export. Keyed by the raw CSV row label, as `row_styles` is; with row groups it marks every row with that label. |
+| `corner_footnote` | string | Footnote markers drawn after the top-left corner label (`stub_header`), or alone in the corner without one, on screen and in the PNG export; on a multi-pane table, in every pane's corner. |
 | `group_notes` | object | `{ <groupValue>: "note" }` — an italic note under a row-group heading. |
+
+**Marker links and the caption (on screen only).** On screen a footnote marker, in a cell, a column
+header, a row label or the corner, links to its note: each marker of a run such as `1,3` or `1 x`
+becomes `<a href="#<prefix>-note-<marker>" aria-label="Note <marker>">` (the id percent-encoded in
+the `href`), and each line of a footnote list carries the id `<prefix>-note-<marker>`. `<prefix>` is
+unique to the mount, so two tables mounted on one page do not share an id. A pane's own notes (a per-pane `footnotes` map) take the prefix
+`<prefix>-p<n>`, `n` counting the drawn panes from 0, and a marker in that pane links to its pane's
+note, or else to the figure-level note. A marker with no note listed stays plain text, and so does one in a
+sortable column's header, which sits inside the sort button. A linked marker looks like the plain
+marker, and underlines on hover. Every `<table>` starts with a visually hidden `<caption>` (class
+`tbl-visually-hidden`) holding the figure title; on a multi-pane table, the figure title, an em dash
+and the pane title (the figure title alone for a pane whose title is empty). The PNG export draws
+markers as text and has no caption.
 
 ### Cell styles
 

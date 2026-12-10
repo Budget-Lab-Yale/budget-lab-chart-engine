@@ -1210,6 +1210,26 @@ td.is-neg {
   line-height: 0;
   color: var(--tbl-text-muted);
 }
+/* A marker linked to its note (mount.ts) looks as the plain marker did. */
+.tbl-table sup > a {
+  color: inherit;
+  text-decoration: none;
+}
+.tbl-table sup > a:hover { text-decoration: underline; }
+
+/* The <caption> naming each table, for assistive technology only: the title above prints it. It
+   stays in flow, 1px tall with a -1px margin, so it takes no room: taken out of flow (absolute or
+   fixed), it moved the first body row of a border-collapse table by half a pixel in Chromium. */
+.tbl-visually-hidden {
+  height: 1px;
+  margin: 0 0 -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 /* ---- Inline math: sub/superscripts + stacked sub+super ---- */
 /* Math scripts (from \( … \) markup) inherit the cell's text color — overriding the muted

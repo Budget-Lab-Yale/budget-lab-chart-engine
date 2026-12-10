@@ -23,17 +23,74 @@ export function bodyRowOf(tr: Element): BodyRow | undefined {
 
 /** Fill the live footnote list: one line per footnote, a <sup> marker then the text, with math and
  *  `\\` breaks rendered as the rest of the table renders them (the PNG draws the same footnote with
- *  renderFootnoteLinesSvg). A footnote with neither keeps its single text node. */
-export function fillFootnoteListHtml(block: HTMLElement, footnotes: Iterable<{ marker: string; text: string }>, doc: Document): void {
+ *  renderFootnoteLinesSvg). A footnote with neither keeps its single text node. With `idPrefix` each
+ *  line gets the id `noteId(idPrefix, marker)`, the target of linkFootnoteMarkers' links. */
+export function fillFootnoteListHtml(
+  block: HTMLElement,
+  footnotes: Iterable<{ marker: string; text: string }>,
+  doc: Document,
+  idPrefix?: string,
+): void {
   block.replaceChildren();
   for (const fn of footnotes) {
     const line = doc.createElement("div");
+    if (idPrefix != null) line.id = noteId(idPrefix, fn.marker);
     const sup = doc.createElement("sup");
     sup.textContent = fn.marker;
     line.appendChild(sup);
     appendRichHtml(line, ` ${fn.text}`, doc);
     block.appendChild(line);
   }
+}
+
+/** The id of a footnote list line: `<prefix>-note-<marker>`. */
+export function noteId(prefix: string, marker: string): string {
+  return `${prefix}-note-${marker}`;
+}
+
+/** Turn each footnote marker in `table` (a `<sup>` with no class: a cell's, a column header's, a row
+ *  label's or the corner's) into links to its notes. A marker run such as `1,3` or `1 a` keeps its
+ *  text; each marker `idOf` knows becomes `<a href="#id" aria-label="Note m">m</a>`, and one it does
+ *  not know stays text. A marker inside a `<button>` (a sortable column's header) is left as text, as a
+ *  link cannot sit in a button. Live only: the PNG draws markers as text. */
+export function linkFootnoteMarkers(table: HTMLTableElement, idOf: (marker: string) => string | undefined): void {
+  const doc = table.ownerDocument;
+  for (const sup of Array.from(table.querySelectorAll("sup:not([class])"))) {
+    if (sup.closest("button") || sup.childElementCount > 0) continue;
+    const text = sup.textContent ?? "";
+    const parts = text.split(/([\s,]+)/);
+    if (!parts.some((m) => m !== "" && idOf(m) != null)) continue;
+    sup.replaceChildren();
+    for (const part of parts) {
+      const id = part === "" ? undefined : idOf(part);
+      if (id == null) {
+        if (part !== "") sup.appendChild(doc.createTextNode(part));
+        continue;
+      }
+      const a = doc.createElement("a");
+      a.href = `#${encodeURIComponent(id)}`;
+      a.setAttribute("aria-label", `Note ${part}`);
+      a.textContent = part;
+      sup.appendChild(a);
+    }
+  }
+}
+
+/** A footnote marker as a cell draws it: a bare `<sup>` (styled by `.tbl-table sup`). */
+function markerSup(doc: Document, marker: string): HTMLElement {
+  const sup = doc.createElement("sup");
+  sup.textContent = marker;
+  return sup;
+}
+
+/** The visually hidden `<caption>` naming a table, first in it. Nothing for empty text. */
+export function captionTable(table: HTMLTableElement, text: string): void {
+  if (!text) return;
+  const doc = table.ownerDocument;
+  const cap = doc.createElement("caption");
+  cap.className = "tbl-visually-hidden";
+  cap.textContent = text;
+  table.insertBefore(cap, table.firstChild);
 }
 
 /**
@@ -116,6 +173,7 @@ export function renderTableHtml(
       cornerTh.className = "tbl-table-stub-header";
       cornerTh.classList.add("is-header-bottom");
       appendRichHtml(cornerTh, model.stubHeader, doc);
+      if (spec?.corner_footnote) cornerTh.appendChild(markerSup(doc, spec.corner_footnote));
       tr.appendChild(cornerTh);
     }
 
@@ -142,6 +200,9 @@ export function renderTableHtml(
       // table cell drops its `table-cell` box and breaks column alignment.
       const spannerRules = spec?.spanner_rules !== false;
       const clamp = headerMaxLines != null && hCell.leafKey != null;
+      // header_footnotes: a leaf header's marker follows its label (inside a clamp, so it stays on
+      // the label's last line).
+      const headMarker = leafForCell ? ownValue(spec?.header_footnotes, leafForCell.lastValue) : undefined;
       if (hCell.colSpan > 1 && spannerRules) {
         th.classList.add("is-spanner");
         const inner = doc.createElement("span");
@@ -153,9 +214,11 @@ export function renderTableHtml(
         inner.className = "tbl-table-header-clamp";
         inner.style.setProperty("--tbl-header-lines", String(headerMaxLines));
         appendRichHtml(inner, hCell.text, doc);
+        if (headMarker) inner.appendChild(markerSup(doc, headMarker));
         th.appendChild(inner);
       } else {
         appendRichHtml(th, hCell.text, doc);
+        if (headMarker) th.appendChild(markerSup(doc, headMarker));
       }
 
       // If this is a leaf-bottom cell (has leafKey) and the leaf has a sublabel, append it
@@ -272,13 +335,17 @@ export function renderTableHtml(
       // block) — auto-sized / stub_min_width columns are sized to fit, so clipping them would cut
       // text on sub-pixel measurement differences. Mirrors the SVG, which also clips only for a
       // fixed stub_width.
+      // row_footnotes, keyed by the raw label: the marker follows the label (inside a clip).
+      const rowMarker = ownValue(spec?.row_footnotes, row.stubPath[row.stubPath.length - 1] ?? "");
       if (!stubWrap && spec?.stub_width != null) {
         const clip = doc.createElement("span");
         clip.className = "tbl-table-stub-clip";
         appendRichHtml(clip, row.label, doc);
+        if (rowMarker) clip.appendChild(markerSup(doc, rowMarker));
         stubTh.appendChild(clip);
       } else {
         appendRichHtml(stubTh, row.label, doc);
+        if (rowMarker) stubTh.appendChild(markerSup(doc, rowMarker));
       }
 
       tr.appendChild(stubTh);

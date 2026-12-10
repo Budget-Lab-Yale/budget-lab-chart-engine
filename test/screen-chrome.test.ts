@@ -20,6 +20,7 @@ import { mountTable } from "../src/table/mount";
 import { buildExportSvg, exportChartPng } from "../src/embed/export-png";
 import { buildTableExportSvg, exportTablePng } from "../src/embed/export-table-png";
 import { CARD_FIXTURES, LINE_SPEC, LINE_ROWS, TABLE_SPEC, TABLE_ROWS } from "./helpers/card-chrome-fixtures";
+import { withoutTableLiveAdditions as pre123 } from "./helpers/table-live-additions";
 import type { TableSpec } from "../src/spec/table-types";
 
 const FIXTURE_DIR = join(__dirname, "fixtures", "card-chrome");
@@ -32,15 +33,17 @@ afterEach(() => {
 });
 
 // Runs first in this file, so each mount sees the same module state as when the baseline was taken.
+// A table card is compared less what 1.23 adds to every live table (pre123: the hidden caption,
+// marker links and note ids, CONFIG-SPEC "Marker links and the caption").
 describe("screenChrome absent: the card is byte-identical to the 1.21 card", () => {
   for (const f of CARD_FIXTURES) {
     it(`${f.name}: no option`, () => {
-      expect(f.mount().innerHTML + "\n").toBe(baseline(f.name));
+      expect(pre123(f.mount()) + "\n").toBe(baseline(f.name));
     });
     it(`${f.name}: every flag true, or an empty object`, () => {
-      expect(f.mount({ screenChrome: {} }).innerHTML + "\n").toBe(baseline(f.name));
+      expect(pre123(f.mount({ screenChrome: {} })) + "\n").toBe(baseline(f.name));
       expect(
-        f.mount({ screenChrome: { logo: true, source: true, note: true, downloads: true } }).innerHTML + "\n",
+        pre123(f.mount({ screenChrome: { logo: true, source: true, note: true, downloads: true } })) + "\n",
       ).toBe(baseline(f.name));
     });
   }

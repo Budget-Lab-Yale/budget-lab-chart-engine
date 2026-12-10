@@ -564,6 +564,31 @@ describe("DOM contract: table classes", () => {
     const figure = Array.from(c.querySelectorAll(".tbl-table-footnotes")).find((d) => d.textContent!.includes("Figure note."))!;
     expect(figure.classList.contains("tbl-pane-footnotes")).toBe(false);
   });
+  it("tbl-table-footnotes is a div with one div per note, carrying the id its markers link to", () => {
+    const c = panes();
+    for (const list of Array.from(c.querySelectorAll(".tbl-table-footnotes"))) {
+      expect(list.tagName).toBe("DIV");
+      for (const line of Array.from(list.children)) {
+        expect(line.tagName).toBe("DIV");
+        expect(line.id).toMatch(/-note-/);
+      }
+    }
+  });
+  it("tbl-pane-title is a div per titled pane, or with headingLevel the heading one level below the title", () => {
+    const c = panes();
+    expect(Array.from(c.querySelectorAll(".tbl-pane-title")).map((e) => e.tagName)).toEqual(["DIV", "DIV"]);
+    const h = host();
+    mountTable(h, { spec: PANE_SPEC, rows: PANE_ROWS, headingLevel: 2 });
+    expect(el(h, "h2", "figure-title")).not.toBeNull();
+    expect(Array.from(h.querySelectorAll(".tbl-pane-title")).map((e) => e.tagName)).toEqual(["H3", "H3"]);
+  });
+  it("tbl-visually-hidden is the caption first in each table", () => {
+    const c = panes();
+    for (const tb of Array.from(c.querySelectorAll("table.tbl-table"))) {
+      expect(tb.firstElementChild!.tagName).toBe("CAPTION");
+      expect(tb.firstElementChild!.className).toBe("tbl-visually-hidden");
+    }
+  });
 });
 
 describe("DOM contract: conditions on the documented classes", () => {
