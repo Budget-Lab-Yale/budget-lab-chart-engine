@@ -11,8 +11,12 @@ import type { ChartSpec, XAxisMarker, XAxisBand, YAxisMarker, PointCallout, Valu
  *  file: it is not on ChartSpec, and the schema rejects it. */
 export type InternalXMarker = XAxisMarker & { _block?: string };
 
+/** An xAxis marker as resolved: `x` always a string. A spec may write a number (`x: 5`);
+ *  resolveAnnotations turns it into `String(x)`, so every reader downstream sees one form. */
+export type ResolvedXMarker = XAxisMarker & { x: string };
+
 export interface ResolvedAnnotations {
-  xAxis: XAxisMarker[];
+  xAxis: ResolvedXMarker[];
   yAxis: YAxisMarker[];
   bands: XAxisBand[];
   points: PointCallout[];
@@ -20,8 +24,13 @@ export interface ResolvedAnnotations {
 
 export function resolveAnnotations(spec: ChartSpec): ResolvedAnnotations {
   const a = spec.annotations;
+  const xAxis = a?.xAxis ?? spec.xAxisPolicy?.markers ?? [];
   return {
-    xAxis: a?.xAxis ?? spec.xAxisPolicy?.markers ?? [],
+    // A list with no numeric `x` is returned as is (same array), so a spec written before numeric
+    // `x` was accepted resolves exactly as it did.
+    xAxis: xAxis.every((m): m is ResolvedXMarker => typeof m.x === "string")
+      ? xAxis
+      : xAxis.map((m) => ({ ...m, x: String(m.x) })),
     yAxis: a?.yAxis ?? spec.yAxisPolicy?.markers ?? [],
     bands: a?.bands ?? spec.xAxisPolicy?.bands ?? [],
     points: a?.points ?? [],
@@ -69,7 +78,7 @@ export function xMarkerLabel(m: XAxisMarker, group?: GroupDigits): string {
   if (!m.label) return "";
   const xNum = Number(m.x);
   const fmt = m.value_format != null && Number.isFinite(xNum) ? m.value_format : undefined;
-  const raw = group ? () => group(String(m.x)) : () => m.x;
+  const raw = group ? () => group(String(m.x)) : () => String(m.x);
   return substituteValueToken(m.label, xNum, fmt, raw, group);
 }
 

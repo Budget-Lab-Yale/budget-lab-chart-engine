@@ -22,6 +22,9 @@ const FORMAT_RULE = {
 
 const COLUMN_ALIGN = { type: "string", enum: ["left", "center", "right"] } as const;
 
+/** The named cell styles (table-types.ts CellStyle). */
+const CELL_STYLE = { type: "string", enum: ["italic", "underline", "fill-1", "fill-2", "fill-3"] } as const;
+
 const STUB_ITEM = {
   anyOf: [
     { type: "string" },
@@ -147,6 +150,37 @@ export const TABLE_SPEC_SCHEMA = {
         { type: "string" },
         { type: "array", items: { type: "string" } },
       ],
+    },
+    // v1.23 (IRS Data Book). Shape only: the value and data rules live in table/cell-styles.ts.
+    cell_style_column: { type: "string", minLength: 1 },
+    cell_hover_column: { type: "string", minLength: 1 },
+    cell_decimals_column: { type: "string", minLength: 1 },
+    key: {
+      type: "array",
+      items: {
+        anyOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["mark", "text"],
+            properties: { mark: { type: "string", minLength: 1 }, text: { type: "string" } },
+          },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["style", "text"],
+            properties: { style: CELL_STYLE, text: { type: "string" } },
+          },
+        ],
+      },
+    },
+    header_footnotes: { type: "object", additionalProperties: { type: "string" } },
+    row_footnotes: { type: "object", additionalProperties: { type: "string" } },
+    corner_footnote: { type: "string" },
+    chrome: {
+      type: "object",
+      additionalProperties: false,
+      properties: { logo: { type: "boolean" } },
     },
   },
 } as const;

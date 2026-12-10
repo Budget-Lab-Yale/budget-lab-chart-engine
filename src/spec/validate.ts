@@ -40,6 +40,10 @@ import type { RefDomains } from "./data-refs";
 import { ownValue } from "./own-key";
 import { GROUP_KEY_PATTERN } from "./series-groups";
 import { filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "./title";
+import { validateColorScale } from "./color-scale-spec";
+import { validateStatemap } from "./statemap";
+import { validateAnnotationToggles } from "./annotation-toggles";
+import { validateControls } from "./controls";
 
 export interface ValidationResult {
   valid: boolean;
@@ -1167,6 +1171,9 @@ export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   "min_plot_height",
   // Drawn only as a heading in the shape-legend layout, and a timeline has no shape legend.
   "color_legend_title",
+  // v1.23 (IRS Data Book) fields: no timeline behaviour.
+  "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_value_words",
+  "tooltip_text_column", "no_hover_series", "end_labels", "category_legend",
 ];
 
 const TIMELINE_ONLY_COLUMNS = ["end", "label", "description", "date_label"] as const;
@@ -1231,6 +1238,9 @@ export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
   // A treemap shades each group's tiles within a band around the group's colour, so groups on
   // adjacent ramp tiers would share shades.
   "series_ramp",
+  // v1.23 (IRS Data Book) fields: no treemap behaviour.
+  "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_value_words",
+  "tooltip_text_column", "no_hover_series", "end_labels", "category_legend",
 ];
 
 const TREEMAP_ALLOWED_COLUMNS: readonly string[] = ["x", "value", "series"];
@@ -1322,6 +1332,11 @@ const SPEC_RULES: readonly SpecRule[] = [
   seriesRampConflictErrors,
   seriesGroupErrors,
   single(smallMultiplesXRangeError),
+  // v1.23 (IRS Data Book): each feature's rules, in its own module.
+  validateColorScale,
+  validateStatemap,
+  validateAnnotationToggles,
+  validateControls,
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>

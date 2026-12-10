@@ -44,6 +44,7 @@ const MINIMAL: Record<string, Record<string, unknown>> = {
   dumbbell: { xAxisType: "categorical" },
   timeline: { xAxisType: "temporal" },
   treemap: { xAxisType: "categorical" },
+  statemap: { xAxisType: "categorical" },
 };
 const minimal = (chartType: string, extra: object = {}): Record<string, unknown> => ({
   chartType, title: "T", data: "d.csv", ...MINIMAL[chartType], ...extra,

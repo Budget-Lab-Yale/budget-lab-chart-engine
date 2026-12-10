@@ -4,6 +4,7 @@ import structural from "./generated/table-spec-validator.js";
 import type { TableSpec } from "./table-types.js";
 import type { TidyRow } from "../data/index.js";
 import { validateRichText } from "../table/richtext.js";
+import { validateCellStyles } from "../table/cell-styles.js";
 
 const labelOf = (e: string | { label: string }) => (typeof e === "string" ? e : e.label);
 
@@ -188,6 +189,7 @@ export function validateTableData(spec: TableSpec, rows: TidyRow[]) {
     seen.add(key);
   }
   if (spec.stub_depth != null) errors.push(...treeDataErrors(spec, rows));
+  errors.push(...validateCellStyles(spec, rows));
   // Inline-math check on the CSV-derived text that becomes labels and text cells (row/group
   // labels come from the stub columns, column banners from the header columns). Deduped by value.
   const textRoles = [...stubCols, ...spec.header, spec.value];

@@ -14,6 +14,12 @@ export interface FormatRule {
   suffix?: string;
 }
 
+/** A named cell style (`cell_style_column` values, `key[].style`): engine-fixed, never a colour. */
+export type CellStyle = "italic" | "underline" | "fill-1" | "fill-2" | "fill-3";
+
+/** One `key` entry: what a footnote mark or a cell style means. */
+export type KeyEntry = { mark: string; text: string } | { style: CellStyle; text: string };
+
 /** Horizontal alignment for a data column (column_align). */
 export type ColumnAlign = "left" | "center" | "right";
 
@@ -178,4 +184,25 @@ export interface TableSpec {
   source?: string;
   /** Explanatory notes. String or array of strings (each rendered as a paragraph). */
   notes?: string | string[];
+
+  // v1.23 (IRS Data Book) fields. Accepted by the schema; behaviour and rules live in the table
+  // modules (table/cell-styles.ts and the renderers).
+  /** CSV column holding each cell's styles (`CellStyle` values, space-separated). */
+  cell_style_column?: string;
+  /** CSV column holding each cell's hover text. */
+  cell_hover_column?: string;
+  /** CSV column holding each cell's decimals, overriding the format rules. */
+  cell_decimals_column?: string;
+  /** What each footnote mark or cell style means. */
+  key?: KeyEntry[];
+  /** Leaf column key → footnote markers on that column's header. */
+  header_footnotes?: Record<string, string>;
+  /** Row label → footnote markers on that row's label. */
+  row_footnotes?: Record<string, string>;
+  /** Footnote markers on the top-left corner cell. */
+  corner_footnote?: string;
+  chrome?: {
+    /** The live table's logo. */
+    logo?: boolean;
+  };
 }

@@ -28,6 +28,7 @@ const BASES: Record<string, Record<string, unknown>> = {
   dumbbell: { chartType: "dumbbell", xAxisType: "categorical", columns: { category: "c", series: "s", value: "v" } },
   timeline: { chartType: "timeline", xAxisType: "temporal" },
   treemap: { chartType: "treemap", xAxisType: "categorical" },
+  statemap: { chartType: "statemap", xAxisType: "categorical" },
 };
 const base = (type: string) => ({ title: "t", data: "d.csv", ...BASES[type] });
 

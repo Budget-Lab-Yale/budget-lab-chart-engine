@@ -33,7 +33,8 @@ const X_MARKER_ARRAY = {
     additionalProperties: false,
     required: ["x"],
     properties: {
-      x: { type: "string" },
+      // A number reads as String(x) (spec/annotations.ts resolveAnnotations).
+      x: { anyOf: [{ type: "string" }, { type: "number" }] },
       label: { type: "string" },
       value_format: VALUE_FORMAT,
       style: { type: "string", enum: ["dashed", "solid"] },
@@ -45,6 +46,8 @@ const X_MARKER_ARRAY = {
       labelDy: { type: "number" },
       legend: { type: "boolean" },
       facet: { type: "string" },
+      toggle: { type: "string", minLength: 1 },
+      legend_group: { type: "string", minLength: 1 },
     },
   },
 } as const;
@@ -62,6 +65,7 @@ const X_BAND_ARRAY = {
       color: { type: "string" },
       legend: { type: "boolean" },
       rug: { type: "boolean" },
+      toggle: { type: "string", minLength: 1 },
     },
   },
 } as const;
@@ -111,6 +115,7 @@ const POINT_CALLOUT_ARRAY = {
       connector: { type: "boolean" },
       maxWidth: { type: "number", exclusiveMinimum: 0 },
       facet: { type: "string" },
+      toggle: { type: "string", minLength: 1 },
     },
   },
 } as const;
@@ -342,6 +347,170 @@ const CHROME = {
   properties: {
     tooltip: { type: "boolean" },
     valuePills: { type: "boolean" },
+    logo: { type: "boolean" },
+  },
+} as const;
+
+// v1.23 (IRS Data Book) fragments. Shape only: every cross-field rule lives in the feature's own
+// validator (spec/color-scale-spec.ts, statemap.ts, annotation-toggles.ts, controls.ts).
+
+/** The hues with a tonal scale: `series_ramp`, `color_scale.hue` and `color_scale.hues`. */
+const RAMP_HUE = {
+  type: "string",
+  enum: ["blue", "amber", "violet", "green", "red", "rose", "russet", "purple", "pink", "yellow", "brown", "grey", "gray"],
+} as const;
+
+const COLOR_SCALE = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    type: { type: "string", enum: ["sequential", "diverging"] },
+    hue: RAMP_HUE,
+    hues: { type: "array", items: RAMP_HUE, minItems: 2, maxItems: 2 },
+    midpoint: { type: "number" },
+    classes: { anyOf: [{ type: "integer", minimum: 3, maximum: 7 }, { const: "continuous" }] },
+    breaks: {
+      anyOf: [
+        { type: "string", enum: ["quantile", "equal"] },
+        { type: "array", items: { type: "number" }, minItems: 1 },
+      ],
+    },
+  },
+} as const;
+
+const MAP = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    layout: { type: "string", enum: ["tiles", "outline"] },
+    columns: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        state: { type: "string", minLength: 1 },
+        value: { type: "string", minLength: 1 },
+        note: { type: "string", minLength: 1 },
+      },
+    },
+    labels: {
+      type: "array",
+      maxItems: 3,
+      items: {
+        anyOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["pick"],
+            properties: {
+              pick: { type: "string", enum: ["highest", "lowest"] },
+              text: { type: "string" },
+            },
+          },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["state", "text"],
+            properties: {
+              state: { type: "string", minLength: 1 },
+              text: { type: "string" },
+            },
+          },
+        ],
+      },
+    },
+    color_scale: COLOR_SCALE,
+  },
+} as const;
+
+const ANNOTATION_TOGGLE = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "label"],
+  properties: {
+    id: { type: "string", minLength: 1 },
+    label: { type: "string", minLength: 1 },
+    default: { type: "boolean" },
+    note: { type: "string" },
+  },
+} as const;
+
+// A control id may appear as a `{id}` title token, so it takes the token character set, as a
+// `title_selectors` key does (spec/title.ts TOKEN_RE).
+const CONTROL_ID = { type: "string", pattern: "^[A-Za-z0-9_-]+$" } as const;
+const RANGE_BOUND = { anyOf: [{ type: "string" }, { type: "number" }] } as const;
+
+const SERIES_CONTROL = {
+  type: "object",
+  additionalProperties: false,
+  required: ["kind", "id", "label", "default"],
+  properties: {
+    kind: { const: "series" },
+    id: CONTROL_ID,
+    label: { type: "string", minLength: 1 },
+    max: { type: "integer", minimum: 1, maximum: 8 },
+    default: { type: "array", items: { type: "string" } },
+    presets: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["label", "series"],
+        properties: {
+          label: { type: "string", minLength: 1 },
+          series: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
+  },
+} as const;
+
+const RANGE_CONTROL = {
+  type: "object",
+  additionalProperties: false,
+  required: ["kind", "id", "label"],
+  properties: {
+    kind: { const: "range" },
+    id: CONTROL_ID,
+    label: { type: "string", minLength: 1 },
+    default: { type: "array", items: RANGE_BOUND, minItems: 2, maxItems: 2 },
+  },
+} as const;
+
+const MENU_CONTROL = {
+  type: "object",
+  additionalProperties: false,
+  required: ["kind", "id", "label", "options"],
+  properties: {
+    kind: { const: "menu" },
+    id: CONTROL_ID,
+    label: { type: "string", minLength: 1 },
+    default: { type: "string" },
+    options: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "label"],
+        properties: {
+          id: { type: "string", minLength: 1 },
+          label: { type: "string", minLength: 1 },
+          column_value: { type: "string" },
+          patch: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              subtitle: { type: "string" },
+              note: { type: "string" },
+              value_prefix: { type: "string" },
+              value_suffix: { type: "string" },
+              value_format: VALUE_FORMAT,
+            },
+          },
+        },
+      },
+    },
+    column: { type: "string", minLength: 1 },
   },
 } as const;
 
@@ -371,7 +540,7 @@ export const CHART_SPEC_SCHEMA = {
   additionalProperties: false,
   required: ["chartType", "title", "xAxisType", "data"],
   properties: {
-    chartType: { type: "string", enum: ["line", "area", "bar", "stacked", "scatter", "dotplot", "waterfall", "histogram", "dumbbell", "timeline", "treemap"] },
+    chartType: { type: "string", enum: ["line", "area", "bar", "stacked", "scatter", "dotplot", "waterfall", "histogram", "dumbbell", "timeline", "treemap", "statemap"] },
 
     // Data column → role mapping (any column names; absent ⇒ defaults x:"time"/value:"value"/series:"series").
     columns: {
@@ -446,10 +615,7 @@ export const CHART_SPEC_SCHEMA = {
     palette: { type: "string", enum: ["extended"] },
     // Every hue with a tonal scale (the 7 categorical hues + grey) and their Style-Guide aliases
     // (theme tokens `scales` / `aliases`).
-    series_ramp: {
-      type: "string",
-      enum: ["blue", "amber", "violet", "green", "red", "rose", "russet", "purple", "pink", "yellow", "brown", "grey", "gray"],
-    },
+    series_ramp: RAMP_HUE,
     // Member lists, label and colour are checked further in validate.ts (seriesGroupErrors).
     series_groups: {
       type: "array",
@@ -684,6 +850,18 @@ export const CHART_SPEC_SCHEMA = {
     legend: { type: "boolean" },
     series_legend: { type: "boolean" },
     chrome: CHROME,
+
+    // v1.23 (IRS Data Book). Shape only; see the fragments above.
+    map: MAP,
+    color_scale: COLOR_SCALE,
+    annotation_toggles: { type: "array", items: ANNOTATION_TOGGLE },
+    controls: { type: "array", items: { anyOf: [SERIES_CONTROL, RANGE_CONTROL, MENU_CONTROL] } },
+    series_notes: { type: "object", additionalProperties: { type: "string" } },
+    tooltip_value_words: { type: "boolean" },
+    tooltip_text_column: { type: "string", minLength: 1 },
+    no_hover_series: { type: "array", items: { type: "string" } },
+    end_labels: { type: "boolean" },
+    category_legend: { type: "boolean" },
 
     // Small multiples (multi-panel)
     small_multiples: SMALL_MULTIPLES,
