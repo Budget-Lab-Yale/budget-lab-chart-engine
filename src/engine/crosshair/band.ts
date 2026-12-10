@@ -14,6 +14,7 @@ import {
   tooltipOwnership,
   resolveCategorySeriesValues,
   buildBandTooltipHtml,
+  categoryHoverTexts,
 } from "./card";
 import {
   type CategoryBand,
@@ -73,8 +74,9 @@ export type { BandHoverCtx };
 
 export interface BandCrosshairOptions {
   /** All rows in scope (dataInScope from renderChart). Each must have `_xc` (the category
-   *  key), `series`, and `_y`; `_section` on a sectioned chart, for onHover's `section`. */
-  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string }>;
+   *  key), `series`, and `_y`; `_section` on a sectioned chart, for onHover's `section`;
+   *  `_hoverText` (`tooltip_text_column`) where the row's text replaces its value in the card. */
+  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string; _hoverText?: string }>;
   /** True for stacked charts — enables the Total row logic in the tooltip. */
   isStacked?: boolean;
   /** The tooltip's Total row style for stacked charts — see spec/bar-stack.ts's `TotalRow`.
@@ -478,7 +480,8 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
 }
 
 export interface SecondaryBandOptions {
-  rows: Array<{ _xc?: string; series: string; _y: number | null }>;
+  /** `_hoverText` (`tooltip_text_column`): the row's text replaces its value in the pill. */
+  rows: Array<{ _xc?: string; series: string; _y: number | null; _hoverText?: string }>;
   isStacked?: boolean;
   isFaceted?: boolean;
   categories?: string[];
@@ -553,6 +556,7 @@ export function attachSecondaryBandCursor(
     if (!valByCat.has(r._xc)) valByCat.set(r._xc, new Map());
     valByCat.get(r._xc)!.set(seriesKeyOf(r), r._y);
   }
+  const texts = categoryHoverTexts(opts.rows, seriesKeyOf);
   const horizontal = opts.horizontal === true;
   const rectsByCat = buildRectsByCategory(svgEl, opts, horizontal);
 
@@ -659,7 +663,7 @@ export function attachSecondaryBandCursor(
             // Stacked: one pill per segment, centered on the segment (mirrors attachHighlightPills'
             // horizontal stacked branch) — a tip-anchored pill would land at the segment's own edge,
             // not a meaningful "value" position, for anything but the outermost segment.
-            addCoordPill(g, doc, x.rect.cx, cy, "middle", yFormat(x.v), pillColor(x.rect), weight);
+            addCoordPill(g, doc, x.rect.cx, cy, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight);
           } else {
             const tipX = x.v >= 0 ? x.rect.x + x.rect.w : x.rect.x;
             addCoordPill(
@@ -668,7 +672,7 @@ export function attachSecondaryBandCursor(
               tipX + (x.v >= 0 ? pillGap : -pillGap),
               cy,
               x.v >= 0 ? "start" : "end",
-              yFormat(x.v),
+              texts.label(category, x.rect.series, x.v, yFormat),
               pillColor(x.rect),
               weight,
             );
@@ -711,27 +715,28 @@ export function attachSecondaryBandCursor(
         if (opts.waterfall.deltaCats.has(category)) {
           for (const x of valid) {
             const cy = x.rect.y + x.rect.h / 2;
-            const text = `${x.v >= 0 ? "+" : ""}${yFormat(x.v)}`;
+            // A row's own text is shown as written: it carries its own sign, or none.
+            const text = texts.label(category, x.rect.series, x.v, (v) => `${v >= 0 ? "+" : ""}${yFormat(v)}`);
             addCoordPill(g, doc, x.rect.cx, cy, "middle", text, pillColor(x.rect), weight);
           }
         }
       } else if (opts.isStacked) {
         // Segments share one x (single band), so de-collide the within-segment labels vertically.
         const cys = spreadLabelYs(valid.map((x) => x.rect.y + x.rect.h / 2), COORD_PILL_H, mt, mt + plotH);
-        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, cys[i]!, "middle", yFormat(x.v), pillColor(x.rect), weight));
+        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, cys[i]!, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight));
       } else {
         // ABOVE each bar (centered), or below a negative bar. When narrow bars bring the labels
         // close enough to collide, stagger vertically: higher value stays higher (ties: left on top).
         const ys = staggerBarLabels(
           valid.map((x) => ({
             cx: x.rect.cx,
-            w: coordPillWidth(yFormat(x.v)),
+            w: coordPillWidth(texts.label(category, x.rect.series, x.v, yFormat)),
             value: x.v,
             y: x.v >= 0 ? x.rect.y - 9 : x.rect.y + x.rect.h + 9,
           })),
           COORD_PILL_H,
         );
-        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), pillColor(x.rect), weight));
+        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, ys[i]!, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight));
       }
     }
     g.setAttribute("opacity", "1");

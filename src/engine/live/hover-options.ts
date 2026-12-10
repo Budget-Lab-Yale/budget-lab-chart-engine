@@ -48,6 +48,7 @@ import type { TreemapTileInfo } from "../marks/treemap.js";
 import { attachTreemapHover } from "../treemap-hover.js";
 import { groupThousands, waterfallValueDecimals } from "../scales.js";
 import { applyValueAffixes, formatNumericX, resolveXValueAffixes } from "../util.js";
+import { valueWords } from "../number-words.js";
 import { FACETED_CAT_LABEL_PX } from "../axes.js";
 import type { IconSpec } from "../icon.js";
 import type { BlockOf } from "../crosshair/card.js";
@@ -89,6 +90,20 @@ export function formatValue(v: number, affixes: ValueAffixes, decimals = 2, grou
   return applyValueAffixes(group ? groupThousands(s) : s, affixes);
 }
 
+/** The formatter of every hover value in a plan: the card, the pills, the coordinated cursor.
+ *  `tooltip_value_words` reads each in words (number-words.ts) at `tooltip_decimals`, which
+ *  groups its own digits (so `thousands_separator` has nothing to add) and replaces a waterfall's
+ *  pill precision too; without it, `formatValue` at `decimals` as before. */
+function hoverValueFormat(spec: ChartSpec, affixes: ValueAffixes, decimals = spec.tooltip_decimals): (v: number) => string {
+  if (spec.tooltip_value_words === true) return (v) => valueWords(v, affixes, spec.tooltip_decimals);
+  const group = spec.thousands_separator === true;
+  return (v) => formatValue(v, affixes, decimals, group);
+}
+
+/** `tooltip_text_column`: a row's own hover text, on the rows a hover reads — only where it has
+ *  one, so without the field every hover row is as it was. */
+const hoverText = (r: PreparedRow): { _hoverText?: string } => (r._hoverText != null ? { _hoverText: r._hoverText } : {});
+
 const CALENDAR_INTERVALS = ["day", "week", "month", "quarter", "year"] as const;
 
 /** Everything the scatter card needs, derived ONCE from what the render resolved.
@@ -127,6 +142,7 @@ function scatterPointHoverOptions(a: {
       x: r._xn ?? 0,
       y: r._y,
       ...(r._pointLabel ? { pointLabel: r._pointLabel } : {}),
+      ...(r._hoverText != null ? { hoverText: r._hoverText } : {}),
     })),
     selector: hasShape ? 'g[aria-label="dot"] path' : 'g[aria-label="dot"] circle',
     colors: a.colors,
@@ -140,7 +156,7 @@ function scatterPointHoverOptions(a: {
     xLabel: spec.tooltip_x_label ?? spec.x_axis_title ?? "x",
     yLabel: spec.tooltip_y_label ?? spec.y_axis_title ?? "Value",
     xFormat: (v: number) => formatNumericX(v, resolveXValueAffixes(spec)),
-    yFormat: (v: number) => formatValue(v, a.valueAffixes, spec.tooltip_decimals, spec.thousands_separator === true),
+    yFormat: hoverValueFormat(spec, a.valueAffixes),
     ...(a.overlayTooltips ? { overlays: a.overlayTooltips } : {}),
     showTooltip: a.chromeTooltip,
     ...a.card,
@@ -352,10 +368,10 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
   const chromePills = pane
     ? resolveValuePills(spec, i.netMode, true, false)
     : resolveValuePills(spec, i.netMode, false, i.segmentLabelsDropped ?? false);
-  // Every hover value in the plan formats through `group`: the card, the pills, the coordinated
-  // cursor. With a yFormat always handed in, no attach falls back to its host-locale default here.
-  const group = spec.thousands_separator === true;
-  const yFormat = (v: number): string => formatValue(v, i.valueAffixes, spec.tooltip_decimals, group);
+  // Every hover value in the plan formats through `hoverValueFormat`: the card, the pills, the
+  // coordinated cursor. With a yFormat always handed in, no attach falls back to its host-locale
+  // default here.
+  const yFormat = hoverValueFormat(spec, i.valueAffixes);
   const tooltipHook = i.hooks?.tooltip;
   const facet = i.facet !== undefined ? { facet: i.facet } : {};
   // What every primary hover takes for the host: the two card hooks, the pane's facet, the notifier.
@@ -440,7 +456,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // the categorical-line crosshair — no bars required. A coordinated pane shades the hovered
       // band and shows per-series value pills on EVERY pane. No click-to-pin.
       const coordinated = pane && i.onResolve != null;
-      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y }));
+      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...hoverText(r) }));
       // Multi-series dot plots dodge horizontally; the pills and coordinated dots must use the same
       // offsets so they land over the actual points (panes dodge at the pane gap).
       const dodge = i.seriesOrder.length > 1 ? pointDodgeOffsets(i.seriesOrder, pane) : undefined;
@@ -512,7 +528,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // pane drives the band echo on the others.
       const coordinated = pane && i.onResolve != null;
       const horizontal = !pane && isHorizontalDumbbell(spec);
-      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...(r._section != null ? { _section: r._section } : {}) }));
+      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...(r._section != null ? { _section: r._section } : {}), ...hoverText(r) }));
       const dbMarkers = new Map(i.seriesOrder.map((s) => [s, ownValue(spec.series_marker, s) ?? "filled"] as const));
       const dbFills = new Map(i.seriesOrder.map((s) => [s, dbMarkers.get(s) === "ink" ? TBL.color.heading : (i.colors.get(s) || TBL.color.blue)] as const));
       return plan({
@@ -568,7 +584,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // resolves the category from bar rects an area chart does not draw. Coordinated panes
       // hit-test + emit only; the secondary draws guide + per-series dot + value pill.
       const coordinated = pane && i.onResolve != null;
-      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y }));
+      const rows = i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...hoverText(r) }));
       return plan({
         primary: {
           kind: "catline",
@@ -630,7 +646,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
         (r._xc != null ? i.rowSectionOf?.get(r._xc) : undefined) ?? r._section;
       const rows = i.dataInScope.map((r) => {
         const section = sectionOf(r);
-        return { _xc: r._xc, series: r.series, _y: r._y, ...(section != null ? { _section: section } : {}) };
+        return { _xc: r._xc, series: r.series, _y: r._y, ...(section != null ? { _section: section } : {}), ...hoverText(r) };
       });
       // PANE DIFFERENCES 2: a pane of horizontal panes is horizontal; any other pane is vertical.
       const horizontal = spec.orientation === "horizontal" && (!pane || horizontalPanes(spec));
@@ -658,7 +674,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // Waterfall: the hover delta uses the SAME precision as the always-on running-total labels
       // (valueLabels.decimals, else the min the data needs) so the two never disagree.
       const wfDecimals = waterfall ? waterfallValueDecimals(i.dataInScope, spec.valueLabels?.decimals) : undefined;
-      const pillYFormat = (v: number): string => formatValue(v, i.valueAffixes, wfDecimals ?? spec.tooltip_decimals, group);
+      const pillYFormat = hoverValueFormat(spec, i.valueAffixes, wfDecimals ?? spec.tooltip_decimals);
       // PANE DIFFERENCES 5: a standalone chart's card and legend pills take the waterfall precision.
       const cardYFormat = pane ? yFormat : pillYFormat;
       // Total-dot stacks hover with the floating band card (with its dot-swatch Total row), NOT the
@@ -838,7 +854,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // without a pinned bound.
       const rows = i.dataInScope
         .filter((r) => !xPastPinnedBound(spec, r._xn))
-        .map((r) => ({ time: r.time, series: r.series, value: r._y }));
+        .map((r) => ({ time: r.time, series: r.series, value: r._y, ...hoverText(r) }));
       return plan({
         primary: {
           kind: "line",

@@ -7,7 +7,7 @@ import type { IconSpec } from "../icon";
 import type { OverlayTooltipLine } from "../overlays";
 import type { XAxisType, ValueAffixes } from "../../spec/types";
 import type { CrosshairHoverCtx } from "../../spec/hooks";
-import { type CardHooks, getSharedTooltip, tooltipOwnership, buildLineTooltipHtml, resolveLineSeriesValues } from "./card";
+import { type CardHooks, HoverTexts, getSharedTooltip, tooltipOwnership, buildLineTooltipHtml, resolveLineSeriesValues } from "./card";
 import { spreadLabelYs } from "./layout-math";
 import {
   COORD_PILL_H,
@@ -42,6 +42,7 @@ import {
 type Row = Record<string, unknown>;
 
 export interface CrosshairOptions extends CardHooks {
+  /** A row's `_hoverText` (`tooltip_text_column`) replaces its value in the card and the pill. */
   rows: Row[];
   xField?: string;
   yField?: string;
@@ -142,12 +143,14 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
 
   const xs = Array.from(new Set(rows.map((r) => xParse(r[xField])))).sort((a, b) => a - b);
   const bySeries = new Map<string, Map<number, number>>();
+  const texts = new HoverTexts<number>();
   for (const r of rows) {
     const v = r[yField];
     if (v === "" || v == null) continue; // skip blank rows
     const k = r[seriesField] as string;
     if (!bySeries.has(k)) bySeries.set(k, new Map());
     bySeries.get(k)!.set(xParse(r[xField]), +(v as number));
+    texts.note(xParse(r[xField]), k, r._hoverText as string | undefined);
   }
   // The x the hooks and onHover report: the number on a numeric axis, else the data's own x string
   // (the first row's, where two strings parse to one x).
@@ -258,6 +261,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
       showTotal: opts.showTotal,
       overlays: opts.overlays,
       hoverX: hoverX(snap),
+      texts,
       tooltipHook: opts.tooltipHook,
       tooltipHeader: opts.tooltipHeader,
       facet: opts.facet,
@@ -361,12 +365,14 @@ export function attachSecondaryLineCursor(
   const xs = Array.from(new Set(rows.map((r) => xParse(r[xField])))).sort((a, b) => a - b);
   if (!xs.length) return noop;
   const bySeries = new Map<string, Map<number, number>>();
+  const texts = new HoverTexts<number>();
   for (const r of rows) {
     const v = r[yField];
     if (v === "" || v == null) continue;
     const k = r[seriesField] as string;
     if (!bySeries.has(k)) bySeries.set(k, new Map());
     bySeries.get(k)!.set(xParse(r[xField]), +(v as number));
+    texts.note(xParse(r[xField]), k, r._hoverText as string | undefined);
   }
   // The range Plot drew, which can be wider than these rows (see readScaleDomain).
   const [xMin, xMax] = readScaleDomain(svgEl, "x") ?? [xs[0]!, xs[xs.length - 1]!];
@@ -474,7 +480,7 @@ export function attachSecondaryLineCursor(
       if (opts.showPills !== false) {
         const labelYs = spreadLabelYs(pts.map((p) => toPy(p.v)), COORD_PILL_H, mt, mt + plotH);
         pts.forEach((p, i) => {
-          addCoordPill(g, doc, flip ? gx - 10 : gx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colors?.get(p.s) || "#666666", weight);
+          addCoordPill(g, doc, flip ? gx - 10 : gx + 10, labelYs[i]!, flip ? "end" : "start", texts.label(nx, p.s, p.v, yFormat), colors?.get(p.s) || "#666666", weight);
         });
       }
     }

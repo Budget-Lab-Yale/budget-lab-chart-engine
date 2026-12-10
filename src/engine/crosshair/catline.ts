@@ -6,7 +6,7 @@ import { resolveHatch } from "../hatch";
 import { recolourIcons, type IconSpec } from "../icon";
 import type { TooltipHookCtx, CatlineHoverCtx } from "../../spec/hooks";
 import { categoryText } from "../../spec/section-key";
-import { type CardHooks, getSharedTooltip, tooltipOwnership, buildBandTooltipHtml, resolveCategorySeriesValues } from "./card";
+import { type CardHooks, getSharedTooltip, tooltipOwnership, buildBandTooltipHtml, resolveCategorySeriesValues, categoryHoverTexts } from "./card";
 import {
   rowStripX,
   spreadLabelYs,
@@ -56,8 +56,9 @@ import {
 // helpers. The hovered x is keyed by the category string, exactly like the band path.
 
 export interface CategoricalLineOptions {
-  /** `_section` on a sectioned dumbbell, for `tooltipSection`. */
-  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string }>;
+  /** `_section` on a sectioned dumbbell, for `tooltipSection`; `_hoverText` (`tooltip_text_column`)
+   *  replaces the row's value in the card and the pill. */
+  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string; _hoverText?: string }>;
   colors?: Map<string, string>;
   seriesLabels?: Record<string, string>;
   seriesOrder?: string[];
@@ -384,6 +385,7 @@ export function attachSecondaryCategoricalLineCursor(
     if (!valByCat.has(r._xc)) valByCat.set(r._xc, new Map());
     valByCat.get(r._xc)!.set(r.series, r._y);
   }
+  const texts = categoryHoverTexts(opts.rows);
   const orderFor = (cat: string): string[] => {
     const vals = valByCat.get(cat);
     if (!vals) return [];
@@ -458,9 +460,10 @@ export function attachSecondaryCategoricalLineCursor(
         // above and the per-series dots just above are untouched, matching
         // SecondaryBandOptions'/HistogramHoverOptions' identical split.
         if (opts.showPills !== false) {
-          const centersX = spreadPillCentersX(pts.map((p) => ({ x: p.x, w: coordPillWidth(yFormat(p.v)) })), ml, ml + plotW);
+          const label = (p: { s: string; v: number }): string => texts.label(category, p.s, p.v, yFormat);
+          const centersX = spreadPillCentersX(pts.map((p) => ({ x: p.x, w: coordPillWidth(label(p)) })), ml, ml + plotW);
           const pillY = Math.max(mt + 9, b.min - 2); // just above the row strip
-          pts.forEach((p, i) => addCoordPill(g, doc, centersX[i]!, pillY, "middle", yFormat(p.v), colorFor(p.s), weight));
+          pts.forEach((p, i) => addCoordPill(g, doc, centersX[i]!, pillY, "middle", label(p), colorFor(p.s), weight));
         }
       }
       g.setAttribute("opacity", "1");
@@ -511,13 +514,13 @@ export function attachSecondaryCategoricalLineCursor(
               p.dx < 0 ? (["pill-end", cx - PILL_GAP] as const)
               : p.dx > 0 ? (["pill-start", cx + PILL_GAP] as const)
               : (["middle", cx] as const);
-            addCoordPill(g, doc, ax, pillY, anchor, yFormat(p.v), colorFor(p.s), weight);
+            addCoordPill(g, doc, ax, pillY, anchor, texts.label(category, p.s, p.v, yFormat), colorFor(p.s), weight);
           }
         } else {
           const flip = cx > ml + (W - ml - mr) * 0.72;
           const labelYs = spreadLabelYs(pts.map((p) => p.y), COORD_PILL_H, mt, mt + plotH);
           pts.forEach((p, i) => {
-            addCoordPill(g, doc, flip ? cx - 10 : cx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colorFor(p.s), weight);
+            addCoordPill(g, doc, flip ? cx - 10 : cx + 10, labelYs[i]!, flip ? "end" : "start", texts.label(category, p.s, p.v, yFormat), colorFor(p.s), weight);
           });
         }
       }

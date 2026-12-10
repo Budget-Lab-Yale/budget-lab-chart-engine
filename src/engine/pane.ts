@@ -493,6 +493,10 @@ function prepareRows(
       if (spec.projected_field) {
         row._projected = isTruthyFlag(r[spec.projected_field]);
       }
+      if (spec.tooltip_text_column) {
+        const text = r[spec.tooltip_text_column] ?? "";
+        if (text.trim() !== "") row._hoverText = text;
+      }
       (row as unknown as Record<string, unknown>)[adapter.xField] = keyOf ? keyOf(r) : adapter.parseX(xRaw);
       for (const band of spec.confidence_bands ?? []) {
         if (row.series === band.series) {

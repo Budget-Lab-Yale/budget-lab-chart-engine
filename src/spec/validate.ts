@@ -44,6 +44,7 @@ import { validateColorScale } from "./color-scale-spec";
 import { validateStatemap } from "./statemap";
 import { validateAnnotationToggles } from "./annotation-toggles";
 import { validateControls } from "./controls";
+import { tooltipTextColumnSpecErrors, tooltipTextColumnDataErrors } from "./hover-text";
 
 export interface ValidationResult {
   valid: boolean;
@@ -1345,6 +1346,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   validateStatemap,
   validateAnnotationToggles,
   validateControls,
+  tooltipTextColumnSpecErrors,
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>
@@ -1634,6 +1636,7 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
     }
   }
   errors.push(...missingColumnErrors(requiredRoles, columns));
+  errors.push(...tooltipTextColumnDataErrors(spec, columns));
   errors.push(...titleSelectorDataErrors(spec, rows, cols, columns));
 
   // A `point:` callout must match EXACTLY one row's raw `columns.point_label` cell, across every row
