@@ -38,8 +38,11 @@ const ANNOTATION_CHAR_PX = 6.2;
 /** A marker label estimated wider than this wraps, to at most two lines. */
 export const X_MARKER_LABEL_WRAP_PX = 120;
 
-/** How far inside the svg's edge a fitted label must end: the white halo (3px stroke) included. */
-export const FRAME_LABEL_EDGE_PAD = 2;
+/** How far inside the svg's edge a fitted label must end, by edgeLabelWidth. The table is
+ *  Figtree's 500 weight and these labels draw at 600: measured in Chromium at 11px, the drawn ink
+ *  of fourteen labels up to 143 px ran 0.3 to 2.9 px past the table's width ("American Rescue Plan
+ *  Act": 130.1 table, 133.0 ink). */
+export const FRAME_LABEL_EDGE_PAD = 3;
 
 /** A frame annotation label's estimated drawn width (px): the stagger's 6.2 px a character, or
  *  Figtree's own advances at the annotation size when those are wider (capitals and digits run
@@ -51,6 +54,14 @@ export function annotationLabelWidth(text: string): number {
     widest = Math.max(widest, line.length * ANNOTATION_CHAR_PX, measuredLabelWidth(line, TBL.size.annotation));
   }
   return widest;
+}
+
+/** A frame label's width for the EDGE test (px): Figtree's advances at the annotation size, the
+ *  table axes.ts measures category labels with, widest line. Not the conservative
+ *  annotationLabelWidth: a label whose glyphs fit must not be moved, since every move changes a
+ *  published figure. Live and the PNG export read the same table. */
+export function edgeLabelWidth(text: string): number {
+  return Math.max(...text.split("\n").map((line) => measuredLabelWidth(line, TBL.size.annotation)));
 }
 
 /** `text` in at most two lines: the first filled word by word up to X_MARKER_LABEL_WRAP_PX, the
@@ -88,8 +99,8 @@ function insideSvg([l, r]: [number, number], svgWidth: number): boolean {
 
 /**
  * Fit an xAxis marker label drawn at svg x `px` (the line) with the author's `anchor` and `dx`.
- * A label that fits on one line inside the svg returns `null`, so the caller draws exactly what it
- * always drew. One that would cross an svg edge on one line wraps (when it is wider than
+ * A label that fits on one line inside the svg (by edgeLabelWidth, less FRAME_LABEL_EDGE_PAD)
+ * returns `null`, so the caller draws exactly what it always drew. One that would cross an svg edge on one line wraps (when it is wider than
  * X_MARKER_LABEL_WRAP_PX and has a word break), and moves to the side of the line that has room
  * (`end`, left of the line, before the right edge; `start` before the left). A label too wide for
  * either side is pinned inside the edge it crossed (the right one when it crosses both).
@@ -101,16 +112,18 @@ export function fitMarkerLabel(
   dx: number,
   svgWidth: number,
 ): MarkerLabelFit | null {
-  if (insideSvg(labelSpan(px, annotationLabelWidth(text), anchor, dx), svgWidth)) return null;
+  if (insideSvg(labelSpan(px, edgeLabelWidth(text), anchor, dx), svgWidth)) return null;
   const lines = wrapMarkerLabel(text);
-  const width = Math.max(...lines.map(annotationLabelWidth));
   // `lines` counts the wrap's lines only; an author's "\n" label is one unit (see wrapMarkerLabel).
-  const inside = (a: "start" | "middle" | "end", d: number): boolean => insideSvg(labelSpan(px, width, a, d), svgWidth);
+  // `edge` decides placement against the svg; `width` (conservative) is what the stagger reserves.
+  const edge = Math.max(...lines.map(edgeLabelWidth));
+  const width = Math.max(...lines.map(annotationLabelWidth));
+  const inside = (a: "start" | "middle" | "end", d: number): boolean => insideSvg(labelSpan(px, edge, a, d), svgWidth);
   let a = anchor;
   let d = dx;
   if (!inside(a, d)) {
     const gap = Math.abs(dx) || 4;
-    const right = labelSpan(px, width, a, d)[1] > svgWidth - FRAME_LABEL_EDGE_PAD;
+    const right = labelSpan(px, edge, a, d)[1] > svgWidth - FRAME_LABEL_EDGE_PAD;
     // The side away from the edge it crosses first, then the other; neither: pinned to the edge.
     const tries: Array<["start" | "end", number]> = right ? [["end", -gap], ["start", gap]] : [["start", gap], ["end", -gap]];
     const ok = tries.find(([ta, td]) => inside(ta, td));
@@ -138,7 +151,7 @@ export function wrappedMarkerLabel(text: string, anchor: "start" | "middle" | "e
  * left edge.
  */
 export function bandLabelInwardDx(text: string, px: number, svgWidth: number, dx = 6): number | null {
-  const end = px + dx + annotationLabelWidth(text);
+  const end = px + dx + edgeLabelWidth(text);
   const limit = svgWidth - FRAME_LABEL_EDGE_PAD;
   if (end <= limit) return null;
   return Math.max(FRAME_LABEL_EDGE_PAD - px, dx - (end - limit));

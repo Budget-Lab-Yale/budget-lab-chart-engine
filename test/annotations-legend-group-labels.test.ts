@@ -10,6 +10,8 @@ import { buildExportSvg } from "../src/embed/export-png";
 import { annotationKey } from "../src/engine/annotation-legend";
 import {
   annotationLabelWidth,
+  edgeLabelWidth,
+  FRAME_LABEL_EDGE_PAD,
   fitMarkerLabel,
   wrapMarkerLabel,
   bandLabelInwardDx,
@@ -25,7 +27,8 @@ const LINE = { chartType: "line", title: "t", xAxisType: "temporal", columns: { 
 
 /** The text groups Plot drew whose text matches `re`, with each one's estimated horizontal extent in
  *  the coordinates of its own chart svg: the group's translate plus the text's, anchored by the
- *  group's `text-anchor`, `annotationLabelWidth` wide (the widest line of a wrapped label). */
+ *  group's `text-anchor`, `edgeLabelWidth` wide (Figtree's advances; the widest line of a wrapped
+ *  label), the width the engine decides the edge with. */
 type Extent = { left: number; right: number; top: number; lines: string[]; anchor: string; svgWidth: number };
 function labelExtents(root: Element, re: RegExp): Extent[] {
   const out: Extent[] = [];
@@ -37,7 +40,7 @@ function labelExtents(root: Element, re: RegExp): Extent[] {
       const tx = Number(/translate\(([-\d.]+)/.exec(t.getAttribute("transform") ?? "")?.[1] ?? 0);
       const spans = Array.from(t.querySelectorAll("tspan")).map((s) => s.textContent ?? "");
       const lines = spans.length ? spans : [t.textContent ?? ""];
-      const w = Math.max(...lines.map(annotationLabelWidth));
+      const w = Math.max(...lines.map(edgeLabelWidth));
       const anchor = g.getAttribute("text-anchor") ?? "start";
       const x = gx + tx;
       const left = anchor === "end" ? x - w : anchor === "middle" ? x - w / 2 : x;
@@ -210,10 +213,27 @@ describe("xAxis labels wrap and stay inside (O16, D4)", () => {
   it("a label too wide for either side is pinned just inside the edge it would cross", () => {
     const right = fitMarkerLabel("Supercalifragilisticexpialidocious", 60, "start", 4, 150)!;
     expect(right.anchor).toBe("end");
-    expect(60 + right.dx).toBe(150 - 2);
+    expect(60 + right.dx).toBe(150 - FRAME_LABEL_EDGE_PAD);
     const left = fitMarkerLabel("Supercalifragilisticexpialidocious", 90, "end", -4, 150)!;
     expect(left.anchor).toBe("start");
-    expect(90 + left.dx).toBe(2);
+    expect(90 + left.dx).toBe(FRAME_LABEL_EDGE_PAD);
+  });
+
+  it("a label crossing BOTH edges is pinned inside the right one", () => {
+    const word = "Supercalifragilisticexpialidocious";
+    expect(edgeLabelWidth(word)).toBeGreaterThan(150);
+    const fit = fitMarkerLabel(word, 75, "middle", 0, 150)!;
+    expect(fit.anchor).toBe("end");
+    expect(75 + fit.dx).toBe(150 - FRAME_LABEL_EDGE_PAD);
+  });
+
+  it("the edge test uses Figtree's advances, not the conservative estimate: a label whose glyphs fit is not moved", () => {
+    // "March survey": 12 characters, 74.4 px at 6.2 px each, about 67 px in Figtree at 11 px.
+    const w = edgeLabelWidth("March survey");
+    expect(w).toBeLessThan(annotationLabelWidth("March survey"));
+    const px = 400 - 4 - w - FRAME_LABEL_EDGE_PAD - 1; // inside a 400 px svg by the table, past it by the estimate
+    expect(px + 4 + annotationLabelWidth("March survey")).toBeGreaterThan(400);
+    expect(fitMarkerLabel("March survey", px, "start", 4, 400)).toBeNull();
   });
 
   it("without a rendered width nothing is fitted", () => {
