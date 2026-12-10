@@ -149,6 +149,7 @@ export interface MenuPatch {
   value_prefix?: string;
   value_suffix?: string;
   value_format?: ValueFormat;
+  color_scale?: ColorScaleSpec;
 }
 
 /** One `menu` option. */

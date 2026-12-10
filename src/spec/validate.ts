@@ -1176,6 +1176,11 @@ export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   "tooltip_text_column", "no_hover_series", "end_labels", "category_legend",
 ];
 
+/** A `chrome` whose only key is `logo` (the one chrome switch every chart type honours). An empty
+ *  `chrome` is not one, so a timeline rejects it as it did before `logo` existed. */
+const onlyChromeLogo = (chrome: unknown): boolean =>
+  chrome != null && typeof chrome === "object" && Object.keys(chrome).length > 0 && Object.keys(chrome).every((k) => k === "logo");
+
 const TIMELINE_ONLY_COLUMNS = ["end", "label", "description", "date_label"] as const;
 const TIMELINE_REJECTED_COLUMNS = ["value", "facet", "shape", "point_label", "section", "kind", "x0", "x1", "category"] as const;
 
@@ -1198,6 +1203,8 @@ function timelineSpecErrors(chartSpec: ChartSpec): string[] {
     errors.push(`chartType "timeline" requires xAxisType "temporal" (got ${JSON.stringify(spec.xAxisType)})`);
   }
   for (const f of TIMELINE_REJECTED_FIELDS) {
+    // The logo is on every card: a `chrome` holding only `logo` is accepted.
+    if (f === "chrome" && onlyChromeLogo(spec.chrome)) continue;
     if (spec[f] !== undefined) errors.push(`${f} is not supported on chartType "timeline"`);
   }
   for (const c of TIMELINE_REJECTED_COLUMNS) {
@@ -1216,7 +1223,8 @@ function timelineSpecErrors(chartSpec: ChartSpec): string[] {
 }
 
 /** Top-level fields a treemap honours. Every CHART_SPEC_SCHEMA property is in exactly one of
- *  these two lists — test/treemap-spec.test.ts enforces it. Inside `chrome`, only `tooltip`. */
+ *  these two lists — test/treemap-spec.test.ts enforces it. Inside `chrome`, only `tooltip` and
+ *  `logo`. */
 export const TREEMAP_ALLOWED_FIELDS: readonly string[] = [
   "chartType", "title", "subtitle", "note", "source", "xAxisType", "data", "tags", "columns",
   "series_order", "series_colors", "series_labels", "palette", "value_format", "tooltip_decimals", "chrome", "treemap",
@@ -1270,7 +1278,7 @@ function treemapSpecErrors(chartSpec: ChartSpec): string[] {
   }
   const chrome = (spec.chrome ?? {}) as Record<string, unknown>;
   for (const k of Object.keys(chrome)) {
-    if (k !== "tooltip") errors.push(`chrome.${k} is not supported on chartType "treemap"`);
+    if (k !== "tooltip" && k !== "logo") errors.push(`chrome.${k} is not supported on chartType "treemap"`);
   }
   return errors;
 }

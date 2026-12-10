@@ -505,6 +505,7 @@ const MENU_CONTROL = {
               value_prefix: { type: "string" },
               value_suffix: { type: "string" },
               value_format: VALUE_FORMAT,
+              color_scale: COLOR_SCALE,
             },
           },
         },

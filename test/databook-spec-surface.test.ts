@@ -49,7 +49,7 @@ const LINE: ChartSpec = {
       default: "real",
       column: "units",
       options: [
-        { id: "nominal", label: "Nominal dollars", patch: { subtitle: "Nominal", value_prefix: "$", value_suffix: "B", note: "Nominal.", value_format: { decimals: 1 } } },
+        { id: "nominal", label: "Nominal dollars", patch: { subtitle: "Nominal", value_prefix: "$", value_suffix: "B", note: "Nominal.", value_format: { decimals: 1 }, color_scale: { type: "diverging", hues: ["red", "blue"] } } },
         { id: "real", label: "Real dollars", column_value: "real" },
       ],
     },
@@ -118,7 +118,29 @@ describe("v1.23 spec surface", () => {
     expect(bad({ color_scale: { classes: 8 } })).not.toEqual([]);
     expect(bad({ color_scale: { hue: "teal" } })).not.toEqual([]);
     expect(bad({ chrome: { logo: "no" } })).not.toEqual([]);
+    expect(bad({ controls: [{ kind: "menu", id: "m", label: "M", options: [{ id: "a", label: "A", patch: { color_scale: { classes: 2 } } }] }] })).not.toEqual([]);
     expect(validateSpec({ ...MAP_SPEC, map: { labels: [{ pick: "highest" }, { pick: "highest" }, { pick: "lowest" }, { pick: "lowest" }] } }).errors.join("\n")).toMatch(/must NOT have more than 3 items/);
+  });
+
+  it("chrome.logo is accepted on every chart type; the other chrome keys are rejected on timeline and treemap as on cb9f1ca", () => {
+    const tl = { chartType: "timeline", title: "T", xAxisType: "temporal", data: "d.csv" };
+    const tm = { chartType: "treemap", title: "T", xAxisType: "categorical", data: "d.csv" };
+    expect(validateSpec({ ...tl, chrome: { logo: false } })).toEqual({ valid: true, errors: [] });
+    expect(validateSpec({ ...tm, chrome: { logo: false } })).toEqual({ valid: true, errors: [] });
+    expect(validateSpec({ ...LINE, chrome: { logo: true } }).errors).toEqual([]);
+    // As on cb9f1ca: a timeline rejects any other chrome key, a treemap accepts only `tooltip`.
+    const timelineChrome = { valid: false, errors: ['chrome is not supported on chartType "timeline"'] };
+    expect(validateSpec({ ...tl, chrome: { tooltip: false } })).toEqual(timelineChrome);
+    expect(validateSpec({ ...tl, chrome: { valuePills: false } })).toEqual(timelineChrome);
+    expect(validateSpec({ ...tl, chrome: { tooltip: false, logo: false } })).toEqual(timelineChrome);
+    expect(validateSpec({ ...tl, chrome: {} })).toEqual(timelineChrome);
+    expect(validateSpec({ ...tm, chrome: { tooltip: false } })).toEqual({ valid: true, errors: [] });
+    expect(validateSpec({ ...tm, chrome: { valuePills: false } })).toEqual({
+      valid: false, errors: ['chrome.valuePills is not supported on chartType "treemap"'],
+    });
+    expect(validateSpec({ ...tm, chrome: { valuePills: false, logo: false } })).toEqual({
+      valid: false, errors: ['chrome.valuePills is not supported on chartType "treemap"'],
+    });
   });
 
   it("accepts every new table field", () => {
