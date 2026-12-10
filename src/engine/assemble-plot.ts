@@ -38,7 +38,7 @@ import {
 } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, bandLabelInwardDx, annotationLabelWidth, type MarkerLabelFit } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, type MarkerLabelFit } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import type { ChartSpec, PointCallout, ValueAffixes, XAxisMarker } from "../spec/types";
@@ -542,8 +542,9 @@ export function assemblePlot({
         reserve(row, [l, l + w]);
       }
     }
-    // `lines`: stagger rows the label takes (a wrapped xAxis label takes two).
-    type L = { id: string; iv: Iv; lines: number };
+    // `lines`: stagger rows the label takes (a wrapped xAxis label takes two). `wrapped`: the
+    // two-line form of an xAxis label that fits on one line, tried only if the one line collides.
+    type L = { id: string; iv: Iv; lines: number; wrapped?: { iv: Iv; fit: MarkerLabelFit; marker: number } };
     const labels: L[] = [];
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
@@ -570,28 +571,48 @@ export function assemblePlot({
       const side = m.labelSide ?? "right";
       const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
       const dx = m.labelDx != null ? m.labelDx : anchor === "end" ? -4 : anchor === "middle" ? 0 : 4;
-      // A long label wraps; one that would cross an svg edge takes the line's other side (O16, D4).
-      // Every position, so a "middle" or "bottom" label stays inside too.
+      // A label that would cross an svg edge on one line wraps and takes the side of its line with
+      // room (O16, D4). Every position, so a "middle" or "bottom" label stays inside too.
       const fit = fitMarkerLabel(m.label, px, anchor, dx, width);
       if (fit) markerLabelFit.set(i, fit);
       // Only "top" labels live in the top band and auto-stagger; middle/bottom sit elsewhere.
       if ((m.labelPosition ?? "top") !== "top") return;
-      const a = fit?.anchor ?? anchor;
-      const d = fit?.dx ?? dx;
-      const w = fit?.width ?? m.label.length * LABEL_CHAR_PX;
-      const left = a === "end" ? px + d - w : a === "middle" ? px + d - w / 2 : px + d;
-      labels.push({ id: `m${i}`, iv: [left, left + w], lines: fit?.lines ?? 1 });
+      const ivOf = (a: "start" | "middle" | "end", d: number, w: number): Iv => {
+        const left = a === "end" ? px + d - w : a === "middle" ? px + d - w / 2 : px + d;
+        return [left, left + w];
+      };
+      const wrapped = fit ? null : wrappedMarkerLabel(m.label, anchor, dx);
+      labels.push({
+        id: `m${i}`,
+        iv: ivOf(fit?.anchor ?? anchor, fit?.dx ?? dx, fit?.width ?? m.label.length * LABEL_CHAR_PX),
+        lines: fit?.lines ?? 1,
+        ...(wrapped ? { wrapped: { iv: ivOf(anchor, dx, wrapped.width), fit: wrapped, marker: i } } : {}),
+      });
     });
     labels.sort((a, b) => a.iv[0] - b.iv[0]);
     // The first row from the top where every row the label takes is free.
-    const rowsFree = (r: number, l: L): boolean => {
-      for (let k = 0; k < l.lines; k++) if (rowsOcc[r + k]?.some((o) => hit(o, l.iv))) return false;
-      return true;
+    const firstFree = (iv: Iv, lines: number): number => {
+      for (let r = 0; ; r++) {
+        let free = true;
+        for (let k = 0; k < lines && free; k++) if (rowsOcc[r + k]?.some((o) => hit(o, iv))) free = false;
+        if (free) return r;
+      }
     };
     for (const l of labels) {
-      let r = 0;
-      while (!rowsFree(r, l)) r++;
-      for (let k = 0; k < l.lines; k++) reserve(r + k, l.iv);
+      let iv = l.iv;
+      let lines = l.lines;
+      let r = firstFree(iv, lines);
+      // A long one-line label pushed below the top row wraps when its two-line form starts higher.
+      if (r > 0 && l.wrapped) {
+        const r2 = firstFree(l.wrapped.iv, 2);
+        if (r2 < r) {
+          ({ iv } = l.wrapped);
+          lines = 2;
+          r = r2;
+          markerLabelFit.set(l.wrapped.marker, l.wrapped.fit);
+        }
+      }
+      for (let k = 0; k < lines; k++) reserve(r + k, iv);
       staggerDy.set(l.id, LABEL_BASE_DY + r * LABEL_ROW_H);
     }
   }

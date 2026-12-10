@@ -166,6 +166,42 @@ describe("xAxis labels wrap and stay inside (O16, D4)", () => {
     expect(fitMarkerLabel("TCJA", 200, "start", 4, 507)).toBeNull();
   });
 
+  it("a label crossing the edge on one line wraps, and keeps its side when two lines fit", () => {
+    expect(fitMarkerLabel("CARES Act and related relief", 400, "start", 4, 507)).toMatchObject({
+      text: "CARES Act and\nrelated relief",
+      lines: 2,
+      anchor: "start",
+      dx: 4,
+    });
+  });
+
+  it("fitMarkerLabel returns null for a LONG label that fits on one line: it does not wrap", () => {
+    expect(fitMarkerLabel("Economic Stimulus Act of 2008", 100, "start", 4, 720)).toBeNull();
+  });
+
+  // Numeric x 0-100 at 720 px: a long label at x 60 fits on one line, and its tail reaches the
+  // right-hand corner where a yAxis label at the top of the domain sits.
+  const NUMERIC_ROWS = [0, 25, 50, 75, 100].map((x) => ({ time: String(x), value: String(x) })) as unknown as TidyRow[];
+  const stimulus = (yAxis: unknown[]) =>
+    ({
+      ...LINE,
+      xAxisType: "numeric",
+      annotations: { xAxis: [{ x: "60", label: "Economic Stimulus Act of 2008" }], yAxis },
+    }) as unknown as ChartSpec;
+
+  it("a long label that fits and collides with nothing stays on one line", () => {
+    const svg = renderChart(stimulus([]), NUMERIC_ROWS, { width: 720, height: 400, document }).svg;
+    const [l] = labelExtents(svg, /Stimulus/);
+    expect(l!.lines).toEqual(["Economic Stimulus Act of 2008"]);
+  });
+
+  it("a long label whose one line collides wraps when its two lines can sit higher", () => {
+    const svg = renderChart(stimulus([{ y: 100, label: "Assumed ceiling" }]), NUMERIC_ROWS, { width: 720, height: 400, document }).svg;
+    const [l] = labelExtents(svg, /Stimulus/);
+    expect(l!.lines).toEqual(["Economic Stimulus", "Act of 2008"]);
+    expect(l!.anchor).toBe("start");
+  });
+
   it("a left-side label crossing the left edge moves to the right of its line", () => {
     const fit = fitMarkerLabel("Recovery Act", 20, "end", -4, 507)!;
     expect(fit).toMatchObject({ anchor: "start", dx: 4, lines: 1 });

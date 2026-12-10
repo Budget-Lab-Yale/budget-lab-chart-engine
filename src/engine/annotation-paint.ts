@@ -77,13 +77,22 @@ export interface MarkerLabelFit {
   width: number;
 }
 
+/** The svg-x span of a label `width` wide drawn at `px` with `anchor` and `dx`. */
+function labelSpan(px: number, width: number, anchor: "start" | "middle" | "end", dx: number): [number, number] {
+  return anchor === "end" ? [px + dx - width, px + dx] : anchor === "middle" ? [px + dx - width / 2, px + dx + width / 2] : [px + dx, px + dx + width];
+}
+
+function insideSvg([l, r]: [number, number], svgWidth: number): boolean {
+  return l >= FRAME_LABEL_EDGE_PAD && r <= svgWidth - FRAME_LABEL_EDGE_PAD;
+}
+
 /**
- * Fit an xAxis marker label drawn at svg x `px` (the line) with the author's `anchor` and `dx`:
- * wrap it when it is wider than X_MARKER_LABEL_WRAP_PX, and when it would cross either svg edge,
- * move it to the side of the line that has room (`end`, left of the line, before the right edge;
- * `start` before the left). A label too wide for either side is pinned inside the edge it crossed
- * (the right one when it crosses both). Returns
- * `null` when the label needs neither, so the caller draws exactly what it always drew.
+ * Fit an xAxis marker label drawn at svg x `px` (the line) with the author's `anchor` and `dx`.
+ * A label that fits on one line inside the svg returns `null`, so the caller draws exactly what it
+ * always drew. One that would cross an svg edge on one line wraps (when it is wider than
+ * X_MARKER_LABEL_WRAP_PX and has a word break), and moves to the side of the line that has room
+ * (`end`, left of the line, before the right edge; `start` before the left). A label too wide for
+ * either side is pinned inside the edge it crossed (the right one when it crosses both).
  */
 export function fitMarkerLabel(
   text: string,
@@ -92,26 +101,35 @@ export function fitMarkerLabel(
   dx: number,
   svgWidth: number,
 ): MarkerLabelFit | null {
+  if (insideSvg(labelSpan(px, annotationLabelWidth(text), anchor, dx), svgWidth)) return null;
   const lines = wrapMarkerLabel(text);
   const width = Math.max(...lines.map(annotationLabelWidth));
   // `lines` counts the wrap's lines only; an author's "\n" label is one unit (see wrapMarkerLabel).
-  const span = (a: "start" | "middle" | "end", d: number): [number, number] =>
-    a === "end" ? [px + d - width, px + d] : a === "middle" ? [px + d - width / 2, px + d + width / 2] : [px + d, px + d + width];
-  const inside = ([l, r]: [number, number]): boolean => l >= FRAME_LABEL_EDGE_PAD && r <= svgWidth - FRAME_LABEL_EDGE_PAD;
+  const inside = (a: "start" | "middle" | "end", d: number): boolean => insideSvg(labelSpan(px, width, a, d), svgWidth);
   let a = anchor;
   let d = dx;
-  if (!inside(span(a, d))) {
+  if (!inside(a, d)) {
     const gap = Math.abs(dx) || 4;
-    const right = span(a, d)[1] > svgWidth - FRAME_LABEL_EDGE_PAD;
+    const right = labelSpan(px, width, a, d)[1] > svgWidth - FRAME_LABEL_EDGE_PAD;
     // The side away from the edge it crosses first, then the other; neither: pinned to the edge.
     const tries: Array<["start" | "end", number]> = right ? [["end", -gap], ["start", gap]] : [["start", gap], ["end", -gap]];
-    const ok = tries.find(([ta, td]) => inside(span(ta, td)));
+    const ok = tries.find(([ta, td]) => inside(ta, td));
     if (ok) [a, d] = ok;
     else if (right) [a, d] = ["end", svgWidth - FRAME_LABEL_EDGE_PAD - px];
     else [a, d] = ["start", FRAME_LABEL_EDGE_PAD - px];
   }
-  if (lines.length === 1 && a === anchor && d === dx) return null;
   return { text: lines.join("\n"), lines: lines.length, anchor: a, dx: d, width };
+}
+
+/**
+ * The two-line form of a label that fits on one line, on the author's side: what the top-label
+ * stagger tries when the one-line label would collide with another (assemble-plot.ts). `null` when
+ * the label does not wrap (X_MARKER_LABEL_WRAP_PX or narrower, one word, or an author's "\n").
+ */
+export function wrappedMarkerLabel(text: string, anchor: "start" | "middle" | "end", dx: number): MarkerLabelFit | null {
+  const lines = wrapMarkerLabel(text);
+  if (lines.length < 2) return null;
+  return { text: lines.join("\n"), lines: 2, anchor, dx, width: Math.max(...lines.map(annotationLabelWidth)) };
 }
 
 /**
