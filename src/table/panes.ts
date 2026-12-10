@@ -74,6 +74,9 @@ export interface LaidPane { value: string; title: string; subtitle: string; mode
  * layout, so the laid-out geometry matches the visible (collapsed-aware) rows. `minWidth` (with
  * `fill`) raises the shared total to at least that width: the PNG fills its frame's content width,
  * as the live panes fill the card (stub pinned, data columns absorbing the rest).
+ * `pane_column_width` (live only, not `fill`): every pane gives a data column the widest width
+ * it has in any pane, matched by leaf key, so shared columns line up; a column only some panes
+ * have keeps its widest width among them. The PNG (`fill`) is laid out as without the option.
  */
 export function layoutPanes(
   spec: TableSpec,
@@ -95,6 +98,15 @@ export function layoutPanes(
   });
   const sharedStub = Math.max(...natural.map((n) => n.layout.stubWidth));
   const sharedTotal = Math.max(minWidth, ...natural.map((n) => sharedStub + (n.layout.totalWidth - n.layout.stubWidth)));
+  let leafWidths: Record<string, number> | undefined;
+  if (!fill && spec.pane_column_width === true) {
+    leafWidths = Object.create(null) as Record<string, number>;
+    for (const { model, layout } of natural) {
+      model.leaves.forEach((leaf, i) => {
+        leafWidths![leaf.key] = Math.max(leafWidths![leaf.key] ?? 0, layout.colW[i]!);
+      });
+    }
+  }
 
   // Pass 2: re-lay each pane with the shared stub (and shared total when filling).
   return natural.map(({ p, model }) => {
@@ -104,6 +116,7 @@ export function layoutPanes(
       ...opts,
       stubWidth: sharedStub,
       ...(fill ? { fillWidth: sharedTotal } : {}),
+      ...(leafWidths ? { leafWidths } : {}),
     });
     return { value: p.value, title: p.title, subtitle: p.subtitle, model: m, layout };
   });

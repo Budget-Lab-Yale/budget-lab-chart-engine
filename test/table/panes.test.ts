@@ -76,6 +76,34 @@ describe("layoutPanes", () => {
     const laid = layoutPanes({ ...base, pane: "section" }, rows2, measureText, true);
     expect(laid[0]!.layout.totalWidth).toBeCloseTo(laid[1]!.layout.totalWidth, 5);
   });
+
+  // pane_column_width (live, not fill): a column takes the widest width it has in any pane, matched
+  // by leaf key; a column only one pane has keeps its own width.
+  it("with pane_column_width, a shared column takes its widest width across panes", () => {
+    const rs = [
+      { section: "A", row: "r", metric: "m", value: "1" },
+      { section: "A", row: "r", metric: "only", value: "123" },
+      { section: "B", row: "r", metric: "m", value: "123456789" },
+    ] as any;
+    const width = (spec: TableSpec, pane: number, key: string): number => {
+      const lp = layoutPanes(spec, rs, measureText, false)[pane]!;
+      return lp.layout.colW[lp.model.leaves.findIndex((l) => l.key === key)]!;
+    };
+    const off: TableSpec = { ...base, pane: "section" };
+    const on: TableSpec = { ...off, pane_column_width: true };
+    expect(width(off, 0, "m")).toBeLessThan(width(off, 1, "m")); // precondition: they differ
+    expect(width(on, 0, "m")).toBe(width(off, 1, "m"));
+    expect(width(on, 1, "m")).toBe(width(off, 1, "m"));
+    expect(width(on, 0, "only")).toBe(width(off, 0, "only"));
+    // colX follows the matched widths.
+    const lpA = layoutPanes(on, rs, measureText, false)[0]!;
+    expect(lpA.layout.colX[1]).toBe(lpA.layout.colX[0]! + lpA.layout.colW[0]!);
+    expect(lpA.layout.totalWidth).toBe(lpA.layout.stubWidth + lpA.layout.colW[0]! + lpA.layout.colW[1]!);
+    // The PNG (fill) path is not matched by this option.
+    const fillOff = layoutPanes(off, rs, measureText, true).map((l) => l.layout);
+    const fillOn = layoutPanes(on, rs, measureText, true).map((l) => l.layout);
+    expect(fillOn).toEqual(fillOff);
+  });
 });
 
 // ---- pane_subtitles: a line under each pane's title, live and in the PNG ----------------------

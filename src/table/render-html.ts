@@ -64,13 +64,11 @@ export function renderTableHtml(
   // this — otherwise its data columns would shrink below their content and headers would overlap;
   // instead the data columns keep their computed widths and the table scrolls horizontally.
   const flexData = opts?.flexDataCols === true;
-  // pane_column_width: a data column with a column_width keeps it even when flexing, so a multi-pane
-  // table wider than the card scrolls instead of squeezing every column into an equal share.
-  const keepsWidth = (leafValue: string): boolean => {
-    const cw = spec?.column_width;
-    if (spec?.pane_column_width !== true || cw == null) return false;
-    return typeof cw === "number" || ownValue(cw, leafValue) != null;
-  };
+  // pane_column_width: every data column keeps its laid-out width even when flexing, so a
+  // multi-pane table wider than the card scrolls instead of squeezing every column into an equal
+  // share. All of them, not only those column_width names: under table-layout:fixed a width-less
+  // <col> beside px ones gets only what is left, which is nothing once the named ones overflow.
+  const keepDataWidths = !flexData || spec?.pane_column_width === true;
   // Per-leaf data-cell wrapping (column_wrap): true wraps all data columns, or a per-leaf-value map
   // wraps only the named ones. Keyed by leaf VALUE (mirrors column_width / layout's colWrapEnabled).
   const columnWrap = spec?.column_wrap;
@@ -96,9 +94,9 @@ export function renderTableHtml(
 
   // One <col> per leaf. With stub_wrap the data columns are left flexible (no width) so the freed
   // space flows to them rather than re-widening the pinned stub.
-  leaves.forEach((leaf, i) => {
+  leaves.forEach((_, i) => {
     const col = doc.createElement("col");
-    if (!flexData || keepsWidth(leaf.lastValue)) col.style.width = `${colW[i]}px`;
+    if (keepDataWidths) col.style.width = `${colW[i]}px`;
     colgroup.appendChild(col);
   });
   table.appendChild(colgroup);

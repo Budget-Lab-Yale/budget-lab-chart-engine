@@ -796,8 +796,16 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
       return;
     }
     drawnLayout = layoutKey;
+    // pane_column_width: width:100% would stretch each pane by its own factor and shift a shared
+    // column in a narrower pane. Sizing each to max(its width, its share of the card relative to the
+    // widest pane) gives every pane one factor, card / widest, and none once the widest overflows.
+    const widest = Math.max(...laid.map((lp) => lp.layout.totalWidth));
     laid.forEach((lp, i) => {
       const table = renderTableHtml(lp.model, lp.layout, doc, spec, { flexDataCols: true });
+      if (spec.pane_column_width === true && widest > 0) {
+        const total = lp.layout.totalWidth;
+        table.style.width = `max(${total}px, ${(100 * total) / widest}%)`;
+      }
       paneScrolls[i]!.replaceChildren(table);
       const pc = paneCollapse[i]!;
       if (spec.collapsible) {

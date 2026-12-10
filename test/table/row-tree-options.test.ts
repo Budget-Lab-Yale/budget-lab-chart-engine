@@ -189,9 +189,12 @@ describe("validation of the table options", () => {
 describe("pane_column_width", () => {
   const spec: TableSpec = { ...base, stub: [{ label: "row" }], column_width: 90 };
   const rows = [R("", "A", "1")];
-  const colWidths = (s: TableSpec): string[] => {
+  const layoutOf = (s: TableSpec) => {
     const model = buildTableModel(s, rows);
-    const layout = layoutTable(model, { measureText: (t: string) => t.length * 7, ...layoutOptionsFromSpec(s) });
+    return { model, layout: layoutTable(model, { measureText: (t: string) => t.length * 7, ...layoutOptionsFromSpec(s) }) };
+  };
+  const colWidths = (s: TableSpec): string[] => {
+    const { model, layout } = layoutOf(s);
     const table = renderTableHtml(model, layout, document, s, { flexDataCols: true });
     return Array.from(table.querySelectorAll("col")).slice(1).map((c) => (c as HTMLElement).style.width);
   };
@@ -200,9 +203,14 @@ describe("pane_column_width", () => {
     expect(colWidths(spec)).toEqual([""]);
   });
 
-  it("on: a data column with a column_width keeps it", () => {
+  it("on: every data column gets a width, its column_width or else its natural width", () => {
     expect(colWidths({ ...spec, pane_column_width: true })).toEqual(["90px"]);
-    // A map keeps only the named columns.
-    expect(colWidths({ ...spec, column_width: { other: 90 }, pane_column_width: true })).toEqual([""]);
+    // A column a column_width map does not name, or a table with no column_width, still gets one:
+    // a width-less <col> beside px ones collapses to 0 under table-layout:fixed.
+    for (const s of [{ ...spec, column_width: { other: 90 } }, { ...base, stub: [{ label: "row" }] }] as TableSpec[]) {
+      const natural = layoutOf(s).layout.colW[0]!;
+      expect(natural).toBeGreaterThan(0);
+      expect(colWidths({ ...s, pane_column_width: true })).toEqual([`${natural}px`]);
+    }
   });
 });

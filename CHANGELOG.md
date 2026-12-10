@@ -28,9 +28,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - `pane_subtitles` on a multi-pane table (`{ pane: text }`): a line under that pane's title, such
   as its units, in the figure subtitle's weight and colour, on screen and in the PNG export (where
   a long one wraps). Inline math as in other table text. Absent, tables are unchanged.
-- `pane_column_width` on a table: on screen, a multi-pane table keeps its `column_width` widths and
-  a pane wider than the card overflows into its scroll, instead of an equal split. The PNG export is
-  unchanged. Absent, nothing changes.
+- `pane_column_width` on a table: on screen, a multi-pane table gives every data column its own
+  width (its `column_width`, else the width its content needs), the widest across panes so shared
+  columns line up, and a pane wider than the card overflows into its scroll, instead of an equal
+  split. The PNG export is unchanged. Absent, nothing changes.
 - `small_multiples.x_range: per-pane`: each pane on a continuous x-axis draws over its own x range,
   not the union of every pane's. Default `shared`, the current behaviour. A validation error on a
   categorical x-axis and on a histogram.
