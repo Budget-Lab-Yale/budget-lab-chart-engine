@@ -5,7 +5,7 @@
 // are accepted and do nothing, except a numeric `annotations.xAxis[].x` (D8), which reads as
 // String(x) (spec/annotations.ts resolveAnnotations) and so draws exactly what the string draws.
 import { describe, it, expect } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
@@ -62,10 +62,10 @@ const LINE: ChartSpec = {
   chrome: { logo: false },
 };
 
-const MAP_SPEC: ChartSpec = {
+// No `xAxisType`: a statemap has no x axis and may omit it (validate.ts schemaInput).
+const MAP_SPEC = {
   chartType: "statemap",
   title: "Returns by state",
-  xAxisType: "categorical",
   data: "d.csv",
   color_scale: { type: "sequential", hue: "blue", classes: 5, breaks: "quantile" },
   map: {
@@ -74,7 +74,7 @@ const MAP_SPEC: ChartSpec = {
     labels: [{ pick: "highest" }, { pick: "lowest", text: "Lowest" }, { state: "DC", text: "DC" }],
     color_scale: { type: "diverging", hues: ["red", "blue"], midpoint: 0, classes: "continuous", breaks: [-10, 0, 10] },
   },
-};
+} as Omit<ChartSpec, "xAxisType">;
 
 const BAR: ChartSpec = {
   chartType: "bar",
@@ -120,6 +120,25 @@ describe("v1.23 spec surface", () => {
     expect(bad({ chrome: { logo: "no" } })).not.toEqual([]);
     expect(bad({ controls: [{ kind: "menu", id: "m", label: "M", options: [{ id: "a", label: "A", patch: { color_scale: { classes: 2 } } }] }] })).not.toEqual([]);
     expect(validateSpec({ ...MAP_SPEC, map: { labels: [{ pick: "highest" }, { pick: "highest" }, { pick: "lowest" }, { pick: "lowest" }] } }).errors.join("\n")).toMatch(/must NOT have more than 3 items/);
+  });
+
+  it("xAxisType is optional on a statemap only", () => {
+    expect(validateSpec({ chartType: "statemap", title: "T", data: "d.csv" })).toEqual({ valid: true, errors: [] });
+    // A bad value is still checked on a statemap.
+    expect(validateSpec({ chartType: "statemap", title: "T", data: "d.csv", xAxisType: "years" }).valid).toBe(false);
+    // As on cb9f1ca, error for error.
+    expect(validateSpec({ chartType: "line", title: "T", data: "d.csv" })).toEqual({
+      valid: false, errors: ['(root): missing required property "xAxisType"'],
+    });
+    expect(validateSpec({ chartType: "line", data: "d.csv", series_order: ["a", "a"], foo: 1 })).toEqual({
+      valid: false,
+      errors: [
+        '(root): missing required property "title"',
+        '(root): missing required property "xAxisType"',
+        '(root): unknown property "foo" (check for a typo)',
+        '/series_order: "a" appears more than once',
+      ],
+    });
   });
 
   it("chrome.logo is accepted on every chart type; the other chrome keys are rejected on timeline and treemap as on cb9f1ca", () => {
@@ -187,21 +206,14 @@ describe("v1.23 spec surface", () => {
       files: Array<{ file: string; errors: string[] }>;
       goldens: Array<{ kind: "chart" | "table"; spec: unknown; errors: string[] }>;
     };
-    const files: string[] = [];
-    const walk = (d: string): void => {
-      for (const e of readdirSync(d)) {
-        const p = join(d, e);
-        if (statSync(p).isDirectory()) { if (e !== "databook-spec-surface") walk(p); continue; }
-        if (/\.(ya?ml|json)$/.test(e)) files.push(p);
-      }
-    };
-    walk(FIXTURES);
-    const now = files.map((p) => {
-      const text = readFileSync(p, "utf8");
-      const spec = /\.json$/.test(p) ? JSON.parse(text) : parseYaml(text);
-      return { file: p.slice(FIXTURES.length + 1).split("\\").join("/"), errors: validateSpec(spec).errors };
-    });
-    expect(now).toEqual(baseline.files);
+    // Each recorded file is re-read (a deleted one throws), so a fixture a later task adds is not
+    // compared here.
+    expect(baseline.files.length).toBe(6);
+    for (const { file, errors } of baseline.files) {
+      const text = readFileSync(join(FIXTURES, file), "utf8");
+      const spec = /\.json$/.test(file) ? JSON.parse(text) : parseYaml(text);
+      expect(validateSpec(spec).errors, file).toEqual(errors);
+    }
     expect(baseline.goldens.length).toBeGreaterThan(150);
     for (const g of baseline.goldens) {
       const errors = g.kind === "chart" ? validateSpec(g.spec).errors : validateTableSpec(g.spec).errors;

@@ -1350,8 +1350,18 @@ const SPEC_RULES: readonly SpecRule[] = [
 const ajvValidationErrors = (spec: unknown): string[] =>
   (validateStructural.errors ?? []).map((e) => formatAjvError(e, spec));
 
+/** What the schema checks. `chartType: statemap` has no x axis, so it may omit `xAxisType`, which
+ *  the schema requires of every chart type: for a statemap without one, the schema checks a copy
+ *  carrying a placeholder. Every other spec is checked as written, so its errors are unchanged. The
+ *  gates and rules still see the spec as written (no `xAxisType`). */
+function schemaInput(spec: unknown): unknown {
+  if (spec == null || typeof spec !== "object" || Array.isArray(spec)) return spec;
+  const s = spec as Record<string, unknown>;
+  return s.chartType === "statemap" && !Object.hasOwn(s, "xAxisType") ? { ...s, xAxisType: "categorical" } : spec;
+}
+
 /** The schema check as a type guard (the generated validator's declaration is schema-agnostic). */
-const isStructurallyValid = (spec: unknown): spec is ChartSpec => validateStructural(spec);
+const isStructurallyValid = (spec: unknown): spec is ChartSpec => validateStructural(schemaInput(spec));
 
 /** Layer 1: structural validation against the JSON schema (every schema error), then the
  *  chart-type gates (the first failing one), then every cross-field rule's errors. */

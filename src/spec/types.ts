@@ -776,6 +776,8 @@ export interface ChartSpec {
   thousands_separator?: boolean;
 
   // Axes
+  /** Required on every chart type except `statemap`, which has no x axis and may omit it
+   *  (validate.ts schemaInput). */
   xAxisType: XAxisType;
   xAxisPolicy?: XAxisPolicy;
   yAxisPolicy?: YAxisPolicy;

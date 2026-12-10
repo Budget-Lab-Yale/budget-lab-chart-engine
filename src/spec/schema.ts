@@ -337,10 +337,11 @@ const TITLE_SELECTOR = {
   },
 } as const;
 
-// Declarative switches that turn engine hover chrome OFF from the spec (see spec/types.ts
-// ChartSpec.chrome). Deliberately just these two — netMarker and legend already have an owning
-// field (barStack.netDisplay, top-level legend) and duplicating that decision here is the defect
-// class this exists to end.
+// Declarative switches that turn engine chrome OFF from the spec (see spec/types.ts
+// ChartSpec.chrome). Of the hover switches, deliberately just `tooltip` and `valuePills` —
+// netMarker and legend already have an owning field (barStack.netDisplay, top-level legend) and
+// duplicating that decision here is the defect class this exists to end. `logo` is the card's
+// logo, accepted on every chart type (validate.ts lets it through the timeline and treemap gates).
 const CHROME = {
   type: "object",
   additionalProperties: false,

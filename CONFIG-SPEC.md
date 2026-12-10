@@ -26,7 +26,7 @@ figure-number maps, catalog — which is **not** part of the engine and is docum
 |---|---|---|
 | `chartType` | enum | `line` \| `area` \| `bar` \| `stacked` \| `scatter` \| `dotplot` \| `waterfall` \| `histogram` \| `dumbbell` \| `timeline` \| `treemap`. |
 | `title` | string | Card title above the chart. Rendered verbatim. |
-| `xAxisType` | enum | `numeric` \| `temporal` \| `quarterly` \| `categorical`. Determines how the x column is parsed (see [CSV format](#csv-format)). A `temporal` or `quarterly` axis picks its tick spacing from the span of the data, then steps it up — quarterly, half-yearly, then 1, 2, 5, 10, 20, 50, 100 years and so on — while adjacent labels would overlap at the width the chart is drawn, down to a single tick, so a narrow pane or a phone-width card thins its ticks rather than overprinting them. In small multiples every pane fits its ticks to the narrowest pane's width, so panes over the same range draw the same ticks whatever their `pane_widths`. |
+| `xAxisType` | enum | `numeric` \| `temporal` \| `quarterly` \| `categorical`. Not required on `chartType: statemap`. Determines how the x column is parsed (see [CSV format](#csv-format)). A `temporal` or `quarterly` axis picks its tick spacing from the span of the data, then steps it up — quarterly, half-yearly, then 1, 2, 5, 10, 20, 50, 100 years and so on — while adjacent labels would overlap at the width the chart is drawn, down to a single tick, so a narrow pane or a phone-width card thins its ticks rather than overprinting them. In small multiples every pane fits its ticks to the narrowest pane's width, so panes over the same range draw the same ticks whatever their `pane_widths`. |
 | `data` | string \| object | Usually just `data.csv` (see [Data](#data)). |
 
 > There is **no `eyebrow`** field — the figure number is a property of the article a chart is
@@ -808,7 +808,7 @@ shape-encoding legend. When color and shape encode different fields, each legend
 | `chrome.tooltip` | boolean | Turn the floating hover-tooltip card off, from the spec itself rather than a stylesheet — so the PNG export (which re-renders from the spec, never sees CSS) agrees. Hit-testing and the band/point highlight are untouched; only the card is suppressed — on a treemap, the hovered tile's outline and the dimming of the other tiles stay. Applies to any chart type that has a tooltip — which is a real restriction, not a formality: on a chart whose hover is the coordinated cursor or the value pills rather than a card (see `small_multiples.coordinated_cursor` and `barStack.hover`) there is no card to suppress and this switch is a no-op, pills included. Use `chrome.valuePills` for those. Default true. Not bar-specific. The card itself is capped at 320px wide and **wraps** a row label longer than that onto further lines rather than clipping it — including a label with no space or hyphen to break at, which is broken mid-word rather than run out through the border. A row's value is joined to its label by a non-breaking space, so a wrap does not separate them. A long series name, category name, overlay label or (on a `scatter`) axis title therefore makes the card taller, never wider, and never leaves its number outside the card. Wrapping is live-DOM CSS: a PNG export has no card, so nothing about it changes in a download. |
 | `chrome.valuePills` | boolean | Turn off the per-segment value pills a reader sees hovering a band (bar, stacked-bar), and the legend-gesture value pills (bar, stacked-bar, dot-plot). On a **faceted** figure it also covers the coordinated cursor's per-series pills, on the hovered pane as well as on the echoed panes. Only the pills go: the guide line, the band/bin highlight, the per-series hover dots, the hovered pane's category echo, and hit-testing are untouched. Default true — **except where `valueLabels.show` has painted the numbers into EVERY segment** (a stacked chart that is not diverging, not a small-multiples pane, and with no segment too thin for its label), where the default flips to **off** so the hover does not repeat them. One skipped segment label keeps the default at true for the whole chart, so that segment still gets a number. That is a change of default, not an override: `true` here still wins and shows both, and `false` still suppresses them anywhere. |
 
-`chrome` is deliberately just these two switches (a treemap accepts `chrome.tooltip` only). There is no `chrome.netMarker` or `chrome.legend`: each already has an owning field, and adding a second one here would just be a second formula for the same decision — use `barStack.netDisplay: none` for the net marker (see above) and the top-level `legend: false` (directly above) for the legend.
+Of the hover switches, `chrome` is deliberately just these two. It also accepts `chrome.logo`, a boolean, on every chart type; a treemap accepts `chrome.tooltip` and `chrome.logo` only, and a timeline `chrome.logo` only. There is no `chrome.netMarker` or `chrome.legend`: each already has an owning field, and adding a second one here would just be a second formula for the same decision — use `barStack.netDisplay: none` for the net marker (see above) and the top-level `legend: false` (directly above) for the legend.
 
 #### Why `bar` and `stacked` refuse a continuous axis
 
@@ -1076,9 +1076,10 @@ vertical render draws those on one track).
 **Accepted fields.** A timeline accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
 `xAxisType`, `data`, `tags`, `columns` (roles `x`, `end`, `label`, `description`, `date_label`,
 `series`), `series_order`, `series_colors`, `series_labels`, `palette`, `series_ramp`, `projected_field`, `orientation`,
-`legend`, `legendPosition`, `series_legend`, `x_axis_title` (with `timeline.axis`) and `timeline`.
+`legend`, `legendPosition`, `series_legend`, `x_axis_title` (with `timeline.axis`), `chrome` (`chrome.logo`
+only) and `timeline`.
 Every other field is a validation error — among them `annotations`, `overlays`, `shading`, `rug`,
-`confidence_bands`, `small_multiples`, `title_selectors`, every `tooltip_*` field, `chrome`,
+`confidence_bands`, `small_multiples`, `title_selectors`, every `tooltip_*` field, every other `chrome` key,
 `value_prefix`, `value_suffix`, `value_format`, `xAxisPolicy`, `yAxisPolicy`, `projected_style`,
 `color_legend_title` and every other chart type's options — as is any other column role.
 
@@ -1267,7 +1268,7 @@ right-hand legend), and on more than seven groups with no `series_colors` set.
 **Accepted fields.** A treemap accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
 `xAxisType`, `data`, `tags`, `columns` (roles `x`, `value`, `series`), `series_order`,
 `series_colors`, `series_labels`, `palette`, `value_format`, `tooltip_decimals`, `chrome` (`chrome.tooltip`
-only), `legend`, `legendPosition`, `series_legend` and `treemap`. Every other field is a validation
+and `chrome.logo` only), `legend`, `legendPosition`, `series_legend` and `treemap`. Every other field is a validation
 error — among them `value_prefix` and `value_suffix` (use `value_format`), `series_ramp`, `annotations`,
 `overlays`, `small_multiples`, the top-level `shading`, every axis field and every other chart
 type's options — as is any other column role.
