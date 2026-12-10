@@ -303,7 +303,25 @@ describe("class extents", () => {
   it("an empty class has no extent and keeps its range label", () => {
     const s = scale({ breaks: [0, 10, 20] }, [5, 6, 25]);
     expect(s.steps.map((st) => [st.min, st.max])).toEqual([[undefined, undefined], [5, 6], [undefined, undefined], [25, 25]]);
-    expect(scaleLegendLabels(s, fmt)).toEqual(["Under $0", "$0 – $10", "$10 – $20", "$25"]);
+    // An explicit list: the one-value top class still reads as its range.
+    expect(scaleLegendLabels(s, fmt)).toEqual(["Under $0", "$0 – $10", "$10 – $20", "$20 and over"]);
+    // Computed breaks: a one-value class reads as its value.
+    const q = scale({ breaks: "equal" }, [0, 1, 2, 100]);
+    expect(q.explicitBreaks).toBe(false);
+    expect(scaleLegendLabels(q, fmt)[4]).toBe("$100");
+  });
+
+  it("an explicit list keeps every range label, even for a class holding one value", () => {
+    const s = scale({ breaks: [0, 10, 20] }, [5]);
+    expect(s.explicitBreaks).toBe(true);
+    expect(s.steps[1]).toMatchObject({ min: 5, max: 5 });
+    const want = ["Under $0", "$0 – $10", "$10 – $20", "$20 and over"];
+    expect(scaleLegendLabels(s, fmt)).toEqual(want);
+    expect(htmlLabels(scaleLegendHtml(s, fmt, {}))).toEqual(want);
+    expect(svgLabels(scaleLegendSvg(s, fmt, {}))).toEqual(want);
+    // Diverging with a list follows the same rule.
+    const d = scale({ type: "diverging", breaks: [-5, 5] }, [-8, 0, 7]);
+    expect(scaleLegendLabels(d, fmt)).toEqual(["Under $-5", "$-5 – $5", "$5 and over"]);
   });
 
   it("every value falls in the class whose extent holds it", () => {

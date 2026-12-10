@@ -434,8 +434,9 @@ keyed `group:<index>` (the group's position in `series_groups`, counting from 0)
 - **Legend.** A stepped scale's legend has one swatch per class in the class's shade, lowest
   first, each labelled with its range: the lowest class `Under <b>`, the highest `<b> and over`,
   and each between `<a> – <b>` (an en dash), where a value on a break belongs to the class above
-  it. A class whose values are all equal is labelled with that value instead; a class no value
-  falls in keeps its swatch and its range. A single class holding a spread of values is labelled
+  it. Under `quantile` or `equal` breaks, a class whose values are all equal is labelled with that
+  value instead; with a list of breaks every class keeps its range. A class no value falls in
+  keeps its swatch and its range. A single class holding a spread of values is labelled
   with its lowest and highest value. Where two different numbers in the legend would read the
   same, it shows up to three more decimal places until they differ. A continuous scale's legend
   is a bar 200px wide that runs through the same shades, labelled at its two ends (for a diverging

@@ -20,6 +20,8 @@ export interface ColorScale {
    *  for a diverging scale. Stepped only: `min` / `max`, the smallest and largest value that falls in
    *  the class, absent for a class no value falls in. */
   steps: { fill: string; ink: string; from: number; to: number; min?: number; max?: number }[];
+  /** True when the breaks are the spec's own list rather than computed (`quantile` / `equal`). */
+  explicitBreaks: boolean;
   continuous: boolean;
   /** The values' extent; a diverging scale's is symmetric about the midpoint. */
   domain: [number, number];
@@ -95,7 +97,7 @@ export function buildColorScale(cfg: ColorScaleSpec, values: number[]): ColorSca
   else if (explicit) domain = [explicit[0]!, explicit[explicit.length - 1]!];
   else domain = [0, 0];
 
-  const base = { continuous, domain, noData: { ...NO_DATA }, ...(diverging ? { midpoint: mid } : {}) };
+  const base = { continuous, domain, explicitBreaks: explicit != null, noData: { ...NO_DATA }, ...(diverging ? { midpoint: mid } : {}) };
 
   if (continuous) {
     if (diverging) {

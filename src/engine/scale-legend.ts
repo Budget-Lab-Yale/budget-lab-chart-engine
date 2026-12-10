@@ -123,8 +123,8 @@ function placeBarLabels(texts: string[]): { labels: BarLabel[]; width: number } 
 
 /** The legend's labels and, for a continuous scale, where they sit.
  *
- *  Stepped: one label per class. A class whose values are all equal is labelled with that value.
- *  Otherwise a class runs from its lower break (inclusive) to the next (exclusive), so the first is
+ *  Stepped: one label per class. Under computed breaks, a class whose values are all equal is
+ *  labelled with that value; with an explicit list every class keeps its range. A class runs from its lower break (inclusive) to the next (exclusive), so the first is
  *  "Under <break>", the last "<break> and over", and each between "<a> – <b>" (an en dash with
  *  spaces, the wording of the histogram's bin ranges, histogram-label.ts). A scale with no breaks
  *  and a spread of values is labelled with its range.
@@ -143,7 +143,9 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, base: number): Lege
     return { labels: bar.labels.map((l) => l.text), bar };
   }
   const { breaks, steps } = scale;
+  // An explicit list's boundaries are the author's: every class keeps its range.
   const single = (i: number): number | null => {
+    if (scale.explicitBreaks) return null;
     const { min, max } = steps[i]!;
     return min != null && min === max ? min : null;
   };
