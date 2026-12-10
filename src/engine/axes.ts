@@ -392,9 +392,9 @@ export function tblTemporalXAxis(
 /** How categorical band labels are laid out to avoid collision, in escalating order:
  *  - "single": one horizontal line (default);
  *  - "wrap":   multi-WORD labels break onto two lines (single-word labels stay one line);
- *  - "rotate": labels turn 45° (last resort, when even wrapped labels would overlap). A year axis
- *    (`isYearAxis`) never tilts: in this mode it draws flat and shows every k-th label
- *    (`yearLabelsShown`), so "rotate" reads "crowded past wrapping" for it. */
+ *  - "rotate": labels turn 45° (last resort, when even wrapped labels would overlap).
+ *  A year axis (`isYearAxis`) never takes "rotate" from `bandLabelMode`, and draws flat if a figure
+ *  forces it on one: its crowding is resolved when it is drawn (`thinYearLabels`). */
 export type BandLabelMode = "single" | "wrap" | "rotate";
 
 /** A category that names a year: a bare `YYYY` or a fiscal `FYYYYY`. */
@@ -408,27 +408,16 @@ export function isYearAxis(categories: string[]): boolean {
   return categories.length > 0 && categories.every((c) => YEAR_CATEGORY.test(c));
 }
 
-/** The px between adjacent year labels: the band step at the category axes' 0.2 inner and outer
- *  padding. A categorical line's point scale spaces them wider, so this errs towards clearing. */
-function yearLabelPitch(plotWidth: number, n: number): number {
-  return plotWidth / (n + 0.2);
-}
-
-/** Whether a year axis' labels collide flat: the widest estimated label plus YEAR_LABEL_GAP exceeds
- *  the pitch. */
-function yearLabelsCrowd(categories: string[], plotWidth: number): boolean {
-  return maxBandLabelWidth(categories) + YEAR_LABEL_GAP > yearLabelPitch(plotWidth, categories.length);
-}
-
-/** Which labels a crowded year axis shows: every k-th from the first, k the smallest step at which
- *  the shown labels clear (widest label + YEAR_LABEL_GAP), and the last label too when it clears the
- *  first. The last replaces the stride label before it, which it would meet; it never replaces the
- *  first. Without a width every label shows. */
-export function yearLabelsShown(categories: string[], plotWidth: number | undefined): boolean[] {
+/** Which labels a year axis shows at `pitch` px between adjacent categories: all of them while the
+ *  widest estimated label plus YEAR_LABEL_GAP fits the pitch; otherwise every k-th from the first, k
+ *  the smallest step at which the shown labels clear by YEAR_LABEL_GAP, and the last label too. The
+ *  last replaces the stride label before it, which it would meet; it never replaces the first. A
+ *  pitch that is not a positive number shows every label. */
+export function yearLabelsShown(categories: string[], pitch: number): boolean[] {
   const n = categories.length;
   const shown = new Array<boolean>(n).fill(true);
-  if (!(plotWidth! > 0) || n < 2) return shown;
-  const k = Math.max(1, Math.ceil((maxBandLabelWidth(categories) + YEAR_LABEL_GAP) / yearLabelPitch(plotWidth!, n)));
+  if (!(pitch > 0) || n < 2) return shown;
+  const k = Math.max(1, Math.ceil((maxBandLabelWidth(categories) + YEAR_LABEL_GAP) / pitch));
   if (k === 1) return shown;
   for (let i = 0; i < n; i++) shown[i] = i % k === 0;
   const last = n - 1;
@@ -442,6 +431,34 @@ export function yearLabelsShown(categories: string[], plotWidth: number | undefi
   return shown;
 }
 
+/** A Plot `render` transform for a year axis' labels: hides (`fill-opacity` 0) the ones
+ *  `yearLabelsShown` skips at the pitch the axis is actually DRAWN at, the step of its `x` or `fx`
+ *  scale. That is a band step on bars, a point step on a categorical line (wider: its points span the
+ *  axis), and the pane's own width in a figure column. Hidden, not dropped: every category keeps its
+ *  <text>, because the hover tagging stamps data-category by index and the categorical-line crosshair
+ *  reads each category's centre off its label. The mark's data is one datum per category, in
+ *  `categories` order, so a datum's index is its category's. Runs inside Plot's render, so the live
+ *  chart and the PNG export both get it; an axis that fits is left exactly as Plot drew it. */
+function thinYearLabels(categories: string[], scaleField: "x" | "fx") {
+  return function (
+    this: unknown,
+    index: ArrayLike<number>,
+    scales: Record<string, { step?: () => number } | undefined>,
+    values: unknown,
+    dimensions: unknown,
+    context: unknown,
+    next: (...args: unknown[]) => SVGGElement | null,
+  ): SVGGElement | null {
+    const g = next(index, scales, values, dimensions, context);
+    if (!g) return g;
+    const shown = yearLabelsShown(categories, scales[scaleField]?.step?.() ?? NaN);
+    Array.from(g.querySelectorAll("text")).forEach((t, j) => {
+      if (shown[index[j] as number] === false) t.setAttribute("fill-opacity", "0");
+    });
+    return g;
+  };
+}
+
 export function tblBandXAxis(
   categories: string[],
   scaleField: "x" | "fx" = "x",
@@ -451,26 +468,18 @@ export function tblBandXAxis(
    *  line, dot plot) via x-adapter.ts's single-band "x" path — only bar/stacked callers pass true,
    *  so line/dotplot output (out of this task's scope) stays byte-identical. */
   tagCategoryLabels = false,
-  /** The plot's data width (px): a crowded year axis thins to it (`yearLabelsShown`). */
-  plotWidth?: number,
 ): Mark[] {
   const cls = { className: tagCategoryLabels ? CAT_LABEL_CLASS : undefined };
   const textOf = (s: string): string => (mode === "wrap" ? wrapBandLabel(s) : s);
-  // A crowded year axis draws flat and hides the labels it skips. Hidden, not dropped: every
-  // category keeps its <text>, because the hover tagging stamps data-category by index and the
-  // categorical-line crosshair reads each category's centre off its label.
-  const thinYears = mode === "rotate" && isYearAxis(categories);
-  const shown = thinYears ? yearLabelsShown(categories, plotWidth) : [];
-  const byCategory = new Map(categories.map((c, i) => [c, shown[i]]));
-  const hide = <T,>(category: (d: T) => string) =>
-    shown.includes(false) ? { fillOpacity: { value: (d: T) => (byCategory.get(category(d)) ? 1 : 0), scale: null } } : {};
+  const years = isYearAxis(categories);
+  const thin = years ? { render: thinYearLabels(categories, scaleField) } : {};
   // Per-mode layout props. Rotated labels are CENTER-anchored and turned 45° (counter-clockwise,
   // reading bottom-left → top-right): center-anchoring keeps each label's bounding-box center on
   // its tick — so the categorical-line crosshair, which reads label centers, stays accurate —
   // while the turn shrinks the horizontal footprint to avoid collisions. Wrapped labels stack
   // two lines downward from the axis (lineAnchor "top"). `dy` clears the axis in each case.
   const modeProps =
-    mode === "rotate" && !thinYears
+    mode === "rotate" && !years
       ? { rotate: -45, textAnchor: "middle" as const, dy: rotatedLabelDy(categories) }
       : mode === "wrap"
         ? { textAnchor: "middle" as const, lineAnchor: "top" as const, dy: 9 }
@@ -490,7 +499,7 @@ export function tblBandXAxis(
         fontSize: TBL.size.axis,
         fontWeight: 500,
         ...modeProps,
-        ...hide((d: { c: string }) => d.c),
+        ...thin,
         ...cls,
       }),
     ];
@@ -509,7 +518,7 @@ export function tblBandXAxis(
       fontSize: TBL.size.axis,
       fontWeight: 500,
       ...modeProps,
-      ...hide((d: string) => d),
+      ...thin,
       ...cls,
     }),
   ];
@@ -555,12 +564,11 @@ export function wrapBandLabel(label: string): string {
 /** Choose the band-label layout for the available width. Labels are centered on their ticks, so
  *  adjacent labels collide when a label is wider than its per-category slot (`plotWidth / n`).
  *  When that happens, prefer wrapping multi-word labels to two lines; only rotate if even the
- *  wrapped labels would overlap. A year axis (`isYearAxis`) skips wrapping and is "rotate" — drawn
- *  flat and thinned — once its labels crowd (`yearLabelsCrowd`). <2 categories or non-positive
- *  width → "single". */
+ *  wrapped labels would overlap. A year axis (`isYearAxis`) is always "single": it neither wraps
+ *  nor tilts, and thins its labels when drawn instead (`thinYearLabels`). <2 categories or
+ *  non-positive width → "single". */
 export function bandLabelMode(categories: string[], plotWidth: number): BandLabelMode {
-  if (categories.length < 2 || !(plotWidth > 0)) return "single";
-  if (isYearAxis(categories)) return yearLabelsCrowd(categories, plotWidth) ? "rotate" : "single";
+  if (categories.length < 2 || !(plotWidth > 0) || isYearAxis(categories)) return "single";
   const step = plotWidth / categories.length;
   if (maxBandLabelWidth(categories) <= step) return "single";
   const wrappedMax = Math.max(...categories.map(wrappedLabelWidth));

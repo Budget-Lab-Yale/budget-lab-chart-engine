@@ -47,8 +47,7 @@ export interface BuildXOptsOptions {
    *  the offset the labels took. Default 0. Ignored on the categorical axis, where the rug is not
    *  supported. */
   bottomGutter?: number;
-  /** The plot's data width (px). A temporal/quarterly axis thins its ticks to fit it, and a crowded
-   *  categorical year axis its labels. */
+  /** The plot's data width (px). A temporal/quarterly axis thins its ticks to fit it. */
   dataWidth?: number;
   /** Small multiples on a date axis: the narrowest pane's data width (px), which every pane fits its
    *  ticks to, so unequal `pane_widths` still give every pane the same ticks and bottom margin.
@@ -370,7 +369,7 @@ export function makeXAdapter(
       parseX: (v) => parseXValue("categorical", v),
       xField: "_xc",
       validate: (r) => typeof r._xc === "string" && r._xc !== "",
-      buildXOpts(data, { labelMode = "single", tagCategoryLabels = false, dataWidth }: BuildXOptsOptions = {}) {
+      buildXOpts(data, { labelMode = "single", tagCategoryLabels = false }: BuildXOptsOptions = {}) {
         // Category domain in data-encounter order (Style-Guide: declaration order is
         // authoritative; never auto-sort by magnitude).
         const seen = new Set<string>();
@@ -397,7 +396,6 @@ export function makeXAdapter(
             "x",
             labelMode,
             tagCategoryLabels,
-            dataWidth,
           ),
           // Categorical: a marker/point `x` resolves to the category string itself, which Plot's
           // band scale positions at the band (bar) center; unknown categories → null (dropped).

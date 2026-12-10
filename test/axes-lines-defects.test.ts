@@ -7,7 +7,7 @@
 //   (or start) on the edge.
 // - D9: crowded year categories draw flat, every k-th shown, never tilted.
 import { describe, it, expect } from "vitest";
-import { renderChart } from "../src/engine/index";
+import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { estimateLabelWidth, measuredLabelWidth, yearLabelsShown } from "../src/engine/axes";
 import { TBL } from "../src/engine/theme";
@@ -207,10 +207,83 @@ describe("D9: crowded year categories thin instead of tilting", () => {
   });
 
   it("the last label never displaces the first", () => {
-    // 60 px over three labels: k = 3, so the last (index 2) would sit beside the first.
-    expect(yearLabelsShown(["FY2001", "FY2002", "FY2003"], 60)).toEqual([true, false, false]);
-    // On the stride already: shown with no swap.
-    expect(yearLabelsShown(["2001", "2002", "2003", "2004", "2005"], 100)).toEqual([true, false, true, false, true]);
+    // An 18 px pitch against 34.65 + 4 px: k = 3, so the last (index 2) would sit beside the first.
+    expect(yearLabelsShown(["FY2001", "FY2002", "FY2003"], 18)).toEqual([true, false, false]);
+    // A 19 px pitch against 23.1 + 4 px: k = 2, and the last is on the stride already.
+    expect(yearLabelsShown(["2001", "2002", "2003", "2004", "2005"], 19)).toEqual([true, false, true, false, true]);
+  });
+
+  /** A text's x in svg user units: the sum of its own and every ancestor's translate. */
+  const absX = (t: Element): number => {
+    let x = 0;
+    for (let e: Element | null = t; e && e.tagName.toLowerCase() !== "svg"; e = e.parentElement) {
+      x += Number(/translate\(([-\d.e]+)/.exec(e.getAttribute("transform") ?? "")?.[1] ?? 0);
+    }
+    return x;
+  };
+  /** The thinning measured against the pitch actually drawn: all shown while the widest label + 4 px
+   *  fits it; else every k-th, k the smallest step that clears (the last label may take the place of
+   *  the stride one before it). */
+  const expectDrawnPitchRule = (ts: Element[]) => {
+    const xs = ts.map(absX);
+    const pitch = (xs.at(-1)! - xs[0]!) / (xs.length - 1);
+    const need = Math.max(...ts.map((t) => estimateLabelWidth(t.textContent ?? ""))) + 4;
+    const shownAt = ts.flatMap((t, i) => (t.getAttribute("fill-opacity") === "0" ? [] : [i]));
+    if (pitch >= need) {
+      expect(shownAt.length).toBe(ts.length);
+      return;
+    }
+    const k = Math.ceil(need / pitch);
+    expect((k - 1) * pitch).toBeLessThan(need);
+    const last = ts.length - 1;
+    const expected: number[] = [];
+    for (let i = 0; i <= last; i += k) expected.push(i);
+    if (expected.at(-1) !== last && expected.length > 1) expected[expected.length - 1] = last;
+    expect(shownAt).toEqual(expected);
+    for (let i = 1; i < shownAt.length; i++) expect((xs[shownAt[i]!]! - xs[shownAt[i - 1]!]!)).toBeGreaterThanOrEqual(need - 1e-9);
+  };
+
+  it("a categorical-x line thins at its point scale's pitch, wider than a bar's", () => {
+    const rows = asRows(Array.from({ length: 11 }, (_, i) => ({ year: String(2015 + i), value: String(10 + (i % 3)) })));
+    const line = spec({ chartType: "line", xAxisType: "categorical", columns: { x: "year", value: "value" } });
+    const yearTexts = (svg: Element) => [...svg.querySelectorAll("text")].filter((t) => /^20\d\d$/.test(t.textContent ?? ""));
+    // 11 years at 350 and 360 px: the point pitch (29.0, 30.0 px) clears 23.1 + 4 px, so all show.
+    for (const width of [350, 360]) {
+      const ts = yearTexts(renderChart(line, rows, { ...W, width, height: 300 }).svg);
+      expect(ts.length).toBe(11);
+      expect(ts.filter((t) => t.getAttribute("fill-opacity") === "0").length).toBe(0);
+      expectDrawnPitchRule(ts);
+    }
+    // At 300 px (point pitch 24) they crowd and thin.
+    const narrow = yearTexts(renderChart(line, rows, { ...W, width: 300, height: 300 }).svg);
+    expect(narrow.some((t) => t.getAttribute("fill-opacity") === "0")).toBe(true);
+    expectDrawnPitchRule(narrow);
+  });
+
+  it("grouped year bars in a shared figure thin at each pane's own drawn pitch", () => {
+    const rows = asRows(
+      ["A", "B"].flatMap((pane) =>
+        Array.from({ length: 12 }, (_, i) => ["a", "b"].map((s) => ({ pane, category: String(2010 + i), series: s, value: String(5 + i) }))).flat(),
+      ),
+    );
+    const fig = spec({
+      chartType: "bar",
+      xAxisType: "categorical",
+      columns: { x: "category", value: "value", series: "series", facet: "pane" },
+      small_multiples: { mode: "shared", columns: 2 },
+    });
+    // 360-460 px over-thinned when k came from a pitch with the default left margin (column 2 draws
+    // with the small shared one).
+    for (const width of [360, 440, 460, 720]) {
+      const panes = (renderFigure(fig, rows, { ...W, width, height: 300 }) as unknown as { panes: Array<{ svg: Element }> }).panes;
+      expect(panes.length).toBe(2);
+      for (const p of panes) {
+        const ts = labels(p.svg);
+        expect(ts.length).toBe(12);
+        for (const t of ts) expect(t.getAttribute("transform") ?? "").not.toMatch(/rotate/);
+        expectDrawnPitchRule(ts);
+      }
+    }
   });
 
   it("bare YYYY labels too", () => {
