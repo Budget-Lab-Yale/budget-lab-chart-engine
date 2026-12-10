@@ -1017,7 +1017,7 @@ tr.tbl-table-group td {
 ${(Object.keys(CELL_FILLS) as Array<keyof typeof CELL_FILLS>).map((k) =>
   `.tbl-table tbody tr td.is-cell-${k} { background: ${CELL_FILLS[k].fill} !important; }`).join("\n")}
 /* Sign colouring on a fill: the darker tier of the hue that holds 4.5:1 there (cell-styles.ts).
-   Specificity (0,4,3) beats the row-tree parent sign rules. Unfilled cells keep cat4 / cat5. */
+   Specificity (0,3,3) ties the row-tree parent sign rules; it wins by coming after them, so keep it below them. Unfilled cells keep cat4 / cat5. */
 ${(Object.keys(CELL_SIGN_ON_FILL) as Array<keyof typeof CELL_SIGN_ON_FILL>).flatMap((k) => (["pos", "neg"] as const).map((s) =>
   `.tbl-table tbody tr td.is-cell-${k}.is-${s} { color: ${CELL_SIGN_ON_FILL[k][s]}; }`)).join("\n")}
 
