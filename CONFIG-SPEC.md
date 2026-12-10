@@ -1985,7 +1985,7 @@ text string.
 | `pane` | string | Multi-pane: CSV column whose values split the data into vertically stacked sub-tables, each with its own rows **and** column headers. Omit for a single table. |
 | `pane_order` | array | Pane render order + inclusion filter. Default: first-seen. |
 | `pane_titles` | object | `{ <paneValue>: "Subheading" }` above each pane. Defaults to the pane value. |
-| `pane_subtitles` | object | `{ <paneValue>: "Thousands of dollars" }`: a line directly under that pane's title, such as its units, on screen and in the PNG export. It takes the figure subtitle's weight and colour, smaller than the pane title, and renders inline math as other table text does. In the PNG a long subtitle wraps to the figure's width. An entry for a pane not drawn (left out by `pane_order`) draws nothing. A table without `pane` ignores the field: no validation error and no line. |
+| `pane_subtitles` | object | `{ <paneValue>: "Thousands of dollars" }`: a line directly under that pane's title, such as its units, on screen and in the PNG export. It takes the figure subtitle's weight and colour, smaller than the pane title, and renders inline math as other table text does. In the PNG a long subtitle wraps to the figure's width. An entry for a pane not drawn (left out by `pane_order`) draws nothing. A table without `pane` draws no subtitle; the text is still validated. |
 
 ### Row tree (`stub_depth`)
 

@@ -223,12 +223,17 @@ describe("pane_subtitles", () => {
     }
   });
 
-  it("a single-pane table (no pane) ignores pane_subtitles, as it ignores pane_titles", () => {
+  it("a single-pane table (no pane) draws no subtitle; the text is still validated", () => {
     const { pane: _p, pane_order: _o, ...single } = withSub;
     const { pane_subtitles: _s, ...plain } = single;
     const rs = prow.filter((r) => r.pane === "Amount");
     expect(validateTableSpec(single).errors ?? []).toEqual([]);
     expect(validateTableSpec({ ...plain, pane_titles: { Amount: "x" } }).errors ?? []).toEqual([]);
+    // Validated as on a multi-pane table, as pane_titles is: unsupported math is an error.
+    const badMath = validateTableSpec({ ...plain, pane_subtitles: { Amount: "\\(\\frac{a}{b}\\)" } });
+    expect((badMath.errors ?? []).join("\n")).toMatch(/pane_subtitles\.Amount: unsupported math command\(s\) \\frac/);
+    const badType = validateTableSpec({ ...plain, pane_subtitles: { Amount: 3 } } as unknown as TableSpec);
+    expect((badType.errors ?? []).join("\n")).toMatch(/\/pane_subtitles\/Amount: must be string/);
     expect(html(single, rs)).toBe(html(plain, rs));
     expect(svg(single, rs)).toBe(svg(plain, rs));
   });
