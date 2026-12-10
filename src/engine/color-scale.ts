@@ -17,8 +17,9 @@ export interface ColorScale {
   breaks: number[];
   /** Stepped: one per class, lowest first; a class runs from its lower break (inclusive) to the next
    *  (exclusive). Continuous: the anchor stops (`from` = `to` = the stop's value), two, or three
-   *  for a diverging scale. */
-  steps: { fill: string; ink: string; from: number; to: number }[];
+   *  for a diverging scale. Stepped only: `min` / `max`, the smallest and largest value that falls in
+   *  the class, absent for a class no value falls in. */
+  steps: { fill: string; ink: string; from: number; to: number; min?: number; max?: number }[];
   continuous: boolean;
   /** The values' extent; a diverging scale's is symmetric about the midpoint. */
   domain: [number, number];
@@ -176,10 +177,23 @@ export function buildColorScale(cfg: ColorScaleSpec, values: number[]): ColorSca
     fills = side.map((s) => (s === -1 ? belowFills[bi++]! : s === 1 ? aboveFills[ai++]! : NEUTRAL));
   }
 
+  const classOf = (v: number): number => {
+    let i = 0;
+    while (i < breaks.length && v >= breaks[i]!) i++;
+    return i;
+  };
+  // `finite` is ascending, so a class's first value is its min and its last its max.
+  const extent: Array<{ min?: number; max?: number }> = fills.map(() => ({}));
+  for (const v of finite) {
+    const e = extent[classOf(v)]!;
+    e.min ??= v;
+    e.max = v;
+  }
   const steps = fills.map((fill, i) => ({
     ...paint(fill),
     from: i === 0 ? Math.min(domain[0], breaks[0] ?? domain[0]) : breaks[i - 1]!,
     to: i === classes - 1 ? Math.max(domain[1], breaks[classes - 2] ?? domain[1]) : breaks[i]!,
+    ...extent[i],
   }));
   return {
     ...base,
@@ -187,9 +201,7 @@ export function buildColorScale(cfg: ColorScaleSpec, values: number[]): ColorSca
     steps,
     color: (v) => {
       if (!Number.isFinite(v)) return null;
-      let i = 0;
-      while (i < breaks.length && v >= breaks[i]!) i++;
-      const { fill, ink } = steps[i]!;
+      const { fill, ink } = steps[classOf(v)]!;
       return { fill, ink };
     },
   };

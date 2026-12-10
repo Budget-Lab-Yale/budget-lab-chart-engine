@@ -434,11 +434,16 @@ keyed `group:<index>` (the group's position in `series_groups`, counting from 0)
 - **Legend.** A stepped scale's legend has one swatch per class in the class's shade, lowest
   first, each labelled with its range: the lowest class `Under <b>`, the highest `<b> and over`,
   and each between `<a> – <b>` (an en dash), where a value on a break belongs to the class above
-  it. A class no value falls in keeps its swatch, and a scale of a single class is labelled with
-  its value. A continuous scale's legend is a bar 200px wide that runs through the same shades,
-  labelled at its two ends (for a diverging scale, the ends described under **Continuous**), with
-  the midpoint labelled at its centre when the scale is diverging. A no-data swatch, when the legend
-  has one, comes last: the no-data style with a dashed outline.
+  it. A class whose values are all equal is labelled with that value instead; a class no value
+  falls in keeps its swatch and its range. A single class holding a spread of values is labelled
+  with its lowest and highest value. Where two different numbers in the legend would read the
+  same, it shows up to three more decimal places until they differ. A continuous scale's legend
+  is a bar 200px wide that runs through the same shades, labelled at its two ends (for a diverging
+  scale, the ends described under **Continuous**), with the midpoint labelled at its centre when
+  the scale is diverging. Labels never overlap: the midpoint label is left out when there is no
+  room for it, and end labels too long to sit side by side under the bar run on past its right
+  end. A no-data swatch, when the legend has one, comes last: the no-data style with a dashed
+  outline.
 
 Each of these is a validation error: `classes` outside 3 to 7; a list of breaks that is not in
 strictly ascending order, has fewer than 2 or more than 6 values, or disagrees with `classes`;

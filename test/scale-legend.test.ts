@@ -6,12 +6,14 @@
 import { describe, it, expect } from "vitest";
 import { buildColorScale, type ColorScale } from "../src/engine/color-scale";
 import { scaleLegendHtml, scaleLegendSvg, scaleLegendLabels } from "../src/engine/scale-legend";
+import { timelineTextWidth } from "../src/engine/timeline-text";
 import { tokens } from "../src/theme/tokens";
 import type { ColorScaleSpec } from "../src/spec/types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const range = (lo: number, hi: number): number[] => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
-const fmt = (v: number): string => `$${v.toLocaleString("en-US")}`;
+const fmt = (v: number, d: number): string =>
+  `$${v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 const tier = (hue: string, t: number): string => (tokens.scales as Record<string, Record<string, string>>)[hue]![String(t)]!;
 
 const scale = (cfg: ColorScaleSpec, values: number[]): ColorScale => buildColorScale(cfg, values);
@@ -33,7 +35,7 @@ describe("stepped legend", () => {
   it("draws one swatch per class, in the class fills, with contiguous range labels", () => {
     const s = scale({}, range(1, 51));
     expect(s.steps).toHaveLength(5);
-    const [b0, b1, b2, b3] = s.breaks.map(fmt);
+    const [b0, b1, b2, b3] = s.breaks.map((b) => fmt(b, 0));
     const want = [`Under ${b0}`, `${b0} – ${b1}`, `${b1} – ${b2}`, `${b2} – ${b3}`, `${b3} and over`];
     expect(scaleLegendLabels(s, fmt)).toEqual(want);
 
@@ -49,7 +51,7 @@ describe("stepped legend", () => {
   });
 
   it("labels through the formatter it is given (affixes and all)", () => {
-    const s = scale({ breaks: [1000, 2000] }, [500, 1500, 2500]);
+    const s = scale({ breaks: [1000, 2000] }, [500, 600, 1500, 1600, 2500, 2600]);
     const money = (v: number): string => `$${v.toLocaleString("en-US")}K`;
     expect(scaleLegendLabels(s, money)).toEqual(["Under $1,000K", "$1,000K – $2,000K", "$2,000K and over"]);
   });
@@ -64,7 +66,8 @@ describe("stepped legend", () => {
   it("equal breaks keep an empty class", () => {
     const s = scale({ breaks: "equal" }, [0, 1, 2, 100]);
     expect(s.steps).toHaveLength(5);
-    expect(scaleLegendLabels(s, fmt)).toEqual(["Under $20", "$20 – $40", "$40 – $60", "$60 – $80", "$80 and over"]);
+    // The top class holds one value (100), so it is labelled with it.
+    expect(scaleLegendLabels(s, fmt)).toEqual(["Under $20", "$20 – $40", "$40 – $60", "$60 – $80", "$100"]);
     expect(swatchFills(scaleLegendSvg(s, fmt, {}))).toEqual(s.steps.map((st) => st.fill));
   });
 
@@ -77,7 +80,7 @@ describe("stepped legend", () => {
   });
 
   it("an even-count diverging scale labels the midpoint as a break", () => {
-    const s = scale({ type: "diverging", classes: 4, breaks: "equal" }, [-10, -3, 4, 10]);
+    const s = scale({ type: "diverging", classes: 4, breaks: "equal" }, [-10, -8, -3, -2, 2, 4, 8, 10]);
     expect(s.breaks).toEqual([-5, 0, 5]);
     const want = ["Under $-5", "$-5 – $0", "$0 – $5", "$5 and over"];
     expect(scaleLegendLabels(s, fmt)).toEqual(want);
@@ -239,7 +242,7 @@ describe("HTML and SVG twins", () => {
 
   it("labels are text, never markup", () => {
     const evil = (): string => "<b>x</b>";
-    const sc = scale({ breaks: [1, 2] }, [0]);
+    const sc = scale({ breaks: [1, 2] }, [0, 0.5]);
     const html = scaleLegendHtml(sc, evil, { noData: "<i>none</i>" });
     expect(html.querySelector("b, i")).toBeNull();
     expect(htmlLabels(html)[0]).toBe("Under <b>x</b>");
@@ -255,5 +258,144 @@ describe("HTML and SVG twins", () => {
     expect(Number(wrapped.getAttribute("data-height"))).toBeGreaterThan(20);
     const ys = new Set([...wrapped.querySelectorAll("text")].map((t) => t.getAttribute("y")));
     expect(ys.size).toBeGreaterThan(1);
+  });
+
+  it("live items are static, not buttons", () => {
+    for (const sc of [scale({}, range(1, 51)), scale({ classes: "continuous" }, [0, 1])]) {
+      const items = [...scaleLegendHtml(sc, fmt, { noData: "No data" }).querySelectorAll(".tbl-legend-item")];
+      expect(items.length).toBeGreaterThan(0);
+      for (const el of items) {
+        expect(el.classList.contains("is-static")).toBe(true);
+        expect(el.tagName).toBe("SPAN");
+      }
+    }
+  });
+
+  it("two identical live bars get their own gradient ids; the export keeps the content hash", () => {
+    const sc = scale({ classes: "continuous" }, [0, 1]);
+    const a = scaleLegendHtml(sc, fmt, {});
+    const b = scaleLegendHtml(sc, fmt, {});
+    const id = (el: Element): string => el.querySelector("linearGradient")!.getAttribute("id")!;
+    expect(id(a)).not.toBe(id(b));
+    expect(a.querySelector(`rect[fill="url(#${id(a)})"]`)).not.toBeNull();
+    expect(id(scaleLegendSvg(sc, fmt, {}))).toBe(id(scaleLegendSvg(sc, fmt, {})));
+  });
+});
+
+describe("class extents", () => {
+  const plain = (v: number, d: number): string => v.toFixed(d);
+
+  it("a class whose values are all equal is labelled with that value", () => {
+    const s = scale({}, [1, 2, 3]);
+    expect(s.steps.map((st) => [st.min, st.max])).toEqual([[1, 1], [2, 2], [3, 3]]);
+    expect(scaleLegendLabels(s, plain)).toEqual(["1", "2", "3"]);
+    expect(htmlLabels(scaleLegendHtml(s, plain, {}))).toEqual(["1", "2", "3"]);
+    expect(svgLabels(scaleLegendSvg(s, plain, {}))).toEqual(["1", "2", "3"]);
+  });
+
+  it("a single class with a spread of values is labelled with its range", () => {
+    const s = scale({}, [...Array<number>(100).fill(0), ...range(1, 6)]);
+    expect(s.steps).toHaveLength(1);
+    expect(s.steps[0]).toMatchObject({ min: 0, max: 6 });
+    expect(scaleLegendLabels(s, fmt)).toEqual(["$0 – $6"]);
+  });
+
+  it("an empty class has no extent and keeps its range label", () => {
+    const s = scale({ breaks: [0, 10, 20] }, [5, 6, 25]);
+    expect(s.steps.map((st) => [st.min, st.max])).toEqual([[undefined, undefined], [5, 6], [undefined, undefined], [25, 25]]);
+    expect(scaleLegendLabels(s, fmt)).toEqual(["Under $0", "$0 – $10", "$10 – $20", "$25"]);
+  });
+
+  it("every value falls in the class whose extent holds it", () => {
+    const values = [3, 8, 8, 13, 21, 34, 55, 89, 144, 233, -4, 0];
+    for (const cfg of [{}, { breaks: "equal" as const }, { type: "diverging" as const, classes: 4 as const }, { type: "diverging" as const }]) {
+      const s = scale(cfg, values);
+      for (const v of values) {
+        const st = s.steps.find((x) => x.fill === s.color(v)!.fill)!;
+        expect(st.min).toBeLessThanOrEqual(v);
+        expect(st.max).toBeGreaterThanOrEqual(v);
+      }
+    }
+  });
+});
+
+describe("label precision", () => {
+  const plain = (v: number, d: number): string => v.toFixed(d);
+
+  it("adds decimals until neighbouring labels differ", () => {
+    const s = scale({ breaks: [1.234, 1.236] }, [1, 1.1, 1.2345, 1.2355, 2, 3]);
+    const want = ["Under 1.23", "1.23 – 1.24", "1.24 and over"];
+    expect(scaleLegendLabels(s, plain)).toEqual(want);
+    expect(scaleLegendLabels(s, plain, { decimals: 1 })).toEqual(want);
+    expect(htmlLabels(scaleLegendHtml(s, plain, {}))).toEqual(want);
+    expect(svgLabels(scaleLegendSvg(s, plain, {}))).toEqual(want);
+  });
+
+  it("keeps the base precision when it already tells labels apart", () => {
+    const s = scale({ breaks: [10, 20] }, [1, 2, 11, 12, 21, 22]);
+    expect(scaleLegendLabels(s, plain, { decimals: 1 })).toEqual(["Under 10.0", "10.0 – 20.0", "20.0 and over"]);
+  });
+
+  it("adds at most three decimals", () => {
+    const s = scale({ breaks: [1.00001, 1.00002] }, [0, 0.5, 1.000011, 1.000012, 2, 3]);
+    expect(scaleLegendLabels(s, plain)).toEqual(["Under 1.000", "1.000 – 1.000", "1.000 and over"]);
+    expect(scaleLegendLabels(s, plain, { decimals: 2 })[0]).toBe("Under 1.00001");
+  });
+
+  it("applies to continuous end labels", () => {
+    const s = scale({ classes: "continuous" }, [0.1, 0.4]);
+    expect(scaleLegendLabels(s, plain)).toEqual(["0.1", "0.4"]);
+  });
+});
+
+describe("continuous labels never overlap", () => {
+  /** The SVG twin's labels as [left, right] spans, from x, anchor and the measured width. */
+  function spans(g: SVGGElement): Array<[number, number]> {
+    return [...g.querySelectorAll("text")].map((t) => {
+      const x = Number(t.getAttribute("x"));
+      const w = timelineTextWidth(t.textContent ?? "", 13, 500);
+      const a = t.getAttribute("text-anchor");
+      const left = a === "end" ? x - w : a === "middle" ? x - w / 2 : x;
+      return [left, left + w];
+    });
+  }
+  const disjoint = (s: Array<[number, number]>): boolean =>
+    s.every(([, r], i) => i === s.length - 1 || r <= s[i + 1]![0]);
+
+  it("drops a midpoint label too long to sit between the ends", () => {
+    const sc = scale({ type: "diverging", classes: "continuous" }, [-10, 10]);
+    const long = (v: number): string => (v === 0 ? "no change from the current-law baseline" : String(v));
+    expect(scaleLegendLabels(sc, long)).toEqual(["-10", "10"]);
+    expect(htmlLabels(scaleLegendHtml(sc, long, {}))).toEqual(["-10", "10"]);
+    const g = scaleLegendSvg(sc, long, {});
+    expect(svgLabels(g)).toEqual(["-10", "10"]);
+    expect(disjoint(spans(g))).toBe(true);
+    // A short midpoint stays.
+    expect(scaleLegendLabels(sc, (v) => String(v))).toEqual(["-10", "0", "10"]);
+  });
+
+  it("runs long end labels past the bar rather than over each other", () => {
+    const sc = scale({ type: "diverging", classes: "continuous" }, [-10, 10]);
+    const wordy = (v: number): string => `${v} thousand dollars per return`;
+    expect(scaleLegendLabels(sc, wordy)).toEqual(["-10 thousand dollars per return", "10 thousand dollars per return"]);
+    const g = scaleLegendSvg(sc, wordy, {});
+    const s = spans(g);
+    expect(s).toHaveLength(2);
+    expect(disjoint(s)).toBe(true);
+    expect(s[0]![0]).toBe(0);
+    expect(Number(g.getAttribute("data-width"))).toBeGreaterThanOrEqual(Math.floor(s[1]![1]));
+    // The live twin places them at the same points.
+    const html = scaleLegendHtml(sc, wordy, {});
+    const [lo, hi] = [...html.querySelectorAll<HTMLElement>("[data-scale-label]")];
+    expect(lo!.style.left).toBe("0px");
+    expect(Number.parseFloat(hi!.style.left)).toBeCloseTo(s[1]![0], 6);
+  });
+
+  it("keeps short end labels flush with the bar's ends", () => {
+    const g = scaleLegendSvg(scale({ classes: "continuous" }, [0, 9]), fmt, {});
+    const [lo, hi] = [...g.querySelectorAll("text")];
+    expect([lo!.getAttribute("x"), lo!.getAttribute("text-anchor")]).toEqual(["0", "start"]);
+    expect([hi!.getAttribute("x"), hi!.getAttribute("text-anchor")]).toEqual(["200", "end"]);
+    expect(g.getAttribute("data-width")).toBe("200");
   });
 });
