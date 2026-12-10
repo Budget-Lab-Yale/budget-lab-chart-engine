@@ -13,6 +13,7 @@ import { resolveAnnotations, xMarkerLabel, yMarkerLabel } from "../spec/annotati
 import { clampSpanToPinnedX, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks } from "../spec/rug";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
+import { annotationValueGrouping } from "./scales";
 import { overlayDashed, overlayKind, overlayPerSeries } from "../spec/overlays";
 import { overlayLineColor } from "./overlays";
 import { BAND_FILL_OPACITY, SHADE_FILL_OPACITY, rugBlockColor } from "./annotation-paint";
@@ -227,14 +228,14 @@ export function buildAnnotationLegendItems(
   const fallbackFormat = formatValue ?? ((v: number) => String(v));
   // A marker past a pinned xAxisPolicy bound is not drawn, so it keys nothing.
   ann.xAxis.forEach((m) => {
-    if (wantsRow(m) && !xPastPinnedBound(spec, m.x)) rows.push(ruleRow(m, xMarkerLabel(m)));
+    if (wantsRow(m) && !xPastPinnedBound(spec, m.x)) rows.push(ruleRow(m, xMarkerLabel(m, annotationValueGrouping(spec, "x"))));
   });
   // On a horizontal bar / stack / dumbbell a yAxis marker sits on the categorical y scale and draws
   // nothing (Ruling 78: validation rejects it, renderPane does not fold it), so it keys no row either
   // — only unvalidated renderChart callers can get here with one.
   if (!valueAxisIsX(spec)) {
     ann.yAxis.forEach((m) => {
-      if (wantsRow(m)) rows.push(ruleRow(m, yMarkerLabel(m, fallbackFormat)));
+      if (wantsRow(m)) rows.push(ruleRow(m, yMarkerLabel(m, fallbackFormat, annotationValueGrouping(spec, "y"))));
     });
   }
 

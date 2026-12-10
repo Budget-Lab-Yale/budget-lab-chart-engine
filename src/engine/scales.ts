@@ -3,6 +3,7 @@ import { d3 } from "./vendor";
 import type { ChartSpec, ChartType, ValueAffixes } from "../spec/types";
 import type { PreparedRow } from "./marks/index";
 import { applyValueAffixes, minMax } from "./util";
+import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import { tickFractionDigits, valueLabelDecimals } from "./value-decimals";
 
 export interface YAxisResult {
@@ -512,4 +513,16 @@ export function groupThousands(fixed: string): string {
   const m = /^(-?)(\d+)(\.\d+)?$/.exec(fixed);
   if (!m) return fixed;
   return `${m[1]}${m[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${m[3] ?? ""}`;
+}
+
+/** The grouping an annotation `{value}` printed through its own `value_format` takes
+ *  (spec/annotations.ts): `groupThousands` under `thousands_separator`, else none. `"y"` is a
+ *  `yAxis` or `points` value; `"x"` an `xAxis` marker's, grouped only where x is the value axis
+ *  (a horizontal bar, stack or dumbbell). A numeric x is not a value. */
+export function annotationValueGrouping(
+  spec: ChartSpec,
+  axis: "x" | "y",
+): ((fixed: string) => string) | undefined {
+  if (spec.thousands_separator !== true) return undefined;
+  return axis === "y" || valueAxisIsX(spec) ? groupThousands : undefined;
 }

@@ -19,7 +19,7 @@ import {
   X_ANNOTATION_LINE_CLASS,
   X_BAND_CLASS,
 } from "./facet-chrome";
-import { domainBounds, makeTickFormatter } from "./scales";
+import { annotationValueGrouping, domainBounds, makeTickFormatter } from "./scales";
 import { placePointCallouts, type CalloutBox } from "./callout-placement";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
@@ -448,14 +448,17 @@ export function assemblePlot({
     ticks: yTicks,
     affixes: valueAffixes,
   });
+  // A `value_format` path groups by `thousands_separator` too; the tick fallback groups itself.
+  const groupY = annotationValueGrouping(spec, "y");
+  const groupX = annotationValueGrouping(spec, "x");
   const yAxisAnn = ann.yAxis.map((m) =>
-    m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt) } : m,
+    m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt, groupY) } : m,
   );
-  const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m) } : m));
+  const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX) } : m));
   const pointsAnn = (points ?? ann.points).map((p: ResolvedPointCallout) => {
     const value =
       Number.isFinite(p.y as number) && p.label.includes("{value}")
-        ? formatAnnotationValue(p.y as number, p.value_format, yTickFallbackFmt)
+        ? formatAnnotationValue(p.y as number, p.value_format, yTickFallbackFmt, groupY)
         : undefined;
     const label = substituteRowTokens(p.label, { ...p.rowTokens, value });
     return label === p.label ? p : { ...p, label };

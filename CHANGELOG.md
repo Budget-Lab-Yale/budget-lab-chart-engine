@@ -38,10 +38,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   pane whose range does not reach the hovered x. Under a filtering title selector each pane's range
   and data ticks come from all of its rows, so they do not move between options. A validation error on a categorical x-axis and on a
   histogram.
-- `thousands_separator` on a chart: value-axis tick labels group thousands with a comma (`$2,000`,
-  not `$2000`), live and in the PNG export, as does a `{value}` token that falls back to the tick
-  format. Locale-independent. A `tickLabel` hook still wins. A validation error on a timeline and a
-  treemap. Absent, ticks are unchanged.
+- `thousands_separator` on a chart: every value the chart prints groups thousands with a comma
+  (`-$1,234.5`, not `-$1234.5`), live and in the PNG export: value-axis tick labels, hover values
+  (card, pills, coordinated cursor, scatter y row), stacked, waterfall and dumbbell gap labels, and
+  an annotation's `{value}`, with or without `value_format`. Numeric x values already group and are
+  unchanged. Locale-independent. A `tickLabel` hook still wins. A validation error on a timeline and
+  a treemap. Absent, nothing changes.
 
 ### Fixed
 - Tables with two or more group columns in `stub`: a nested group heading (and its caret and note)
