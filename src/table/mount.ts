@@ -3,17 +3,19 @@
 // rendering engine. Interactivity (sort, hover, sticky) is wired in Task 11.
 import type { TableSpec } from "../spec/table-types.js";
 import type { TidyRow } from "../data/index.js";
-import type { TableModel } from "./model.js";
+import type { TableModel, TreeNode } from "./model.js";
+import type { TableLayout } from "./layout.js";
 import { buildTableModel } from "./model.js";
 import { layoutTable, layoutOptionsFromSpec } from "./layout.js";
 import { renderTableHtml, bodyRowOf, fillFootnoteListHtml } from "./render-html.js";
 import { splitPanes, layoutPanes } from "./panes.js";
+import { paneFootnoteLists } from "./pane-footnotes.js";
 import { buildFigureHeader } from "../engine/live/title-select.js";
 import { renderSourceLine, type ScreenChrome } from "../engine/source-line.js";
 import { rowsToCsv } from "../data/csv-browser.js";
 import { exportTablePng } from "../embed/export-table-png.js";
 import { makeMeasureText } from "./measure.js";
-import { noteBreakLines } from "./richtext.js";
+import { noteBreakLines, appendRichHtml } from "./richtext.js";
 
 // Tray-with-down-arrow glyph — same as in render-live.ts, inlined to avoid a cross-module
 // private-symbol dependency.
@@ -147,9 +149,67 @@ function buildTableDownloadActions(
 interface SortState { key: string | null; dir: "asc" | "desc" | null }
 
 /**
- * Wire live interactivity onto a freshly rendered table: sortable columns (within row groups),
- * column hover, and sticky classes. Called once per render — a rebuild in mountTable replaces the
- * table DOM, so this re-runs against the new elements each time. Listeners are tied to the live
+ * Sort a row tree (`stub_depth`), rows given in data order. The top-level rows and each parent's
+ * children sort by `valueOf`, each row moving with its whole subtree, so a group never splits or
+ * mixes with another. A sibling set sorts only when every member has a number (a blank, text,
+ * figure_marks or heading cell has none); otherwise it keeps
+ * data order (the rows under it still sort). Ties keep data order.
+ *
+ * A memo travels with the nearest non-memo row above it at its depth that no shallower non-memo
+ * row has closed (the total it sits beside; a memo closes nothing, as in treeNodes) and stays
+ * directly after that row's subtree. A memo with no
+ * such row (one above the first top-level row, or deeper than the row above it) keeps its slot
+ * among the rows under the same parent.
+ */
+function treeSortOrder<T>(
+  rows: Array<{ item: T; node: TreeNode }>,
+  valueOf: (item: T) => number | null,
+  dir: 1 | -1,
+): T[] {
+  interface Slot { item: T; i: number; value: number | null; fixed: boolean; children: Slot[]; memos: T[] }
+  const top: Slot[] = [];
+  // The open rows, shallowest first: depths strictly increase, so each depth has at most one.
+  const chain: Array<{ depth: number; slot: Slot }> = [];
+  const under = (depth: number): Slot[] => {
+    let host: Slot | undefined;
+    for (const c of chain) if (c.depth < depth) host = c.slot;
+    return host ? host.children : top;
+  };
+  rows.forEach(({ item, node }, i) => {
+    if (node.memo) {
+      const owner = chain.find((c) => c.depth === node.depth);
+      if (owner) owner.slot.memos.push(item);
+      else under(node.depth).push({ item, i, value: null, fixed: true, children: [], memos: [] });
+      return;
+    }
+    while (chain.length > 0 && chain[chain.length - 1]!.depth >= node.depth) chain.pop();
+    const slot: Slot = { item, i, value: valueOf(item), fixed: false, children: [], memos: [] };
+    under(node.depth).push(slot);
+    chain.push({ depth: node.depth, slot });
+  });
+
+  const out: T[] = [];
+  const emit = (set: Slot[]): void => {
+    const movable = set.filter((s) => !s.fixed);
+    const sorted = movable.every((s) => s.value != null)
+      ? [...movable].sort((a, b) => (a.value === b.value ? a.i - b.i : (a.value! - b.value!) * dir))
+      : movable;
+    let k = 0;
+    for (const s of set) {
+      const at = s.fixed ? s : sorted[k++]!;
+      out.push(at.item);
+      emit(at.children);
+      out.push(...at.memos);
+    }
+  };
+  emit(top);
+  return out;
+}
+
+/**
+ * Wire live interactivity onto a freshly rendered table: sortable columns (within row groups,
+ * or by subtree on a row tree), column hover, and sticky classes. Called once per render — a
+ * rebuild in mountTable replaces the table DOM, so this re-runs against the new elements each time. Listeners are tied to the live
  * elements, so none leak across re-renders. `sort` is OWNED BY THE CALLER's mount closure (like
  * the collapse set): it is read back and re-applied here, so the sort survives a rebuild.
  */
@@ -230,6 +290,13 @@ function attachTableInteractivity(
     return bodyRowOf(rowEl)?.cells[leafIdx]?.value ?? null;
   }
 
+  // A row tree (stub_depth) sorts by its structure, read from the model rows in data order. Every
+  // body <tr> of a tree table is a tree row (it draws no group rows); any other table sorts in runs.
+  const treeRows = originalOrder.map((el) => ({ item: el, node: bodyRowOf(el)?.tree }));
+  const tree = treeRows.length > 0 && treeRows.every((r) => r.node != null)
+    ? (treeRows as Array<{ item: HTMLElement; node: TreeNode }>)
+    : undefined;
+
   function applySort(): void {
     if (sort.key == null || sort.dir == null) {
       // Restore original order.
@@ -243,6 +310,11 @@ function attachTableInteractivity(
     const leafIdx = leafIndex.get(sort.key);
     if (leafIdx == null) return;
     const dir = sort.dir === "asc" ? 1 : -1;
+    if (tree) {
+      tbody.replaceChildren(...treeSortOrder(tree, (el) => valueFor(el, leafIdx), dir));
+      onReorder?.();
+      return;
+    }
 
     // Partition tbody children into runs of data rows separated by group rows (boundaries).
     // Sort each run stably in place, leaving group rows fixed.
@@ -646,8 +718,9 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
 /**
  * Multi-pane variant: one sub-table per pane (split by spec.pane), stacked vertically under the
  * shared figure header, each with its own subheading and independent column headers / interactivity.
- * Footnotes are collected across panes and listed once below them; one source line + Data/Image
- * download serve the whole figure (the PNG export stacks the panes the same way).
+ * Each pane lists its own footnotes under it and the flat ones list once below the panes
+ * (paneFootnoteLists); one source line + Data/Image download serve the whole figure (the PNG
+ * export stacks the panes and lists the same way).
  */
 function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): () => void {
   const { spec, rows } = opts;
@@ -659,6 +732,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, opts.screenChrome?.logo !== false);
 
   const panes = splitPanes(spec, rows);
+  const fnLists = paneFootnoteLists(spec, panes.map((p) => p.value));
 
   // Stable per-pane scroll wrappers; tables are (re)rendered into them on resize.
   const paneScrolls = panes.map((pane) => {
@@ -670,16 +744,34 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
       h.textContent = pane.title;
       paneEl.appendChild(h);
     }
+    if (pane.subtitle) {
+      const sub = doc.createElement("div");
+      sub.className = "tbl-table-pane-subtitle";
+      appendRichHtml(sub, pane.subtitle, doc);
+      paneEl.appendChild(sub);
+    }
     const scroll = doc.createElement("div");
     scroll.className = "figure-canvas-scroll";
     paneEl.appendChild(scroll);
+    // The pane's own footnote list, under its table and outside its horizontal scroll.
+    const own = fnLists.perPane.get(pane.value);
+    if (own) {
+      const block = doc.createElement("div");
+      block.className = "tbl-table-footnotes tbl-pane-footnotes";
+      fillFootnoteListHtml(block, own, doc);
+      paneEl.appendChild(block);
+    }
     card.appendChild(paneEl);
     return scroll;
   });
 
-  // Figure-level footnote list (union across panes), placed after the panes, before the source line.
-  const fnBlock = doc.createElement("div");
-  fnBlock.className = "tbl-table-footnotes";
+  // Figure-level footnote list (the flat entries), placed after the panes, before the source line.
+  if (fnLists.figure.length > 0) {
+    const fnBlock = doc.createElement("div");
+    fnBlock.className = "tbl-table-footnotes";
+    fillFootnoteListHtml(fnBlock, fnLists.figure, doc);
+    card.appendChild(fnBlock);
+  }
 
   // ---- Collapsible state, per pane (persistent across re-renders; see single-pane draw()) ----
   const paneCollapse = panes.map(() => ({
@@ -690,22 +782,52 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   let syncCollapseAll: (() => void) | undefined;
   const paneSort: SortState[] = panes.map(() => ({ key: null, dir: null }));
   let drawnLayout: string | undefined;
+  let drawnPanes: TableLayout[] = [];
+
+  /**
+   * pane_column_width: size each pane in px from the measured card width. While the widest pane is
+   * narrower than the card, every pane's DATA columns widen by one factor, (card - stub) / widest
+   * pane's data width, and the stub keeps its width: as the PNG stretches only the data columns,
+   * and so a column keeps one width and x across panes. Once the widest overflows, nothing stretches.
+   * (width:100% under table-layout:fixed would widen the stub with them, by each pane's own factor.)
+   * Unmeasured (detached card) leaves the laid-out widths.
+   */
+  function stretchPanes(): void {
+    if (spec.pane_column_width !== true || drawnPanes.length === 0) return;
+    const stub = drawnPanes[0]!.stubWidth; // shared across panes (layoutPanes)
+    const widestData = Math.max(...drawnPanes.map((l) => l.totalWidth - l.stubWidth));
+    const avail = paneScrolls[0]!.clientWidth;
+    const f = avail > 0 && widestData > 0 ? Math.max(1, (avail - stub) / widestData) : 1;
+    drawnPanes.forEach((l, i) => {
+      const table = paneScrolls[i]!.querySelector("table");
+      if (!table) return;
+      const cols = table.querySelectorAll<HTMLElement>("colgroup > col");
+      l.colW.forEach((w, j) => { cols[j + 1]!.style.width = `${w * f}px`; });
+      table.style.width = `${l.stubWidth + (l.totalWidth - l.stubWidth) * f}px`;
+    });
+  }
+
+  /** Re-fit every drawn pane to the card: the pane_column_width stretch, then the sticky fit class. */
+  function fitPanes(): void {
+    stretchPanes();
+    for (const scroll of paneScrolls) {
+      const table = scroll.querySelector("table");
+      if (table) markFit(scroll, table, spec);
+    }
+  }
 
   /** Render (or re-render) every pane; skips an unchanged layout, as the single-pane draw() does. */
   function drawAll(): void {
-    const fnMap = new Map<string, string>();
     // Panes share a stub width (planned across panes) so their first columns align; data columns
     // stay flexible to fill the card.
     const laid = layoutPanes(spec, rows, measureText, false);
     const layoutKey = JSON.stringify(laid.map((lp) => lp.layout));
     if (layoutKey === drawnLayout) {
-      for (const scroll of paneScrolls) {
-        const table = scroll.querySelector("table");
-        if (table) markFit(scroll, table, spec);
-      }
+      fitPanes();
       return;
     }
     drawnLayout = layoutKey;
+    drawnPanes = laid.map((lp) => lp.layout);
     laid.forEach((lp, i) => {
       const table = renderTableHtml(lp.model, lp.layout, doc, spec, { flexDataCols: true });
       paneScrolls[i]!.replaceChildren(table);
@@ -721,23 +843,13 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
       }
       // After collapse, so a carried-over sort re-applies through this table's applyVis.
       attachTableInteractivity(table, lp.model, spec, paneSort[i]!, () => pc.applyVis?.());
-      for (const fn of lp.model.footnotes) if (!fnMap.has(fn.marker)) fnMap.set(fn.marker, fn.text);
     });
     // Stub-header placement: seat the (stable) whole-figure control in the FIRST pane's corner
     // cell, rebuilt each draw. Footer placement is handled once, below.
     if (spec.collapsible && collapsibleControl === "stub-header" && collapseAllEl) {
       paneScrolls[0]!.querySelector("thead th.tbl-table-stub-header")?.appendChild(collapseAllEl);
     }
-    for (const scroll of paneScrolls) {
-      const table = scroll.querySelector("table");
-      if (table) markFit(scroll, table, spec);
-    }
-    fillFootnoteListHtml(fnBlock, Array.from(fnMap, ([marker, text]) => ({ marker, text })), doc);
-    if (fnMap.size > 0) {
-      if (fnBlock.parentNode == null) card.appendChild(fnBlock);
-    } else if (fnBlock.parentNode != null) {
-      fnBlock.remove();
-    }
+    fitPanes();
   }
 
   // Collapse-all control: built once, seated in the first pane's corner (default) or the footer
@@ -775,6 +887,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   );
 
   container.appendChild(card);
+  stretchPanes(); // the card is measurable now; the first draw ran detached
 
   let ro: ResizeObserver | undefined;
   if (typeof ResizeObserver !== "undefined") {

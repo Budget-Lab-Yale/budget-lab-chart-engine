@@ -583,10 +583,12 @@ function horizontalPanesLayout(
   return { order, gutter: horizontalPanesGutter(spec, order), series: (v) => sharedPaneSeries(spec, rows, v) };
 }
 
-/** Whether a figure's panes share one x range: every continuous axis, in both modes. A categorical
- *  axis keeps each pane's own categories (panes may legitimately hold different ones), and a
- *  histogram already shares its bin edges (`figureBinThresholds`). */
+/** Whether a figure's panes share one x range: every continuous axis, in both modes, unless
+ *  `small_multiples.x_range: per-pane` asks for each pane's own. A categorical axis keeps each
+ *  pane's own categories (panes may legitimately hold different ones), and a histogram already
+ *  shares its bin edges (`figureBinThresholds`). */
 function sharesXRange(spec: ChartSpec): boolean {
+  if (spec.small_multiples?.x_range === "per-pane") return false;
   return spec.xAxisType !== "categorical" && spec.chartType !== "histogram";
 }
 
@@ -895,6 +897,8 @@ export function renderFigure(
   const allRows = rows;
   const filtering = hasRowFilter(spec);
   if (filtering) rows = filterRowsBySelections(spec, rows, opts.selections ?? {});
+  // `small_multiples.x_range: per-pane`: each pane its own x range and `x_ticks: data` values.
+  const ownXRange = spec.small_multiples?.x_range === "per-pane";
   // Mirrors assemblePaneResult: a figure that resolves to ONE series adopts the title selector's
   // colour, so the figure-level legend matches the panes. A group member keeps its group's colour.
   // Under a filtering selector, the series counted are the ones its rows keep.
@@ -1093,14 +1097,20 @@ export function renderFigure(
   };
   // Under a filtering selector, what a pane takes from every row of it beyond the mode's own options:
   // its bin edges, a histogram's bin span (which `sharesXRange` leaves to each pane) and a mono
-  // stack's shade ranking. Its value axis is the mode's (selectionYDomains).
+  // stack's shade ranking. Its value axis is the mode's (selectionYDomains). Under `x_range: per-pane`
+  // (never on a histogram) the pane's own x range and `x_ticks: data` values, from its all-rows probe,
+  // where the figure would otherwise share them, so neither moves between options.
   const filterPaneOpts = (value: string): Partial<RenderOptions> => {
     if (!filtering) return {};
     const bins = paneBins(value);
     const histX = spec.chartType === "histogram" ? histogramXDomain(spec, allPaneRowsOf(value), bins) : undefined;
+    const ownX = ownXRange ? figureSharedX([probePane(value)]) : undefined;
+    const ownTicks = ownXRange ? figureXTickValues(spec, [probePane(value)]) : undefined;
     return {
       ...(bins ? { binThresholds: bins } : {}),
       ...(histX ? { sharedX: { data: histX, scale: histX } } : {}),
+      ...(ownX ? { sharedX: ownX } : {}),
+      ...(ownTicks ? { xTickValues: ownTicks } : {}),
       ...(isMonoStack(spec) ? { monoBasisRows: allPaneRowsOf(value) } : {}),
     };
   };
@@ -1386,7 +1396,8 @@ export function renderFigure(
   const colDataW = colWidths.map((w, c) => w - (colMarginLeft[c] as number) - TBL_MARGIN_RIGHT);
   const { mode: forcedXLabelMode, marginBottom: forcedMarginBottom } = coordinateXLabels(colDataW);
   // 3c. x ticks (the shared x range is above, with the y probes); ticks fit the narrowest column.
-  const xTickValues = figureXTickValues(spec, probes);
+  //     Under `x_range: per-pane` each pane ticks its own values (filterPaneOpts, else renderPane's).
+  const xTickValues = ownXRange ? undefined : figureXTickValues(spec, probes);
   const xTickWidth = paneTickWidth(spec, colWidths, colMarginLeft, opts);
 
   // 4. Render each pane as its own single frame at its column's OUTER width + left margin, forcing

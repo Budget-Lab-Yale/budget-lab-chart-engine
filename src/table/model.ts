@@ -12,11 +12,20 @@ export interface HeaderCell {
   start: number;
 }
 export interface Cell { value: number | null; text: string; isText?: boolean; emphasis?: boolean; footnote?: string; signClass?: "pos" | "neg" }
+/** A row's place in a row tree (`stub_depth`). See treeNodes for the parent rule. */
+export interface TreeNode { depth: number; parent: boolean; heading: boolean; memo: boolean }
 export interface BodyRow {
   stubPath: string[]; label: string; level: number; groupKeys: string[]; cells: Cell[]; emphasis?: boolean;
   /** Tokens of every ancestor group prefix (deepest last); used to hide a row when collapsing. */
   groupTokens: string[];
+  /** Set only on a row-tree table (`stub_depth`); `level` then equals `tree.depth`. */
+  tree?: TreeNode;
+  /** The row's `row_styles` entry, label and values alike. */
+  style?: RowStyle;
 }   // cells aligned to leaves
+export type RowStyle = "bold" | "italic" | "bold-italic";
+export const isBoldStyle = (row: BodyRow): boolean => row.style === "bold" || row.style === "bold-italic";
+export const isItalicStyle = (row: BodyRow): boolean => row.style === "italic" || row.style === "bold-italic";
 export interface RowGroup {
   label: string; level: number; note?: string;
   /** Stable, attribute-safe token of this group's own full prefix path (see groupKeyToken). */
@@ -87,7 +96,72 @@ function glueMarkers(s: string): string {
   return s.replace(LEADING_MARKER, "$1\u00a0").replace(TRAILING_MARKER, "$1\u00a0$2");
 }
 
-export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
+/** The cell texts that align as figures when `figure_marks` is absent or `true`; an array adds to
+ *  them, `false` turns marks off. */
+export const STANDARD_FIGURE_MARKS: readonly string[] = [
+  "*", "**", "-", "--", "\u2014", "\u2013", "~", "n.a.", "N/A", "NA", "n/a", "(D)", "(X)", "(Z)", "\u00a7", "\u2020", "\u00b6",
+];
+
+function figureMarkSet(opt: TableSpec["figure_marks"]): Set<string> {
+  if (opt === false) return new Set();
+  return new Set([...STANDARD_FIGURE_MARKS, ...(Array.isArray(opt) ? opt : [])]);
+}
+
+/** The spec one pane draws with. Where every row shares one `pane` value, `format.panes[pane]`
+ *  merges over `format.default`, and the pane's notes are its own `footnotes[pane]` map, then the
+ *  flat entries for any other key (a marker resolves to the pane's own text first). Rows of
+ *  several panes, or no pane: per-pane maps are dropped, never printed as objects. A spec with
+ *  neither returns unchanged. Which notes a multi-pane table LISTS where is paneFootnoteLists'. */
+function paneSpec(spec: TableSpec, rows: TidyRow[]): TableSpec {
+  const fn = spec.footnotes;
+  const fp = spec.format?.panes;
+  const nested = fn != null && Object.values(fn).some((v) => v != null && typeof v === "object");
+  if (!nested && fp == null) return spec;
+  const vals = spec.pane == null ? [] : [...new Set(rows.map((r) => String(r[spec.pane!] ?? "")))];
+  const pane = vals.length === 1 ? vals[0]! : null;
+  const out: TableSpec = { ...spec };
+  if (fp != null) {
+    const own = pane == null ? undefined : ownValue(fp, pane);
+    const { panes: _panes, ...rest } = spec.format!;
+    out.format = own ? { ...rest, default: { ...(rest.default ?? {}), ...own } } : rest;
+  }
+  if (nested) {
+    const own = pane == null ? undefined : ownValue(fn!, pane);
+    const flat: Record<string, string> = {};
+    if (own != null && typeof own === "object") Object.assign(flat, own);
+    for (const [k, v] of Object.entries(fn!)) if (typeof v === "string" && !Object.hasOwn(flat, k)) flat[k] = v;
+    out.footnotes = flat;
+  }
+  return out;
+}
+
+/** Structure of a row tree, rows in display order. A memo is never a parent and is skipped when
+ *  finding one; a heading is always a parent; any other row is a parent when the next non-memo row
+ *  is deeper. */
+export function treeNodes(rows: Array<{ depth: number; role: "" | "heading" | "memo" }>): TreeNode[] {
+  const nodes = rows.map((r) => ({ depth: r.depth, parent: r.role === "heading", heading: r.role === "heading", memo: r.role === "memo" }));
+  let prev: TreeNode | undefined;
+  for (const n of nodes) {
+    if (n.memo) continue;
+    if (prev && n.depth > prev.depth) prev.parent = true;
+    prev = n;
+  }
+  return nodes;
+}
+
+/** A row-tree row's depth and role, read from one of its lines. validateTableData rejects anything
+ *  but a whole number and heading/memo/blank; the fallbacks only keep an unvalidated table drawing. */
+function treeInput(spec: TableSpec, r: TidyRow | undefined): { depth: number; role: "" | "heading" | "memo" } {
+  const depth = Number((r?.[spec.stub_depth!] ?? "").trim());
+  const role = spec.stub_role == null ? "" : (r?.[spec.stub_role] ?? "").trim();
+  return {
+    depth: Number.isInteger(depth) && depth >= 0 ? depth : 0,
+    role: role === "heading" || role === "memo" ? role : "",
+  };
+}
+
+export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel {
+  const spec = paneSpec(specIn, rows);
   const stubCols = spec.stub.map(colOf);
   const headerCols = spec.header;
 
@@ -276,14 +350,17 @@ export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
     inner.set(leafKey, r);
   }
 
-  // Distinct full stub-paths in first-seen order.
+  // Distinct full stub-paths in first-seen order, with each path's first line (a row tree reads its
+  // depth and role there).
   const stubPaths: string[][] = [];
-  const seenStub = new Set<string>();
+  const firstLine = new Map<string, TidyRow>();
   for (const r of rows) {
     const path = stubCols.map((c) => r[c] ?? "");
     const key = path.join(SEP);
-    if (!seenStub.has(key)) { seenStub.add(key); stubPaths.push(path); }
+    if (!firstLine.has(key)) { firstLine.set(key, r); stubPaths.push(path); }
   }
+  // Row tree (stub_depth): data order is display order, so the grouping sort below is skipped.
+  const isTree = spec.stub_depth != null;
 
   // Order-independent grouping + group_order + row_order-within-groups: a single hierarchical
   // comparator over stub-paths. For each group tier (levels 0..groupDepth-1) it ranks by
@@ -300,7 +377,7 @@ export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
   // stays byte-identical; a stable sort + first-seen fallbacks make already-contiguous grouped
   // data produce unchanged output too.
   const groupDepth = stubCols.length - 1;
-  if (groupDepth > 0 || rowRank) {
+  if (!isTree && (groupDepth > 0 || rowRank)) {
     const firstSeen = new Map(stubPaths.map((p, i) => [p.join(SEP), i]));
     const firstSeenPrefix: Map<string, number>[] = Array.from({ length: groupDepth }, () => new Map());
     for (const path of stubPaths) {
@@ -331,8 +408,86 @@ export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
   const body: TableModel["body"] = [];
   const emittedGroup = new Set<string>();
   const emphasisRows = new Set(spec.emphasis_rows ?? []);
+  // row_styles, keyed by the raw label like emphasis_rows.
+  const styleOf = (label: string): { style?: RowStyle } => {
+    const style = ownValue(spec.row_styles, label);
+    return style != null ? { style } : {};
+  };
+  // figure_marks: exact cell texts that align as figures (centred, like a number) instead of as
+  // left-aligned text, in a column that holds numbers (see the text-column pass below).
+  const figureMarks = figureMarkSet(spec.figure_marks);
+  const markCells = new Set<Cell>();
 
-  for (const path of stubPaths) {
+  const buildCells = (path: string[], groupPath: string[], label: string): Cell[] => {
+    const inner = cellIndex.get(path.join(SEP));
+    return leaves.map((leaf) => {
+      const r = inner?.get(leaf.path.join(SEP));
+      const raw = r ? r[spec.value] : undefined;
+      const value = parseValue(raw);
+      const rawTrim = raw?.trim() ?? "";
+      // A figure_marks text is kept verbatim and aligned as a figure (a null numeric cell).
+      const isMark = value == null && rawTrim !== "" && figureMarks.has(rawTrim);
+      // A non-empty, non-numeric value is a text cell: kept verbatim, left-aligned, no number
+      // formatting or sign coloring. Blank/missing stays a null numeric cell.
+      const isText = value == null && rawTrim !== "" && !isMark;
+      // format.columns is author-facing (authors write the leaf VALUE, e.g. "% of GDP"), so it must
+      // resolve against lastValue, not the possibly-suffixed `key` — matching header_labels/
+      // column_labels/sublabels/column_order, all of which resolve against lastValue too. A format
+      // rule keyed by a repeated leaf value applies to every leaf sharing that value.
+      const rule = resolveFormat({ leafKey: leaf.lastValue, groupKeys: groupPath, rowLabel: label, spec });
+      const text = isMark ? rawTrim : isText ? glueMarkers(rawTrim) : formatCell(value, rule);
+      const cell: Cell = isText ? { value: null, text, isText: true } : { value, text };
+      if (isMark) markCells.add(cell);
+
+      // Emphasis: row in emphasis_rows OR emphasis_column truthy on the source row.
+      const colEmph = spec.emphasis_column && r ? isTruthy(r[spec.emphasis_column]) : false;
+      if (emphasisRows.has(label) || colEmph) cell.emphasis = true;
+
+      // Footnote from footnote_column.
+      if (spec.footnote_column && r) {
+        const fn = r[spec.footnote_column];
+        if (fn != null && fn.trim() !== "") cell.footnote = fn.trim();
+      }
+
+      // Sign coloring. `rule.signColor` already folds in the global default (resolveFormat), so a
+      // per-column `signColor:false` correctly wins over global `sign_color:true`. Test the resolved
+      // rule ONLY — ORing the global flag back in here would defeat that per-column override.
+      // The sign is the DISPLAYED one (after rounding), so a cell printing "0.0" stays uncoloured.
+      const sign = rule.signColor ? formattedSign(value, rule) : 0;
+      if (sign !== 0) cell.signClass = sign > 0 ? "pos" : "neg";
+      return cell;
+    });
+  };
+
+  if (isTree) {
+    // Group columns identify rows and scope format.groups; they draw no group headings.
+    const nodes = treeNodes(stubPaths.map((p) => treeInput(spec, firstLine.get(p.join(SEP)))));
+    stubPaths.forEach((path, i) => {
+      const node = nodes[i]!;
+      const groupPath = path.slice(0, -1);
+      const label = path[path.length - 1] ?? "";
+      body.push({
+        kind: "row",
+        row: {
+          stubPath: path,
+          label: ownValue(spec.row_labels, label) ?? label,
+          level: node.depth,
+          groupKeys: groupPath,
+          groupTokens: [],
+          // A heading draws its label only: no value, dash or footnote marker in its cells. An
+          // emphasis_rows tint still spans the whole row, as on any row.
+          cells: node.heading
+            ? leaves.map(() => ({ value: null, text: "", ...(emphasisRows.has(label) ? { emphasis: true } : {}) }))
+            : buildCells(path, groupPath, label),
+          ...(emphasisRows.has(label) ? { emphasis: true } : {}),
+          ...styleOf(label),
+          tree: node,
+        },
+      });
+    });
+  }
+
+  for (const path of isTree ? [] : stubPaths) {
     const groupPath = path.slice(0, -1);
     const label = path[path.length - 1] ?? "";
 
@@ -358,41 +513,7 @@ export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
     }
 
     // Build the row's cells aligned to leaves.
-    const inner = cellIndex.get(path.join(SEP));
-    const cells: Cell[] = leaves.map((leaf) => {
-      const r = inner?.get(leaf.path.join(SEP));
-      const raw = r ? r[spec.value] : undefined;
-      const value = parseValue(raw);
-      const rawTrim = raw?.trim() ?? "";
-      // A non-empty, non-numeric value is a text cell: kept verbatim, left-aligned, no number
-      // formatting or sign coloring. Blank/missing stays a null numeric cell.
-      const isText = value == null && rawTrim !== "";
-      // format.columns is author-facing (authors write the leaf VALUE, e.g. "% of GDP"), so it must
-      // resolve against lastValue, not the possibly-suffixed `key` — matching header_labels/
-      // column_labels/sublabels/column_order, all of which resolve against lastValue too. A format
-      // rule keyed by a repeated leaf value applies to every leaf sharing that value.
-      const rule = resolveFormat({ leafKey: leaf.lastValue, groupKeys: groupPath, rowLabel: label, spec });
-      const text = isText ? glueMarkers(rawTrim) : formatCell(value, rule);
-      const cell: Cell = isText ? { value: null, text, isText: true } : { value, text };
-
-      // Emphasis: row in emphasis_rows OR emphasis_column truthy on the source row.
-      const colEmph = spec.emphasis_column && r ? isTruthy(r[spec.emphasis_column]) : false;
-      if (emphasisRows.has(label) || colEmph) cell.emphasis = true;
-
-      // Footnote from footnote_column.
-      if (spec.footnote_column && r) {
-        const fn = r[spec.footnote_column];
-        if (fn != null && fn.trim() !== "") cell.footnote = fn.trim();
-      }
-
-      // Sign coloring. `rule.signColor` already folds in the global default (resolveFormat), so a
-      // per-column `signColor:false` correctly wins over global `sign_color:true`. Test the resolved
-      // rule ONLY — ORing the global flag back in here would defeat that per-column override.
-      // The sign is the DISPLAYED one (after rounding), so a cell printing "0.0" stays uncoloured.
-      const sign = rule.signColor ? formattedSign(value, rule) : 0;
-      if (sign !== 0) cell.signClass = sign > 0 ? "pos" : "neg";
-      return cell;
-    });
+    const cells: Cell[] = buildCells(path, groupPath, label);
 
     body.push({
       kind: "row",
@@ -409,26 +530,31 @@ export function buildTableModel(spec: TableSpec, rows: TidyRow[]): TableModel {
         // never from emphasis_column — that mechanism stays strictly per-cell (see cell.emphasis
         // above), so a column flag never forces the stub bold/highlighted.
         ...(emphasisRows.has(label) ? { emphasis: true } : {}),
+        ...styleOf(label),
       },
     });
   }
 
+  // paneSpec() leaves only string values.
   const footnotes = spec.footnotes
-    ? Object.entries(spec.footnotes).map(([marker, text]) => ({ marker, text }))
+    ? Object.entries(spec.footnotes).map(([marker, text]) => ({ marker, text: text as string }))
     : [];
 
   // Mark a leaf as a text column when all its non-empty cells are text (no numbers) — drives
-  // left alignment of both the cells and the column header.
+  // left alignment of both the cells and the column header. A mark aligns as a figure only in a
+  // column that holds a number; elsewhere it is built as a text cell exactly as with marks off,
+  // so a text column's dash stays left-aligned text.
   leaves.forEach((leaf, i) => {
-    let hasText = false;
-    let hasNum = false;
-    for (const b of body) {
-      if (b.kind !== "row") continue;
-      const c = b.row.cells[i];
-      if (c?.isText) hasText = true;
-      else if (c && c.value != null) hasNum = true;
+    const cells = body.flatMap((b) => (b.kind === "row" && b.row.cells[i] ? [b.row.cells[i]!] : []));
+    const hasNum = cells.some((c) => c.value != null);
+    if (!hasNum) {
+      for (const c of cells) {
+        if (!markCells.has(c)) continue;
+        c.text = glueMarkers(c.text);
+        c.isText = true;
+      }
     }
-    if (hasText && !hasNum) leaf.isText = true;
+    if (!hasNum && cells.some((c) => c.isText)) leaf.isText = true;
   });
 
   return {

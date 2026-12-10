@@ -485,6 +485,9 @@ export interface SmallMultiplesConfig {
   /** Coordinated cursor: hovering one pane echoes a secondary cursor (guide + compact value
    *  labels) on every other pane at the same x. Default true; set false to disable. */
   coordinated_cursor?: boolean;
+  /** "shared" (default): panes on a continuous x-axis draw over the union of their x ranges.
+   *  "per-pane": each pane draws over its own x range only. */
+  x_range?: "shared" | "per-pane";
   /** How a row's width is split among its columns (shared across all rows; vertical bar facets).
    *  - "equal" (default): every column the same data width.
    *  - "equal-bar": each column's data width ∝ its bars' band span (n + 2·paddingOuter − paddingInner
@@ -655,6 +658,8 @@ export interface ChartSpec {
   x_value_prefix?: string;
   /** Text placed AFTER every numeric x value; the counterpart of `x_value_prefix`. */
   x_value_suffix?: string;
+  /** When true, the value-axis tick labels group thousands with a comma (`2,000`). Default false. */
+  thousands_separator?: boolean;
 
   // Axes
   xAxisType: XAxisType;

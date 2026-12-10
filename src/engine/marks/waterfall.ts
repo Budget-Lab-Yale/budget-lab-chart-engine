@@ -17,7 +17,7 @@ import { CAT_LABEL_CLASS } from "../axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./category-band";
 import { applyValueAffixes, resolveValueAffixes, applyValueLabelHook } from "../util";
 import type { ValueAffixes } from "../../spec/types";
-import { computeWaterfallSteps, waterfallValueDecimals, isReversedDomain } from "../scales";
+import { computeWaterfallSteps, groupThousands, waterfallValueDecimals, isReversedDomain } from "../scales";
 import type { WaterfallStep } from "../scales";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import type { ChartSpec } from "../../spec/types";
@@ -31,12 +31,14 @@ const DEFAULT_DECREASE = "red";
 const DEFAULT_TOTAL = "navy";
 
 /** Fixed-precision value-label formatter carrying the chart's value affixes. `decimals` is the
- *  shared waterfall precision (see waterfallValueDecimals), so labels and the hover delta agree. */
-function makeLevelFormatter(affixes: ValueAffixes, decimals: number): (v: number) => string {
+ *  shared waterfall precision (see waterfallValueDecimals), so labels and the hover delta agree;
+ *  `group` (`thousands_separator`) groups both alike. */
+function makeLevelFormatter(affixes: ValueAffixes, decimals: number, group: boolean): (v: number) => string {
   const maxFrac = decimals;
   return (v: number) => {
     if (!Number.isFinite(v)) return "";
-    return applyValueAffixes(v.toFixed(maxFrac), affixes);
+    const s = v.toFixed(maxFrac);
+    return applyValueAffixes(group ? groupThousands(s) : s, affixes);
   };
 }
 
@@ -132,6 +134,7 @@ export function buildWaterfallMarks(
     const fmt = makeLevelFormatter(
       resolveValueAffixes(spec),
       waterfallValueDecimals(data, spec.valueLabels?.decimals),
+      spec.thousands_separator === true,
     );
     const labelSize = ctx.pane ? 10.5 : TBL_VALUE_LABEL.fontSize;
     // `rising` is a DATA-space property (delta >= 0) while `dy` is a PIXEL offset, so a reversed

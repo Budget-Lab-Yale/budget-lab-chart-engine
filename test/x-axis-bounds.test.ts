@@ -329,6 +329,25 @@ describe("CONFIG-SPEC Axes: a lone x bound beyond all data is never reversed", (
     for (const p of fig.panes) expect(xDomain(p.svg as SVGSVGElement)).toEqual([0, 60]);
     expect(exportXDomains(spec, rows)).toEqual([[0, 60], [0, 60]]);
   });
+
+  it("x_range: per-pane: every pane keeps the bound, and an end with no bound fits that pane's data", () => {
+    const rows = [...rowsAt([3, 20, 72], "P"), ...rowsAt([10, 50], "Q")];
+    const cases: Array<[Record<string, unknown>, number[][]]> = [
+      [{ min: 0 }, [[0, 72], [0, 50]]],
+      [{ max: 60 }, [[3, 60], [10, 60]]],
+    ];
+    for (const mode of ["shared", "per-pane"]) {
+      for (const [policy, want] of cases) {
+        const spec = {
+          ...withX(FIGURE, policy),
+          small_multiples: { mode, columns: 2, x_range: "per-pane" },
+        } as unknown as ChartSpec;
+        const fig = renderFigure(spec, rows, { gridWidth: 720, gridGap: 16, height: 300 });
+        expect(fig.panes.map((p) => xDomain(p.svg as SVGSVGElement))).toEqual(want);
+        expect(exportXDomains(spec, rows)).toEqual(want);
+      }
+    }
+  });
 });
 
 describe("CONFIG-SPEC Axes: xAxisPolicy bounds are hard: a marker past one does not widen it and is not drawn", () => {

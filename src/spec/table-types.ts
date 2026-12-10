@@ -32,6 +32,12 @@ export interface TableSpec {
   /** Stub columns (row nesting): each entry is a column name or {label: "display name"}.
    *  The last entry holds the row label. */
   stub: Array<string | { label: string }>;
+  /** Row tree: column holding each row's depth (a whole number, 0 or more). The stub draws as a
+   *  tree in data order; group columns identify rows and scope format.groups but draw no group
+   *  headings. Omit for the grouped stub. */
+  stub_depth?: string;
+  /** Row tree: column holding each row's role, "heading", "memo" or blank. Only with stub_depth. */
+  stub_role?: string;
   /** Top-left corner label above the row labels. A string applies to all panes; a { paneValue:
    *  label } map sets it per pane (multi-pane). Omit for a blank corner. */
   stub_header?: string | Record<string, string>;
@@ -48,6 +54,9 @@ export interface TableSpec {
   pane_order?: string[];
   /** Pane value → subheading shown above that pane. Defaults to the pane value itself. */
   pane_titles?: Record<string, string>;
+  /** Pane value → a line drawn under that pane's title (e.g. its units), live and in the PNG.
+   *  Rich text. A value no drawn pane has, and a table without `pane`, draw nothing. */
+  pane_subtitles?: Record<string, string>;
   /** Render order for rows (optional); omitted entries appear in first-seen order. Scoped WITHIN
    *  each row group — it orders leaves inside a group, not across groups. */
   row_order?: string[];
@@ -87,15 +96,25 @@ export interface TableSpec {
     columns?: Record<string, FormatRule>;
     groups?: Record<string, FormatRule>;
     rows?: Record<string, FormatRule>;
+    /** Pane value → rule merged over `default` for that pane's cells (multi-pane tables). */
+    panes?: Record<string, FormatRule>;
   };
   /** Group label → explanatory note (displayed under the group heading). */
   group_notes?: Record<string, string>;
   /** Row labels to render bold/highlighted. */
   emphasis_rows?: string[];
+  /** Row label (raw CSV value, as emphasis_rows) → a whole-row style, label and values, no tint.
+   *  For an exceptional row; hierarchy is shown by `stub_depth`. */
+  row_styles?: Record<string, "bold" | "italic" | "bold-italic">;
+  /** Non-numeric cell texts (exact, after trimming) that align as figures instead of as text, in a
+   *  column that holds numbers. Absent or `true`: the standard set (STANDARD_FIGURE_MARKS); `false`:
+   *  none; an array: the standard set plus the array. */
+  figure_marks?: boolean | string[];
   /** CSV column name holding per-cell emphasis flag (boolean-like: "yes"/"1"/"true"). */
   emphasis_column?: string;
-  /** Footnote key → text (e.g. { "a": "revised", "b": "estimate" }). */
-  footnotes?: Record<string, string>;
+  /** Footnote key → text (e.g. { "a": "revised", "b": "estimate" }), or, on a multi-pane table,
+   *  pane value → its own such map (each pane lists only its own notes). */
+  footnotes?: Record<string, string | Record<string, string>>;
   /** CSV column name holding footnote keys per cell (comma-separated or space-separated). */
   footnote_column?: string;
   /** Apply color to negative (red) / positive (green) values (applies to all cells; overridable per FormatRule). */
@@ -141,6 +160,9 @@ export interface TableSpec {
   /** Px width for data columns: one number applies to all leaves, or a { leafKey: px } map. A table
    *  narrower than its space is stretched to fill it; see CONFIG-SPEC for how these columns follow. */
   column_width?: number | Record<string, number>;
+  /** When true, a multi-pane table on screen keeps its column_width widths (and scrolls when wider
+   *  than the card) instead of splitting the width equally. Default false. */
+  pane_column_width?: boolean;
   /** Wrap body data cells onto multiple lines within the column width: `true` wraps every data
    * column, or a { leafKey: true } map wraps only the named ones. Default false. Pair with
    * `column_width` to cap the width; without a cap the column sizes to its natural width and nothing

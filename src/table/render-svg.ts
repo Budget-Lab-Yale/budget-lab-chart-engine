@@ -8,6 +8,7 @@
 // Fully deterministic: no Date/random, attributes set in a fixed order. Takes the target
 // `document` via opts so it works under jsdom (tests) and in the browser (export).
 import type { TableModel } from "./model";
+import { isBoldStyle, isItalicStyle } from "./model";
 import type { TableLayout, CellRect, FootnoteLine } from "./layout";
 import { columnAlignOf } from "./layout";
 import type { ColumnAlign } from "../spec/table-types";
@@ -23,7 +24,9 @@ import {
   GROUP_NOTE_GAP,
   GROUP_NOTE_LINE_HEIGHT,
   STUB_LINE_HEIGHT,
+  ROW_PAD_TOP,
   breakLineCount,
+  isTreeTopParent,
   footnoteListLines,
 } from "./layout";
 import type { TableSpec } from "../spec/table-types";
@@ -42,6 +45,14 @@ const PAD_X = 8; // half of layout.padX — inset from a cell edge
 const LEAF_BOTTOM_PAD = 7; // gap from the leaf label's last line down to the sublabel / header rule
 const SUBLABEL_BOTTOM_PAD = 6; // gap from the sublabel baseline to the header→body rule
 const RICH_BODY_LINE = BODY_FONT + 3; // renderRichSvgText's line height at the body size
+// A group label's text, and a row tree's top-level parent drawn as one (label and values).
+const GROUP_LABEL = { weight: 700, fill: TBL.color.heading };
+// Body text, and a row tree's nested parent: heavier than body, lighter than a group label. Live the
+// same three steps are --tw-body / --tw-semi / --tw-bold (500 / 700 / 800).
+const BODY_WEIGHT = 400;
+const TREE_NESTED_WEIGHT = 600;
+// A `row_styles` bold row, as emphasis draws bold.
+const BOLD_WEIGHT = 700;
 
 type Measure = (s: string, fontPx: number, weight: number) => number;
 type TextOpts = { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; cls?: string; italic?: boolean };
@@ -172,12 +183,13 @@ export function renderTableSvg(
     x: number,
     firstBaselineY: number,
     lineHeight: number,
-    o: { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number },
+    o: { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; italic?: boolean },
   ): SVGElement[] => {
     if (!lines.some(hasMath)) {
       const t = el("text", {
         x, y: firstBaselineY, "text-anchor": o.anchor,
         "font-family": TBL.font, "font-size": o.size, "font-weight": o.weight, fill: o.fill,
+        ...(o.italic ? { "font-style": "italic" } : {}),
       });
       lines.forEach((ln, li) => {
         const ts = el("tspan", { x, dy: li === 0 ? 0 : lineHeight });
@@ -385,8 +397,8 @@ export function renderTableSvg(
       g.appendChild(
         drawText(labelX, labelBaseline, group.label, {
           anchor: "start",
-          weight: 700,
-          fill: TBL.color.heading,
+          weight: GROUP_LABEL.weight,
+          fill: GROUP_LABEL.fill,
           size: BODY_FONT,
         }),
       );
@@ -408,12 +420,25 @@ export function renderTableSvg(
 
     const { row, rect, cellRects } = entry;
     const rg = el("g", { class: "tbl-table-row" });
-    const baseY = rect.y + rect.h / 2 + BODY_FONT / 3;
+    // A row tree's top-level parent sits below a group heading's top gap (live: its cells' padding-top),
+    // so its content centres in the rest of the row. Every other row centres in the whole row.
+    const midY = entry.topGap == null
+      ? rect.y + rect.h / 2
+      : rect.y + (entry.topGap - ROW_PAD_TOP) + (rect.h - (entry.topGap - ROW_PAD_TOP)) / 2;
+    const baseY = midY + BODY_FONT / 3;
+    // Row-tree structure (stub_depth), label and values alike: a top-level parent as a group label,
+    // a nested parent semibold; leaves, memos and every row outside a tree in body text.
+    const topParent = isTreeTopParent(row);
+    const rowWeight = isBoldStyle(row) ? BOLD_WEIGHT
+      : topParent ? GROUP_LABEL.weight : row.tree?.parent ? TREE_NESTED_WEIGHT : BODY_WEIGHT;
+    // row_styles italic, label and values alike (absent otherwise, so unstyled rows draw as before).
+    const italic = isItalicStyle(row) ? { italic: true } : {};
+    const rowFill = topParent ? GROUP_LABEL.fill : TBL.color.text;
     // Whole-row emphasis (emphasis_rows) drives the stub weight — NOT emphasis_column, which stays
     // per-cell and never reaches row.emphasis (see model.ts). This is a deliberate behavior change
     // from the old `row.cells.some(c => c.emphasis)` heuristic, which also bolded the stub for a
     // column-only emphasis with no row-level highlight to match.
-    const stubWeight = row.emphasis ? 700 : 400;
+    const stubWeight = row.emphasis ? 700 : rowWeight;
     const stubX = PAD_X + row.level * INDENT_STEP;
 
     // Highlight rect behind the stub cell, matching the value-cell emph rects, drawn BEFORE the
@@ -436,16 +461,17 @@ export function renderTableSvg(
     const stubLines = entry.stubLines;
     if (stubLines && stubLines.length > 1) {
       const blockH = (stubLines.length - 1) * STUB_LINE_HEIGHT;
-      const firstBaseline = rect.y + rect.h / 2 - blockH / 2 + BODY_FONT / 3;
+      const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
       for (const el2 of drawLines(stubLines, stubX, firstBaseline, STUB_LINE_HEIGHT, {
-        anchor: "start", weight: stubWeight, fill: TBL.color.text, size: BODY_FONT,
+        anchor: "start", weight: stubWeight, fill: rowFill, size: BODY_FONT, ...italic,
       })) rg.appendChild(el2);
     } else {
       const st = drawText(stubX, baseY, row.label, {
         anchor: "start",
         weight: stubWeight,
-        fill: TBL.color.text,
+        fill: rowFill,
         size: BODY_FONT,
+        ...italic,
       });
       if (clipStub) st.setAttribute("clip-path", "url(#tbl-stub-clip)");
       rg.appendChild(st);
@@ -469,8 +495,8 @@ export function renderTableSvg(
         );
       }
       const fill =
-        cell.signClass === "pos" ? SIGN_POS : cell.signClass === "neg" ? SIGN_NEG : TBL.color.text;
-      const weight = cell.emphasis ? 700 : 400;
+        cell.signClass === "pos" ? SIGN_POS : cell.signClass === "neg" ? SIGN_NEG : rowFill;
+      const weight = cell.emphasis ? 700 : rowWeight;
       const cellLines = entry.cellLines?.[i];
       const align = columnAlignOf(spec, model.leaves[i]!.lastValue);
       if (cell.isText) {
@@ -478,19 +504,19 @@ export function renderTableSvg(
         const drawn: SVGElement[] = [];
         if (cellLines && cellLines.length > 1) {
           const blockH = (cellLines.length - 1) * STUB_LINE_HEIGHT;
-          const firstBaseline = cr.y + cr.h / 2 - blockH / 2 + BODY_FONT / 3;
+          const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
           drawn.push(...drawLines(cellLines, tx, firstBaseline, STUB_LINE_HEIGHT, {
-            anchor, weight, fill: TBL.color.text, size: BODY_FONT,
+            anchor, weight, fill: rowFill, size: BODY_FONT, ...italic,
           }));
         } else {
-          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: TBL.color.text, size: BODY_FONT }));
+          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: rowFill, size: BODY_FONT, ...italic }));
         }
         // The marker follows the cell's last drawn line, as the live <sup> follows its text.
         if (cell.footnote != null) {
           const multi = cellLines != null && cellLines.length > 1;
           const blockH = multi ? (cellLines.length - 1) * STUB_LINE_HEIGHT : 0;
           appendFootnoteMarker(drawn[drawn.length - 1]!, cell.footnote, multi
-            ? { drawn: cellLines[cellLines.length - 1]!, x: tx, anchor, weight, baseline: cr.y + cr.h / 2 + blockH / 2 + BODY_FONT / 3 }
+            ? { drawn: cellLines[cellLines.length - 1]!, x: tx, anchor, weight, baseline: midY + blockH / 2 + BODY_FONT / 3 }
             : { drawn: cell.text, x: tx, anchor, weight, baseline: baseY });
         }
         for (const d of drawn) cg.appendChild(d);
@@ -503,6 +529,7 @@ export function renderTableSvg(
         weight,
         fill,
         size: BODY_FONT,
+        ...italic,
       });
       if (cell.footnote != null) {
         appendFootnoteMarker(t, cell.footnote, { drawn: cell.text, x: num.x, anchor: num.anchor, weight, baseline: baseY });
@@ -511,10 +538,15 @@ export function renderTableSvg(
       rg.appendChild(cg);
     });
 
+    // A row tree's top-level parent: the group divider above it (over its cells, as the live border
+    // paints over cell backgrounds), except as the first body row.
+    if (entry.topGap != null && !entry.isFirst) rg.appendChild(ruleGroup(0, rect.y, layout.totalWidth, rect.y));
+
     // Row separator: the light gridline between data rows. Suppressed when the next entry is a
-    // group — that group draws its own (medium) divider, so the boundary shows a single rule.
+    // group or a ruled tree top parent — it draws its own (medium) divider, so the boundary shows a
+    // single rule.
     const next = layout.rows[idx + 1];
-    const nextIsGroup = next != null && "group" in next;
+    const nextIsGroup = next != null && ("group" in next || next.topGap != null);
     if (!nextIsGroup) {
       rg.appendChild(ruleRow(0, rect.y + rect.h, layout.totalWidth, rect.y + rect.h));
     }

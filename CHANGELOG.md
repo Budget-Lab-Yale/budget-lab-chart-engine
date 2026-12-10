@@ -6,6 +6,65 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+### Added
+- `stub_depth` and `stub_role` on a table: a depth column (and an optional `heading` / `memo` role
+  column) turns the stub into a row tree drawn in data order, with no group headings. A heading row
+  draws empty cells. Styles follow the tree, live and in the PNG export: each depth indents 14 px,
+  a depth-0 parent draws bold in the heading colour with a rule and gap above (none as the first
+  row), a nested parent semibold, leaves and memos in the body style, so no per-row style is needed
+  to show the hierarchy. Validation names any row that breaks the tree. Absent, tables are unchanged.
+  With `sort: true`, a column sort keeps each subtree whole: a parent's children sort among
+  themselves, a memo stays beside its total, and a set of siblings with a blank, text or heading cell
+  keeps data order.
+- `row_styles` on a table (`{ row: "bold" | "italic" | "bold-italic" }`): styles one exceptional
+  row, label and values, live and in the PNG export, with no tint. Hierarchy is shown by
+  `stub_depth`, not by this. Absent, tables are unchanged.
+- `figure_marks` on a table, on by default: a standard set of non-numeric cell texts (`n.a.`, `--`,
+  `*`, `(D)` and others) prints verbatim but aligns as a figure, not as left-aligned text, in a
+  column that holds numbers. An array adds marks; `false` turns them off. In a column with no
+  number a mark stays a text cell, so text columns are unchanged.
+- `format.panes` (`{ pane: FormatRule }`, merged over `format.default`) and per-pane `footnotes`
+  (`{ pane: { key: text } }`) on a multi-pane table, so panes in different units share one spec and
+  each pane lists its own notes directly under it, on screen and in the PNG export. Plain entries
+  list once below the last pane; a key that is both a plain entry and in a pane's map is a
+  validation error. Specs without them are unchanged.
+- `pane_subtitles` on a multi-pane table (`{ pane: text }`): a line under that pane's title, such
+  as its units, in the figure subtitle's weight and colour, on screen and in the PNG export (where
+  a long one wraps). Inline math as in other table text. Absent, tables are unchanged.
+- `pane_column_width` on a table: on screen, a multi-pane table gives every data column its own
+  width (its `column_width`, else the width its content needs), the widest across panes so shared
+  columns line up, and a pane wider than the card overflows into its scroll, instead of an equal
+  split. The PNG export is unchanged. Absent, nothing changes.
+- `small_multiples.x_range: per-pane`: each pane on a continuous x-axis draws over its own x range,
+  not the union of every pane's. Default `shared`, the current behaviour. With it, `x_ticks: data`
+  gives each pane only its own x values in either mode, and the coordinated cursor draws nothing on a
+  pane whose range does not reach the hovered x. Under a filtering title selector each pane's range
+  and data ticks come from all of its rows, so they do not move between options. A validation error on a categorical x-axis and on a
+  histogram.
+- `thousands_separator` on a chart: every value the chart prints groups thousands with a comma
+  (`-$1,234.5`, not `-$1234.5`), live and in the PNG export: value-axis tick labels, hover values
+  (card, pills, coordinated cursor, scatter y row), stacked, waterfall and dumbbell gap labels, and
+  an annotation's `{value}`, with or without `value_format` (an `xAxis` label's where x is the value
+  axis). x values (numeric x ticks, `{x}`, an `xAxis` label on a vertical chart) are unchanged. Locale-independent. A `tickLabel` hook still wins. A validation error on a timeline and
+  a treemap. Absent, nothing changes.
+
+### Fixed
+- Tables with two or more group columns in `stub`: a nested group heading (and its caret and note)
+  now indents one step per level on screen, as the PNG export already drew it. It sat flush left with
+  the top-level heading. Top-level headings are unchanged, and no published table has nested groups.
+
+### Upgrading
+- **Standard figure marks** (`budget-lab-charts` at main 3142ae6, every `table.yaml`, 22 tables,
+  each pane's model built with marks on and with `figure_marks: false`): one cell changes.
+  `charts/articles/2026/12/blsmm-november-2026-baseline/budget-outlook`, column `FY2026 (actual)`,
+  row "Cumulative total deficit from FY2027": its `n.a.` becomes a figure cell (`is-num`, not
+  `is-text`) because the column holds numbers. The column has `column_align: center`, so it stays
+  centred, live and in the PNG; the table's export SVG is byte-identical with marks on and off. It
+  was the table's only text cell, so the live table no longer draws a second time once the webfont
+  loads (that redraw floors `column_width` at a text cell's widest word, and `n.a.` is narrower
+  than its 68 px column). The appendix tables of `revenue-potential-top-taxes` keep their `—`
+  cells as text, since those columns hold no numbers. No golden moved.
+
 ## [1.22.0] - 2026-12-08
 
 ### Added

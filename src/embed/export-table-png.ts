@@ -7,16 +7,20 @@ import type { TableSpec } from "../spec/table-types.js";
 import type { TidyRow } from "../data/index.js";
 import type { TableModel } from "../table/model.js";
 import { buildTableModel, applyCollapse } from "../table/model.js";
-import { layoutTable, layoutOptionsFromSpec, footnoteListLines, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT } from "../table/layout.js";
+import { layoutTable, layoutOptionsFromSpec, footnoteListLines, wrapRichLines, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT } from "../table/layout.js";
 import type { TableLayout } from "../table/layout.js";
 import { renderTableSvg, renderFootnoteLinesSvg } from "../table/render-svg.js";
 import { makeMeasureText } from "../table/measure.js";
 import { layoutPanes } from "../table/panes.js";
-import { noteBreakLines, richWidth } from "../table/richtext.js";
+import { paneFootnoteLists, type FootnoteEntry } from "../table/pane-footnotes.js";
+import { noteBreakLines, richWidth, hasMath, renderRichSvgText } from "../table/richtext.js";
 import {
   W,
   MARGIN,
   HEADING,
+  MUTED,
+  FONT,
+  W_SEMI,
   W_BOLD,
   createExportRoot,
   composeTopChrome,
@@ -40,10 +44,15 @@ const PANE_TITLE_SIZE = 14;
 const PANE_TITLE_RISE = 16; // baseline drop from the cursor to the subheading
 const PANE_TITLE_GAP = 8; // gap from the subheading down to its table
 const PANE_GAP = 22; // gap between one pane's table and the next pane's subheading
+// Pane subtitle (pane_subtitles): the figure subtitle's weight and colour, below the pane title's
+// size (styles.ts .tbl-table-pane-subtitle). Wrapped to the frame's content width.
+const PANE_SUBTITLE_SIZE = 13;
+const PANE_SUBTITLE_RISE = 18; // pane-title baseline to the subtitle's first baseline
+const PANE_SUBTITLE_LINE = 17; // baseline to baseline between wrapped subtitle lines
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-// Figure-level footnote list geometry.
+// Footnote list geometry (figure-level and per-pane lists).
 const FN_TOP_GAP = 10;
 const FN_LINE = 16;
 const FN_FONT = 11;
@@ -185,8 +194,8 @@ function exportLayout(
 /**
  * Multi-pane export: one sub-table per pane, stacked vertically, each under its subheading. All
  * panes are stretched to a shared width, at least the frame's content width, so their left/right
- * edges align. Footnotes are collected across panes and listed once at the figure level (above the
- * source line).
+ * edges align. Each pane lists its own footnotes under it, and the flat ones list once below the
+ * panes, above the source line (paneFootnoteLists, as the live figure).
  */
 function buildMultiPaneExportSvg(
   spec: TableSpec,
@@ -201,8 +210,8 @@ function buildMultiPaneExportSvg(
   const measureText = makeMeasureText();
   // Panes laid out with a shared stub width and stretched to a shared total width so their left
   // edges, first columns, and right edges all align. Pane models have footnotes stripped (listed
-  // once at the figure level below). Collapsed group keys (union across panes, from the live
-  // view) are filtered out of each pane model before layout. When the caller passes NO collapsed
+  // under each pane and at the figure level below). Collapsed group keys (union across panes,
+  // from the live view) are filtered out of each pane model before layout. When the caller passes NO collapsed
   // option, seed from the spec's collapsible defaults — resolved over a model of ALL rows, whose
   // groups superset each pane's (panes partition the rows), so every pane group gets its default.
   const explicit = exportOpts.collapsed != null ? new Set(exportOpts.collapsed) : undefined;
@@ -215,10 +224,7 @@ function buildMultiPaneExportSvg(
   if (stretched) laid = layoutPanes(spec, rows, measureText, true, collapsedKeys, MIN_TABLE_CONTENT);
   const sharedTableW = Math.max(...laid.map((l) => l.layout.totalWidth));
 
-  // Figure-level footnotes (spec defines them once; the same set applies to every pane).
-  const figFootnotes = spec.footnotes
-    ? Object.entries(spec.footnotes).map(([marker, text]) => ({ marker, text }))
-    : [];
+  const fnLists = paneFootnoteLists(spec, laid.map((l) => l.value));
 
   const width = frameWidth(sharedTableW, stretched);
   const { root, bgRect } = createExportRoot(document, width, 1);
@@ -226,15 +232,51 @@ function buildMultiPaneExportSvg(
   const topCursor = composeTopChrome(document, root, { title, subtitle, width });
   let cursor = topCursor + BODY_TOP_GAP;
 
-  laid.forEach(({ title, model, layout }, i) => {
+  // A footnote list at the cursor, wrapped to the frame (live, the list wraps in the card) and
+  // drawn by the same builder as the single-pane list, so math and breaks render as they do there.
+  const drawFootnotes = (list: FootnoteEntry[], cls: string): void => {
+    const lines = footnoteListLines(list, {
+      maxWidth: width - MARGIN * 2,
+      measure: (s) => richWidth(s, FN_FONT, FOOTNOTE_LIST_WEIGHT, measureText),
+      markerWidth: (m) => measureText(m, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT),
+    });
+    const g = document.createElementNS(SVG_NS, "g");
+    g.setAttribute("class", cls);
+    for (const t of renderFootnoteLinesSvg(document, lines, {
+      x: MARGIN, firstBaselineY: cursor + FN_TOP_GAP + FN_LINE, lineHeight: FN_LINE, measure: measureText,
+    })) g.appendChild(t);
+    root.appendChild(g);
+    cursor += FN_TOP_GAP + lines.length * FN_LINE;
+  };
+
+  // A pane's subtitle under its title (or in the title's place when the title is ""), each wrapped
+  // line a <text> at the cursor; math renders through the rich SVG emitter.
+  const drawSubtitle = (subtitle: string, underTitle: boolean): void => {
+    const lines = wrapRichLines(subtitle, width - MARGIN * 2, (s) => richWidth(s, PANE_SUBTITLE_SIZE, W_SEMI, measureText));
+    const g = document.createElementNS(SVG_NS, "g");
+    g.setAttribute("class", "tbl-pane-subtitle");
+    lines.forEach((line, k) => {
+      cursor += k > 0 ? PANE_SUBTITLE_LINE : underTitle ? PANE_SUBTITLE_RISE : PANE_TITLE_RISE;
+      g.appendChild(hasMath(line)
+        ? renderRichSvgText(document, line, {
+          x: MARGIN, baselineY: cursor, anchor: "start", fontFamily: FONT, fontSize: PANE_SUBTITLE_SIZE,
+          weight: W_SEMI, fill: MUTED, measure: measureText,
+        })
+        : textEl(document, MARGIN, cursor, line, { size: PANE_SUBTITLE_SIZE, weight: W_SEMI, fill: MUTED }));
+    });
+    root.appendChild(g);
+  };
+
+  laid.forEach(({ value, title, subtitle, model, layout }, i) => {
     if (i > 0) cursor += PANE_GAP;
     if (title) {
       cursor += PANE_TITLE_RISE;
       root.appendChild(
         textEl(document, MARGIN, cursor, title, { size: PANE_TITLE_SIZE, weight: W_BOLD, fill: HEADING }),
       );
-      cursor += PANE_TITLE_GAP;
     }
+    if (subtitle) drawSubtitle(subtitle, title !== "");
+    if (title || subtitle) cursor += PANE_TITLE_GAP;
     const bodySvg = renderTableSvg(model, layout, { document, spec, measure: measureText });
     bodySvg.setAttribute("x", String(MARGIN));
     bodySvg.setAttribute("y", String(cursor));
@@ -242,24 +284,11 @@ function buildMultiPaneExportSvg(
     bodySvg.setAttribute("height", String(layout.totalHeight));
     root.appendChild(bodySvg);
     cursor += layout.totalHeight;
+    const own = fnLists.perPane.get(value);
+    if (own) drawFootnotes(own, "tbl-pane-footnotes");
   });
 
-  // Figure-level footnote list, wrapped to the frame (live, the list wraps in the card) and drawn
-  // by the same builder as the single-pane list, so math and breaks render as they do there.
-  if (figFootnotes.length) {
-    const lines = footnoteListLines(figFootnotes, {
-      maxWidth: width - MARGIN * 2,
-      measure: (s) => richWidth(s, FN_FONT, FOOTNOTE_LIST_WEIGHT, measureText),
-      markerWidth: (m) => measureText(m, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT),
-    });
-    const g = document.createElementNS(SVG_NS, "g");
-    g.setAttribute("class", "tbl-figure-footnotes");
-    for (const t of renderFootnoteLinesSvg(document, lines, {
-      x: MARGIN, firstBaselineY: cursor + FN_TOP_GAP + FN_LINE, lineHeight: FN_LINE, measure: measureText,
-    })) g.appendChild(t);
-    root.appendChild(g);
-    cursor += FN_TOP_GAP + lines.length * FN_LINE;
-  }
+  if (fnLists.figure.length) drawFootnotes(fnLists.figure, "tbl-figure-footnotes");
 
   const by = cursor;
   composeBottomChrome(document, root, by, { note, ...noteOpt(note), source, width });

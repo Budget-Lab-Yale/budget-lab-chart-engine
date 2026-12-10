@@ -19,7 +19,7 @@ import {
   X_ANNOTATION_LINE_CLASS,
   X_BAND_CLASS,
 } from "./facet-chrome";
-import { domainBounds, makeTickFormatter } from "./scales";
+import { annotationValueGrouping, domainBounds, makeTickFormatter } from "./scales";
 import { placePointCallouts, type CalloutBox } from "./callout-placement";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
@@ -443,19 +443,22 @@ export function assemblePlot({
   // single pass. Labels without a token are returned unchanged, so charts that don't use one get
   // byte-identical output. `{value}` is formatted only when the authored label asks for it, so the
   // tick-label hook is not invoked for labels that never show a value.
-  const yTickFallbackFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes), hooks, {
+  const yTickFallbackFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true), hooks, {
     axis: "y",
     ticks: yTicks,
     affixes: valueAffixes,
   });
+  // A `value_format` path groups by `thousands_separator` too; the tick fallback groups itself.
+  const groupY = annotationValueGrouping(spec, "y");
+  const groupX = annotationValueGrouping(spec, "x");
   const yAxisAnn = ann.yAxis.map((m) =>
-    m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt) } : m,
+    m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt, groupY) } : m,
   );
-  const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m) } : m));
+  const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX) } : m));
   const pointsAnn = (points ?? ann.points).map((p: ResolvedPointCallout) => {
     const value =
       Number.isFinite(p.y as number) && p.label.includes("{value}")
-        ? formatAnnotationValue(p.y as number, p.value_format, yTickFallbackFmt)
+        ? formatAnnotationValue(p.y as number, p.value_format, yTickFallbackFmt, groupY)
         : undefined;
     const label = substituteRowTokens(p.label, { ...p.rowTokens, value });
     return label === p.label ? p : { ...p, label };
@@ -616,7 +619,7 @@ export function assemblePlot({
     // direction here — same yTicks/valueAffixes as the vertical case, so ctx.axis reports the
     // semantic value axis ("y") rather than the screen direction, letting a tickLabel hook (e.g.
     // thousands separators) apply consistently regardless of orientation.
-    const xTickFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes), hooks, {
+    const xTickFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true), hooks, {
       axis: "y",
       ticks: yTicks,
       affixes: valueAffixes,
@@ -687,7 +690,7 @@ export function assemblePlot({
     //    chart edges sit flush with the canvas.)
     marks.push(
       ...gridAndYLabels(yTicks, {
-        yTickFormat: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes), hooks, {
+        yTickFormat: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true), hooks, {
           axis: "y",
           ticks: yTicks,
           affixes: valueAffixes,

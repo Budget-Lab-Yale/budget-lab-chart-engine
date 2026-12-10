@@ -1,8 +1,9 @@
 // Render a TableModel + TableLayout as a semantic HTML <table> element.
 // The document argument lets callers pass any DOM (browser or jsdom) without importing globals.
 import type { TableModel, BodyRow, RowGroup } from "./model";
+import { isBoldStyle, isItalicStyle } from "./model";
 import type { TableLayout } from "./layout";
-import { INDENT_STEP, columnAlignOf, normalizeMaxLines } from "./layout";
+import { INDENT_STEP, columnAlignOf, isTreeTopParent, normalizeMaxLines } from "./layout";
 
 // Base left padding on stub cells, matching the CSS `.tbl-table tbody th` padding and the SVG
 // renderer's PAD_X — so the corner, group headers, and row labels share one left edge.
@@ -63,6 +64,11 @@ export function renderTableHtml(
   // this — otherwise its data columns would shrink below their content and headers would overlap;
   // instead the data columns keep their computed widths and the table scrolls horizontally.
   const flexData = opts?.flexDataCols === true;
+  // pane_column_width: every data column keeps its laid-out width even when flexing, so a
+  // multi-pane table wider than the card scrolls instead of squeezing every column into an equal
+  // share. All of them, not only those column_width names: under table-layout:fixed a width-less
+  // <col> beside px ones gets only what is left, which is nothing once the named ones overflow.
+  const keepDataWidths = !flexData || spec?.pane_column_width === true;
   // Per-leaf data-cell wrapping (column_wrap): true wraps all data columns, or a per-leaf-value map
   // wraps only the named ones. Keyed by leaf VALUE (mirrors column_width / layout's colWrapEnabled).
   const columnWrap = spec?.column_wrap;
@@ -90,7 +96,7 @@ export function renderTableHtml(
   // space flows to them rather than re-widening the pinned stub.
   leaves.forEach((_, i) => {
     const col = doc.createElement("col");
-    if (!flexData) col.style.width = `${colW[i]}px`;
+    if (keepDataWidths) col.style.width = `${colW[i]}px`;
     colgroup.appendChild(col);
   });
   table.appendChild(colgroup);
@@ -192,6 +198,11 @@ export function renderTableHtml(
       const inner = doc.createElement("div");
       inner.className = "tbl-table-group-inner";
       if (stubNowrap) inner.classList.add("is-nowrap");
+      // A nested heading indents one step per level, as the PNG draws it (render-svg.ts). The step goes
+      // on the inner block, not the cell: the cell's 8px CSS padding is the base, and the block (caret
+      // and note included) then keeps its indent when it pins under sticky.firstColumn. Level 0 gets no
+      // inline style, so its markup is as before.
+      if (group.level > 0) inner.style.paddingLeft = `${group.level * INDENT_STEP}px`;
 
       if (spec?.collapsible) {
         // Collapsible: the label (+ caret) becomes a real toggle button, keyboard/aria operable.
@@ -232,6 +243,15 @@ export function renderTableHtml(
       // Always emitted: ancestor group tokens, consumed by mount.ts's collapse/expand wiring
       // regardless of spec.collapsible (cheap; matches the group <tr>'s data-group-parents).
       tr.setAttribute("data-group-parents", row.groupTokens.join(" "));
+      // Row-tree structure (stub_depth), styled in styles.ts and drawn the same in the PNG
+      // (render-svg): a top-level parent as a group heading, a nested parent semibold.
+      if (row.tree?.parent) tr.classList.add(isTreeTopParent(row) ? "tbl-tree-top-parent" : "tbl-tree-parent");
+      if (row.tree?.heading) tr.classList.add("tbl-tree-heading");
+      // row_styles: on the label and every value cell (styles.ts), drawn the same in the PNG.
+      const styleClasses = [
+        ...(isBoldStyle(row) ? ["is-style-bold"] : []),
+        ...(isItalicStyle(row) ? ["is-style-italic"] : []),
+      ];
 
       // Stub label cell
       const stubTh = doc.createElement("th");
@@ -242,6 +262,7 @@ export function renderTableHtml(
       // the row's value cells, so the row reads as one unit. emphasis_column stays per-cell (does
       // not set row.emphasis — see model.ts), so it never reaches here.
       if (row.emphasis) stubTh.classList.add("is-emphasis");
+      if (styleClasses.length) stubTh.classList.add(...styleClasses);
       // Keep the cell's base 8px left padding (matches the corner + group headers) and ADD the
       // nesting indent on top — setting paddingLeft to just the indent would drop the base padding
       // for level-0 rows, leaving them flush at the cell edge while the corner sits at 8px.
@@ -282,6 +303,7 @@ export function renderTableHtml(
         if (cell.emphasis) {
           td.classList.add("is-emphasis");
         }
+        if (styleClasses.length) td.classList.add(...styleClasses);
 
         // Cell text, with footnote superscript if present
         appendRichHtml(td, cell.text, doc);

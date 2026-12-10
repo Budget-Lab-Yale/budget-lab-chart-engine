@@ -770,6 +770,17 @@ ${SELECTABLE_CURSOR_SELECTOR} {
   font-size: 15px;
   margin: 0 0 8px;
 }
+/* A pane's subtitle (pane_subtitles): the figure subtitle's weight and colour, at its 13px (below
+   the pane title's 15px). Under a title it closes up to 4px, as the figure subtitle sits under the
+   figure title; the export draws it to match (export-table-png.ts PANE_SUBTITLE_*). */
+.tbl-table-pane-subtitle {
+  font-family: var(--tbl-font-sans);
+  font-weight: var(--tw-semi);
+  color: var(--tbl-text-muted);
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+.tbl-pane-title + .tbl-table-pane-subtitle { margin-top: -4px; }
 
 /* ---- Column sizing via colgroup/col ---- */
 .tbl-table col { }
@@ -953,6 +964,43 @@ tr.tbl-table-group td {
   border-top: none;
   padding-top: 4px;
 }
+/* ---- Row trees (stub_depth) ---- */
+/* A top-level parent reads as a group heading (label and values): bold, heading colour, the hairline
+   rule and the gap above, none as the first body row. A nested parent is semibold in body colour.
+   Leaves and memos keep the body style. The PNG draws the same (render-svg.ts). */
+.tbl-table tbody tr.tbl-tree-top-parent th,
+.tbl-table tbody tr.tbl-tree-top-parent td {
+  font-weight: var(--tw-bold);
+  color: var(--tbl-text-heading);
+  border-top: 1px solid var(--tbl-border);
+  padding-top: 14px;
+}
+.tbl-table tbody tr.tbl-tree-top-parent:first-child th,
+.tbl-table tbody tr.tbl-tree-top-parent:first-child td {
+  border-top: none;
+  padding-top: 4px;
+}
+.tbl-table tbody tr.tbl-tree-parent th,
+.tbl-table tbody tr.tbl-tree-parent td {
+  font-weight: var(--tw-semi);
+  color: var(--tbl-text-body);
+}
+/* The rules above outrank sign colouring and emphasis, which apply on a parent as on any row. */
+.tbl-table tbody tr.tbl-tree-top-parent td.is-pos,
+.tbl-table tbody tr.tbl-tree-parent td.is-pos { color: var(--tbl-cat4); }
+.tbl-table tbody tr.tbl-tree-top-parent td.is-neg,
+.tbl-table tbody tr.tbl-tree-parent td.is-neg { color: var(--tbl-cat5); }
+.tbl-table tbody tr.tbl-tree-parent .is-emphasis { font-weight: var(--tw-bold); }
+
+/* ---- Row styles (row_styles) ---- */
+/* A whole row, label and values, bold and/or italic, with no tint. Specificity (0,2,3) ties the
+   row-tree rules above and wins by source order, and beats th.tbl-table-stub. Colour is untouched,
+   so sign colouring and a top-level parent's heading colour hold. The PNG draws the same. */
+.tbl-table tbody tr th.is-style-bold,
+.tbl-table tbody tr td.is-style-bold { font-weight: var(--tw-bold); }
+.tbl-table tbody tr th.is-style-italic,
+.tbl-table tbody tr td.is-style-italic { font-style: italic; }
+
 /* Keep the group title anchored at the left during horizontal scroll (it labels the pinned
    rows), instead of scrolling off and clipping under the sticky first column. Gated on the SAME
    sticky-first flag as the row stubs, so the two behave consistently — without it, a group title

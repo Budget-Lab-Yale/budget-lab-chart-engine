@@ -6,7 +6,8 @@
 // measureText, and the resulting line arrays are stored on the layout — so the SVG renderer draws
 // exactly the lines this module measured, and the two cannot disagree on line counts (which would
 // otherwise mismatch the reserved height and overlap neighboring rows).
-import type { TableModel, HeaderCell, BodyRow, RowGroup } from "./model";
+import type { TableModel, HeaderCell, BodyRow, RowGroup, LeafColumn } from "./model";
+import { isBoldStyle } from "./model";
 import type { TableSpec, ColumnAlign } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
@@ -32,11 +33,27 @@ export interface LayoutOptions {
    *  keeps its width). Aligns multi-pane sub-tables to a shared width, and fills a narrow table's
    *  PNG frame. Ignored when ≤ the natural width. */
   fillWidth?: number;
+  /** Exact px width per leaf, keyed by `leafPathKey` (its full header path), replacing the computed
+   *  width after every floor. Multi-pane `pane_column_width` uses it to give a column the widest
+   *  width it has in any pane. */
+  leafWidths?: ReadonlyMap<string, number>;
+}
+
+/** A leaf's identity across panes: its full header path. Not `leaf.key`, whose `~n` suffix for a
+ *  repeated leaf value depends on which columns a pane holds (P with A/x and B/x keys B/x as
+ *  "x~1"; Q with only B/x keys it "x"). */
+export function leafPathKey(leaf: LeafColumn): string {
+  return JSON.stringify(leaf.path);
 }
 export interface CellRect { x: number; y: number; w: number; h: number; }
 export interface HeaderEntry { cell: HeaderCell; rect: CellRect; tier: number; lines?: string[]; }
 export type RowEntry =
-  | { row: BodyRow; rect: CellRect; cellRects: CellRect[]; stubLines?: string[]; cellLines?: (string[] | undefined)[] }
+  | {
+      row: BodyRow; rect: CellRect; cellRects: CellRect[]; stubLines?: string[]; cellLines?: (string[] | undefined)[];
+      /** A row tree's top-level parent (`stub_depth`): its top padding, as a group heading's, and
+       *  whether it is the first body row (which draws no rule above it). Absent on every other row. */
+      topGap?: number; isFirst?: boolean;
+    }
   | {
       group: RowGroup; rect: CellRect; noteLines: string[]; topGap: number; isFirst: boolean;
       /** Lines of the group label when it has a `\\` break (absent for a one-line label). */
@@ -67,6 +84,8 @@ const bodyWeight = 400;
 // than the 400 / 700 the export draws. Used only for the word floor, which must hold in both.
 const liveBodyWeight = 500;
 const liveEmphasisWeight = 800;
+// A row tree's nested-parent weight live (styles.ts --tw-semi).
+const liveSemiWeight = 700;
 /** The footnote list's weight, live (`--tw-body`) and in the PNG. */
 export const FOOTNOTE_LIST_WEIGHT = liveBodyWeight;
 const padX = 16;            // total horizontal padding per cell (left + right)
@@ -79,6 +98,9 @@ const spannerGap = 8;
 // add this much to the bottom tier.
 const headerLineHeight = 15;
 const rowHeight = 26;       // one body row's height (HTML td ≈ 13px + 5+5 padding + border)
+// A body cell's top padding (HTML `.tbl-table tbody td` padding 5px). A row tree's top-level parent
+// replaces it with a group heading's top padding, so its row grows by the difference.
+export const ROW_PAD_TOP = 5;
 // Row-group breathing room (HTML: border-top + padding-top 14px above a heading, 4px for the
 // first group; an italic note sits below the label).
 const groupTopGap = 14;
@@ -163,6 +185,12 @@ export function footnoteListLines(
   });
 }
 
+/** A rich string as drawn lines: split at hard breaks (`\\`), each segment trimmed and word-wrapped
+ *  to `maxWidth` px (via `measure`), with no line limit. */
+export function wrapRichLines(s: string, maxWidth: number, measure: (s: string) => number): string[] {
+  return splitBreaks(s).flatMap((seg) => wrapSegment(seg.trim(), maxWidth, UNLIMITED_LINES, measure));
+}
+
 /** Split on hard breaks (`\\`) first — each segment is an independent line that soft-wraps within
  * itself — then greedily word-wrap each segment via `wrapSegment`. Hard breaks are always honored;
  * `maxLines` caps only the soft-wrapping WITHIN a segment. */
@@ -212,7 +240,7 @@ function widestWrappingWord(
     const cell = row.cells[i];
     if (!cell || cell.text === "" || !(wrapsAll || cell.isText)) continue;
     // Measured at the heavier of the two renderings (live CSS vs the export's SVG), so the word fits both.
-    const weight = cell.emphasis ? liveEmphasisWeight : liveBodyWeight;
+    const weight = cell.emphasis ? liveEmphasisWeight : heavyRowWeight(row) ?? liveBodyWeight;
     for (const seg of splitBreaks(cell.text)) {
       for (const w of splitRichWords(seg)) widest = Math.max(widest, measure(w, weight));
     }
@@ -247,6 +275,22 @@ export function layoutOptionsFromSpec(spec: TableSpec): Partial<LayoutOptions> {
     // stub_nowrap wins over stub_wrap, as it does in the live table (render-html) and the SVG clip.
     ...(spec.stub_wrap != null ? { stubWrap: spec.stub_wrap && spec.stub_nowrap !== true } : {}),
   };
+}
+
+/** A row tree's top-level parent (`stub_depth`): drawn as a group heading (bold, heading colour,
+ *  rule and gap above). */
+export function isTreeTopParent(row: BodyRow): boolean {
+  return row.tree?.parent === true && row.tree.depth === 0;
+}
+
+/** The live weight of a row drawn heavier than body text, label and values alike: a `row_styles`
+ *  bold row and a row-tree top parent --tw-bold, a nested parent --tw-semi (styles.ts). It is the
+ *  heavier of the row's two renderings, so its text is measured at it to fit live and in the PNG.
+ *  Undefined for every other row, `emphasis_rows` included, which measures as it always has. */
+function heavyRowWeight(row: BodyRow): number | undefined {
+  if (isBoldStyle(row)) return liveEmphasisWeight;
+  if (row.tree?.parent !== true) return undefined;
+  return row.tree.depth === 0 ? liveEmphasisWeight : liveSemiWeight;
 }
 
 export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout {
@@ -303,7 +347,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     }
     for (const row of bodyRows) {
       const cell = row.cells[i];
-      if (cell) natural = Math.max(natural, richWidth(cell.text, bodyFontPx, bodyWeight, measureText));
+      if (cell) natural = Math.max(natural, richWidth(cell.text, bodyFontPx, heavyRowWeight(row) ?? bodyWeight, measureText));
     }
     return natural + padX;
   });
@@ -340,7 +384,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     } else {
       stubNatural = Math.max(
         stubNatural,
-        richWidth(b.row.label, bodyFontPx, bodyWeight, measureText) + b.row.level * INDENT_STEP,
+        richWidth(b.row.label, bodyFontPx, heavyRowWeight(b.row) ?? bodyWeight, measureText) + b.row.level * INDENT_STEP,
       );
     }
   }
@@ -353,7 +397,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       // Measure words per hard-break segment so the `\\` token itself is never counted as a word.
       for (const seg of splitBreaks(b.row.label)) {
         for (const w of seg.split(/\s+/).filter(Boolean)) {
-          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, bodyWeight, measureText) + b.row.level * INDENT_STEP);
+          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, heavyRowWeight(b.row) ?? bodyWeight, measureText) + b.row.level * INDENT_STEP);
         }
       }
     }
@@ -370,6 +414,14 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       : opts.stubWrap
         ? Math.max(opts.stubMinWidth ?? 0, widestWord + padX)
         : Math.max(naturalStubW, opts.stubMinWidth ?? 0);
+
+  // ---- leafWidths: exact per-key widths, after the floors (pane_column_width's cross-pane match).
+  if (opts.leafWidths) {
+    leaves.forEach((leaf, i) => {
+      const w = opts.leafWidths!.get(leafPathKey(leaf));
+      if (w != null) colW[i] = w;
+    });
+  }
 
   // ---- fillWidth: stretch the table to a shared total by widening the DATA columns only (the stub
   // stays put). Used to align multi-pane sub-tables, which pin the stub to a shared width and then
@@ -473,7 +525,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // note); data rows get a stub rect + cellRects. Heights vary per entry. ----
   let y = headerHeight;
   let firstGroupSeen = false;
-  const rows: RowEntry[] = model.body.map((entry) => {
+  const rows: RowEntry[] = model.body.map((entry, entryIdx) => {
     if (entry.kind === "group") {
       const isFirst = !firstGroupSeen;
       firstGroupSeen = true;
@@ -495,12 +547,14 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     // Row height grows to fit the tallest wrapped content: the row label (soft-wrapped when
     // stub_wrap is on, hard-broken on `\\` regardless) and any data cell that wraps — text columns
     // and column_wrap columns soft-wrap to their width; every cell hard-breaks on `\\`.
-    const measureBody = (s: string) => richWidth(s, bodyFontPx, bodyWeight, measureText);
+    // A row drawn heavier than body text measures its label and values at that weight.
+    const rowWeight = heavyRowWeight(entry.row) ?? bodyWeight;
+    const measureRow = (s: string) => richWidth(s, bodyFontPx, rowWeight, measureText);
     let maxLines = 1;
     let stubLines: string[] | undefined;
     if (opts.stubWrap || hasBreak(entry.row.label)) {
       const avail = Math.max(1, stubWidth - padX - entry.row.level * INDENT_STEP);
-      const lines = wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureBody);
+      const lines = wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureRow);
       if (lines.length > 1) { stubLines = lines; maxLines = Math.max(maxLines, lines.length); }
     }
     let cellLines: (string[] | undefined)[] | undefined;
@@ -508,20 +562,27 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       if (cell.text === "") return;
       const softWrap = cell.isText || colWrapEnabled(leaves[i]!.lastValue);
       if (!softWrap && !hasBreak(cell.text)) return;
-      const lines = wrapToLines(cell.text, Math.max(1, colW[i]! - padX), softWrap ? 99 : 1, measureBody);
+      const lines = wrapToLines(cell.text, Math.max(1, colW[i]! - padX), softWrap ? 99 : 1, measureRow);
       if (lines.length > 1) {
         if (!cellLines) cellLines = leaves.map(() => undefined);
         cellLines[i] = lines;
         maxLines = Math.max(maxLines, lines.length);
       }
     });
-    const h = maxLines > 1 ? maxLines * STUB_LINE_HEIGHT + (rowHeight - STUB_LINE_HEIGHT) : rowHeight;
+    // A row tree's top-level parent takes a group heading's top padding (the first group's when it
+    // is the first body row) in place of the row's own, so it is that much taller.
+    const topParent = isTreeTopParent(entry.row);
+    const isFirst = entryIdx === 0;
+    const topGap = isFirst ? groupFirstTopGap : groupTopGap;
+    const contentH = maxLines > 1 ? maxLines * STUB_LINE_HEIGHT + (rowHeight - STUB_LINE_HEIGHT) : rowHeight;
+    const h = topParent ? contentH + topGap - ROW_PAD_TOP : contentH;
     const rowRect: CellRect = { x: 0, y, w: stubWidth, h };
     const cellRects: CellRect[] = leaves.map((_, i) => ({ x: colX[i]!, y, w: colW[i]!, h }));
     y += h;
     const rowEntry: Extract<RowEntry, { row: BodyRow }> = { row: entry.row, rect: rowRect, cellRects };
     if (stubLines) rowEntry.stubLines = stubLines;
     if (cellLines) rowEntry.cellLines = cellLines;
+    if (topParent) { rowEntry.topGap = topGap; rowEntry.isFirst = isFirst; }
     return rowEntry;
   });
 

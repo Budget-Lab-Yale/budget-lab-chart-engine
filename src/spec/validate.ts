@@ -652,6 +652,23 @@ function xValueAffixErrors(spec: {
   return [];
 }
 
+/** `small_multiples.x_range` chooses between the shared x range and each pane's own, which exists
+ *  only on a continuous x-axis (temporal, quarterly or numeric). A categorical axis always keeps
+ *  each pane's categories and a histogram its own binning rules, so the field is rejected there. */
+function smallMultiplesXRangeError(spec: {
+  xAxisType?: unknown;
+  chartType?: unknown;
+  small_multiples?: { x_range?: unknown };
+}): string | null {
+  if (spec.small_multiples?.x_range === undefined) return null;
+  const axis = spec.xAxisType;
+  if (axis !== "temporal" && axis !== "quarterly" && axis !== "numeric") {
+    return `small_multiples.x_range applies only to xAxisType "temporal", "quarterly" or "numeric" (got ${JSON.stringify(axis)})`;
+  }
+  if (spec.chartType === "histogram") return "small_multiples.x_range is not supported on a histogram";
+  return null;
+}
+
 /** `x_ticks` places ticks on a continuous axis, so it needs one: temporal, quarterly or numeric. Not
  *  supported on a histogram, and a timeline draws its own axis (TIMELINE_REJECTED_FIELDS).
  *  A listed value must read in the axis' own grammar — a bare number is a year on a temporal axis. */
@@ -1138,7 +1155,7 @@ export const TIMELINE_ALLOWED_FIELDS: readonly string[] = [
 ];
 
 export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
-  "title_selectors", "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "x_axis_ticks", "y_axis_title",
+  "title_selectors", "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "thousands_separator", "x_axis_ticks", "y_axis_title",
   "tooltip_decimals", "tooltip_series_name", "tooltip_section", "tooltip_x_format", "tooltip_x_label", "tooltip_y_label",
   "xAxisPolicy", "yAxisPolicy", "annotations", "series_patterns", "bar_color", "category_colors",
   "series_styles", "section_order", "section_labels", "x_order", "x_ticks", "category_order", "x_labels",
@@ -1200,7 +1217,7 @@ export const TREEMAP_ALLOWED_FIELDS: readonly string[] = [
 ];
 
 export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
-  "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "annotations", "overlays",
+  "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "thousands_separator", "annotations", "overlays",
   "title_selectors", "x_axis_title", "x_axis_ticks", "y_axis_title", "tooltip_series_name", "tooltip_section",
   "tooltip_x_format", "tooltip_x_label", "tooltip_y_label", "xAxisPolicy", "yAxisPolicy",
   "series_patterns", "bar_color", "category_colors", "series_styles", "section_order", "section_labels",
@@ -1304,6 +1321,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(boldSeriesChartTypeError),
   seriesRampConflictErrors,
   seriesGroupErrors,
+  single(smallMultiplesXRangeError),
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>

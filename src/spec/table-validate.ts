@@ -26,11 +26,120 @@ function richStrings(spec: TableSpec): Array<{ where: string; value: string }> {
   if (typeof spec.stub_header === "string") add("stub_header", spec.stub_header);
   else if (spec.stub_header) for (const [k, v] of Object.entries(spec.stub_header)) add(`stub_header.${k}`, v);
   for (const e of spec.stub ?? []) if (typeof e !== "string") add("stub.label", e.label);
-  for (const rec of ["column_labels", "row_labels", "group_labels", "header_labels", "sublabels", "group_notes", "pane_titles", "footnotes"] as const) {
+  for (const rec of ["column_labels", "row_labels", "group_labels", "header_labels", "sublabels", "group_notes", "pane_titles", "pane_subtitles", "footnotes"] as const) {
     const m = spec[rec];
-    if (m) for (const [k, v] of Object.entries(m)) add(`${rec}.${k}`, v);
+    if (m) for (const [k, v] of Object.entries(m)) {
+      if (v != null && typeof v === "object") for (const [k2, v2] of Object.entries(v)) add(`${rec}.${k}.${k2}`, v2);
+      else add(`${rec}.${k}`, v);
+    }
   }
   return out;
+}
+
+/** Fields a row tree (`stub_depth`) cannot be combined with, and why. */
+const NOT_WITH_TREE: Record<"group_order" | "row_order" | "group_notes" | "group_labels" | "collapsible", string> = {
+  group_order: "a row tree draws its rows in data order",
+  row_order: "a row tree draws its rows in data order",
+  group_notes: "a row tree draws no group headings",
+  group_labels: "a row tree draws no group headings",
+  collapsible: "collapsing a row tree is not supported",
+};
+
+function treeSpecErrors(spec: TableSpec): string[] {
+  const errors: string[] = [];
+  if (spec.stub_role != null && spec.stub_depth == null) errors.push("stub_role: needs stub_depth (a role belongs to a row tree)");
+  if (spec.stub_depth != null) {
+    for (const [field, why] of Object.entries(NOT_WITH_TREE)) {
+      if (spec[field as keyof typeof NOT_WITH_TREE] != null) errors.push(`stub_depth: cannot be combined with ${field} (${why})`);
+    }
+  }
+  return errors;
+}
+
+/** Row-tree checks, per pane (each pane is its own tree). Rows are stub paths in first-seen order;
+ *  a row's depth and role come from its first line, as in table/model.ts. Each message names the
+ *  row by its stub path. */
+function treeDataErrors(spec: TableSpec, rows: TidyRow[]): string[] {
+  const errors: string[] = [];
+  const stubCols = spec.stub.map(labelOf);
+  const cell = (r: TidyRow, c: string | undefined): string => (c == null ? "" : String((r as any)[c] ?? "").trim());
+  interface TreeRow { name: string; depth: string; role: string; depths: Set<string>; roles: Set<string>; value?: string }
+  const panes = new Map<string, Map<string, TreeRow>>();
+  for (const r of rows) {
+    const paneKey = spec.pane != null ? String((r as any)[spec.pane] ?? "") : "";
+    let pane = panes.get(paneKey);
+    if (pane == null) { pane = new Map(); panes.set(paneKey, pane); }
+    const path = stubCols.map((c) => String((r as any)[c] ?? ""));
+    const key = path.join("\x1F");
+    const depth = cell(r, spec.stub_depth);
+    const role = cell(r, spec.stub_role);
+    let row = pane.get(key);
+    if (row == null) {
+      row = { name: path.filter((s) => s !== "").join(" / "), depth, role, depths: new Set(), roles: new Set() };
+      pane.set(key, row);
+    }
+    row.depths.add(depth);
+    row.roles.add(role);
+    const value = cell(r, spec.value);
+    if (value !== "" && row.value == null) row.value = value;
+  }
+  for (const [paneKey, pane] of panes) {
+    const at = spec.pane != null ? `pane "${paneKey}": ` : "";
+    let first = true;
+    // The previous non-memo row: undefined before the first one (so it must be depth 0, even after
+    // leading memos), null after one whose depth was itself invalid (already reported; no cascade).
+    let prev: { name: string; depth: number } | null | undefined;
+    for (const row of pane.values()) {
+      const isFirst = first;
+      first = false;
+      const list = (s: Set<string>) => [...s].map((v) => JSON.stringify(v)).join(", ");
+      if (row.depths.size > 1) errors.push(`${at}stub_depth: the lines of row "${row.name}" disagree on depth (${list(row.depths)}); every line of a row carries the same depth`);
+      if (row.roles.size > 1) errors.push(`${at}stub_role: the lines of row "${row.name}" disagree on role (${list(row.roles)}); every line of a row carries the same role`);
+      if (!["", "heading", "memo"].includes(row.role)) {
+        errors.push(`${at}stub_role: row "${row.name}" has role ${JSON.stringify(row.role)}; a role is "heading", "memo" or blank`);
+      }
+      if (row.role === "heading" && row.value != null) {
+        errors.push(`${at}stub_role: row "${row.name}" is a heading but has value ${JSON.stringify(row.value)}; a heading's values are blank`);
+      }
+      if (!/^\d+$/.test(row.depth)) {
+        errors.push(`${at}stub_depth: row "${row.name}" has depth ${JSON.stringify(row.depth)}; a depth is a whole number, 0 or more`);
+        if (row.role !== "memo") prev = null;
+        continue;
+      }
+      const depth = Number(row.depth);
+      if (isFirst && depth !== 0) {
+        errors.push(`${at}stub_depth: row "${row.name}" is the first row and has depth ${depth}; the first row's depth is 0`);
+      } else if (prev === undefined && depth !== 0) {
+        errors.push(`${at}stub_depth: row "${row.name}" has depth ${depth}, but no non-memo row is above it; `
+          + "every row up to the first non-memo row has depth 0");
+      } else if (prev != null && depth > prev.depth + 1) {
+        errors.push(`${at}stub_depth: row "${row.name}" has depth ${depth}, but the row above it, "${prev.name}", has depth ${prev.depth}; `
+          + "a row is at most 1 deeper than the previous non-memo row");
+      }
+      if (row.role !== "memo") prev = { name: row.name, depth };
+    }
+  }
+  return errors;
+}
+
+/** A marker that is both a plain `footnotes` entry and a key in a per-pane map: the pane's cells
+ *  would carry one marker with two notes listed for it (the pane's under the pane, the plain one
+ *  below the panes). Two panes' maps sharing a marker is the per-pane feature and is fine. */
+function footnoteMarkerErrors(spec: TableSpec): string[] {
+  const fn = spec.footnotes;
+  if (fn == null) return [];
+  const flat = new Set(Object.keys(fn).filter((k) => typeof fn[k] === "string"));
+  const errors: string[] = [];
+  for (const [pane, m] of Object.entries(fn)) {
+    if (m == null || typeof m !== "object") continue;
+    for (const marker of Object.keys(m)) {
+      if (flat.has(marker)) {
+        errors.push(`footnotes: marker "${marker}" is both a plain entry and in the map for pane "${pane}"; `
+          + "a pane's cells would show one marker with two notes listed for it");
+      }
+    }
+  }
+  return errors;
 }
 
 export function validateTableSpec(spec: unknown) {
@@ -41,7 +150,7 @@ export function validateTableSpec(spec: unknown) {
         ? `unknown property "${(e.params as any).additionalProperty}"` : e.message}`) };
   }
   // Inline-math markup check on the supported linear subset (rejects \frac, \sqrt, etc.).
-  const errors: string[] = [];
+  const errors: string[] = [...treeSpecErrors(spec as TableSpec), ...footnoteMarkerErrors(spec as TableSpec)];
   for (const { where, value } of richStrings(spec as TableSpec)) {
     const bad = validateRichText(value);
     if (bad.length) errors.push(richError(where, bad));
@@ -58,7 +167,7 @@ export function validateTableData(spec: TableSpec, rows: TidyRow[]) {
   for (const c of roles) if (!cols.has(c)) errors.push(`config/data mismatch: column "${c}" not found`);
   // Read per cell by name (table/model.ts); a column the data lacks would silently drop every
   // emphasis flag or footnote marker.
-  for (const field of ["emphasis_column", "footnote_column"] as const) {
+  for (const field of ["emphasis_column", "footnote_column", "stub_depth", "stub_role"] as const) {
     const c = spec[field];
     if (c && !cols.has(c)) {
       errors.push(`config/data mismatch: ${field} is "${c}" but no such column exists (columns: ${JSON.stringify([...cols].sort())})`);
@@ -78,6 +187,7 @@ export function validateTableData(spec: TableSpec, rows: TidyRow[]) {
     if (seen.has(key)) { errors.push(`duplicate cell for ${key.replace(/\x1F/g, " / ")}`); }
     seen.add(key);
   }
+  if (spec.stub_depth != null) errors.push(...treeDataErrors(spec, rows));
   // Inline-math check on the CSV-derived text that becomes labels and text cells (row/group
   // labels come from the stub columns, column banners from the header columns). Deduped by value.
   const textRoles = [...stubCols, ...spec.header, spec.value];

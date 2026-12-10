@@ -355,6 +355,7 @@ const SMALL_MULTIPLES = {
     pane_order: { type: "array", items: { type: "string" } },
     pane_titles: { type: "object", additionalProperties: { type: "string" } },
     coordinated_cursor: { type: "boolean" },
+    x_range: { type: "string", enum: ["shared", "per-pane"] },
     pane_widths: {
       anyOf: [
         { type: "string", enum: ["equal", "equal-bar"] },
@@ -412,6 +413,7 @@ export const CHART_SPEC_SCHEMA = {
     // A numeric x-axis' own affixes (spec/validate.ts rejects them on any other x type).
     x_value_prefix: { type: "string" },
     x_value_suffix: { type: "string" },
+    thousands_separator: { type: "boolean" },
     source: { type: "string" },
     note: { type: "string" },
     x_axis_title: { type: "string" },

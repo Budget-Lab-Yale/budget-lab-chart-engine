@@ -151,3 +151,26 @@ describe("emphasis_column and footnote_column must name a data column", () => {
     ]);
   });
 });
+
+describe("footnotes: a marker cannot be both a plain entry and in a per-pane map", () => {
+  const paned: TableSpec = { ...ok, pane: "pane" };
+  it("a marker in a plain entry and in a pane's map is rejected, naming both", () => {
+    const r = validateTableSpec({ ...paned, footnotes: { "1": "Flat.", Shares: { "1": "Share note." } } });
+    expect(r.valid).toBe(false);
+    expect(r.errors).toEqual([
+      'footnotes: marker "1" is both a plain entry and in the map for pane "Shares"; a pane\'s cells would show one marker with two notes listed for it',
+    ]);
+  });
+  it("names every pane whose map repeats a plain marker", () => {
+    const r = validateTableSpec({ ...paned, footnotes: { a: "Flat.", Shares: { a: "S." }, Counts: { a: "C.", b: "ok" } } });
+    expect(r.errors.map((e) => e.match(/pane "(\w+)"/)![1])).toEqual(["Shares", "Counts"]);
+  });
+  it("the same marker in two panes' maps, with different text, is accepted", () => {
+    expect(validateTableSpec({ ...paned, footnotes: { Counts: { "1": "Count note." }, Shares: { "1": "Share note." } } }).valid).toBe(true);
+  });
+  it("flat-only and pane-only maps are accepted, and different markers may mix", () => {
+    expect(validateTableSpec({ ...paned, footnotes: { "1": "One.", a: "Ay." } }).valid).toBe(true);
+    expect(validateTableSpec({ ...paned, footnotes: { Shares: { "1": "Share note." } } }).valid).toBe(true);
+    expect(validateTableSpec({ ...paned, footnotes: { a: "Flat.", Shares: { "1": "Share note." } } }).valid).toBe(true);
+  });
+});

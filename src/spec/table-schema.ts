@@ -44,12 +44,15 @@ export const TABLE_SPEC_SCHEMA = {
     subtitle: { type: "string" },
     data: { type: "string", minLength: 1 },
     stub: { type: "array", items: STUB_ITEM },
+    stub_depth: { type: "string" },
+    stub_role: { type: "string" },
     stub_header: { anyOf: [{ type: "string" }, { type: "object", additionalProperties: { type: "string" } }] },
     header: { type: "array", items: { type: "string" } },
     value: { type: "string" },
     pane: { type: "string" },
     pane_order: { type: "array", items: { type: "string" } },
     pane_titles: { type: "object", additionalProperties: { type: "string" } },
+    pane_subtitles: { type: "object", additionalProperties: { type: "string" } },
     row_order: { type: "array", items: { type: "string" } },
     group_order: {
       anyOf: [
@@ -77,12 +80,21 @@ export const TABLE_SPEC_SCHEMA = {
         columns: { type: "object", additionalProperties: FORMAT_RULE },
         groups: { type: "object", additionalProperties: FORMAT_RULE },
         rows: { type: "object", additionalProperties: FORMAT_RULE },
+        panes: { type: "object", additionalProperties: FORMAT_RULE },
       },
     },
     group_notes: { type: "object", additionalProperties: { type: "string" } },
     emphasis_rows: { type: "array", items: { type: "string" } },
+    row_styles: { type: "object", additionalProperties: { type: "string", enum: ["bold", "italic", "bold-italic"] } },
+    figure_marks: { anyOf: [{ type: "boolean" }, { type: "array", items: { type: "string" } }] },
     emphasis_column: { type: "string" },
-    footnotes: { type: "object", additionalProperties: { type: "string" } },
+    // marker -> text, or pane value -> { marker -> text } (that pane's own list).
+    footnotes: {
+      type: "object",
+      additionalProperties: {
+        anyOf: [{ type: "string" }, { type: "object", additionalProperties: { type: "string" } }],
+      },
+    },
     footnote_column: { type: "string" },
     sign_color: { type: "boolean" },
     sort: { type: "boolean" },
@@ -115,6 +127,7 @@ export const TABLE_SPEC_SCHEMA = {
         { type: "object", additionalProperties: { type: "number" } },
       ],
     },
+    pane_column_width: { type: "boolean" },
     column_wrap: {
       anyOf: [
         { type: "boolean" },

@@ -498,6 +498,72 @@ describe("DOM contract: table classes", () => {
     expect(tables.length).toBeGreaterThan(1);
     for (const tb of tables) expect(tb.querySelector("th.tbl-table-stub")).not.toBeNull();
   });
+
+  // A row tree (stub_depth): Total a top-level parent, Business a nested parent, Sole a leaf
+  // styled bold-italic by row_styles (Business italic), Income a top-level heading, Wages a leaf under it.
+  const TREE_SPEC = {
+    ...TABLE_SPEC, stub_depth: "depth", stub_role: "role", row_styles: { Sole: "bold-italic", Business: "italic" },
+  } as TableSpec;
+  const TREE_ROWS = ([
+    ["Total", "0", "", "10"], ["Business", "1", "", "4"], ["Sole", "2", "", "4"],
+    ["Income", "0", "heading", ""], ["Wages", "1", "", "6"],
+  ] as const).map(([row, depth, role, value]) => ({ row, depth, role, metric: "2024", value }) as unknown as TidyRow);
+  function tree(): Map<string, HTMLTableRowElement> {
+    const c = host();
+    mountTable(c, { spec: TREE_SPEC, rows: TREE_ROWS, width: 700 } as never);
+    return new Map(Array.from(c.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row]"), (tr) => [tr.getAttribute("data-row")!, tr]));
+  }
+  it("stub_depth puts tbl-tree-top-parent on a depth-0 parent's tr and tbl-tree-parent on a nested parent's", () => {
+    const trs = tree();
+    expect(trs.get("Total")!.classList.contains("tbl-tree-top-parent")).toBe(true);
+    expect(trs.get("Business")!.classList.contains("tbl-tree-parent")).toBe(true);
+    expect(trs.get("Business")!.classList.contains("tbl-tree-top-parent")).toBe(false);
+    expect(trs.get("Sole")!.className).toBe("");
+  });
+  it("stub_role heading puts tbl-tree-heading on the tr, beside its parent class", () => {
+    const trs = tree();
+    expect(Array.from(trs.get("Income")!.classList)).toEqual(["tbl-tree-top-parent", "tbl-tree-heading"]);
+    expect(trs.get("Total")!.classList.contains("tbl-tree-heading")).toBe(false);
+  });
+  it("row_styles put is-style-bold and is-style-italic on the row-label th and every td of the row", () => {
+    const sole = tree().get("Sole")!;
+    for (const cell of [sole.querySelector("th.tbl-table-stub")!, ...Array.from(sole.querySelectorAll("td"))]) {
+      expect(cell.classList.contains("is-style-bold")).toBe(true);
+      expect(cell.classList.contains("is-style-italic")).toBe(true);
+    }
+    const business = tree().get("Business")!;
+    expect(business.querySelector("th.tbl-table-stub")!.classList.contains("is-style-italic")).toBe(true);
+    expect(business.querySelector("td")!.classList.contains("is-style-italic")).toBe(true);
+    expect(business.querySelector(".is-style-bold")).toBeNull();
+    expect(tree().get("Wages")!.querySelector(".is-style-bold, .is-style-italic")).toBeNull();
+  });
+
+  // Two panes: budget with a subtitle and its own notes, dist with neither.
+  function panes(): HTMLElement {
+    const c = host();
+    const spec = {
+      ...PANE_SPEC, pane_subtitles: { budget: "Billions of dollars" },
+      footnotes: { budget: { a: "Budget note." }, z: "Figure note." },
+    } as TableSpec;
+    mountTable(c, { spec, rows: PANE_ROWS, width: 700 } as never);
+    return c;
+  }
+  it("pane_subtitles put div.tbl-table-pane-subtitle in that pane only", () => {
+    const [budget, dist] = Array.from(panes().querySelectorAll(".tbl-pane"));
+    expect(el(budget!, "div", "tbl-table-pane-subtitle")!.textContent).toBe("Billions of dollars");
+    expect(el(dist!, "div", "tbl-table-pane-subtitle")).toBeNull();
+  });
+  it("a per-pane footnotes map puts div.tbl-pane-footnotes in that pane only; the figure-level list does not carry it", () => {
+    const c = panes();
+    const [budget, dist] = Array.from(c.querySelectorAll(".tbl-pane"));
+    const own = el(budget!, "div", "tbl-pane-footnotes")!;
+    expect(own.textContent).toContain("Budget note.");
+    expect(own.classList.contains("tbl-table-footnotes")).toBe(true);
+    expect(el(dist!, "div", "tbl-pane-footnotes")).toBeNull();
+    expect(c.querySelectorAll(".tbl-pane-footnotes").length).toBe(1);
+    const figure = Array.from(c.querySelectorAll(".tbl-table-footnotes")).find((d) => d.textContent!.includes("Figure note."))!;
+    expect(figure.classList.contains("tbl-pane-footnotes")).toBe(false);
+  });
 });
 
 describe("DOM contract: conditions on the documented classes", () => {

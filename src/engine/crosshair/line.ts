@@ -115,6 +115,11 @@ export interface CrosshairOptions extends CardHooks {
    *  `SecondaryBandOptions.showPills` / `HistogramHoverOptions.showPills`. `undefined` keeps
    *  today's behaviour (pills shown). */
   showPills?: boolean;
+  /** `small_multiples.x_range: per-pane` — read ONLY by `attachSecondaryLineCursor`. Each pane is
+   *  drawn over its own x range, so a hovered x outside this pane's drawn range draws nothing here
+   *  (no guide, dot or pill) instead of a guide outside the plot. Absent: the panes share one range,
+   *  and the cursor draws as it always has. */
+  ownXRange?: boolean;
 }
 
 export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): DrivableDetach {
@@ -391,14 +396,16 @@ export function attachSecondaryLineCursor(
   return (xValue: number | null, active = false): void => {
     while (g.firstChild) g.removeChild(g.firstChild);
     restoreAxisLabels(hiddenTicks);
-    if (xValue == null) {
+    // Under `x_range: per-pane` the hovered pane's range need not reach this one's: outside this
+    // pane's drawn range there is nothing to mark, so the cursor clears as on a leave.
+    if (xValue == null || (opts.ownXRange && (xValue < Math.min(xMin, xMax) || xValue > Math.max(xMin, xMax)))) {
       g.setAttribute("opacity", "0");
       return;
     }
     // Snap to this pane's nearest x (panes may not share identical x-sets) — but only within this
-    // pane's own data. Panes share one x range, so another pane can be hovered where this one has
-    // no data at all; snapping there would show a neighbouring year's values as if they were the
-    // hovered one's. Outside, the guide marks the hovered x and no value is drawn.
+    // pane's own data. By default the panes share one x range, so another pane can be hovered where
+    // this one has no data at all; snapping there would show a neighbouring year's values as if they
+    // were the hovered one's. Outside, the guide marks the hovered x and no value is drawn.
     let nx = xValue;
     if (xValue >= xs[0]! && xValue <= xs[xs.length - 1]!) {
       let best = Infinity;

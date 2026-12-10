@@ -6,13 +6,15 @@ import { ownValue } from "../spec/own-key";
 import type { TableModel } from "./model";
 import type { TableLayout } from "./layout";
 import { buildTableModel, applyCollapse } from "./model";
-import { layoutTable, layoutOptionsFromSpec } from "./layout";
+import { layoutTable, layoutOptionsFromSpec, leafPathKey } from "./layout";
 
 export interface Pane {
   /** The pane column value (empty string for a single-table spec). */
   value: string;
   /** Subheading to show above the pane (pane_titles override, else the value; "" when single). */
   title: string;
+  /** Line under the subheading (pane_subtitles[value]); "" for none, and always "" when single. */
+  subtitle: string;
   /** The rows belonging to this pane. */
   rows: TidyRow[];
 }
@@ -24,7 +26,7 @@ export interface Pane {
  */
 export function splitPanes(spec: TableSpec, rows: TidyRow[]): Pane[] {
   const paneCol = spec.pane;
-  if (paneCol == null) return [{ value: "", title: "", rows }];
+  if (paneCol == null) return [{ value: "", title: "", subtitle: "", rows }];
 
   const order: string[] = [];
   const groups = new Map<string, TidyRow[]>();
@@ -47,6 +49,7 @@ export function splitPanes(spec: TableSpec, rows: TidyRow[]): Pane[] {
   return values.map((v) => ({
     value: v,
     title: ownValue(spec.pane_titles, v) ?? v,
+    subtitle: ownValue(spec.pane_subtitles, v) ?? "",
     rows: groups.get(v) ?? [],
   }));
 }
@@ -59,18 +62,21 @@ export function resolveStubHeader(spec: TableSpec, paneValue: string): string {
   return typeof sh === "string" ? sh : (ownValue(sh, paneValue) ?? "");
 }
 
-export interface LaidPane { value: string; title: string; model: TableModel; layout: TableLayout; }
+export interface LaidPane { value: string; title: string; subtitle: string; model: TableModel; layout: TableLayout; }
 
 /**
  * Build + lay out every pane with a SHARED stub width (the widest pane's stub), so the first column
  * lines up across panes. When `fill` is set, also stretch each pane's data columns to a shared total
  * width so the right edges align too (for the PNG); the HTML instead fills the card and only needs
  * the shared stub. Pane corner labels (stub_header) are resolved per pane. Footnotes are stripped
- * from pane models when `fill` (the PNG lists them once at figure level). `collapsedKeys`
+ * from pane models when `fill` (the PNG draws them from paneFootnoteLists). `collapsedKeys`
  * (PNG export of a collapsible table) filters each pane model through applyCollapse BEFORE
  * layout, so the laid-out geometry matches the visible (collapsed-aware) rows. `minWidth` (with
  * `fill`) raises the shared total to at least that width: the PNG fills its frame's content width,
  * as the live panes fill the card (stub pinned, data columns absorbing the rest).
+ * `pane_column_width` (live only, not `fill`): every pane gives a data column the widest width
+ * it has in any pane, matched by its full header path, so shared columns line up; a column only some panes
+ * have keeps its widest width among them. The PNG (`fill`) is laid out as without the option.
  */
 export function layoutPanes(
   spec: TableSpec,
@@ -92,6 +98,17 @@ export function layoutPanes(
   });
   const sharedStub = Math.max(...natural.map((n) => n.layout.stubWidth));
   const sharedTotal = Math.max(minWidth, ...natural.map((n) => sharedStub + (n.layout.totalWidth - n.layout.stubWidth)));
+  let leafWidths: Map<string, number> | undefined;
+  if (!fill && spec.pane_column_width === true) {
+    const widths = new Map<string, number>();
+    for (const { model, layout } of natural) {
+      model.leaves.forEach((leaf, i) => {
+        const k = leafPathKey(leaf);
+        widths.set(k, Math.max(widths.get(k) ?? 0, layout.colW[i]!));
+      });
+    }
+    leafWidths = widths;
+  }
 
   // Pass 2: re-lay each pane with the shared stub (and shared total when filling).
   return natural.map(({ p, model }) => {
@@ -101,7 +118,8 @@ export function layoutPanes(
       ...opts,
       stubWidth: sharedStub,
       ...(fill ? { fillWidth: sharedTotal } : {}),
+      ...(leafWidths ? { leafWidths } : {}),
     });
-    return { value: p.value, title: p.title, model: m, layout };
+    return { value: p.value, title: p.title, subtitle: p.subtitle, model: m, layout };
   });
 }
