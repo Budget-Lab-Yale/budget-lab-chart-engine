@@ -899,10 +899,12 @@ ${SELECTABLE_CURSOR_SELECTOR} {
   z-index: 0;
 }
 
-/* Numeric cells: centered by default, tabular figures. */
+/* Numeric cells: centered by default, tabular figures, on one line with their footnote marker run,
+   as the PNG draws them (the column's auto width counts the marker; td.is-wrap below overrides). */
 td.is-num {
   text-align: center;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Text cells: left-aligned, wrapping (for prose values like notes/descriptions). */

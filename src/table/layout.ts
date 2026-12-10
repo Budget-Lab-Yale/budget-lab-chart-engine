@@ -128,6 +128,10 @@ export const FOOTNOTE_LINE_HEIGHT = 16;
 const FOOTNOTE_LIST_FONT = TBL.size.annotation;
 export const FOOTNOTE_MARKER_SIZE = FOOTNOTE_LIST_FONT / 1.2;
 export const FOOTNOTE_MARKER_RISE = FOOTNOTE_LIST_FONT / 3 + 1;
+/** A body cell's footnote marker size: the live `.tbl-table sup` (0.7em) under the 13 px body, as
+ *  render-svg's CELL_MARKER draws it. The marker follows the value on its line, so it counts in the
+ *  column's auto width. */
+export const CELL_MARKER_SIZE = bodyFontPx * 0.7;
 // Shared with render-svg so drawn text aligns with the heights reserved here.
 export const HEADER_LINE_HEIGHT = headerLineHeight;
 export const SUBLABEL_LINE = sublabelLine;
@@ -396,7 +400,15 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     }
     for (const row of bodyRows) {
       const cell = row.cells[i];
-      if (cell) natural = Math.max(natural, richWidth(cell.text, bodyFontPx, heavyRowWeight(row) ?? bodyWeight, measureText));
+      if (!cell) continue;
+      const weight = heavyRowWeight(row) ?? bodyWeight;
+      natural = Math.max(natural, richWidth(cell.text, bodyFontPx, weight, measureText));
+      // The footnote marker follows the cell's last line, with no break before it.
+      if (cell.footnote != null) {
+        const segs = splitBreaks(cell.text);
+        const last = richWidth(segs[segs.length - 1]!, bodyFontPx, weight, measureText);
+        natural = Math.max(natural, last + measureText(cell.footnote, CELL_MARKER_SIZE, weight));
+      }
     }
     return natural + padX;
   });
