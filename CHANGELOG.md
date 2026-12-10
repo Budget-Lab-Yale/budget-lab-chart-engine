@@ -41,8 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - `thousands_separator` on a chart: every value the chart prints groups thousands with a comma
   (`-$1,234.5`, not `-$1234.5`), live and in the PNG export: value-axis tick labels, hover values
   (card, pills, coordinated cursor, scatter y row), stacked, waterfall and dumbbell gap labels, and
-  an annotation's `{value}`, with or without `value_format`. Numeric x values already group and are
-  unchanged. Locale-independent. A `tickLabel` hook still wins. A validation error on a timeline and
+  an annotation's `{value}`, with or without `value_format` (an `xAxis` label's where x is the value
+  axis). x values (numeric x ticks, `{x}`, an `xAxis` label on a vertical chart) are unchanged. Locale-independent. A `tickLabel` hook still wins. A validation error on a timeline and
   a treemap. Absent, nothing changes.
 
 ### Fixed

@@ -515,10 +515,11 @@ export function groupThousands(fixed: string): string {
   return `${m[1]}${m[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${m[3] ?? ""}`;
 }
 
-/** The grouping an annotation `{value}` printed through its own `value_format` takes
+/** The grouping an annotation `{value}` takes where the tick formatter does not print it
  *  (spec/annotations.ts): `groupThousands` under `thousands_separator`, else none. `"y"` is a
- *  `yAxis` or `points` value; `"x"` an `xAxis` marker's, grouped only where x is the value axis
- *  (a horizontal bar, stack or dumbbell). A numeric x is not a value. */
+ *  `yAxis` or `points` value through its `value_format`; `"x"` an `xAxis` marker's (its `value_format` number and, with none,
+ *  its raw `x`), grouped only where x is the value axis (a horizontal bar, stack or dumbbell). A
+ *  numeric x is not a value. */
 export function annotationValueGrouping(
   spec: ChartSpec,
   axis: "x" | "y",

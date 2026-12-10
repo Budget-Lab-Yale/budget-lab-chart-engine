@@ -330,6 +330,22 @@ describe("thousands_separator on hover values and value labels", () => {
     expect(legendItems?.map((i) => i.label)).toContain("Cap $2,500");
   });
 
+  it("xAxis label {value} with no value_format: the raw x groups where x is the value axis, not on a numeric x", () => {
+    const marker = { annotations: { xAxis: [{ x: "2500", label: "Cap {value}" }] } };
+    const spec = { ...BAR, ...marker } as unknown as ChartSpec;
+    expect(live(spec, BAR_ROWS)).toContain("Cap 2500");
+    expect(png(spec, BAR_ROWS)).toContain("Cap 2500");
+    expect(live({ ...spec, ...ON } as ChartSpec, BAR_ROWS)).toContain("Cap 2,500");
+    expect(png({ ...spec, ...ON } as ChartSpec, BAR_ROWS)).toContain("Cap 2,500");
+    const numeric = {
+      chartType: "line", title: "T", xAxisType: "numeric", columns: { x: "x", value: "y" }, data: "d.csv", ...ON,
+      annotations: { xAxis: [{ x: "2500", label: "At {value}" }] },
+    } as unknown as ChartSpec;
+    const rows = [{ x: "1000", y: "1" }, { x: "4000", y: "2" }] as unknown as TidyRow[];
+    expect(live(numeric, rows)).toContain("At 2500");
+    expect(png(numeric, rows)).toContain("At 2500");
+  });
+
   it("the horizontal panes' narrow fallback: a pane line's xAxis {value} groups as it is substituted", () => {
     const spec = {
       ...BAR,

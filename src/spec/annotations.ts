@@ -60,14 +60,17 @@ export type GroupDigits = (fixed: string) => string;
  * An xAxis marker's label with its `{value}` token resolved. The marker's own `x` is substituted —
  * numerically when `value_format` is given AND `x` parses as a number, else as the raw string.
  * Shared by the in-frame label (assemble-plot) and the keyed legend row (annotation-legend) so one
- * marker can never read two ways. `group` reaches only the `value_format` path; callers pass it
- * only where x is the value axis (a horizontal bar, stack or dumbbell).
+ * marker can never read two ways. `group` reaches both paths — the formatted number and the raw
+ * string, whose digits it groups when they are a plain decimal (`"2500"` → `"2,500"`; anything else
+ * stays as written). Callers pass it only where x is the value axis (a horizontal bar, stack or
+ * dumbbell), so a value line never reads `2500` beside `2,500` ticks.
  */
 export function xMarkerLabel(m: XAxisMarker, group?: GroupDigits): string {
   if (!m.label) return "";
   const xNum = Number(m.x);
   const fmt = m.value_format != null && Number.isFinite(xNum) ? m.value_format : undefined;
-  return substituteValueToken(m.label, xNum, fmt, () => m.x, group);
+  const raw = group ? () => group(String(m.x)) : () => m.x;
+  return substituteValueToken(m.label, xNum, fmt, raw, group);
 }
 
 /**

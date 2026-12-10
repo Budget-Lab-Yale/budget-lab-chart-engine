@@ -477,14 +477,20 @@ describe("CONFIG-SPEC's treemap examples", () => {
   });
 });
 
-describe("value_format's thousands grouping is treemap-only", () => {
+describe("value_format's always-on thousands grouping is treemap-only", () => {
+  const spec = {
+    chartType: "dumbbell", title: "d", xAxisType: "categorical", data: "d.csv",
+    columns: { category: "cat", series: "s", value: "v" }, gap_annotation: true, value_format: { prefix: "$" },
+  } as unknown as ChartSpec;
+  const r = [{ cat: "Q", s: "a", v: "1000" }, { cat: "Q", s: "b", v: "3234.5" }] as unknown as TidyRow[];
+  const gap = (s: ChartSpec): Array<string | null> =>
+    q(renderChart(s, r, { width: 720, height: 400 }).svg, "g.tbl-dumbbell-gap text").map((t) => t.textContent);
+
   it("a dumbbell's gap label prints the same format without separators", () => {
-    const spec = {
-      chartType: "dumbbell", title: "d", xAxisType: "categorical", data: "d.csv",
-      columns: { category: "cat", series: "s", value: "v" }, gap_annotation: true, value_format: { prefix: "$" },
-    } as unknown as ChartSpec;
-    const r = [{ cat: "Q", s: "a", v: "1000" }, { cat: "Q", s: "b", v: "3234.5" }] as unknown as TidyRow[];
-    const { svg } = renderChart(spec, r, { width: 720, height: 400 });
-    expect(q(svg, "g.tbl-dumbbell-gap text").map((t) => t.textContent)).toEqual(["Δ$2234.5"]);
+    expect(gap(spec)).toEqual(["Δ$2234.5"]);
+  });
+
+  it("unless the chart sets thousands_separator", () => {
+    expect(gap({ ...spec, thousands_separator: true } as ChartSpec)).toEqual(["Δ$2,234.5"]);
   });
 });
