@@ -52,8 +52,8 @@ const UNDOCUMENTED = new Map<string, string>();
 const V123_PENDING_CHART = [
   "map", "annotation_toggles", "controls", "series_notes",
   "no_hover_series", "end_labels", "category_legend", "chrome.logo",
-  "annotations.xAxis[].toggle", "annotations.xAxis[].legend_group", "annotations.bands[].toggle",
-  "annotations.points[].toggle", "xAxisPolicy.markers[].toggle", "xAxisPolicy.markers[].legend_group",
+  "annotations.xAxis[].toggle", "annotations.bands[].toggle",
+  "annotations.points[].toggle", "xAxisPolicy.markers[].toggle",
   "xAxisPolicy.bands[].toggle",
 ];
 const V123_PENDING_TABLE = [

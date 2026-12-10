@@ -38,8 +38,8 @@ import {
 } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
-import { BAND_FILL_OPACITY, rugBlockColor } from "./annotation-paint";
-import { labelMovedToLegend, annotationKey } from "./annotation-legend";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, bandLabelInwardDx, annotationLabelWidth, type MarkerLabelFit } from "./annotation-paint";
+import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import type { ChartSpec, PointCallout, ValueAffixes, XAxisMarker } from "../spec/types";
 import type { RenderHooks, TickLabelHookCtx } from "../spec/hooks";
@@ -482,6 +482,11 @@ export function assemblePlot({
    *  edge, the gap at the marker, and a shaft long enough to read. */
   const LEADER_CLEARANCE = 2 + LEADER_END_INSET + LEADER_MIN_SHAFT;
   const staggerDy = new Map<string, number>();
+  // Labels fitted to the svg (annotation-paint.ts): an xAxis label that wraps or would cross an svg
+  // edge, by marker index, and a band label's inward dx, by band index. Empty for every label that
+  // is short and inside, so those draw exactly as they always did.
+  const markerLabelFit = new Map<number, MarkerLabelFit>();
+  const bandLabelDx = new Map<number, number>();
   // A band's [start, end] on the x scale. Under a pinned numeric xAxisPolicy bound it is cut at the
   // bound, and null when it lies wholly past one (not drawn, labelled or keyed). Unpinned, the
   // adapter's mapping as it always was.
@@ -537,7 +542,8 @@ export function assemblePlot({
         reserve(row, [l, l + w]);
       }
     }
-    type L = { id: string; iv: Iv };
+    // `lines`: stagger rows the label takes (a wrapped xAxis label takes two).
+    type L = { id: string; iv: Iv; lines: number };
     const labels: L[] = [];
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
@@ -545,27 +551,47 @@ export function assemblePlot({
       if (!bx) return;
       const px = toPx(bx[0]);
       if (px == null) return;
+      // A label that would run past the svg's right edge moves inward (D4).
+      const inward = bandLabelInwardDx(b.label, px, width);
+      if (inward != null) {
+        bandLabelDx.set(i, inward);
+        const w = annotationLabelWidth(b.label);
+        labels.push({ id: `b${i}`, iv: [px + inward, px + inward + w], lines: 1 });
+        return;
+      }
       const w = b.label.length * LABEL_CHAR_PX;
-      labels.push({ id: `b${i}`, iv: [px + 6, px + 6 + w] });
+      labels.push({ id: `b${i}`, iv: [px + 6, px + 6 + w], lines: 1 });
     });
     xAxisAnn.forEach((m, i) => {
-      // Only "top" labels live in the top band and auto-stagger; middle/bottom sit elsewhere.
-      if (!m.label || keyedInLegend(m) || (m.labelPosition ?? "top") !== "top") return;
+      if (!m.label || keyedInLegend(m)) return;
       if (xPastPinnedBound(spec, m.x)) return;
       const px = toPx(xOpts.markerToX(m));
       if (px == null) return;
       const side = m.labelSide ?? "right";
       const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
       const dx = m.labelDx != null ? m.labelDx : anchor === "end" ? -4 : anchor === "middle" ? 0 : 4;
-      const w = m.label.length * LABEL_CHAR_PX;
-      const left = anchor === "end" ? px + dx - w : anchor === "middle" ? px + dx - w / 2 : px + dx;
-      labels.push({ id: `m${i}`, iv: [left, left + w] });
+      // A long label wraps; one that would cross an svg edge takes the line's other side (O16, D4).
+      // Every position, so a "middle" or "bottom" label stays inside too.
+      const fit = fitMarkerLabel(m.label, px, anchor, dx, width);
+      if (fit) markerLabelFit.set(i, fit);
+      // Only "top" labels live in the top band and auto-stagger; middle/bottom sit elsewhere.
+      if ((m.labelPosition ?? "top") !== "top") return;
+      const a = fit?.anchor ?? anchor;
+      const d = fit?.dx ?? dx;
+      const w = fit?.width ?? m.label.length * LABEL_CHAR_PX;
+      const left = a === "end" ? px + d - w : a === "middle" ? px + d - w / 2 : px + d;
+      labels.push({ id: `m${i}`, iv: [left, left + w], lines: fit?.lines ?? 1 });
     });
     labels.sort((a, b) => a.iv[0] - b.iv[0]);
+    // The first row from the top where every row the label takes is free.
+    const rowsFree = (r: number, l: L): boolean => {
+      for (let k = 0; k < l.lines; k++) if (rowsOcc[r + k]?.some((o) => hit(o, l.iv))) return false;
+      return true;
+    };
     for (const l of labels) {
       let r = 0;
-      while (rowsOcc[r]?.some((o) => hit(o, l.iv))) r++;
-      reserve(r, l.iv);
+      while (!rowsFree(r, l)) r++;
+      for (let k = 0; k < l.lines; k++) reserve(r + k, l.iv);
       staggerDy.set(l.id, LABEL_BASE_DY + r * LABEL_ROW_H);
     }
   }
@@ -598,7 +624,7 @@ export function assemblePlot({
           text: "t",
           frameAnchor: "top",
           textAnchor: "start",
-          dx: 6,
+          dx: bandLabelDx.get(bandIdx) ?? 6,
           dy: staggerDy.get(`b${bandIdx}`) ?? 4,
           fill: TBL.color.axis,
           fontSize: TBL.size.annotation,
@@ -752,6 +778,8 @@ export function assemblePlot({
      *  pass can tag it with its annotation key); the two derive the same string. `labelFy` binds the
      *  label to one fy category so it renders once. */
     fyOpts?: { ruleClassName?: string; labelFy?: string | undefined },
+    /** The label fitted to the svg (wrapped, or moved off an edge); absent draws it as authored. */
+    fit?: MarkerLabelFit,
   ): void => {
     const mColor = resolveColorOr(m.color, TBL.color.annotationDim);
     const ruleClass = fyOpts?.ruleClassName;
@@ -768,7 +796,7 @@ export function assemblePlot({
       // labelSide = which SIDE of the vertical line the label sits (its relation to the line):
       // left → left of the line, middle → centered on it, right → right of it (default).
       const side = m.labelSide ?? "right";
-      const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
+      const anchor = fit?.anchor ?? (side === "left" ? "end" : side === "middle" ? "middle" : "start");
       // labelPosition places the label ALONG the vertical line, relative to the x-axis: top (top of
       // plot, auto-staggered) / middle (vertical center) / bottom (just above the x-axis). frameAnchor
       // supplies the vertical dimension (x channel keeps the horizontal). labelDy (+ = UP) nudges it.
@@ -778,13 +806,13 @@ export function assemblePlot({
       const baseDy = pos === "top" ? topDy : pos === "bottom" ? -6 : 0;
       const nudge = m.labelDy != null ? -m.labelDy : 0;
       labelMarks.push(
-        Plot.text([{ x: mx, t: m.label, ...(labelFy != null ? { fy: labelFy } : {}) }], {
+        Plot.text([{ x: mx, t: fit?.text ?? m.label, ...(labelFy != null ? { fy: labelFy } : {}) }], {
           x: "x",
           text: "t",
           ...(labelFy != null ? { fy: "fy" } : {}),
           frameAnchor: vAnchor,
           textAnchor: anchor,
-          dx: m.labelDx != null ? m.labelDx : anchor === "end" ? -4 : anchor === "middle" ? 0 : 4,
+          dx: fit ? fit.dx : m.labelDx != null ? m.labelDx : anchor === "end" ? -4 : anchor === "middle" ? 0 : 4,
           dy: baseDy + nudge,
           fill: mColor,
           fontSize: TBL.size.annotation,
@@ -812,15 +840,18 @@ export function assemblePlot({
         // Past a pinned xAxisPolicy bound: the bound is hard, so the marker would sit off the frame.
         if (xPastPinnedBound(spec, m.x)) return;
         let keyedClass: string | undefined;
-        if (keyedInLegend(m)) {
+        // Keyed by its own label (`legend: true`) or by its `legend_group`'s row.
+        const rowKey = xMarkerRowKey(spec, m);
+        if (rowKey != null) {
           keyedClass = `${X_ANNOTATION_LINE_CLASS}-${markerIdx}`;
-          annotationGroups.push({ className: keyedClass, key: annotationKey(m.label as string) });
+          annotationGroups.push({ className: keyedClass, key: rowKey });
         }
         drawXAxisMarker(
           mx,
           m,
           staggerDy.get(`m${markerIdx}`) ?? 4,
           keyedClass ? { ruleClassName: keyedClass } : undefined,
+          markerLabelFit.get(markerIdx),
         );
       });
     }

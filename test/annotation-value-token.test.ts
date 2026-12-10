@@ -181,8 +181,10 @@ describe("{value} token — stagger interaction", () => {
     const { svg } = renderChart(spec, rows, { width: 720, height: 400, document });
     const alpha = Array.from(svg.querySelectorAll("text")).find((t) => /^Alpha marker/.test(t.textContent ?? ""));
     const beta = Array.from(svg.querySelectorAll("text")).find((t) => /^Beta marker/.test(t.textContent ?? ""));
-    expect(alpha?.textContent).toBe("Alpha marker value reads (2020.30)");
-    expect(beta?.textContent).toBe("Beta marker value reads (2020.50)");
+    // Both labels are wider than 120 px, so they wrap to two lines (one tspan each).
+    const lines = (el: Element | undefined) => Array.from(el?.querySelectorAll("tspan") ?? []).map((s) => s.textContent).join(" ");
+    expect(lines(alpha)).toBe("Alpha marker value reads (2020.30)");
+    expect(lines(beta)).toBe("Beta marker value reads (2020.50)");
     // Staggered onto different rows: their <g> wrapper dy (row offset) differs.
     const dy = (el: Element | undefined) => {
       const m = /translate\(\s*[-\d.]+\s*,\s*([-\d.]+)\s*\)/.exec(el?.parentElement?.getAttribute("transform") ?? "");

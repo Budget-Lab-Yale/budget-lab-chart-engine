@@ -18,7 +18,7 @@ import { overlayDashed, overlayKind, overlayPerSeries } from "../spec/overlays";
 import { overlayLineColor } from "./overlays";
 import { BAND_FILL_OPACITY, SHADE_FILL_OPACITY, rugBlockColor } from "./annotation-paint";
 import type { LegendItem } from "./index";
-import type { ChartSpec, ColorRef, Overlay, ShadeRegion, XAxisBand } from "../spec/types";
+import type { ChartSpec, ColorRef, Overlay, ShadeRegion, XAxisBand, XAxisMarker } from "../spec/types";
 
 /**
  * The selection key shared by a legend row and every chart element it names — the annotation
@@ -43,12 +43,27 @@ function wantsRow(entry: { label?: string; legend?: boolean; rug?: boolean }): b
 }
 
 /** True when this band / marker's label has moved to the legend, so assemble-plot must NOT also
- *  draw it inside the frame (nor reserve an auto-stagger row for it). */
+ *  draw it inside the frame (nor reserve an auto-stagger row for it). An xAxis marker in a
+ *  `legend_group` never moves its label: the group's row keys it and the label stays in the frame. */
 export function labelMovedToLegend(
   spec: ChartSpec,
-  entry: { label?: string; legend?: boolean; rug?: boolean },
+  entry: { label?: string; legend?: boolean; rug?: boolean; legend_group?: string },
 ): boolean {
-  return spec.legend !== false && wantsRow(entry);
+  return spec.legend !== false && entry.legend_group == null && wantsRow(entry);
+}
+
+/** Does this xAxis marker count toward its `legend_group` row? `legend: false` leaves the group, and
+ *  with the legend off there is no row to count toward. */
+function inLegendGroup(spec: ChartSpec, m: XAxisMarker): m is XAxisMarker & { legend_group: string } {
+  return spec.legend !== false && m.legend_group != null && m.legend !== false;
+}
+
+/** The annotation key an xAxis marker's RULE carries — the key of the legend row that names it — or
+ *  undefined when no row names it. A keyed marker's own label; a grouped marker's group. assemble-plot
+ *  tags the rule with it so hovering the row lights up every line it names. */
+export function xMarkerRowKey(spec: ChartSpec, m: XAxisMarker): string | undefined {
+  if (inLegendGroup(spec, m)) return annotationKey(m.legend_group);
+  return labelMovedToLegend(spec, m) ? annotationKey(m.label as string) : undefined;
 }
 
 /** Flatten `color` at `opacity` over white, so a swatch shows the tint the reader will actually
@@ -226,9 +241,21 @@ export function buildAnnotationLegendItems(
   // A `{value}` token resolves through the SAME helpers assemble-plot uses for the in-frame text, so
   // moving a label to the legend can neither print the raw brace token nor format it differently.
   const fallbackFormat = formatValue ?? ((v: number) => String(v));
-  // A marker past a pinned xAxisPolicy bound is not drawn, so it keys nothing.
+  // A marker past a pinned xAxisPolicy bound is not drawn, so it keys nothing. Markers sharing a
+  // `legend_group` give ONE row, at the first drawn member's place, in its colour and dash: the
+  // group's text is the row's label, and each member keeps its own label in the frame. The merge
+  // below joins rows by dash, so the group dedupes here, or a dashed and a solid member would give
+  // two rows of one name.
+  const groupsSeen = new Set<string>();
   ann.xAxis.forEach((m) => {
-    if (wantsRow(m) && !xPastPinnedBound(spec, m.x)) rows.push(ruleRow(m, xMarkerLabel(m, annotationValueGrouping(spec, "x"))));
+    if (xPastPinnedBound(spec, m.x)) return;
+    if (m.legend_group != null) {
+      if (!inLegendGroup(spec, m) || groupsSeen.has(m.legend_group)) return;
+      groupsSeen.add(m.legend_group);
+      rows.push(ruleRow(m, m.legend_group));
+      return;
+    }
+    if (wantsRow(m)) rows.push(ruleRow(m, xMarkerLabel(m, annotationValueGrouping(spec, "x"))));
   });
   // On a horizontal bar / stack / dumbbell a yAxis marker sits on the categorical y scale and draws
   // nothing (Ruling 78: validation rejects it, renderPane does not fold it), so it keys no row either
