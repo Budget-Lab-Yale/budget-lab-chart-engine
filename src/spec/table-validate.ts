@@ -122,6 +122,26 @@ function treeDataErrors(spec: TableSpec, rows: TidyRow[]): string[] {
   return errors;
 }
 
+/** A marker that is both a plain `footnotes` entry and a key in a per-pane map: the pane's cells
+ *  would carry one marker with two notes listed for it (the pane's under the pane, the plain one
+ *  below the panes). Two panes' maps sharing a marker is the per-pane feature and is fine. */
+function footnoteMarkerErrors(spec: TableSpec): string[] {
+  const fn = spec.footnotes;
+  if (fn == null) return [];
+  const flat = new Set(Object.keys(fn).filter((k) => typeof fn[k] === "string"));
+  const errors: string[] = [];
+  for (const [pane, m] of Object.entries(fn)) {
+    if (m == null || typeof m !== "object") continue;
+    for (const marker of Object.keys(m)) {
+      if (flat.has(marker)) {
+        errors.push(`footnotes: marker "${marker}" is both a plain entry and in the map for pane "${pane}"; `
+          + "a pane's cells would show one marker with two notes listed for it");
+      }
+    }
+  }
+  return errors;
+}
+
 export function validateTableSpec(spec: unknown) {
   const ok = structural(spec);
   if (!ok) {
@@ -130,7 +150,7 @@ export function validateTableSpec(spec: unknown) {
         ? `unknown property "${(e.params as any).additionalProperty}"` : e.message}`) };
   }
   // Inline-math markup check on the supported linear subset (rejects \frac, \sqrt, etc.).
-  const errors: string[] = [...treeSpecErrors(spec as TableSpec)];
+  const errors: string[] = [...treeSpecErrors(spec as TableSpec), ...footnoteMarkerErrors(spec as TableSpec)];
   for (const { where, value } of richStrings(spec as TableSpec)) {
     const bad = validateRichText(value);
     if (bad.length) errors.push(richError(where, bad));

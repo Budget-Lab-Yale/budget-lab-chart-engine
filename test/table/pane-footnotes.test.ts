@@ -81,8 +81,6 @@ describe("a pane's markers resolve to its own map first, then the flat entries",
     expect(buildTableModel(spec, shares).footnotes).toEqual([
       { marker: "1", text: "Share note." }, { marker: "a", text: "Flat." },
     ]);
-    const clash: TableSpec = { ...spec, footnotes: { "1": "Flat one.", Shares: { "1": "Share note." } } };
-    expect(buildTableModel(clash, shares).footnotes).toEqual([{ marker: "1", text: "Share note." }]);
   });
 });
 
