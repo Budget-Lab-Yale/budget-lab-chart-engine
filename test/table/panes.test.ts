@@ -104,6 +104,29 @@ describe("layoutPanes", () => {
     const fillOn = layoutPanes(on, rs, measureText, true).map((l) => l.layout);
     expect(fillOn).toEqual(fillOff);
   });
+
+  // A leaf value repeated under two banners: P holds A/x and B/x, Q only B/x. Matched by leaf.key,
+  // Q's B/x ("x") would merge with P's A/x ("x") and miss P's B/x ("x~1"). Matched by header path,
+  // B/x takes Q's width in both panes and A/x keeps P's own.
+  it("with pane_column_width, a repeated leaf value is matched by its full header path", () => {
+    const rs = [
+      { section: "P", row: "r", grp: "A", metric: "x", value: "1" },
+      { section: "P", row: "r", grp: "B", metric: "x", value: "1" },
+      { section: "Q", row: "r", grp: "B", metric: "x", value: "123456789" },
+    ] as any;
+    const off: TableSpec = { ...base, pane: "section", header: ["grp", "metric"] };
+    const on: TableSpec = { ...off, pane_column_width: true };
+    const width = (spec: TableSpec, pane: number, path: string[]): number => {
+      const lp = layoutPanes(spec, rs, measureText, false)[pane]!;
+      const i = lp.model.leaves.findIndex((l) => l.path.join("/") === path.join("/"));
+      expect(i).toBeGreaterThanOrEqual(0);
+      return lp.layout.colW[i]!;
+    };
+    expect(width(off, 0, ["B", "x"])).toBeLessThan(width(off, 1, ["B", "x"])); // precondition
+    expect(width(on, 0, ["B", "x"])).toBe(width(off, 1, ["B", "x"]));
+    expect(width(on, 1, ["B", "x"])).toBe(width(off, 1, ["B", "x"]));
+    expect(width(on, 0, ["A", "x"])).toBe(width(off, 0, ["A", "x"]));
+  });
 });
 
 // ---- pane_subtitles: a line under each pane's title, live and in the PNG ----------------------

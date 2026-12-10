@@ -4,6 +4,7 @@
 import type { TableSpec } from "../spec/table-types.js";
 import type { TidyRow } from "../data/index.js";
 import type { TableModel, TreeNode } from "./model.js";
+import type { TableLayout } from "./layout.js";
 import { buildTableModel } from "./model.js";
 import { layoutTable, layoutOptionsFromSpec } from "./layout.js";
 import { renderTableHtml, bodyRowOf, fillFootnoteListHtml } from "./render-html.js";
@@ -781,6 +782,39 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   let syncCollapseAll: (() => void) | undefined;
   const paneSort: SortState[] = panes.map(() => ({ key: null, dir: null }));
   let drawnLayout: string | undefined;
+  let drawnPanes: TableLayout[] = [];
+
+  /**
+   * pane_column_width: size each pane in px from the measured card width. While the widest pane is
+   * narrower than the card, every pane's DATA columns widen by one factor, (card - stub) / widest
+   * pane's data width, and the stub keeps its width: as the PNG stretches only the data columns,
+   * and so a column keeps one width and x across panes. Once the widest overflows, nothing stretches.
+   * (width:100% under table-layout:fixed would widen the stub with them, by each pane's own factor.)
+   * Unmeasured (detached card) leaves the laid-out widths.
+   */
+  function stretchPanes(): void {
+    if (spec.pane_column_width !== true || drawnPanes.length === 0) return;
+    const stub = drawnPanes[0]!.stubWidth; // shared across panes (layoutPanes)
+    const widestData = Math.max(...drawnPanes.map((l) => l.totalWidth - l.stubWidth));
+    const avail = paneScrolls[0]!.clientWidth;
+    const f = avail > 0 && widestData > 0 ? Math.max(1, (avail - stub) / widestData) : 1;
+    drawnPanes.forEach((l, i) => {
+      const table = paneScrolls[i]!.querySelector("table");
+      if (!table) return;
+      const cols = table.querySelectorAll<HTMLElement>("colgroup > col");
+      l.colW.forEach((w, j) => { cols[j + 1]!.style.width = `${w * f}px`; });
+      table.style.width = `${l.stubWidth + (l.totalWidth - l.stubWidth) * f}px`;
+    });
+  }
+
+  /** Re-fit every drawn pane to the card: the pane_column_width stretch, then the sticky fit class. */
+  function fitPanes(): void {
+    stretchPanes();
+    for (const scroll of paneScrolls) {
+      const table = scroll.querySelector("table");
+      if (table) markFit(scroll, table, spec);
+    }
+  }
 
   /** Render (or re-render) every pane; skips an unchanged layout, as the single-pane draw() does. */
   function drawAll(): void {
@@ -789,23 +823,13 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     const laid = layoutPanes(spec, rows, measureText, false);
     const layoutKey = JSON.stringify(laid.map((lp) => lp.layout));
     if (layoutKey === drawnLayout) {
-      for (const scroll of paneScrolls) {
-        const table = scroll.querySelector("table");
-        if (table) markFit(scroll, table, spec);
-      }
+      fitPanes();
       return;
     }
     drawnLayout = layoutKey;
-    // pane_column_width: width:100% would stretch each pane by its own factor and shift a shared
-    // column in a narrower pane. Sizing each to max(its width, its share of the card relative to the
-    // widest pane) gives every pane one factor, card / widest, and none once the widest overflows.
-    const widest = Math.max(...laid.map((lp) => lp.layout.totalWidth));
+    drawnPanes = laid.map((lp) => lp.layout);
     laid.forEach((lp, i) => {
       const table = renderTableHtml(lp.model, lp.layout, doc, spec, { flexDataCols: true });
-      if (spec.pane_column_width === true && widest > 0) {
-        const total = lp.layout.totalWidth;
-        table.style.width = `max(${total}px, ${(100 * total) / widest}%)`;
-      }
       paneScrolls[i]!.replaceChildren(table);
       const pc = paneCollapse[i]!;
       if (spec.collapsible) {
@@ -825,10 +849,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     if (spec.collapsible && collapsibleControl === "stub-header" && collapseAllEl) {
       paneScrolls[0]!.querySelector("thead th.tbl-table-stub-header")?.appendChild(collapseAllEl);
     }
-    for (const scroll of paneScrolls) {
-      const table = scroll.querySelector("table");
-      if (table) markFit(scroll, table, spec);
-    }
+    fitPanes();
   }
 
   // Collapse-all control: built once, seated in the first pane's corner (default) or the footer
@@ -866,6 +887,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   );
 
   container.appendChild(card);
+  stretchPanes(); // the card is measurable now; the first draw ran detached
 
   let ro: ResizeObserver | undefined;
   if (typeof ResizeObserver !== "undefined") {

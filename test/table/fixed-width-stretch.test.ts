@@ -10,6 +10,7 @@ import { BUNDLE_PATH, EXPORT_BUNDLE_PATH } from "../setup/global-build";
 import { CHART_CSS } from "../../src/embed/styles";
 import type { TableSpec } from "../../src/spec/table-types";
 import type { TidyRow } from "../../src/data/index";
+import { layoutPanes } from "../../src/table/panes";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "../helpers/browser";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -40,9 +41,10 @@ interface Probed {
   banners: Array<{ width: number; label: number }>;
 }
 
-/** Mount `spec` in a CARD-wide container in Chromium and measure every table it draws. */
-async function liveTables(spec: TableSpec, rows: TidyRow[]): Promise<Probed[]> {
-  const page = await browser.newPage({ viewport: { width: CARD + 40, height: 800 } });
+/** Mount `spec` in a CARD-wide container in Chromium and measure every table it draws; with
+ *  `resizeTo`, after resizing the container to that width. */
+async function liveTables(spec: TableSpec, rows: TidyRow[], resizeTo?: number): Promise<Probed[]> {
+  const page = await browser.newPage({ viewport: { width: Math.max(CARD, resizeTo ?? 0) + 40, height: 800 } });
   try {
     const liveJs = readFileSync(BUNDLE_PATH, "utf8");
     await page.setContent(
@@ -56,6 +58,12 @@ async function liveTables(spec: TableSpec, rows: TidyRow[]): Promise<Probed[]> {
       w.BudgetLabChart.mountTable(document.getElementById("t")!, { spec, rows, width });
     }, { spec, rows, width: CARD });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    if (resizeTo != null) {
+      await page.evaluate(async (px) => {
+        document.getElementById("t")!.style.width = `${px}px`;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }, resizeTo);
+    }
     return await page.$$eval("table.tbl-table", (tables) =>
       tables.map((t) => ({
         width: t.getBoundingClientRect().width,
@@ -159,18 +167,31 @@ describe.skipIf(!HAS_BROWSER)("live table: stub_width / column_width against the
 
   // Pane P has c1..c3 and pane Q only c1..c2, so their tables differ in width. Stretching each to the
   // card would scale them by different factors and shift Q's c2; one factor keeps it under P's.
-  it("pane_column_width on a card wider than the table: every pane stretches by one factor", async () => {
+  // The stub keeps stub_width and only the data columns stretch, as in the PNG (layoutPanes with
+  // fill pins the shared stub): (700 - 100) / (3 x 60) = 10/3, so each data column is 200 px.
+  it("pane_column_width on a card wider than the table: the stub holds and every pane's data columns stretch by one factor", async () => {
     const spec: TableSpec = { ...BASE, pane: "pane", column_width: 60, pane_column_width: true };
     const rows = [...rowsFor(["c1", "c2", "c3"], ["P"]), ...rowsFor(["c1", "c2"], ["Q"])];
     const tables = await liveTables(spec, rows);
     expect(tables).toHaveLength(2);
     const [p, q] = tables.map((t) => t.rows[0]!);
-    expect(p!.widths[2]!).toBeGreaterThan(60 * 1.5); // stretched, not left at 60
+    const png = layoutPanes(spec, rows, (s, px) => s.length * px * 0.6, true, undefined, 480);
+    for (const [i, r] of [p!, q!].entries()) {
+      expect(r.widths[0]!).toBeCloseTo(100, 0); // stub_width holds
+      expect(r.widths[0]!).toBeCloseTo(png[i]!.layout.stubWidth, 0); // as the PNG draws it
+      for (const c of r.widths.slice(1)) expect(c).toBeCloseTo(200, 0);
+    }
     expect(q!.lefts[2]!).toBeCloseTo(p!.lefts[2]!, 0); // c2 starts at the same x in both panes
-    expect(q!.widths[2]!).toBeCloseTo(p!.widths[2]!, 0);
-    for (const r of [p!, q!]) expect(r.widths[0]! / r.widths[1]!).toBeCloseTo(100 / 60, 1);
     expect(tables[0]!.width).toBeCloseTo(CARD, 0); // the widest pane fills the card
-    expect(tables[1]!.width).toBeLessThan(CARD - 50); // the narrower one stops short of its edge
+    expect(tables[1]!.width).toBeCloseTo(100 + 2 * 200, 0); // the narrower one stops short of its edge
+
+    // Refit when the card resizes: (900 - 100) / 180 stretches each data column to 800 / 3 px.
+    const wider = await liveTables(spec, rows, 900);
+    for (const t of wider) {
+      expect(t.rows[0]!.widths[0]!).toBeCloseTo(100, 0);
+      for (const c of t.rows[0]!.widths.slice(1)) expect(c).toBeCloseTo(800 / 3, 0);
+    }
+    expect(wider[0]!.width).toBeCloseTo(900, 0);
   });
 
   it("pane_column_width leaves the PNG export unchanged", async () => {

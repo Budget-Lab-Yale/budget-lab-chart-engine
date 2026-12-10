@@ -6,7 +6,7 @@
 // measureText, and the resulting line arrays are stored on the layout — so the SVG renderer draws
 // exactly the lines this module measured, and the two cannot disagree on line counts (which would
 // otherwise mismatch the reserved height and overlap neighboring rows).
-import type { TableModel, HeaderCell, BodyRow, RowGroup } from "./model";
+import type { TableModel, HeaderCell, BodyRow, RowGroup, LeafColumn } from "./model";
 import { isBoldStyle } from "./model";
 import type { TableSpec, ColumnAlign } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
@@ -33,10 +33,17 @@ export interface LayoutOptions {
    *  keeps its width). Aligns multi-pane sub-tables to a shared width, and fills a narrow table's
    *  PNG frame. Ignored when ≤ the natural width. */
   fillWidth?: number;
-  /** Exact px width per leaf KEY (`leaf.key`, not the author-facing value), replacing the computed
+  /** Exact px width per leaf, keyed by `leafPathKey` (its full header path), replacing the computed
    *  width after every floor. Multi-pane `pane_column_width` uses it to give a column the widest
    *  width it has in any pane. */
-  leafWidths?: Record<string, number>;
+  leafWidths?: ReadonlyMap<string, number>;
+}
+
+/** A leaf's identity across panes: its full header path. Not `leaf.key`, whose `~n` suffix for a
+ *  repeated leaf value depends on which columns a pane holds (P with A/x and B/x keys B/x as
+ *  "x~1"; Q with only B/x keys it "x"). */
+export function leafPathKey(leaf: LeafColumn): string {
+  return JSON.stringify(leaf.path);
 }
 export interface CellRect { x: number; y: number; w: number; h: number; }
 export interface HeaderEntry { cell: HeaderCell; rect: CellRect; tier: number; lines?: string[]; }
@@ -411,7 +418,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // ---- leafWidths: exact per-key widths, after the floors (pane_column_width's cross-pane match).
   if (opts.leafWidths) {
     leaves.forEach((leaf, i) => {
-      const w = ownValue(opts.leafWidths!, leaf.key);
+      const w = opts.leafWidths!.get(leafPathKey(leaf));
       if (w != null) colW[i] = w;
     });
   }
