@@ -30,7 +30,11 @@ function magnitudeWords(a: number, decimals: number | undefined): string {
 /** A hover value in words: `"$641.7 billion"`, `"22.9 million"`, `"95,226"`, `"-$1.2 trillion"`.
  *  The minus sign sits before the prefix (as `applyValueAffixes` places it), and an amount that
  *  rounds to zero carries none. `decimals` applies at every scale; absent, 1 from a million up and
- *  0 below. Not finite: "—", as `formatValue`. */
+ *  0 below. Not finite: "—", as `formatValue`.
+ *
+ *  The hover path (live/hover-options.ts hoverValueFormat) calls this only for a value of a million
+ *  or more; a smaller one prints as it would without `tooltip_value_words`. The sub-million branch
+ *  here is the function's own contract, not what a hover shows. */
 export function valueWords(v: number, affixes: ValueAffixes, decimals?: number): string {
   if (!Number.isFinite(v)) return "—";
   const body = magnitudeWords(Math.abs(v), decimals);

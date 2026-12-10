@@ -140,7 +140,8 @@ describe("tooltip_value_words", () => {
     const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", ...WORDS }), r);
     m.container.querySelector<HTMLElement>('.tbl-legend-item[data-series="T"]')!.dispatchEvent(new Event("pointerenter"));
     const hl = Array.from(m.svgs[0]!.querySelectorAll("g.tbl-hl-pills text")).map((t) => t.textContent);
-    expect(hl).toEqual(["$95,226"]);
+    // Under a million: exactly as without the field.
+    expect(hl).toEqual(["$95226.00"]);
   });
 
   it("stacked: pills and card read words", () => {
@@ -191,13 +192,63 @@ describe("tooltip_value_words", () => {
     expect(cardText()).toContain("7.0 million");
   });
 
-  it("with thousands_separator, words are grouped once", () => {
+  it("with thousands_separator, words are grouped once and a smaller value is grouped as without words", () => {
     const r = rows([{ time: "Up", series: "S", value: "95226" }, { time: "Down", series: "S", value: String(5.31e15) }]);
     const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", thousands_separator: true, ...WORDS }), r);
     hoverNthBar(m.svgs[0]!, 0);
-    expect(coordTexts(m.svgs[0]!)).toContain("$95,226");
+    expect(coordTexts(m.svgs[0]!)).toContain("$95,226.00");
     hoverNthBar(m.svgs[0]!, 1);
     expect(coordTexts(m.svgs[0]!)).toContain("$5,310.0 trillion");
+  });
+
+  /** The standalone bar pill for one value, with `extra` on the spec. */
+  function barPill(value: string, extra: Record<string, unknown>): string[] {
+    document.body.innerHTML = "";
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", ...extra }), rows([{ time: "Up", series: "S", value }]));
+    hoverNthBar(m.svgs[0]!, 0);
+    return coordTexts(m.svgs[0]!);
+  }
+
+  it.each([
+    ["12.5", { value_suffix: "%" }, "12.50%"],
+    ["-0.3", {}, "-0.30"],
+    ["999999.7", { value_prefix: "$" }, "$999999.70"],
+    ["999999.7", { value_prefix: "$", thousands_separator: true }, "$999,999.70"],
+    ["-95226", { value_prefix: "$", tooltip_decimals: 0 }, "-$95226"],
+  ])("under a million, %s prints exactly as without the field", (value, extra, shown) => {
+    const off = barPill(value, extra);
+    expect(off).toContain(shown);
+    expect(barPill(value, { ...extra, tooltip_value_words: true })).toEqual(off);
+  });
+
+  it("a million reads in words, with its affixes", () => {
+    expect(barPill("1000000", { value_prefix: "$", value_suffix: " total", tooltip_value_words: true })).toContain("$1.0 million total");
+    expect(barPill("-1000000", { value_prefix: "$", tooltip_value_words: true })).toContain("-$1.0 million");
+  });
+
+  it("a waterfall's sub-million delta keeps the running-total precision", () => {
+    const r = rows([["Start", "10", "total"], ["Up", "2.5", "delta"], ["Down", "-1.25", "delta"]]
+      .map(([time, value, kind]) => ({ time: time!, value: value!, kind: kind! })));
+    const pills = (extra: Record<string, unknown>): string[] => {
+      document.body.innerHTML = "";
+      const m = mountHover(spec({ chartType: "waterfall", xAxisType: "categorical", ...WF_COLS(false), value_prefix: "$", ...extra }), r);
+      hoverNthBar(m.svgs[0]!, 1);
+      return coordTexts(m.svgs[0]!);
+    };
+    const off = pills({});
+    expect(off).toContain("+$2.50");
+    expect(pills({ tooltip_value_words: true })).toEqual(off);
+  });
+
+  it("overlay tooltip rows read in words from a million up", () => {
+    const r = rows([0, 1, 2, 3].map((x) => ({ t: String(x), v: String(1e9 + x), fit: String(2e9 + x * 1e8) })));
+    const m = mountHover(spec({
+      chartType: "line", xAxisType: "numeric", columns: { x: "t", value: "v" }, value_prefix: "$",
+      tooltip_value_words: true, overlays: [{ column: "fit", label: "Trend", tooltip: true }],
+    }), r);
+    hoverPlotAt(m.svgs[0]!, 0);
+    const overlay = document.querySelector(".tbl-tooltip .tbl-tooltip-row--overlay .tbl-tooltip-value")!;
+    expect(overlay.textContent).toBe("$2.0 billion");
   });
 
   it("tooltip_decimals sets the words' decimals", () => {

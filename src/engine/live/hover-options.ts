@@ -91,13 +91,15 @@ export function formatValue(v: number, affixes: ValueAffixes, decimals = 2, grou
 }
 
 /** The formatter of every hover value in a plan: the card, the pills, the coordinated cursor.
- *  `tooltip_value_words` reads each in words (number-words.ts) at `tooltip_decimals`, which
- *  groups its own digits (so `thousands_separator` has nothing to add) and replaces a waterfall's
- *  pill precision too; without it, `formatValue` at `decimals` as before. */
+ *  `formatValue` at `decimals`, grouped under `thousands_separator`. `tooltip_value_words` changes
+ *  only a value of a million or more (by its raw size, before rounding): that one reads in words
+ *  (number-words.ts) at `tooltip_decimals`, which group their own digits and take no waterfall
+ *  precision. Anything smaller prints exactly as it would without the field. */
 function hoverValueFormat(spec: ChartSpec, affixes: ValueAffixes, decimals = spec.tooltip_decimals): (v: number) => string {
-  if (spec.tooltip_value_words === true) return (v) => valueWords(v, affixes, spec.tooltip_decimals);
   const group = spec.thousands_separator === true;
-  return (v) => formatValue(v, affixes, decimals, group);
+  const plain = (v: number): string => formatValue(v, affixes, decimals, group);
+  if (spec.tooltip_value_words !== true) return plain;
+  return (v) => (Math.abs(v) < 1e6 ? plain(v) : valueWords(v, affixes, spec.tooltip_decimals));
 }
 
 /** `tooltip_text_column`: a row's own hover text, on the rows a hover reads — only where it has
