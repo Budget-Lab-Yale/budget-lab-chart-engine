@@ -174,3 +174,51 @@ describe.each(["shared", "per-pane"] as const)("%s mode: hover and data ticks un
     expect(yearLabels(fig.panes[1]!.svg as SVGSVGElement)).toContain("2011");
   });
 });
+
+// Under a filtering title selector a pane spans and ticks every row of its own, as a figure's shared
+// x range does (CONFIG-SPEC title selectors: "A numeric or date x-axis spans every row … `x_ticks:
+// data` puts ticks on every row's x values"), so neither moves between options.
+describe.each(["shared", "per-pane"] as const)("%s mode: x_range: per-pane under a filtering selector", (mode) => {
+  const sectorRows = (facet: string, sector: string, years: string[]): TidyRow[] =>
+    years.map((y, i) => ({ facet, sector, time: y, value: String(10 + i) })) as unknown as TidyRow[];
+  const SELECTOR_ROWS: TidyRow[] = [
+    ...sectorRows("Early", "a", YEARS),
+    ...sectorRows("Early", "b", YEARS),
+    ...sectorRows("Late", "a", ["2012", "2014"]),
+    ...sectorRows("Late", "b", ["2010", "2012", "2013", "2014", "2016"]),
+  ];
+  const selSpec = (extra: Record<string, unknown> = {}): ChartSpec =>
+    ({
+      ...spec(mode, "per-pane"),
+      title: "t {sector}",
+      title_selectors: { sector: { column: "sector", options: [{ id: "a" }, { id: "b" }] } },
+      ...extra,
+    }) as ChartSpec;
+  const size = mode === "per-pane" ? { width: 350, gridWidth: 720 } : { width: 720 };
+  const live = (s: ChartSpec, sector: string): SVGSVGElement[] =>
+    renderFigure(s, SELECTOR_ROWS, { ...size, height: 400, document, selections: { sector } }).panes.map(
+      (p) => p.svg as SVGSVGElement,
+    );
+  const exportPanes = (s: ChartSpec, sector: string): SVGSVGElement[] =>
+    Array.from(buildExportSvg(s, SELECTOR_ROWS, { selections: { sector } }).querySelectorAll("svg")).filter(
+      (x) => typeof (x as unknown as { scale?: unknown }).scale === "function",
+    ) as SVGSVGElement[];
+  const ticks = (svg: SVGSVGElement): string[] =>
+    Array.from(svg.querySelectorAll("text"))
+      .map((t) => (t.textContent ?? "").trim())
+      .filter((t) => /^\d{4}$/.test(t));
+
+  it.each([["live", live], ["PNG export", exportPanes]] as const)("each pane spans its own rows under every option (%s)", (_, panes) => {
+    for (const sector of ["a", "b"]) {
+      expect(panes(selSpec(), sector).map(xDomainYears)).toEqual([[2001, 2016], [2010, 2016]]);
+    }
+  });
+
+  it.each([["live", live], ["PNG export", exportPanes]] as const)("x_ticks: data ticks each pane on its own rows under every option (%s)", (_, panes) => {
+    const s = selSpec({ x_ticks: "data" });
+    const [a, b] = [panes(s, "a")[1]!, panes(s, "b")[1]!];
+    expect(ticks(a)).toEqual(ticks(b));
+    expect(ticks(a)).toContain("2010");
+    expect(ticks(a).every((y) => ["2010", "2012", "2013", "2014", "2016"].includes(y))).toBe(true);
+  });
+});
