@@ -606,9 +606,12 @@ function figureSharedX(probes: PaneResult[]): SharedXDomain | undefined {
 }
 
 /** `x_ticks: data` in small multiples: every pane's x values together, so every pane draws the same
- *  ticks, including where it has no data of its own. */
+ *  ticks, including where it has no data of its own. Undefined under `small_multiples.x_range:
+ *  per-pane`, in both modes: a pane drawn over its own range takes its own values (renderPane's
+ *  fallback), never another pane's x inside its range. */
 function figureXTickValues(spec: ChartSpec, probes: PaneResult[]): number[] | undefined {
   if (spec.x_ticks !== "data" || !probes.length) return undefined;
+  if (spec.small_multiples?.x_range === "per-pane") return undefined;
   return [...new Set(probes.flatMap((p) => paneXValues(p.dataInScope)))];
 }
 

@@ -885,6 +885,8 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 seriesOrder: i.seriesOrder,
                 symbols: markerSymbols(),
                 showPills: chromePills,
+                // Each pane on its own x range: a hovered x past this pane's range draws nothing.
+                ...(spec.small_multiples?.x_range === "per-pane" ? { ownXRange: true } : {}),
               },
             }
           : null,

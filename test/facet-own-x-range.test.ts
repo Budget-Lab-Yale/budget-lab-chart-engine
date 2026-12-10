@@ -3,7 +3,9 @@
 // `small_multiples.x_range: per-pane` draws each pane over its own x range, where by default the
 // panes on a continuous x-axis share the union of their ranges (test/facet-shared-x.test.ts). Checked
 // in both modes, on the drawn scale of each pane and on the PNG export's re-render.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
+import { mountHover, coordShown, coordTexts } from "./helpers/hover-harness";
+import { CROSSHAIR_HIT_SELECTOR } from "../src/engine/crosshair";
 import { renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { validateSpec } from "../src/spec/validate";
@@ -86,5 +88,89 @@ describe("validation", () => {
 
   it("rejects an unknown value", () => {
     expect(validateSpec({ ...spec("shared"), small_multiples: { x_range: "own" } }).valid).toBe(false);
+  });
+});
+
+// The coordinated cursor and `x_ticks: data` follow each pane's own x range: a pane is never sent a
+// guide or a tick at an x its own axis does not reach.
+describe.each(["shared", "per-pane"] as const)("%s mode: hover and data ticks under x_range: per-pane", (mode) => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const hoverEarlyAt = (s: ChartSpec, year: number): SVGSVGElement[] => {
+    const m = mountHover(s, ROWS, true);
+    const [a] = m.svgs;
+    const px = (a as any).scale("x").apply(new Date(year, 0, 1)) as number;
+    a!.querySelector(CROSSHAIR_HIT_SELECTOR)!.dispatchEvent(
+      new PointerEvent("pointermove", { clientX: px, clientY: 100, bubbles: true }),
+    );
+    return m.svgs;
+  };
+  const guide = (svg: SVGSVGElement): Element | null => svg.querySelector("g.tbl-coord line");
+  const drawsNothing = (svg: SVGSVGElement): boolean =>
+    !coordShown(svg) && svg.querySelectorAll("g.tbl-coord *").length === 0;
+
+  // An area pane on a continuous x hovers through the same coordinated cursor as a line pane.
+  it.each(["line", "area"] as const)("a hover at 2004 on Early draws nothing on Late, whose axis starts at 2010 (%s)", (chartType) => {
+    const [a, b] = hoverEarlyAt({ ...spec(mode, "per-pane"), chartType } as ChartSpec, 2004);
+    expect(coordShown(a!)).toBe(true);
+    expect(guide(a!)).not.toBeNull();
+    expect(drawsNothing(b!)).toBe(true);
+    expect(coordTexts(b!)).toEqual([]);
+  });
+
+  it("a hover at 2013 draws on both panes, each guide on its own scale", () => {
+    const [a, b] = hoverEarlyAt(spec(mode, "per-pane"), 2013);
+    for (const svg of [a!, b!]) {
+      expect(coordShown(svg)).toBe(true);
+      const want = (svg as any).scale("x").apply(new Date(2013, 0, 1)) as number;
+      expect(Math.abs(+guide(svg)!.getAttribute("x1")! - want)).toBeLessThan(1);
+    }
+    expect(b!.querySelectorAll("g.tbl-coord circle").length).toBe(1);
+  });
+
+  it("without x_range the shared axis still draws Late's guide at 2004", () => {
+    const [, b] = hoverEarlyAt(spec(mode), 2004);
+    expect(coordShown(b!)).toBe(true);
+    expect(guide(b!)).not.toBeNull();
+  });
+
+  const yearLabels = (svg: SVGSVGElement): string[] =>
+    Array.from(svg.querySelectorAll("text"))
+      .map((t) => (t.textContent ?? "").trim())
+      .filter((t) => /^\d{4}$/.test(t));
+  const ticked = (xRange?: "per-pane"): ChartSpec => ({ ...spec(mode, xRange), x_ticks: "data" }) as ChartSpec;
+  const size = mode === "per-pane" ? { width: 350, gridWidth: 720 } : { width: 720 };
+
+  // Plot drops a tick outside a pane's drawn range, so with the fixture above only Late's own
+  // years can show either way. With Early also holding 2011, a year inside Late's range that Late
+  // lacks, a figure-wide tick list would give Late a 2011 tick.
+  const LEAKY: TidyRow[] = [...ROWS, ...rowsFor("Early", ["2011"])];
+  const lateYears = YEARS.slice(3);
+
+  it.each([["the fixture", ROWS], ["Early with a 2011 value", LEAKY]] as const)(
+    "x_ticks: data gives Late only its own years (%s)",
+    (_, rows) => {
+      const fig = renderFigure(ticked("per-pane"), rows, { ...size, height: 400, document });
+      const late = yearLabels(fig.panes[1]!.svg as SVGSVGElement);
+      expect(late).toContain("2010");
+      expect(late.every((y) => lateYears.includes(y))).toBe(true);
+    },
+  );
+
+  it.each([["the fixture", ROWS], ["Early with a 2011 value", LEAKY]] as const)(
+    "x_ticks: data gives Late only its own years in the PNG export (%s)",
+    (_, rows) => {
+      const t = Array.from(buildExportSvg(ticked("per-pane"), rows).querySelectorAll("text")).map((x) => (x.textContent ?? "").trim());
+      const late = t.slice(t.lastIndexOf("Late") + 1).filter((x) => /^\d{4}$/.test(x));
+      expect(late).toContain("2010");
+      expect(late.every((y) => lateYears.includes(y))).toBe(true);
+    },
+  );
+
+  it("without x_range, x_ticks: data still gives every pane the figure's values", () => {
+    const fig = renderFigure(ticked(), LEAKY, { ...size, height: 400, document });
+    expect(yearLabels(fig.panes[1]!.svg as SVGSVGElement)).toContain("2011");
   });
 });
