@@ -431,6 +431,14 @@ keyed `group:<index>` (the group's position in `series_groups`, counting from 0)
 - **No value.** A value that is not a finite number takes no shade and does not count toward the
   breaks. Such a shape is drawn in the no-data style: fill `#F6F7F9` with a `#767676` outline (at
   least 3:1 on white).
+- **Legend.** A stepped scale's legend has one swatch per class in the class's shade, lowest
+  first, each labelled with its range: the lowest class `Under <b>`, the highest `<b> and over`,
+  and each between `<a> – <b>` (an en dash), where a value on a break belongs to the class above
+  it. A class no value falls in keeps its swatch, and a scale of a single class is labelled with
+  its value. A continuous scale's legend is a bar 200px wide that runs through the same shades,
+  labelled at its two ends (for a diverging scale, the ends described under **Continuous**), with
+  the midpoint labelled at its centre when the scale is diverging. A no-data swatch, when the legend
+  has one, comes last: the no-data style with a dashed outline.
 
 Each of these is a validation error: `classes` outside 3 to 7; a list of breaks that is not in
 strictly ascending order, has fewer than 2 or more than 6 values, or disagrees with `classes`;
