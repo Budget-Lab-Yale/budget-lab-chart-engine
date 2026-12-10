@@ -154,10 +154,12 @@ describe("format.panes and per-pane footnotes", () => {
     expect(buildTableModel(spec, countsOnly).footnotes).toEqual([{ marker: "1", text: "One note." }]);
   });
 
-  it("the PNG lists the union of the panes' notes, first text per marker", () => {
+  it("the PNG lists each pane's notes under that pane, with no figure-level union", () => {
     const spec: TableSpec = { ...paned, footnotes: { Counts: { "1": "Count note." }, Shares: { "2": "Share note." } } };
-    const texts = Array.from(buildTableExportSvg(spec, rows).querySelectorAll("g.tbl-figure-footnotes > text"));
-    expect(texts.map((t) => t.textContent)).toEqual(["1 Count note.", "2 Share note."]);
+    const root = buildTableExportSvg(spec, rows);
+    const lists = Array.from(root.querySelectorAll("g.tbl-pane-footnotes"), (g) => Array.from(g.querySelectorAll("text"), (t) => t.textContent));
+    expect(lists).toEqual([["1 Count note."], ["2 Share note."]]);
+    expect(root.querySelector("g.tbl-figure-footnotes")).toBeNull();
   });
 
   it("validation accepts both shapes and checks the text inside a per-pane map", () => {

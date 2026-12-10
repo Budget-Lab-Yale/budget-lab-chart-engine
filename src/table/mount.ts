@@ -8,6 +8,7 @@ import { buildTableModel } from "./model.js";
 import { layoutTable, layoutOptionsFromSpec } from "./layout.js";
 import { renderTableHtml, bodyRowOf, fillFootnoteListHtml } from "./render-html.js";
 import { splitPanes, layoutPanes } from "./panes.js";
+import { paneFootnoteLists } from "./pane-footnotes.js";
 import { buildFigureHeader } from "../engine/live/title-select.js";
 import { renderSourceLine, type ScreenChrome } from "../engine/source-line.js";
 import { rowsToCsv } from "../data/csv-browser.js";
@@ -716,8 +717,9 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
 /**
  * Multi-pane variant: one sub-table per pane (split by spec.pane), stacked vertically under the
  * shared figure header, each with its own subheading and independent column headers / interactivity.
- * Footnotes are collected across panes and listed once below them; one source line + Data/Image
- * download serve the whole figure (the PNG export stacks the panes the same way).
+ * Each pane lists its own footnotes under it and the flat ones list once below the panes
+ * (paneFootnoteLists); one source line + Data/Image download serve the whole figure (the PNG
+ * export stacks the panes and lists the same way).
  */
 function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): () => void {
   const { spec, rows } = opts;
@@ -729,6 +731,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, opts.screenChrome?.logo !== false);
 
   const panes = splitPanes(spec, rows);
+  const fnLists = paneFootnoteLists(spec, panes.map((p) => p.value));
 
   // Stable per-pane scroll wrappers; tables are (re)rendered into them on resize.
   const paneScrolls = panes.map((pane) => {
@@ -743,13 +746,25 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     const scroll = doc.createElement("div");
     scroll.className = "figure-canvas-scroll";
     paneEl.appendChild(scroll);
+    // The pane's own footnote list, under its table and outside its horizontal scroll.
+    const own = fnLists.perPane.get(pane.value);
+    if (own) {
+      const block = doc.createElement("div");
+      block.className = "tbl-table-footnotes tbl-pane-footnotes";
+      fillFootnoteListHtml(block, own, doc);
+      paneEl.appendChild(block);
+    }
     card.appendChild(paneEl);
     return scroll;
   });
 
-  // Figure-level footnote list (union across panes), placed after the panes, before the source line.
-  const fnBlock = doc.createElement("div");
-  fnBlock.className = "tbl-table-footnotes";
+  // Figure-level footnote list (the flat entries), placed after the panes, before the source line.
+  if (fnLists.figure.length > 0) {
+    const fnBlock = doc.createElement("div");
+    fnBlock.className = "tbl-table-footnotes";
+    fillFootnoteListHtml(fnBlock, fnLists.figure, doc);
+    card.appendChild(fnBlock);
+  }
 
   // ---- Collapsible state, per pane (persistent across re-renders; see single-pane draw()) ----
   const paneCollapse = panes.map(() => ({
@@ -763,7 +778,6 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
 
   /** Render (or re-render) every pane; skips an unchanged layout, as the single-pane draw() does. */
   function drawAll(): void {
-    const fnMap = new Map<string, string>();
     // Panes share a stub width (planned across panes) so their first columns align; data columns
     // stay flexible to fill the card.
     const laid = layoutPanes(spec, rows, measureText, false);
@@ -791,7 +805,6 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
       }
       // After collapse, so a carried-over sort re-applies through this table's applyVis.
       attachTableInteractivity(table, lp.model, spec, paneSort[i]!, () => pc.applyVis?.());
-      for (const fn of lp.model.footnotes) if (!fnMap.has(fn.marker)) fnMap.set(fn.marker, fn.text);
     });
     // Stub-header placement: seat the (stable) whole-figure control in the FIRST pane's corner
     // cell, rebuilt each draw. Footer placement is handled once, below.
@@ -801,12 +814,6 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     for (const scroll of paneScrolls) {
       const table = scroll.querySelector("table");
       if (table) markFit(scroll, table, spec);
-    }
-    fillFootnoteListHtml(fnBlock, Array.from(fnMap, ([marker, text]) => ({ marker, text })), doc);
-    if (fnMap.size > 0) {
-      if (fnBlock.parentNode == null) card.appendChild(fnBlock);
-    } else if (fnBlock.parentNode != null) {
-      fnBlock.remove();
     }
   }
 

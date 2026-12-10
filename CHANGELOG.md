@@ -22,8 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   number a mark stays a text cell, so text columns are unchanged.
 - `format.panes` (`{ pane: FormatRule }`, merged over `format.default`) and per-pane `footnotes`
   (`{ pane: { key: text } }`) on a multi-pane table, so panes in different units share one spec and
-  each pane lists only its own notes. The PNG export lists the union. Specs without them are
-  unchanged.
+  each pane lists its own notes directly under it, on screen and in the PNG export. Plain entries
+  list once below the last pane. Specs without them are unchanged.
 - `pane_column_width` on a table: on screen, a multi-pane table keeps its `column_width` widths and
   a pane wider than the card overflows into its scroll, instead of an equal split. The PNG export is
   unchanged. Absent, nothing changes.

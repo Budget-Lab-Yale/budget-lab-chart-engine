@@ -108,9 +108,10 @@ function figureMarkSet(opt: TableSpec["figure_marks"]): Set<string> {
 }
 
 /** The spec one pane draws with. Where every row shares one `pane` value, `format.panes[pane]`
- *  merges over `format.default`, and a per-pane `footnotes[pane]` map is that pane's list. Rows of
+ *  merges over `format.default`, and the pane's notes are its own `footnotes[pane]` map, then the
+ *  flat entries for any other key (a marker resolves to the pane's own text first). Rows of
  *  several panes, or no pane: per-pane maps are dropped, never printed as objects. A spec with
- *  neither returns unchanged. */
+ *  neither returns unchanged. Which notes a multi-pane table LISTS where is paneFootnoteLists'. */
 function paneSpec(spec: TableSpec, rows: TidyRow[]): TableSpec {
   const fn = spec.footnotes;
   const fp = spec.format?.panes;
@@ -128,7 +129,7 @@ function paneSpec(spec: TableSpec, rows: TidyRow[]): TableSpec {
     const own = pane == null ? undefined : ownValue(fn!, pane);
     const flat: Record<string, string> = {};
     if (own != null && typeof own === "object") Object.assign(flat, own);
-    else for (const [k, v] of Object.entries(fn!)) if (typeof v === "string") flat[k] = v;
+    for (const [k, v] of Object.entries(fn!)) if (typeof v === "string" && !Object.hasOwn(flat, k)) flat[k] = v;
     out.footnotes = flat;
   }
   return out;

@@ -66,7 +66,7 @@ export interface LaidPane { value: string; title: string; model: TableModel; lay
  * lines up across panes. When `fill` is set, also stretch each pane's data columns to a shared total
  * width so the right edges align too (for the PNG); the HTML instead fills the card and only needs
  * the shared stub. Pane corner labels (stub_header) are resolved per pane. Footnotes are stripped
- * from pane models when `fill` (the PNG lists them once at figure level). `collapsedKeys`
+ * from pane models when `fill` (the PNG draws them from paneFootnoteLists). `collapsedKeys`
  * (PNG export of a collapsible table) filters each pane model through applyCollapse BEFORE
  * layout, so the laid-out geometry matches the visible (collapsed-aware) rows. `minWidth` (with
  * `fill`) raises the shared total to at least that width: the PNG fills its frame's content width,
