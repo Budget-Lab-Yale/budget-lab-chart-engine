@@ -6,7 +6,7 @@
 // measureText, and the resulting line arrays are stored on the layout — so the SVG renderer draws
 // exactly the lines this module measured, and the two cannot disagree on line counts (which would
 // otherwise mismatch the reserved height and overlap neighboring rows).
-import type { TableModel, HeaderCell, BodyRow, RowGroup, LeafColumn } from "./model";
+import type { TableModel, HeaderCell, BodyRow, RowGroup, LeafColumn, Cell } from "./model";
 import { isBoldStyle } from "./model";
 import type { TableSpec, ColumnAlign } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
@@ -272,19 +272,49 @@ function wrapSegment(s: string, maxWidth: number, maxLines: number, measure: (s:
   return lines.length ? lines.slice(0, maxLines) : [s];
 }
 
-/** Widest unbreakable word among the cells of leaf `i` that soft-wrap — the narrowest the column
- *  can be without a word being split (live, overflow-wrap: break-word) or overflowing (export). */
-function widestWrappingWord(
-  bodyRows: BodyRow[], i: number, wrapsAll: boolean, measure: (s: string, weight: number) => number,
+/** A cell's widest drawn line with its footnote marker, which follows the last line with no break
+ *  before it (as both renderers draw it). */
+function cellRunWidth(
+  cell: Cell, weight: number, measure: (s: string, fontPx: number, weight: number) => number,
+): number {
+  const segs = splitBreaks(cell.text);
+  let widest = richWidth(cell.text, bodyFontPx, weight, measure);
+  if (cell.footnote != null) {
+    const last = richWidth(segs[segs.length - 1]!, bodyFontPx, weight, measure);
+    widest = Math.max(widest, last + measure(cell.footnote, CELL_MARKER_SIZE, weight));
+  }
+  return widest;
+}
+
+/** A measure for figures as td.is-num draws them live: tabular (one advance per digit), which canvas
+ *  measureText cannot do. Each digit is measured as a `0`, in Figtree at least as wide as the tabular
+ *  advance (13 px, weight 500: `00,000` 44.86 px proportional, `19,892` 43.75 px tabular), so the
+ *  width holds the live figures and the proportional ones the PNG draws. */
+function measureTabular(
+  measure: (s: string, fontPx: number, weight: number) => number,
+): (s: string, fontPx: number, weight: number) => number {
+  return (s, fontPx, weight) => measure(s.replace(/[0-9]/g, "0"), fontPx, weight);
+}
+
+/** The narrowest leaf `i` can be under a column_width cap, less padding. A cell that soft-wraps
+ *  (text, or any cell under column_wrap) needs its widest unbreakable word, so no word is split
+ *  (live, overflow-wrap: break-word) or overflows (export). A number cell never wraps (td.is-num),
+ *  so it needs its whole drawn run, footnote marker included. */
+function columnFloor(
+  bodyRows: BodyRow[], i: number, wrapsAll: boolean, measure: (s: string, fontPx: number, weight: number) => number,
 ): number {
   let widest = 0;
   for (const row of bodyRows) {
     const cell = row.cells[i];
-    if (!cell || cell.text === "" || !(wrapsAll || cell.isText)) continue;
-    // Measured at the heavier of the two renderings (live CSS vs the export's SVG), so the word fits both.
+    if (!cell || cell.text === "") continue;
+    // Measured at the heavier of the two renderings (live CSS vs the export's SVG), so it fits both.
     const weight = cell.emphasis ? liveEmphasisWeight : heavyRowWeight(row) ?? liveBodyWeight;
+    if (!(wrapsAll || cell.isText)) {
+      widest = Math.max(widest, cellRunWidth(cell, weight, measureTabular(measure)));
+      continue;
+    }
     for (const seg of splitBreaks(cell.text)) {
-      for (const w of splitRichWords(seg)) widest = Math.max(widest, measure(w, weight));
+      for (const w of splitRichWords(seg)) widest = Math.max(widest, richWidth(w, bodyFontPx, weight, measure));
     }
   }
   return widest;
@@ -381,15 +411,15 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // When header_max_lines is set, the leaf header label is allowed to WRAP, so it does NOT force
   // the column wide enough for the full label (only the sublabel + body cells do). A per-leaf
   // columnWidth override always wins.
-  const measureBodyText = (s: string, weight: number) => richWidth(s, bodyFontPx, weight, measureText);
   const colW = leaves.map((leaf, i) => {
     const override = colWidthOverride(leaf.lastValue);
     if (override != null) {
       // A cap narrower than a wrapping cell's widest word would split that word mid-way on screen
-      // and run it into the next column in the export, so the cap floors at that word.
-      const word = widestWrappingWord(bodyRows, i, colWrapEnabled(leaf.lastValue), measureBodyText);
+      // and run it into the next column in the export, and one narrower than a number cell's run
+      // would run it into the next column in both, so the cap floors at them.
+      const floor = columnFloor(bodyRows, i, colWrapEnabled(leaf.lastValue), measureText);
       // Rounded up: the browser compares the same width, and a sub-pixel shortfall would wrap it.
-      return word > 0 ? Math.max(override, Math.ceil(word) + padX) : override;
+      return floor > 0 ? Math.max(override, Math.ceil(floor) + padX) : override;
     }
     const headMark = ownValue(opts.headerMarkers, leaf.lastValue);
     let natural = headerMaxLines != null ? 0
@@ -400,15 +430,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     }
     for (const row of bodyRows) {
       const cell = row.cells[i];
-      if (!cell) continue;
-      const weight = heavyRowWeight(row) ?? bodyWeight;
-      natural = Math.max(natural, richWidth(cell.text, bodyFontPx, weight, measureText));
-      // The footnote marker follows the cell's last line, with no break before it.
-      if (cell.footnote != null) {
-        const segs = splitBreaks(cell.text);
-        const last = richWidth(segs[segs.length - 1]!, bodyFontPx, weight, measureText);
-        natural = Math.max(natural, last + measureText(cell.footnote, CELL_MARKER_SIZE, weight));
-      }
+      if (cell) natural = Math.max(natural, cellRunWidth(cell, heavyRowWeight(row) ?? bodyWeight, measureText));
     }
     return natural + padX;
   });

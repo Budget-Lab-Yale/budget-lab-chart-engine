@@ -55,9 +55,11 @@ describe("column floor at the widest word", () => {
     expect(layoutTable(model2, { measureText: weighted, columnWidth: 40 }).colW[0]).toBe("Underreporting".length * 8 + 16); // body: 500
   });
 
-  it("a non-wrapping numeric column keeps its cap", () => {
+  it("a non-wrapping numeric column grows to fit its widest number, which never wraps (D7)", () => {
     const { layout } = lay([["r", "c", "123456789"]], { columnWidth: 30 });
-    expect(layout.colW[0]).toBe(30);
+    expect(layout.colW[0]).toBe(measureText("123,456,789") + 16);
+    // A cap wider than the number holds.
+    expect(lay([["r", "c", "123456789"]], { columnWidth: 120 }).layout.colW[0]).toBe(120);
   });
 });
 

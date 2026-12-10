@@ -88,3 +88,48 @@ describe("table auto column width counts footnote markers (D7)", () => {
     expect(a.colW[0]).toBeCloseTo(PLAIN_W, 6);
   });
 });
+
+describe("a column_width cap is floored at its widest number cell, marker included", () => {
+  // `19,892` with `15, 18`: the run a capped column must hold on one line (number cells never wrap).
+  const SPACED = "15, 18";
+  const RUN = fallback("19,892", 13) + fallback(SPACED, CELL_MARKER_SIZE); // 46.8 + 32.76
+  const FLOOR = Math.ceil(RUN) + 16; // 96
+
+  it("a cap narrower than the run is raised to fit it, in the live <col> and the PNG", () => {
+    const spec: TableSpec = { ...SPEC, column_width: 40 };
+    expect(liveCols(spec, rowsWith(SPACED))[1]).toBe(FLOOR);
+    // Unstretched PNG: frame = 40 margin + 600 stub + the column + 40 margin.
+    const png = Number(buildTableExportSvg({ ...spec, stub_width: 600 }, rowsWith(SPACED)).getAttribute("width"));
+    expect(png).toBe(40 + 600 + FLOOR + 40);
+  });
+
+  it("measures the run at the live weight, as the word floor does", () => {
+    const measure = (s: string, px: number, weight: number) => fallback(s, px) * (weight / 400);
+    const l = layoutTable(buildTableModel({ ...SPEC, column_width: 40 }, rowsWith(SPACED)), { measureText: measure, columnWidth: 40 });
+    expect(l.colW[0]).toBe(Math.ceil(RUN * (500 / 400)) + 16);
+  });
+
+  it("a cap wider than the run holds, and the floor counts a number cell with no marker too", () => {
+    expect(liveCols({ ...SPEC, column_width: 120 }, rowsWith(SPACED))[1]).toBe(120);
+    expect(liveCols({ ...SPEC, column_width: 30 }, rowsWith(""))[1]).toBe(Math.ceil(fallback("19,892", 13)) + 16);
+  });
+
+  it("holds on a multi-pane table with pane_column_width, and in a multi-pane PNG", () => {
+    const rows = ["P", "Q"].flatMap((section) => rowsWith(SPACED).map((r) => ({ ...r, section, row: `${section}${r.row}` }))) as unknown as TidyRow[];
+    const spec: TableSpec = { ...SPEC, pane: "section", column_width: 40 };
+    const c = document.createElement("div");
+    document.body.append(c);
+    mountTable(c, { spec: { ...spec, pane_column_width: true }, rows } as never);
+    const tables = [...c.querySelectorAll("table")];
+    expect(tables).toHaveLength(2);
+    for (const t of tables) expect(parseFloat(t.querySelectorAll("col")[1]!.style.width)).toBe(FLOOR);
+    c.remove();
+    const png = Number(buildTableExportSvg({ ...spec, stub_width: 600 }, rows).getAttribute("width"));
+    expect(png).toBe(40 + 600 + FLOOR + 40);
+  });
+
+  it("under column_wrap the number cell wraps, so the floor stays its widest word", () => {
+    const spec: TableSpec = { ...SPEC, column_width: 40, column_wrap: true };
+    expect(liveCols(spec, rowsWith(SPACED))[1]).toBe(Math.ceil(fallback("19,892", 13)) + 16);
+  });
+});
