@@ -52,6 +52,7 @@ export const TABLE_SPEC_SCHEMA = {
     pane: { type: "string" },
     pane_order: { type: "array", items: { type: "string" } },
     pane_titles: { type: "object", additionalProperties: { type: "string" } },
+    pane_subtitles: { type: "object", additionalProperties: { type: "string" } },
     row_order: { type: "array", items: { type: "string" } },
     group_order: {
       anyOf: [

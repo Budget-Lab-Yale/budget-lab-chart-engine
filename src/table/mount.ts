@@ -14,7 +14,7 @@ import { renderSourceLine, type ScreenChrome } from "../engine/source-line.js";
 import { rowsToCsv } from "../data/csv-browser.js";
 import { exportTablePng } from "../embed/export-table-png.js";
 import { makeMeasureText } from "./measure.js";
-import { noteBreakLines } from "./richtext.js";
+import { noteBreakLines, appendRichHtml } from "./richtext.js";
 
 // Tray-with-down-arrow glyph — same as in render-live.ts, inlined to avoid a cross-module
 // private-symbol dependency.
@@ -742,6 +742,12 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
       h.className = "tbl-pane-title";
       h.textContent = pane.title;
       paneEl.appendChild(h);
+    }
+    if (pane.subtitle) {
+      const sub = doc.createElement("div");
+      sub.className = "tbl-table-pane-subtitle";
+      appendRichHtml(sub, pane.subtitle, doc);
+      paneEl.appendChild(sub);
     }
     const scroll = doc.createElement("div");
     scroll.className = "figure-canvas-scroll";

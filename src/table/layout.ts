@@ -174,6 +174,12 @@ export function footnoteListLines(
   });
 }
 
+/** A rich string as drawn lines: split at hard breaks (`\\`), each segment trimmed and word-wrapped
+ *  to `maxWidth` px (via `measure`), with no line limit. */
+export function wrapRichLines(s: string, maxWidth: number, measure: (s: string) => number): string[] {
+  return splitBreaks(s).flatMap((seg) => wrapSegment(seg.trim(), maxWidth, UNLIMITED_LINES, measure));
+}
+
 /** Split on hard breaks (`\\`) first — each segment is an independent line that soft-wraps within
  * itself — then greedily word-wrap each segment via `wrapSegment`. Hard breaks are always honored;
  * `maxLines` caps only the soft-wrapping WITHIN a segment. */

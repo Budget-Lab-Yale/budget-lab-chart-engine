@@ -13,6 +13,8 @@ export interface Pane {
   value: string;
   /** Subheading to show above the pane (pane_titles override, else the value; "" when single). */
   title: string;
+  /** Line under the subheading (pane_subtitles[value]); "" for none, and always "" when single. */
+  subtitle: string;
   /** The rows belonging to this pane. */
   rows: TidyRow[];
 }
@@ -24,7 +26,7 @@ export interface Pane {
  */
 export function splitPanes(spec: TableSpec, rows: TidyRow[]): Pane[] {
   const paneCol = spec.pane;
-  if (paneCol == null) return [{ value: "", title: "", rows }];
+  if (paneCol == null) return [{ value: "", title: "", subtitle: "", rows }];
 
   const order: string[] = [];
   const groups = new Map<string, TidyRow[]>();
@@ -47,6 +49,7 @@ export function splitPanes(spec: TableSpec, rows: TidyRow[]): Pane[] {
   return values.map((v) => ({
     value: v,
     title: ownValue(spec.pane_titles, v) ?? v,
+    subtitle: ownValue(spec.pane_subtitles, v) ?? "",
     rows: groups.get(v) ?? [],
   }));
 }
@@ -59,7 +62,7 @@ export function resolveStubHeader(spec: TableSpec, paneValue: string): string {
   return typeof sh === "string" ? sh : (ownValue(sh, paneValue) ?? "");
 }
 
-export interface LaidPane { value: string; title: string; model: TableModel; layout: TableLayout; }
+export interface LaidPane { value: string; title: string; subtitle: string; model: TableModel; layout: TableLayout; }
 
 /**
  * Build + lay out every pane with a SHARED stub width (the widest pane's stub), so the first column
@@ -102,6 +105,6 @@ export function layoutPanes(
       stubWidth: sharedStub,
       ...(fill ? { fillWidth: sharedTotal } : {}),
     });
-    return { value: p.value, title: p.title, model: m, layout };
+    return { value: p.value, title: p.title, subtitle: p.subtitle, model: m, layout };
   });
 }

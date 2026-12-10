@@ -25,6 +25,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   each pane lists its own notes directly under it, on screen and in the PNG export. Plain entries
   list once below the last pane; a key that is both a plain entry and in a pane's map is a
   validation error. Specs without them are unchanged.
+- `pane_subtitles` on a multi-pane table (`{ pane: text }`): a line under that pane's title, such
+  as its units, in the figure subtitle's weight and colour, on screen and in the PNG export (where
+  a long one wraps). Inline math as in other table text. Absent, tables are unchanged.
 - `pane_column_width` on a table: on screen, a multi-pane table keeps its `column_width` widths and
   a pane wider than the card overflows into its scroll, instead of an equal split. The PNG export is
   unchanged. Absent, nothing changes.

@@ -770,6 +770,17 @@ ${SELECTABLE_CURSOR_SELECTOR} {
   font-size: 15px;
   margin: 0 0 8px;
 }
+/* A pane's subtitle (pane_subtitles): the figure subtitle's weight and colour, at its 13px (below
+   the pane title's 15px). Under a title it closes up to 4px, as the figure subtitle sits under the
+   figure title; the export draws it to match (export-table-png.ts PANE_SUBTITLE_*). */
+.tbl-table-pane-subtitle {
+  font-family: var(--tbl-font-sans);
+  font-weight: var(--tw-semi);
+  color: var(--tbl-text-muted);
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+.tbl-pane-title + .tbl-table-pane-subtitle { margin-top: -4px; }
 
 /* ---- Column sizing via colgroup/col ---- */
 .tbl-table col { }

@@ -54,6 +54,9 @@ export interface TableSpec {
   pane_order?: string[];
   /** Pane value → subheading shown above that pane. Defaults to the pane value itself. */
   pane_titles?: Record<string, string>;
+  /** Pane value → a line drawn under that pane's title (e.g. its units), live and in the PNG.
+   *  Rich text. A value no drawn pane has, and a table without `pane`, draw nothing. */
+  pane_subtitles?: Record<string, string>;
   /** Render order for rows (optional); omitted entries appear in first-seen order. Scoped WITHIN
    *  each row group — it orders leaves inside a group, not across groups. */
   row_order?: string[];
