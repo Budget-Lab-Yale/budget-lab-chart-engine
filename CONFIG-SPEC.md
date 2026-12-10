@@ -365,6 +365,63 @@ must exist in the data; each is a validation error. A listed series may not also
 keyed `group:<index>` (the group's position in `series_groups`, counting from 0), so while
 `series_groups` is set a data series key of that form, such as `group:0`, is a validation error.
 
+### Colour scale (`color_scale`)
+
+`color_scale` maps each value to a shade of one or two house hues. It is used by
+`chartType: statemap`. The same fields are accepted as `map.color_scale` and in a menu option's
+`patch.color_scale`, and every rule below applies wherever the scale appears.
+
+| field | type | notes |
+|---|---|---|
+| `color_scale` | object | `{ type?, hue?, hues?, midpoint?, classes?, breaks? }`. Every field is optional. |
+| `color_scale.type` | string | `sequential` (default): one hue, light to dark. `diverging`: two hues either side of `midpoint`. |
+| `color_scale.hue` | string | Sequential only. A hue from the `series_ramp` list: `blue` (default), `amber`, `violet`, `green`, `red`, `rose`, `russet` or `grey`, or an alias (`purple`, `pink`, `yellow`, `brown`, `gray`). |
+| `color_scale.hues` | array | Diverging only. `[below, above]`: the hue for values below the midpoint, then the hue for values above it, from the same list. Default `[amber, blue]`. |
+| `color_scale.midpoint` | number | Diverging only. The value the two hues meet at. Default `0`. |
+| `color_scale.classes` | integer or string | A count from `3` to `7` (default `5`) for a stepped scale, or `continuous` for a smooth blend. |
+| `color_scale.breaks` | string or array | Stepped scales only. `quantile` (default), `equal`, or a list of 2 to 6 break values in ascending order. |
+
+- **Classes.** A value falls in the class that runs from its lower break (inclusive) to the next
+  break (exclusive). `quantile` gives each class an equal share of the values: 51 values in 5
+  classes give classes of 10 or 11. `equal` splits the range from the lowest value to the highest
+  into classes of equal width. A list sets the breaks itself: `[0, 10, 20]` gives four classes
+  (below 0, 0 to 10, 10 to 20, 20 and above). With a list, `classes` may be left out; when given, it
+  must be one more than the number of breaks.
+- **Shades.** A sequential scale of n classes takes the shades `series_ramp` gives n series,
+  lightest for the lowest values, so every shade is a tonal tier: 3 classes are tiers `100`, `400`
+  and `700`; 5 are `100`, `300`, `400`, `600` and `700`.
+- **Fewer distinct values than classes.** On a sequential scale under `quantile` or `equal`, breaks
+  that coincide are merged and a break at or below the lowest value is dropped, so the scale has
+  fewer classes: three distinct values in 5 classes give 3 classes, one per value, and values that
+  are all equal give a single class in tier `400`. On a diverging scale, breaks that coincide are
+  merged on both sides alike, so the two sides keep the same number of classes. A list of breaks
+  keeps every class, even one no value falls in.
+- **Diverging.** A class wholly below the midpoint takes a shade of `hues[0]`, and a class wholly
+  above it a shade of `hues[1]`, darkest farthest from the midpoint. With an odd class count the
+  middle class spans the midpoint and is neutral grey (tier `grey-50`); with an even count the
+  midpoint is a break and no class is grey. Each side takes the shades a sequential scale with that
+  side's class count takes: 5 classes are `hues[0]` `700` and `100`, grey, `hues[1]` `100` and
+  `700`. The breaks are symmetric about the midpoint: `quantile` places them at quantiles of the
+  values' distance from the midpoint, and `equal` gives every class the same width, across the
+  range that reaches as far either side of the midpoint as the value farthest from it.
+- **Continuous.** `classes: continuous` blends from tier `100` at the lowest value to tier `700` at
+  the highest, through each tier in between. A diverging continuous scale runs from `hues[0]` tier
+  `700` through its lighter tiers to the neutral grey at the midpoint, and on through `hues[1]` to
+  its tier `700`. Both ends sit as far from the midpoint as the value farthest from it, so values
+  at equal distances either side take equally deep shades. A shade between two tiers is computed by
+  CIELAB interpolation and is not a palette token. `breaks` applies to stepped scales only.
+- **Text on a shade** is black or white, whichever contrasts more with it; either reaches at least
+  4.5:1.
+- **No value.** A value that is not a finite number takes no shade and does not count toward the
+  breaks. Such a shape is drawn in the no-data style: fill `#F6F7F9` with a `#767676` outline (3:1
+  on white).
+
+Each of these is a validation error: `classes` outside 3 to 7; a list of breaks that is not in
+strictly ascending order, has fewer than 2 or more than 6 values, or disagrees with `classes`;
+`breaks` with `classes: continuous`; `hue` on a diverging scale; `hues` or `midpoint` on a
+sequential one (the default type); `hues` naming the same hue twice (an alias counts as its hue) or
+naming `grey`/`gray`, since the midpoint is grey; and a hue off the list.
+
 ### Annotations
 
 A single `annotations:` block holds all four annotation kinds. (The legacy `xAxisPolicy.markers`,
