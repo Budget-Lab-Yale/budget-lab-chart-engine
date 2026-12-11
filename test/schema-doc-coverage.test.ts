@@ -51,7 +51,7 @@ const UNDOCUMENTED = new Map<string, string>();
  *  its root here. */
 const V123_PENDING_CHART = [
   // map.layout (the outline layout) and map.labels: documented by Task 9b with their behaviour.
-  "map.layout", "map.labels", "controls[].max", "controls[].presets", "series_notes",
+  "map.layout", "map.labels",
 ];
 const V123_PENDING_TABLE: string[] = [];
 for (const [schema, roots] of [[CHART_SPEC_SCHEMA, V123_PENDING_CHART], [TABLE_SPEC_SCHEMA, V123_PENDING_TABLE]] as const) {

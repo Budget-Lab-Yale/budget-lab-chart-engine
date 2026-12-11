@@ -1,0 +1,99 @@
+// The series picker in real Chromium: its button is reached with Tab and opens its panel with Enter,
+// a checkbox flips with Space and redraws the chart, Escape closes the panel and gives the focus back,
+// the panel lays out under its button, and the picks and their colours survive a resize (a real
+// ResizeObserver redraw, Review Focus 3). jsdom has no focus order, key activation or layout, so
+// test/controls-series.test.ts covers the rest.
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import type { Browser, Page } from "playwright";
+import { EXPORT_BUNDLE_PATH } from "./setup/global-build";
+import { CHART_CSS } from "../src/embed/styles";
+import type { ChartSpec } from "../src/spec/types";
+import type { TidyRow } from "../src/data/index";
+import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+
+const STATES = ["Alabama", "Alaska", "Arizona", "Arkansas", "California"];
+const ROWS = STATES.flatMap((series, i) =>
+  ["2000", "2001", "2002", "2003"].map((time, t) => ({ time, series, value: String(10 * (i + 1) + t) })),
+) as unknown as TidyRow[];
+const SPEC = {
+  chartType: "line",
+  title: "Returns filed",
+  xAxisType: "temporal",
+  data: "d.csv",
+  controls: [{ kind: "series", id: "states", label: "Series", default: ["Alabama", "Alaska"] }],
+} as unknown as ChartSpec;
+
+let browser: Browser;
+let page: Page;
+beforeAll(async () => {
+  if (!HAS_BROWSER) return;
+  browser = await launchBrowser();
+  page = await browser.newPage({ viewport: { width: 1000, height: 800 }, deviceScaleFactor: 1 });
+  await page.setContent(
+    `<!doctype html><html><head><style>${CHART_CSS}</style></head><body style="margin:0;background:#fff">` +
+      `<input id="before"><div id="chart" style="width:800px"></div>` +
+      `<script>${readFileSync(EXPORT_BUNDLE_PATH, "utf8")}</script></body></html>`,
+    { waitUntil: "load" },
+  );
+  await page.evaluate(({ spec, rows }) => {
+    const w = window as unknown as { BudgetLabExport: { mountChart: (el: Element, opts: unknown) => void } };
+    w.BudgetLabExport.mountChart(document.getElementById("chart")!, { spec, rows, width: 800, height: 400 });
+  }, { spec: SPEC, rows: ROWS });
+}, 60_000);
+afterAll(() => closeBrowser(browser), CLOSE_HOOK_TIMEOUT_MS);
+
+/** Series -> stroke of each drawn line. */
+const strokes = () =>
+  page.$$eval('#chart .figure-canvas g[aria-label="line"] path[data-series]', (ps) =>
+    Object.fromEntries(ps.map((p) => [p.getAttribute("data-series")!, (p.getAttribute("stroke") ?? "").toLowerCase()])),
+  );
+const focused = () => page.evaluate(() => {
+  const a = document.activeElement as HTMLInputElement | null;
+  return a?.type === "checkbox" ? `box:${a.value}` : (a?.textContent ?? "");
+});
+const panelHidden = () => page.$eval(".figure-series-panel", (p) => (p as HTMLElement).hidden);
+
+describe.skipIf(!HAS_BROWSER)("series picker in Chromium", () => {
+  it("Tab reaches the button; Enter opens the panel on the first box; Space picks; Escape closes", async () => {
+    expect(Object.keys(await strokes()).sort()).toEqual(["Alabama", "Alaska"]);
+    await page.focus("#before");
+    await page.keyboard.press("Tab");
+    expect(await focused()).toContain("Series: 2 of 5");
+    await page.keyboard.press("Enter");
+    expect(await panelHidden()).toBe(false);
+    expect(await focused()).toBe("box:Alabama");
+    // Under its button, and painted.
+    const [btn, panel] = await Promise.all([
+      page.$eval(".figure-series-button", (b) => b.getBoundingClientRect().toJSON()),
+      page.$eval(".figure-series-panel", (p) => p.getBoundingClientRect().toJSON()),
+    ]);
+    expect(panel.top).toBeGreaterThanOrEqual(btn.bottom);
+    expect(panel.height).toBeGreaterThan(40);
+    // Tab past Reset and the two drawn boxes to Arizona.
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    expect(await focused()).toBe("box:Arizona");
+    await page.keyboard.press("Space");
+    expect(Object.keys(await strokes()).sort()).toEqual(["Alabama", "Alaska", "Arizona"]);
+    expect(await focused()).toBe("box:Arizona");
+    await page.keyboard.press("Escape");
+    expect(await panelHidden()).toBe(true);
+    expect(await focused()).toContain("Series: 3 of 5");
+  });
+
+  it("a resize keeps the picks and their colours", async () => {
+    const before = await strokes();
+    expect(Object.keys(before).sort()).toEqual(["Alabama", "Alaska", "Arizona"]);
+    const firstPath = () => page.$eval('#chart .figure-canvas g[aria-label="line"] path[data-series]', (p) => p.getAttribute("d"));
+    const d = await firstPath();
+    await page.$eval("#chart", (el) => { (el as HTMLElement).style.width = "560px"; });
+    await page.waitForFunction((old) => {
+      const p = document.querySelector('#chart .figure-canvas g[aria-label="line"] path[data-series]');
+      return p != null && p.getAttribute("d") !== old;
+    }, d);
+    expect(await strokes()).toEqual(before);
+  });
+});

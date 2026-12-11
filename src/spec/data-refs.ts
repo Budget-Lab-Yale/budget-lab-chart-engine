@@ -28,6 +28,8 @@ export interface KeyRef {
   single?: boolean;
   /** columnValue only: the data column the keys name values of. */
   column?: string;
+  /** series only: an error only when NO key is in the data (a key the data lacks is skipped). */
+  some?: boolean;
 }
 
 export interface KeyRefRule {
@@ -203,6 +205,23 @@ export const DATA_KEY_REFERENCES: readonly KeyRefRule[] = [
           : [],
       ),
   },
+  {
+    // spec/controls.ts seriesPicks: a series picker draws its `default`'s series that the data has.
+    field: "controls[].default (series)", domain: "series",
+    refs: (s) => each(s.controls, (c, i) => (c.kind === "series" ? list(`controls[${i}].default`, c.default) : [])),
+  },
+  {
+    // A preset draws the series of its list that the data has and skips the rest (a list shared by
+    // several figures may name a series one of them lacks), so it is an error only when it has none.
+    field: "controls[].presets[].series", domain: "series",
+    refs: (s) =>
+      each(s.controls, (c, i) =>
+        c.kind === "series"
+          ? each(c.presets, (p, pi) => [{ where: `controls[${i}].presets[${pi}].series`, keys: p.series, some: true }])
+          : [],
+      ),
+  },
+  { field: "series_notes", domain: "series", refs: (s) => list("series_notes", s.series_notes) },
 ];
 
 const sorted = (values: Set<string>): string => JSON.stringify([...values].sort());
@@ -214,6 +233,11 @@ function ruleErrors(rule: KeyRefRule, ref: KeyRef, d: RefDomains): string[] {
     case "series": {
       if (!d.series) return [];
       const unknown = ref.keys.filter((k) => !d.series!.has(k));
+      if (ref.some) {
+        return ref.keys.length && unknown.length === ref.keys.length
+          ? [`${ref.where} names no series in the data: ${named(unknown)} (data series: ${sorted(d.series)})`]
+          : [];
+      }
       return unknown.length
         ? [`${ref.where} names series ${named(unknown)} not found in the data (data series: ${sorted(d.series)})`]
         : [];

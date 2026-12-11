@@ -220,11 +220,35 @@ picks on screen; the export draws the chart under them but no control row. A scr
 
 | field | type | notes |
 |---|---|---|
-| `controls` | array | Each `{kind, id, label, default?}`. `kind` is `menu` or `range`; a chart takes at most one `range`. `id` (letters, digits, `_` and `-`) must differ from every other control's id and from every `title_selectors` key. `label` is the text in front of the control. |
+| `controls` | array | Each `{kind, id, label, default?}`. `kind` is `series`, `menu` or `range`; a chart takes at most one `series` and one `range`. `id` (letters, digits, `_` and `-`) must differ from every other control's id and from every `title_selectors` key. `label` is the text in front of the control (on a `series` picker, the start of its button's text). |
+| `controls[].max` | integer | `series` only: the most series drawn at once, 1 to 8. Default 8. |
+| `controls[].presets` | array | `series` only. Each `{label, series}`: a button in the picker's panel that draws the `series` listed, which must name at least one and at most `max` series. A series the data lacks is skipped; a preset naming no series in the data at all is a validation error (validated with the data). |
 | `controls[].options` | array | `menu` only, at least one. Each `{id, label, column_value?, patch?}`. Option ids must be unique within the menu, and `column_value` may not be empty. |
 | `controls[].options[].patch` | object | `{subtitle?, note?, value_prefix?, value_suffix?, value_format?, color_scale?}`: the spec fields this option replaces while it is chosen. No other key is accepted. `value_format` takes `{decimals?, prefix?, suffix?}`. `color_scale` takes `{type?, hue?, hues?, midpoint?, classes?, breaks?}` (see [Colour scale](#colour-scale-color_scale)) and replaces the chart's `color_scale`, or `map.color_scale` when the map has one. |
 | `controls[].column` | string | `menu` only. A data column. The chart draws only the rows whose cell in it is exactly the chosen option's `column_value`, else its `id`. A blank cell matches no option. The data must have the column, and each option's `column_value` (else `id`) must be a cell in it (validated with the data). |
-| `controls[].default` | string or array | `menu`: the id of the option chosen at first, which must be one of the options; by default the first option. `range`: `[from, to]`, two whole years written as numbers or strings, with `from` not after `to`; by default the span of the data's x years. A bound that is not a year in the data takes the nearest one (see **Range**). |
+| `controls[].default` | string or array | `series` (required): the series drawn at first, at least one and at most `max`, each a series in the data (validated with the data). `menu`: the id of the option chosen at first, which must be one of the options; by default the first option. `range`: `[from, to]`, two whole years written as numbers or strings, with `from` not after `to`; by default the span of the data's x years. A bound that is not a year in the data takes the nearest one (see **Range**). |
+| `series_notes` | object | `{ <series>: "sentence" }`: a sentence added to `note` while that series is drawn, after the note's own text (or a menu option's `patch.note`, which replaces it) and before any [annotation toggle](#annotation-toggles-annotation_toggles) sentences, in the order `series_notes` lists them. A series counts as drawn when the rows the explorer controls leave include it, with or without `controls`; a title selector's filter is not counted. Each key must be a series in the data (validated with the data). |
+
+**Series picker.** `kind: series` picks the series drawn. Its button reads `<label>: <drawn> of
+<offered>` ("Series: 3 of 51") and opens a panel holding the presets, a **Reset** button that returns
+to `default`, and a checkbox per series, named by `series_labels`. With more than 12 series the panel
+also has a box that filters the list by name. Escape, or a press outside the panel, closes it.
+- **Series offered.** The series of the rows the `menu` and `range` controls leave, each once, in
+  `series_order` when it is set (which also filters them), else in the order of the rows.
+- **Rows.** The chart draws only the rows of the series picked. A picked series that is not offered
+  is not drawn; when none of the picks is offered, `default`'s are, and when none of those is, the
+  first series offered.
+- **At most `max`, at least one.** With `max` series drawn the other boxes are disabled, and the
+  panel says "Up to `max` series"; with one drawn, its box is disabled.
+- **Presets.** A preset draws those of its series that are offered, up to `max`, and is disabled
+  when it offers none. It shows as pressed while the series drawn are exactly its own.
+- **Colours.** A picked series takes the first palette colour (blue, amber, violet, green, red, rose,
+  russet, then light blue) that no other drawn series holds, and keeps it while it is drawn, so
+  adding or removing a series repaints no other. Unpicking a series frees its colour for the next
+  pick. Before any pick, `default`'s series hold the palette in `default` order. A series with its
+  own `series_colors` entry, or in a `series_groups` group, keeps that colour. The **Download image**
+  PNG draws the colours on screen.
+- **Title token.** A `{<id>}` token in `title` prints `<drawn> of <offered>`.
 
 **Menu.** A menu is the inline title selector's widget (see [Inline title selector](#inline-title-selector)): a
 boxed label with a caret, opening a list of the options' labels. A `{<id>}` token in `title`
@@ -260,7 +284,7 @@ a filtering title selector as well, it fits the rows of the active selection, no
 
 **Download data** serves the rows the controls leave.
 
-`test/controls-menu-range.test.ts` gates this section.
+`test/controls-menu-range.test.ts` and `test/controls-series.test.ts` gate this section.
 
 ### Axes
 

@@ -265,6 +265,108 @@ body {
   align-items: baseline;
   gap: 6px;
 }
+/* The series picker (live/controls-ui.ts seriesControl): an inline-select button and a panel of
+   presets, a filter box and one checkbox per series, opening under it. */
+.figure-control-series {
+  position: relative;
+}
+.figure-series-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 8px 0 6px;
+  background: var(--tbl-bg);
+  border: 1px solid var(--tbl-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  font-family: var(--tbl-font-sans);
+  font-size: 14px;
+  font-weight: var(--tw-body);
+  color: var(--tbl-text-body);
+}
+.figure-series-panel[hidden] {
+  display: none;
+}
+.figure-series-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 10px 6px;
+}
+.figure-series-preset,
+.figure-series-reset {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--tbl-border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  cursor: pointer;
+}
+.figure-series-preset:hover,
+.figure-series-preset:focus-visible,
+.figure-series-reset:hover,
+.figure-series-reset:focus-visible {
+  border-color: var(--tbl-navy);
+  background: var(--tbl-bg-subtle);
+  outline: none;
+}
+.figure-series-preset[aria-pressed="true"] {
+  border-color: var(--tbl-navy);
+  color: var(--tbl-navy);
+  font-weight: var(--tw-semi);
+}
+.figure-series-preset:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.figure-series-filter {
+  box-sizing: border-box;
+  display: block;
+  width: calc(100% - 20px);
+  margin: 0 10px 6px;
+  padding: 3px 6px;
+  font: inherit;
+  border: 1px solid var(--tbl-border);
+  border-radius: 4px;
+}
+.figure-series-cap {
+  margin: 0 10px 4px;
+  font-size: 12px;
+  color: var(--tbl-text-muted);
+}
+.figure-series-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.figure-series-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px;
+  cursor: pointer;
+}
+.figure-series-option[hidden] {
+  display: none;
+}
+.figure-series-option:hover {
+  background: var(--tbl-bg-subtle);
+  color: var(--tbl-text-heading);
+}
+.figure-series-option input {
+  margin: 0;
+  accent-color: var(--tbl-navy);
+}
+.figure-series-option input:disabled:not(:checked) + span {
+  color: var(--tbl-text-muted);
+}
 
 /* =========================================================================
  * Legend slot + canvas

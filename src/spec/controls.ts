@@ -4,14 +4,17 @@
 // applyControls must not read `state.selections`: the live mount memoises its result on the
 // controls, toggles and series colours only (card-shell.ts viewKey), so a title-selector change
 // keeps it.
-import type { ChartSpec, MenuControl, MenuOption, MenuPatch, RangeControl, XAxisBand, XAxisMarker, PointCallout } from "./types";
+import type { ChartSpec, MenuControl, MenuOption, MenuPatch, RangeControl, SeriesControl, XAxisBand, XAxisMarker, PointCallout } from "./types";
 import type { TidyRow } from "../data/index";
 import type { ViewState } from "./view-state";
-import { resolveColumns } from "./columns";
+import { resolveColumns, SINGLE_SERIES_KEY } from "./columns";
 import { resolveAnnotations } from "./annotations";
 import { parseXValue } from "./parse-time";
 import { ownValue } from "./own-key";
 import { substituteTitleTokens, yearRangeLabel } from "./title";
+import { resolveSeriesGroups } from "./series-groups";
+import { TBL_COLORS, isPaletteName } from "./color-ref";
+import { tokens } from "../theme/tokens";
 
 /** The spec keys a menu option's `patch` may set. */
 export const MENU_PATCH_KEYS = ["subtitle", "note", "value_prefix", "value_suffix", "value_format", "color_scale"] as const;
@@ -25,6 +28,7 @@ export function validateControls(spec: ChartSpec): string[] {
   const errors: string[] = [];
   const firstAt = new Map<string, number>();
   let firstRange: number | undefined;
+  let firstSeries: number | undefined;
   (spec.controls ?? []).forEach((c, i) => {
     const at = `controls[${i}]`;
     const prior = firstAt.get(c.id);
@@ -34,11 +38,33 @@ export function validateControls(spec: ChartSpec): string[] {
       if (firstRange !== undefined) errors.push(`${at}: a chart takes one range control, and controls[${firstRange}] is one`);
       else firstRange = i;
     }
+    if (c.kind === "series") {
+      if (firstSeries !== undefined) errors.push(`${at}: a chart takes one series control, and controls[${firstSeries}] is one`);
+      else firstSeries = i;
+    }
     if (spec.title_selectors && Object.hasOwn(spec.title_selectors, c.id)) {
       errors.push(`${at}.id "${c.id}" is also a title_selectors key`);
     }
     if (c.kind === "range") errors.push(...rangeErrors(spec, c, at));
     else if (c.kind === "menu") errors.push(...menuErrors(c, at));
+    else if (c.kind === "series") errors.push(...seriesErrors(c, at));
+  });
+  return errors;
+}
+
+/** The most series a picker draws at once: its `max`, else 8 (the schema caps `max` at 8). */
+const DEFAULT_SERIES_MAX = 8;
+const seriesMax = (c: SeriesControl): number => c.max ?? DEFAULT_SERIES_MAX;
+
+function seriesErrors(c: SeriesControl, at: string): string[] {
+  const errors: string[] = [];
+  const max = seriesMax(c);
+  const distinct = (list: string[]): number => new Set(list).size;
+  if (!c.default.length) errors.push(`${at}.default names no series: a series picker draws at least one`);
+  if (distinct(c.default) > max) errors.push(`${at}.default names ${distinct(c.default)} series, more than max (${max})`);
+  (c.presets ?? []).forEach((p, pi) => {
+    if (!p.series.length) errors.push(`${at}.presets[${pi}].series names no series`);
+    else if (distinct(p.series) > max) errors.push(`${at}.presets[${pi}].series names ${distinct(p.series)} series, more than max (${max})`);
   });
   return errors;
 }
@@ -77,13 +103,17 @@ function menuErrors(c: MenuControl, at: string): string[] {
   return errors;
 }
 
-/** The spec and rows drawn under `state.controls`. The menus apply first, in `controls` order: each
- *  filters by its `column` and merges its option's `patch`. The range applies last, over the rows
- *  the menus leave (resolveRange): it keeps the rows whose x year lies in it and the x annotations
- *  inside the rows drawn. Each `{<control id>}` token in the title is replaced by the control's pick.
+/** The spec and rows drawn under `state.controls` and `state.seriesColors`. The menus apply first, in
+ *  `controls` order: each filters by its `column` and merges its option's `patch`. The range applies
+ *  next, over the rows the menus leave (resolveRange): it keeps the rows whose x year lies in it and
+ *  the x annotations inside the rows drawn. The series picker applies last, over the rows the menus
+ *  and the range leave (resolveSeriesPicker): it keeps the picked series' rows and merges their
+ *  colours into `series_colors`. Then each `series_notes` sentence of a series in the rows left is
+ *  added to `note`, and each `{<control id>}` token in the title is replaced by the control's pick.
  *  Returns `spec` and `rows` themselves when nothing changes. */
 export function applyControls(spec: ChartSpec, rows: TidyRow[], state: ViewState): { spec: ChartSpec; rows: TidyRow[] } {
-  if (!spec.controls?.length) return { spec, rows };
+  if (!spec.controls?.length && !spec.series_notes) return { spec, rows };
+  const seriesCol = resolveColumns(spec, rows).series;
   const menus = applyMenus(spec, rows, state);
   let s = menus.spec;
   let r = menus.rows;
@@ -93,11 +123,160 @@ export function applyControls(spec: ChartSpec, rows: TidyRow[], state: ViewState
     tokens.set(range.id, yearRangeLabel(range.from, range.to, spec.tooltip_x_format));
     ({ spec: s, rows: r } = applyRange(s, r, range.from, range.to));
   }
+  const picker = pickerOver(spec, seriesCol, r, state);
+  if (picker && seriesCol != null) {
+    tokens.set(picker.id, `${picker.picks.length} of ${picker.series.length}`);
+    const picked = new Set(picker.picks);
+    r = r.filter((row) => picked.has(seriesCell(row, seriesCol)));
+    if (Object.keys(picker.colors).length) {
+      s = { ...s, series_colors: Object.fromEntries([...Object.entries(s.series_colors ?? {}), ...Object.entries(picker.colors)]) };
+    }
+  }
+  s = withSeriesNotes(s, r, seriesCol);
   if (s.title) {
     const title = substituteTitleTokens(s.title, Object.fromEntries(tokens));
     if (title !== s.title) s = { ...s, title };
   }
   return { spec: s, rows: r };
+}
+
+/** A row's series cell as a string ("" when blank or absent). */
+function seriesCell(row: TidyRow, col: string): string {
+  const v = ownValue(row, col);
+  return v == null ? "" : String(v);
+}
+
+/** `spec` with the `series_notes` sentence of each series in `rows` added to `note`, in the order
+ *  `series_notes` lists them, after the note's own text. Without a series column the chart's one
+ *  series is keyed "" (SINGLE_SERIES_KEY). `spec` itself when no sentence is added. */
+function withSeriesNotes(spec: ChartSpec, rows: TidyRow[], seriesCol: string | null): ChartSpec {
+  const notes = spec.series_notes;
+  if (!notes) return spec;
+  const drawn = new Set(seriesCol == null ? (rows.length ? [SINGLE_SERIES_KEY] : []) : rows.map((row) => seriesCell(row, seriesCol)));
+  const sentences = Object.entries(notes)
+    .filter(([series, text]) => drawn.has(series) && typeof text === "string")
+    .map(([, text]) => text.trim())
+    .filter(Boolean);
+  if (!sentences.length) return spec;
+  const own = spec.note?.trim();
+  return { ...spec, note: [...(own ? [own] : []), ...sentences].join(" ") };
+}
+
+/** The palette slots a picked series takes, in slot order: palette names, the seven categorical hues
+ *  and then their light tiers (the order the engine's own palette assigns them, engine/palette.ts
+ *  tblColorScale). */
+export const SERIES_PICK_SLOTS: readonly string[] = [
+  ...tokens.categorical.map((c) => c.key),
+  ...tokens.categorical.map((c) => `${c.key}-light`),
+];
+
+/** A series picker as drawn: the series it offers, the series drawn, and their colours. */
+export interface ResolvedSeriesPicker {
+  id: string;
+  /** The series of the rows the menus and the range leave, each once: `series_order`'s order and
+   *  filter when set, else the order of the rows. A blank series cell is not a series here. */
+  series: string[];
+  /** The series drawn, each one of `series`: the pick's, else `default`'s, else the first series,
+   *  at most `max`. Never empty while `series` is not. */
+  picks: string[];
+  /** The control's `max` (default 8). */
+  max: number;
+  /** Picked series -> palette name, for the picks the picker colours (seriesPickColors). */
+  colors: Record<string, string>;
+}
+
+/** The spec's series picker under `state`, resolved over `rows` (the host's): the one rule both the
+ *  live picker and applyControls read. The series offered are those of the rows the menus and the
+ *  range leave. Null without a series control, on a chart without a series column, or when no row
+ *  has a series. */
+export function resolveSeriesPicker(spec: ChartSpec, rows: TidyRow[], state: ViewState): ResolvedSeriesPicker | null {
+  if (!spec.controls?.some((c) => c.kind === "series")) return null;
+  const seriesCol = resolveColumns(spec, rows).series;
+  let r = applyMenus(spec, rows, state).rows;
+  const range = rangeOver(spec, r, state);
+  if (range) r = applyRange(spec, r, range.from, range.to).rows;
+  return pickerOver(spec, seriesCol, r, state);
+}
+
+/** resolveSeriesPicker over rows the menus and the range have already filtered. */
+function pickerOver(spec: ChartSpec, seriesCol: string | null, rows: TidyRow[], state: ViewState): ResolvedSeriesPicker | null {
+  const c = spec.controls?.find((k): k is SeriesControl => k.kind === "series");
+  if (!c || seriesCol == null) return null;
+  const series = offeredSeries(spec, rows, seriesCol);
+  if (!series.length) return null;
+  const max = seriesMax(c);
+  const picks = seriesPicks(c, series, ownValue(state.controls ?? {}, c.id));
+  const prior = state.seriesColors ?? defaultSeriesColors(spec, c, series);
+  return { id: c.id, series, picks, max, colors: seriesPickColors(spec, series, picks, prior) };
+}
+
+/** The colour map before any pick: `default`'s series in palette slot order, whichever of them the
+ *  rows offer, so a menu or range that hides one default series repaints no other, and an export
+ *  with no view draws what the live card first draws. */
+function defaultSeriesColors(spec: ChartSpec, c: SeriesControl, series: readonly string[]): Record<string, string> {
+  const listed = [...new Set(c.default)].slice(0, seriesMax(c));
+  return seriesPickColors(spec, [...new Set([...series, ...listed])], listed, undefined);
+}
+
+/** Each non-blank series of `rows` once: `series_order` (order and filter) when set, else row order. */
+function offeredSeries(spec: ChartSpec, rows: TidyRow[], seriesCol: string): string[] {
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const s = seriesCell(row, seriesCol);
+    if (s !== "") seen.add(s);
+  }
+  return spec.series_order?.length ? [...new Set(spec.series_order)].filter((s) => seen.has(s)) : [...seen];
+}
+
+/** The series a picker draws (see ResolvedSeriesPicker.picks): `pick` (a list) less any series not
+ *  offered, else the same of `default`, else the first series offered; repeats dropped, at most
+ *  `max`. */
+export function seriesPicks(c: SeriesControl, series: readonly string[], pick: unknown): string[] {
+  const offered = new Set(series);
+  const usable = (v: unknown): string[] =>
+    Array.isArray(v) ? [...new Set(v.filter((s): s is string => typeof s === "string" && offered.has(s)))] : [];
+  const from = usable(pick);
+  const list = from.length ? from : usable(c.default);
+  return (list.length ? list : [series[0]!]).slice(0, seriesMax(c));
+}
+
+/** A colour as a comparable key: a palette name's hex, else the colour as written, lower case. */
+const colorKey = (c: string): string => (isPaletteName(c) ? TBL_COLORS[c]! : c).toLowerCase();
+
+/** Each picked series' colour, as `picks` are drawn (`series`: every series offered, for
+ *  `series_groups` membership). A series with its own `series_colors` entry, or in a `series_groups`
+ *  group, keeps that colour and gets none here. Each other pick keeps its colour in `prior` (the
+ *  view's `seriesColors`) when that is a palette name that no earlier pick or author colour already
+ *  holds, and the rest
+ *  take, in `picks` order, the first slot of SERIES_PICK_SLOTS that no drawn series holds. So with no
+ *  prior map the picks take slots 1, 2, 3, ... in order, and a series keeps its colour for as long as
+ *  it is drawn. */
+export function seriesPickColors(
+  spec: ChartSpec,
+  series: readonly string[],
+  picks: readonly string[],
+  prior: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  const grouped = resolveSeriesGroups(spec, series);
+  const own = (s: string): string | undefined => ownValue(spec.series_colors, s);
+  const free = picks.filter((s) => own(s) === undefined && !grouped.has(s));
+  const taken = new Set(picks.map(own).filter((v): v is string => typeof v === "string").map(colorKey));
+  const out = new Map<string, string>();
+  for (const s of free) {
+    const c = ownValue(prior, s);
+    if (typeof c === "string" && isPaletteName(c) && !taken.has(colorKey(c))) {
+      out.set(s, c);
+      taken.add(colorKey(c));
+    }
+  }
+  for (const s of free) {
+    if (out.has(s)) continue;
+    const slot = SERIES_PICK_SLOTS.find((name) => !taken.has(colorKey(name))) ?? SERIES_PICK_SLOTS[0]!;
+    out.set(s, slot);
+    taken.add(colorKey(slot));
+  }
+  // In `picks` order; entries, so a series named `__proto__` is an ordinary key.
+  return Object.fromEntries(free.map((s) => [s, out.get(s)!]));
 }
 
 /** The menus applied in `controls` order: the rows each option's `column` keeps, the spec with each
