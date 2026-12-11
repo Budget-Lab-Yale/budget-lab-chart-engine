@@ -15,6 +15,7 @@ import {
   BAR_MARK, DOT_MARK, PLOT_MIDDLE,
 } from "./helpers/hover-harness";
 import { CROSSHAIR_HIT_SELECTOR } from "../src/engine/crosshair";
+import { mountChart } from "../src/engine/render-live";
 import type { BandHoverCtx } from "../src/engine/crosshair";
 import type { HoverCtx } from "../src/spec/hooks";
 import type { ChartSpec } from "../src/spec/types";
@@ -276,6 +277,45 @@ describe("B2: a title-selector reselect redraw hides the card and sends onHover(
       expect(m.container.querySelector(sel), "precondition: the reselect redrew").not.toBe(m.svgs[0]);
       expect(cardShown(), "the card survived the reselect").toBe(false);
       expect(hovers.slice(before), "onHover after the reselect").toEqual([null]);
+    });
+  }
+});
+
+describe("a controls or annotation_toggles change ends a hover and fires reselect (CONFIG-SPEC Hover / Render rows)", () => {
+  const SPEC = {
+    ...stackedSpec(false),
+    annotations: { xAxis: [{ x: "A", label: "Marker", toggle: "g" }] },
+    annotation_toggles: [{ id: "g", label: "Marker" }],
+    controls: [{ kind: "menu", id: "m", label: "Units", options: [{ id: "a", label: "Count" }, { id: "b", label: "Dollars", patch: { value_prefix: "$" } }] }],
+  } as unknown as ChartSpec;
+  const cases: Array<[string, (c: HTMLElement) => void]> = [
+    ["a menu pick", (c) => {
+      c.querySelector<HTMLButtonElement>(".figure-control .inline-select")!.click();
+      c.querySelector<HTMLLIElement>('.figure-control ul.inline-select-popover li[data-id="b"]')!.click();
+    }],
+    ["a checkbox click", (c) => c.querySelector<HTMLButtonElement>("button.tbl-toggle")!.click()],
+  ];
+  for (const [name, act] of cases) {
+    it(name, () => {
+      const hovers: Array<HoverCtx | null> = [];
+      const phases: string[] = [];
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      mountChart(container, {
+        spec: SPEC, rows: stackedRows(false), width: 720, height: 400,
+        onHover: (c) => { hovers.push(c); }, onRender: (r) => { phases.push(r.phase); },
+      });
+      const svg = container.querySelector<SVGSVGElement>(".figure-canvas svg")!;
+      mockRect1to1(svg);
+      hoverFirstMark(svg, BAR_MARK);
+      expect(cardShown(), "precondition: the hover shows the card").toBe(true);
+      const before = hovers.length;
+      phases.length = 0;
+      act(container);
+      expect(container.querySelector(".figure-canvas svg"), "precondition: the change redrew").not.toBe(svg);
+      expect(cardShown(), "the card survived the change").toBe(false);
+      expect(hovers.slice(before)).toEqual([null]);
+      expect(phases).toEqual(["reselect"]);
     });
   }
 });

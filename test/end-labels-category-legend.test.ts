@@ -357,7 +357,7 @@ describe("end_labels under a series picker", () => {
     const menu = (pick: string) =>
       spec({
         ...LINE,
-        controls: [{ kind: "menu", id: "m", label: "Area", column: "series", default: pick, options: [{ id: "United States" }, { id: "VT" }] }],
+        controls: [{ kind: "menu", id: "m", label: "Area", column: "series", default: pick, options: [{ id: "United States", label: "United States" }, { id: "VT", label: "Vermont" }] }],
       });
     const us = live(menu("United States"));
     const vt = live(menu("VT"));
