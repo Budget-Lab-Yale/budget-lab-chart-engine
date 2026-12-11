@@ -120,13 +120,20 @@ describe("a cluster of xAxis labels takes one side, in line order", () => {
     expect(ls.map((l) => l.dy)).toEqual([4.5, 17.5, 30.5]);
   });
 
-  it("a cluster round 1 already laid out on one side in line order is left as it was", () => {
-    // The default export frame: all three right of their lines, rows in line order (round 1's
-    // greedy stagger), so nothing about it is re-placed.
+  it("a cluster the greedy pass already lays out in line order is placed as a set too", () => {
+    // The default export (a 920 px chart). Round 1 kept its greedy layout here: right of the lines,
+    // CARES on one line, the other two wrapped, five rows. As a set, three rows on the left on one
+    // line each cost less.
     const ls = byLine(labels(buildExportSvg(LAWS_EDGE, ROWS), LAW_RE));
-    expect(ls.map((l) => l.anchor)).toEqual(["start", "start", "start"]);
-    expect(ls.map((l) => l.lines.length)).toEqual([1, 2, 2]);
-    expect(ls.map((l) => l.dy)).toEqual([4.5, 17.5, 43.5]);
+    expect(ls.map((l) => l.anchor)).toEqual(["end", "end", "end"]);
+    expect(ls.map((l) => l.lines.length)).toEqual([1, 1, 1]);
+    expect(ls.map((l) => l.dy)).toEqual([4.5, 17.5, 30.5]);
+  });
+
+  it("no jump at 915/920 px: both widths give the same layout", () => {
+    const shape = (w: number) =>
+      byLine(labels(renderChart(LAWS_EDGE, ROWS, { width: w, height: 400, document }).svg, LAW_RE)).map((l) => [l.anchor, l.dy, l.lines.length]);
+    expect(shape(920)).toEqual(shape(915));
   });
 
   for (const own of [{ labelSide: "right" }, { labelDx: 4 }]) {
@@ -150,6 +157,29 @@ describe("a cluster of xAxis labels takes one side, in line order", () => {
   it("at 900 px the cluster of three takes the left", () => {
     const ls = byLine(labels(renderChart(LAWS_EDGE, ROWS, { width: 900, height: 400, document }).svg, LAW_RE));
     expect(ls.map((l) => l.anchor)).toEqual(["end", "end", "end"]);
+  });
+});
+
+describe("an author's multi-line label outside a cluster", () => {
+  it("reserves one stagger row per line, so the next label sits below both", () => {
+    const rows = [0, 25, 50, 75, 100].map((x) => ({ time: String(x), value: String(x) })) as unknown as TidyRow[];
+    const spec = {
+      chartType: "line",
+      title: "t",
+      xAxisType: "numeric",
+      columns: { x: "time", value: "value" },
+      annotations: {
+        xAxis: [
+          { x: "40", label: "Tax Cuts and\nJobs Act", labelSide: "right" },
+          { x: "45", label: "Next law", labelSide: "right" },
+        ],
+      },
+    } as unknown as ChartSpec;
+    const ls = labels(renderChart(spec, rows, { width: 720, height: 400, document }).svg, /^(Tax|Next)/);
+    const tcja = ls.find((l) => l.text.startsWith("Tax"))!;
+    const next = ls.find((l) => l.text.startsWith("Next"))!;
+    expect(tcja.lines).toEqual(["Tax Cuts and", "Jobs Act"]);
+    expect(next.dy).toBe(tcja.dy + 26);
   });
 });
 
@@ -246,6 +276,70 @@ describe("placeLabelCluster", () => {
     const out = placeLabelCluster(members, ctx(420, members, 200))!;
     expect(out[0]!.fit.anchor).toBe("start");
     expect(out[0]!.fit.lines).toBe(2);
+  });
+
+  it("rows trade against crossings: three rows on the left beat two rows crossing eight lines", () => {
+    const members = [
+      { marker: 0, px: 300, text: "Alpha act" },
+      { marker: 1, px: 312, text: "Beta act" },
+    ];
+    const extra = [330, 340, 350, 360].map((px, i) => ({ marker: 10 + i, px }));
+    // Row 0 is taken left of 300 (say, by a yAxis label).
+    const free = (row: number, iv: [number, number]) => row !== 0 || iv[0] >= 300;
+    const out = placeLabelCluster(members, { ...ctx(900, members), lines: [...members, ...extra], free })!;
+    expect(out.map((p) => p.fit.anchor)).toEqual(["end", "end"]);
+    expect(out.map((p) => p.row)).toEqual([1, 2]);
+    // Without the four extra lines the right side's two rows win.
+    const plain = placeLabelCluster(members, { ...ctx(900, members), free })!;
+    expect(plain.map((p) => p.fit.anchor)).toEqual(["start", "start"]);
+    expect(plain.map((p) => p.row)).toEqual([0, 1]);
+  });
+
+  it("wraps trade against rows: wrapping one label saves a row", () => {
+    // CARES on one line covers both short labels, a staircase of three rows. Wrapped it ends
+    // before them: CARES takes rows 0-1 and the two short labels rows 0 and 1.
+    const members = [
+      { marker: 0, px: 100, text: "CARES Act and related relief" },
+      { marker: 1, px: 200, text: "Bbbb law" },
+      { marker: 2, px: 250, text: "Cccc law" },
+    ];
+    const out = placeLabelCluster(members, ctx(900, members))!;
+    expect(out.map((p) => p.fit.anchor)).toEqual(["start", "start", "start"]);
+    expect(out.map((p) => p.fit.lines)).toEqual([2, 1, 1]);
+    expect(out.map((p) => p.row)).toEqual([0, 0, 1]);
+  });
+
+  it("the row-depth tie-break never outweighs the right side's preference", () => {
+    // Twelve short labels 50 px apart, none colliding. Right of the lines, row 0 is taken over every
+    // label, so all twelve sit on row 1; left of them only the first is pushed to row 1. Both take
+    // two rows; the right is cheaper by the left side's cost, though its labels sit far lower.
+    const members = Array.from({ length: 12 }, (_, i) => ({ marker: i, px: 100 + 50 * i, text: `L${i}` }));
+    const free = (row: number, iv: [number, number]) => row !== 0 || ((iv[0] - 4) % 50 !== 0 && iv[1] !== 96);
+    const out = placeLabelCluster(members, { ...ctx(900, members), free })!;
+    expect(new Set(out.map((p) => p.fit.anchor))).toEqual(new Set(["start"]));
+    expect(new Set(out.map((p) => p.row))).toEqual(new Set([1]));
+  });
+
+  it("an author's multi-line label takes one row per line, as wide as its widest line", () => {
+    const members = [
+      { marker: 0, px: 300, text: "Tax Cuts and Jobs\nAct of 2017" },
+      { marker: 1, px: 320, text: "Next law" },
+    ];
+    const out = placeLabelCluster(members, ctx(900, members))!;
+    expect(out[0]!.fit).toMatchObject({ text: "Tax Cuts and Jobs\nAct of 2017", lines: 2 });
+    expect(out[0]!.fit.width).toBeLessThan("Tax Cuts and Jobs Act of 2017".length * 6.2);
+    expect(out[1]!.row).toBe(2);
+  });
+
+  it("a cluster of more than six labels is never put on both sides", () => {
+    // As in "mixes sides only when no one-side layout fits": the first label cannot go left, the
+    // last cannot go right. Six labels mix sides; seven fall back (null).
+    const row = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ marker: i, px: i === n - 1 ? 1000 - 30 : 50 + 40 * i, text: `Law ${i}` }));
+    const six = row(6);
+    expect(new Set(placeLabelCluster(six, ctx(1000, six, 40))!.map((p) => p.fit.anchor)).size).toBe(2);
+    const seven = row(7);
+    expect(placeLabelCluster(seven, ctx(1000, seven, 40))).toBeNull();
   });
 
   it("returns null when nothing fits, so the caller keeps round 1's placement", () => {

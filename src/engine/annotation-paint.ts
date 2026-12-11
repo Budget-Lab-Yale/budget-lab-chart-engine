@@ -114,7 +114,8 @@ export function fitMarkerLabel(
 ): MarkerLabelFit | null {
   if (insideSvg(labelSpan(px, edgeLabelWidth(text), anchor, dx), svgWidth)) return null;
   const lines = wrapMarkerLabel(text);
-  // `lines` counts the wrap's lines only; an author's "\n" label is one unit (see wrapMarkerLabel).
+  // An author's "\n" label is never re-wrapped (see wrapMarkerLabel), but it draws, and the
+  // stagger reserves, one row per line: `lines` counts the lines drawn.
   // `edge` decides placement against the svg; `width` (conservative) is what the stagger reserves.
   const edge = Math.max(...lines.map(edgeLabelWidth));
   const width = Math.max(...lines.map(annotationLabelWidth));
@@ -131,7 +132,8 @@ export function fitMarkerLabel(
     else if (right) [a, d] = ["end", svgWidth - FRAME_LABEL_EDGE_PAD - px];
     else [a, d] = ["start", FRAME_LABEL_EDGE_PAD - px];
   }
-  return { text: lines.join("\n"), lines: lines.length, anchor: a, dx: d, width };
+  const drawn = lines.join("\n");
+  return { text: drawn, lines: drawn.split("\n").length, anchor: a, dx: d, width };
 }
 
 /**
@@ -189,17 +191,18 @@ export interface ClusterContext {
 /** Above this many labels a cluster is not enumerated label by label (see placeLabelCluster). */
 const CLUSTER_ENUMERATION_MAX = 6;
 
-/** Cost weights. A row is the dearest (a layout one row shorter wins over one wrap fewer); a wrap
- *  costs more than crossing a line, which a label's halo masks; the left side costs a little, so
- *  that of two equal layouts the labels keep the right of their lines, the default. In a mixed
- *  layout each change of side between neighbours costs more than two rows. */
+/** Cost weights, summed (CONFIG-SPEC states them). A row is the dearest (a layout one row shorter
+ *  wins over one wrap fewer); a wrap costs more than crossing a line, which a label's halo masks,
+ *  but enough crossings outweigh a row; the left side costs a little, so that of two otherwise
+ *  equal layouts the labels keep the right of their lines, the default. In a mixed layout each
+ *  change of side between neighbours costs more than two rows. Between layouts of EQUAL cost, the
+ *  one whose labels sit higher (the smaller sum of their rows) wins: a tie-break, never weighed
+ *  against the cost. */
 const COST_ROW = 10;
 const COST_WRAP = 6;
 const COST_CROSS = 3;
 const COST_LEFT = 1;
 const COST_SWITCH = 25;
-/** Breaks ties between layouts of equal height toward labels that sit higher. */
-const COST_ROW_DEPTH = 0.1;
 
 interface ClusterForm {
   lines: string[];
@@ -210,7 +213,9 @@ interface ClusterForm {
 }
 
 function clusterForms(text: string): ClusterForm[] {
-  const one: ClusterForm = { lines: [text], box: annotationLabelWidth(text), edge: edgeLabelWidth(text) };
+  // An author's "\n" label draws one line per break, so it takes that many rows, as wide as its
+  // widest line (both width functions measure the widest line). It is never re-wrapped.
+  const one: ClusterForm = { lines: text.split("\n"), box: annotationLabelWidth(text), edge: edgeLabelWidth(text) };
   const wrapped = wrapMarkerLabel(text);
   if (wrapped.length < 2) return [one];
   return [
@@ -241,7 +246,7 @@ export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: Clus
   const rightLimit = ctx.svgWidth - FRAME_LABEL_EDGE_PAD;
 
   type Side = "start" | "end";
-  type Layout = { cost: number; out: ClusterLabelPlacement[] };
+  type Layout = { cost: number; depth: number; out: ClusterLabelPlacement[] };
   const evaluate = (sides: Side[], pick: number[]): Layout | null => {
     const placed: Array<{ iv: [number, number]; row: number; lines: number }> = [];
     const out: ClusterLabelPlacement[] = [];
@@ -267,7 +272,7 @@ export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: Clus
       while (!rowsFree(row)) row++;
       placed.push({ iv, row, lines });
       bottom = Math.max(bottom, row + lines);
-      if (lines > 1) wraps++;
+      if (pick[i]! > 0) wraps++;
       depth += row;
       for (const m of ctx.lines) if (m.marker !== l.marker && m.px > el && m.px < er) crossings++;
       const text = f.lines.join("\n");
@@ -276,9 +281,8 @@ export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: Clus
     let switches = 0;
     for (let i = 1; i < n; i++) if (sides[i] !== sides[i - 1]) switches++;
     const lefts = sides.every((s) => s === "end") ? 1 : 0;
-    const cost =
-      COST_ROW * bottom + COST_WRAP * wraps + COST_CROSS * crossings + COST_LEFT * lefts + COST_SWITCH * switches + COST_ROW_DEPTH * depth;
-    return { cost, out };
+    const cost = COST_ROW * bottom + COST_WRAP * wraps + COST_CROSS * crossings + COST_LEFT * lefts + COST_SWITCH * switches;
+    return { cost, depth, out };
   };
 
   // Every combination of one-line / wrapped forms, or for a large cluster all-one-line and
@@ -302,7 +306,7 @@ export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: Clus
     for (const sides of sideSets)
       for (const pick of picks) {
         const lay = evaluate(sides, pick);
-        if (lay && (!win || lay.cost < win.cost)) win = lay;
+        if (lay && (!win || lay.cost < win.cost || (lay.cost === win.cost && lay.depth < win.depth))) win = lay;
       }
     return win;
   };
@@ -313,25 +317,6 @@ export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: Clus
   const mixed: Side[][] = [];
   for (let mask = 1; mask < (1 << n) - 1; mask++) mixed.push(labels.map((_, i) => ((mask >> i) & 1 ? "end" : "start")));
   return best(mixed)?.out ?? null;
-}
-
-/**
- * Whether a cluster's labels, as placed (`labels` in the order of their lines), already read in
- * line order: all on one side of their lines, and no label on a row above an earlier label it would
- * collide with. Such a cluster keeps its placement.
- */
-export function clusterReadsInOrder(
-  labels: ReadonlyArray<{ anchor: "start" | "middle" | "end"; row: number; lines: number; iv: [number, number] }>,
-  hit: (a: [number, number], b: [number, number]) => boolean,
-): boolean {
-  if (new Set(labels.map((l) => l.anchor)).size > 1) return false;
-  for (let j = 1; j < labels.length; j++)
-    for (let i = 0; i < j; i++) {
-      const a = labels[i]!;
-      const b = labels[j]!;
-      if (hit(a.iv, b.iv) && b.row < a.row + a.lines) return false;
-    }
-  return true;
 }
 
 /**

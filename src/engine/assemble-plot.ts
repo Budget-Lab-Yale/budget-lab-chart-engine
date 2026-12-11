@@ -38,7 +38,7 @@ import {
 } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutPlacement, textBox, placeLabelCluster, clusterReadsInOrder, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutPlacement, textBox, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -596,7 +596,7 @@ export function assemblePlot({
       iv: Iv;
       lines: number;
       wrapped?: { iv: Iv; fit: MarkerLabelFit; marker: number };
-      cluster?: ClusterLabel & { anchor: "start" | "middle" | "end" };
+      cluster?: ClusterLabel;
     };
     const labels: L[] = [];
     ann.bands.forEach((b, i) => {
@@ -638,10 +638,11 @@ export function assemblePlot({
       const engineSide = m.labelSide == null && m.labelDx == null;
       labels.push({
         id: `m${i}`,
-        iv: ivOf(fit?.anchor ?? anchor, fit?.dx ?? dx, fit?.width ?? m.label.length * LABEL_CHAR_PX),
-        lines: fit?.lines ?? 1,
+        // An author's "\n" label takes one row per line, as wide as its widest line.
+        iv: ivOf(fit?.anchor ?? anchor, fit?.dx ?? dx, fit?.width ?? Math.max(...m.label.split("\n").map((s) => s.length)) * LABEL_CHAR_PX),
+        lines: fit?.lines ?? m.label.split("\n").length,
         ...(wrapped ? { wrapped: { iv: ivOf(anchor, dx, wrapped.width), fit: wrapped, marker: i } } : {}),
-        ...(engineSide ? { cluster: { marker: i, px, text: m.label, anchor: fit?.anchor ?? anchor } } : {}),
+        ...(engineSide ? { cluster: { marker: i, px, text: m.label } } : {}),
       });
     });
     labels.sort((a, b) => a.iv[0] - b.iv[0]);
@@ -718,9 +719,8 @@ export function assemblePlot({
     stagger([]);
     // xAxis labels close enough to interact form clusters: two labels interact when, on one line
     // and on the same side of their lines, they would collide, or when they collide as placed
-    // above. A cluster that does not read in line order (all on one side, rows in line order) is
-    // placed again as a set. Labels with nothing near them, and clusters that already read in
-    // order, keep the placement above.
+    // above. Every cluster of two or more is placed again as a set; a label with nothing near it
+    // keeps the placement above.
     const loose = labels.flatMap((l) => (l.cluster ? [l.cluster] : [])).sort((a, b) => a.px - b.px || a.marker - b.marker);
     if (loose.length > 1) {
       const parent = loose.map((_, i) => i);
@@ -738,15 +738,8 @@ export function assemblePlot({
         }
       const groups = new Map<number, typeof loose>();
       loose.forEach((m, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), m]));
-      const unordered = [...groups.values()].filter(
-        (c) =>
-          c.length > 1 &&
-          !clusterReadsInOrder(
-            c.map((m) => ({ anchor: markerLabelFit.get(m.marker)?.anchor ?? m.anchor, ...landed.get(`m${m.marker}`)! })),
-            hit,
-          ),
-      );
-      if (unordered.length) stagger(unordered.map((c) => c.map(({ marker, px, text }) => ({ marker, px, text }))));
+      const clusters = [...groups.values()].filter((c) => c.length > 1);
+      if (clusters.length) stagger(clusters);
     }
   }
 
