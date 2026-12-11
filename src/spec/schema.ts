@@ -513,6 +513,7 @@ const MENU_CONTROL = {
       },
     },
     column: { type: "string", minLength: 1 },
+    placement: { enum: ["row", "title"] },
   },
 } as const;
 

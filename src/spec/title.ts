@@ -26,10 +26,11 @@ const TOKEN_RE = /\{([A-Za-z0-9_-]+)\}/g;
 
 /** Split `title` into text/token segments. Only `{key}` sequences whose `key` is a property of
  *  `selectors` become `{kind:"token"}` segments — an absent or empty `selectors` (or a
- *  syntactically matching but unregistered key) leaves the corresponding text literal. */
+ *  syntactically matching but unregistered key) leaves the corresponding text literal. Only the
+ *  keys are read, so the live header passes its title menus' keys here too. */
 export function parseTitleTokens(
   title: string,
-  selectors: Record<string, TitleSelector> | undefined,
+  selectors: Record<string, unknown> | undefined,
 ): TitleSegment[] {
   if (!selectors || !Object.keys(selectors).length) return [{ kind: "text", text: title }];
 

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 //
-// `annotation_toggles`: checkbox groups that show or hide the bands, xAxis lines and point callouts
+// `annotation_toggles`: switch groups that show or hide the bands, xAxis lines and point callouts
 // whose `toggle` names them, and add a group's `note` sentence while it is checked. applyToggles
 // (src/spec/annotation-toggles.ts) is the pure part, run by applyViewState for the live card and the
-// PNG export alike; the checkboxes are src/engine/live/toggles-ui.ts.
+// PNG export alike; the chips are src/engine/live/toggles-ui.ts.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -208,13 +208,13 @@ describe("validateAnnotationToggles", () => {
 });
 
 describe("the live checkboxes", () => {
-  it("one checkbox per group, in group order, with the group's label and its checked state", () => {
+  it("one switch per group, in group order, with the group's label and its checked state", () => {
     const c = mount(SPEC);
     const row = c.querySelector(".figure-controls")!;
     const bs = boxes(c);
     expect(bs.map((b) => b.textContent)).toEqual(["Changes in law", "Recessions"]);
     expect(bs.every((b) => row.contains(b))).toBe(true);
-    expect(bs.map((b) => b.getAttribute("role"))).toEqual(["checkbox", "checkbox"]);
+    expect(bs.map((b) => b.getAttribute("role"))).toEqual(["switch", "switch"]);
     expect(bs.map((b) => b.tagName)).toEqual(["BUTTON", "BUTTON"]);
     expect(bs.map((b) => b.type)).toEqual(["button", "button"]);
     // default: false starts unchecked; an unset default starts checked.
@@ -234,11 +234,12 @@ describe("the live checkboxes", () => {
     box(c, "Recessions").click();
     expect(box(c, "Recessions").getAttribute("aria-checked")).toBe("true");
     expect(plot(c)).toContain("Dot-com");
-    expect(legend(c)).toContain("Great Recession");
+    // On screen the chip stands for the group's legend rows (test/annotation-toggle-chips.test.ts).
+    expect(legend(c)).not.toContain("Great Recession");
     expect(keyed(c)).toContain("Great Recession");
     expect(plot(c)).toContain("EGTRRA");
     expect(plot(c)).toContain("Peak refunds");
-    expect(legend(c)).toContain("JGTRRA key");
+    expect(legend(c)).not.toContain("JGTRRA key");
 
     box(c, "Changes in law").click();
     expect(box(c, "Changes in law").getAttribute("aria-checked")).toBe("false");

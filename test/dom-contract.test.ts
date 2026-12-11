@@ -460,7 +460,7 @@ describe("DOM contract: inline-select*", () => {
 });
 
 describe("DOM contract: annotation toggles", () => {
-  it("figure-controls holds div.tbl-toggles of button.tbl-toggle[role=checkbox][aria-checked], each with span.tbl-toggle-box and span.tbl-toggle-label", () => {
+  it("figure-controls holds div.tbl-toggles of button.tbl-toggle[role=switch][aria-checked], each with span.tbl-toggle-swatch and span.tbl-toggle-label", () => {
     const c = mountLine({}, {
       annotations: { bands: [{ start: "2020-03-01", end: "2020-06-01", label: "Downturn", toggle: "rec" }] },
       annotation_toggles: [{ id: "rec", label: "Recessions", default: false }],
@@ -468,16 +468,16 @@ describe("DOM contract: annotation toggles", () => {
     const row = el(c, "div", "figure-controls")!;
     const wrap = el(row, "div", "tbl-toggles")!;
     const btn = el(wrap, "button", "tbl-toggle")!;
-    expect(btn.getAttribute("role")).toBe("checkbox");
+    expect(btn.getAttribute("role")).toBe("switch");
     expect(btn.getAttribute("aria-checked")).toBe("false");
-    expect(el(btn, "span", "tbl-toggle-box")).not.toBeNull();
+    expect(el(btn, "span", "tbl-toggle-swatch")).not.toBeNull();
     expect(el(btn, "span", "tbl-toggle-label")!.textContent).toBe("Recessions");
     (btn as HTMLButtonElement).click();
     expect(btn.getAttribute("aria-checked")).toBe("true");
   });
   it("a chart without annotation_toggles has none of them", () => {
     const c = mountLine();
-    for (const k of ["figure-controls", "tbl-toggles", "tbl-toggle", "tbl-toggle-box", "tbl-toggle-label"]) {
+    for (const k of ["figure-controls", "tbl-toggles", "tbl-toggle", "tbl-toggle-swatch", "tbl-toggle-label"]) {
       expect(c.querySelector(`.${k}`), k).toBeNull();
     }
   });

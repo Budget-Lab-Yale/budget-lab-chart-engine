@@ -8,7 +8,7 @@
 //   tbl-tooltip-label / tbl-tooltip-value,
 //   inline-select-wrap / inline-select / inline-select-caret / inline-select-popover (title
 //   selector widget), figure-controls / figure-control (explorer controls),
-//   tbl-toggles / tbl-toggle / tbl-toggle-box (annotation_toggles checkboxes).
+//   tbl-toggles / tbl-toggle / tbl-toggle-swatch / tbl-toggle-label (annotation_toggles chips).
 // Base font/color variables and body defaults are included so the standalone HTML
 // renders correctly without any external stylesheet.
 // Intentionally omitted: scroll wrapper, y-axis overlay, downloads,
@@ -179,79 +179,23 @@ body {
   font-weight: var(--tw-semi);
 }
 
-/* annotation_toggles checkboxes (live/toggles-ui.ts), in the figure-controls row: one
-   <button role="checkbox"> per group, typed and padded as a legend item, with a drawn box that
-   fills navy and shows a tick while aria-checked is true. Screen only. */
-.tbl-toggles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  margin: 4px 0 2px -6px;
-}
-.tbl-toggle {
-  appearance: none;
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  padding: 4px 8px 3px 6px;
-  margin: 0;
-  font: var(--tw-body) 12px/1.2 var(--tbl-font-sans-compact, var(--tbl-font-sans));
-  color: var(--tbl-text-body);
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-.tbl-toggle:hover,
-.tbl-toggle:focus-visible {
-  background: var(--tbl-bg-subtle);
-  color: var(--tbl-text-heading);
-  outline: none;
-}
-.tbl-toggle:focus-visible .tbl-toggle-box {
-  box-shadow: 0 0 0 2px var(--tbl-bg), 0 0 0 3px var(--tbl-navy);
-}
-.tbl-toggle-box {
-  position: relative;
-  flex: none;
-  width: 12px;
-  height: 12px;
-  box-sizing: border-box;
-  border: 1.5px solid var(--tbl-text-muted);
-  border-radius: 2px;
-  background: var(--tbl-bg);
-}
-.tbl-toggle[aria-checked="true"] .tbl-toggle-box {
-  border-color: var(--tbl-navy);
-  background: var(--tbl-navy);
-}
-.tbl-toggle[aria-checked="true"] .tbl-toggle-box::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 0.5px;
-  width: 3px;
-  height: 6px;
-  border: solid var(--tbl-bg);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-
-/* Explorer controls (spec controls) in the card's control row: each a muted label, then one or
-   two inline-select widgets set in body text rather than the title's. */
+/* The control row (live/control-row.ts): the explorer controls (live/controls-ui.ts), then the
+   annotation_toggles chips (live/toggles-ui.ts). One system: every control is a 28px box with a 1px
+   border and a 6px radius, set in Figtree 13px; a selector is headed by a muted semibold label. The
+   row wraps between controls, and the chips wrap among themselves. Screen only. */
 .figure-controls {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 20px;
+  align-items: center;
+  gap: 8px 16px;
   margin: 0 0 10px;
+  font-family: var(--tbl-font-sans);
 }
 .figure-control {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--tbl-text-heading);
 }
 .figure-control-label,
@@ -260,6 +204,74 @@ body {
   font-weight: var(--tw-semi);
   color: var(--tbl-text-muted);
 }
+.figure-controls .inline-select,
+.tbl-toggle {
+  box-sizing: border-box;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--tbl-border);
+  border-radius: 6px;
+  background: var(--tbl-bg);
+  font: var(--tw-body) 13px/1 var(--tbl-font-sans);
+  letter-spacing: normal;
+  color: var(--tbl-text-heading);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.figure-controls .inline-select:hover,
+.figure-controls .inline-select:focus-visible,
+.figure-controls .inline-select[aria-expanded="true"],
+.tbl-toggle:hover,
+.tbl-toggle:focus-visible {
+  border-color: var(--tbl-navy);
+  border-style: solid;
+  background: var(--tbl-bg-subtle);
+  outline: none;
+}
+.figure-controls .inline-select-caret {
+  margin-left: 0;
+}
+/* The chips: a switch per group, its legend swatch then its label. On: a filled box with the swatch
+   in colour. Off: a hollow dashed box, the swatch faded to grey and the label muted. */
+.tbl-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tbl-toggle {
+  appearance: none;
+}
+.tbl-toggle[aria-checked="true"] {
+  border-color: var(--tbl-grey-50);
+  background: var(--tbl-bg-subtle);
+}
+.tbl-toggle[aria-checked="false"] {
+  border-style: dashed;
+  border-color: var(--tbl-grey-50);
+  background: transparent;
+  color: var(--tbl-text-muted);
+}
+.tbl-toggle-swatch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-width: ${ICON_BOX}px;
+  height: ${ICON_BOX}px;
+}
+.tbl-toggle-swatch svg {
+  display: block;
+}
+.tbl-toggle[aria-checked="false"] .tbl-toggle-swatch {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+
 .figure-control-range {
   display: inline-flex;
   align-items: baseline;

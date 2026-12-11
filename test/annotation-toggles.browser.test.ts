@@ -1,5 +1,5 @@
-// `annotation_toggles` checkboxes in real Chromium: reachable with Tab, flipped by Space and Enter,
-// drawn as a box that fills navy when checked, and still in force after the card is resized (a real
+// `annotation_toggles` chips in real Chromium: reachable with Tab, flipped by Space and Enter,
+// drawn solid when on and dashed and faded when off, and still in force after the card is resized (a real
 // ResizeObserver redraw). jsdom has no focus order, key activation or layout, so
 // test/annotation-toggles.test.ts covers the rest.
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -55,7 +55,7 @@ const checked = (label: string) =>
 const focusedLabel = () => page.evaluate(() => document.activeElement?.textContent ?? "");
 
 describe.skipIf(!HAS_BROWSER)("annotation_toggles in Chromium", () => {
-  it("Tab reaches each checkbox in group order; Space and Enter flip it and redraw", async () => {
+  it("Tab reaches each chip in group order; Space and Enter flip it and redraw", async () => {
     expect(await plot()).toContain("JGTRRA");
     expect(await plot()).not.toContain("Great Recession");
     await page.focus("#before");
@@ -70,18 +70,28 @@ describe.skipIf(!HAS_BROWSER)("annotation_toggles in Chromium", () => {
     await page.keyboard.press("Enter");
     expect(await checked("Recessions")).toBe("true");
     expect(await plot()).toContain("Great Recession");
-    // Focus stays on the checkbox through the redraw.
+    // Focus stays on the chip through the redraw.
     expect(await focusedLabel()).toBe("Recessions");
   });
 
-  it("the box fills navy when checked and is white when not", async () => {
-    const fill = (label: string) =>
+  it("an off chip reads as off: dashed, its swatch faded to grey and its label muted; an on chip is solid, in colour", async () => {
+    const look = (label: string) =>
       page.$$eval(".tbl-toggle", (bs, l) => {
-        const box = bs.find((b) => b.textContent === l)!.querySelector(".tbl-toggle-box")!;
-        return getComputedStyle(box).backgroundColor;
+        const b = bs.find((x) => x.textContent === l)!;
+        const s = getComputedStyle(b);
+        const sw = getComputedStyle(b.querySelector(".tbl-toggle-swatch")!);
+        return { border: s.borderTopStyle, color: s.color, opacity: sw.opacity, filter: sw.filter, height: b.getBoundingClientRect().height };
       }, label);
-    expect(await fill("Recessions")).toBe("rgb(16, 31, 91)");
-    expect(await fill("Changes in law")).toBe("rgb(255, 255, 255)");
+    // After the first test: Changes in law off, Recessions on. Off the focused chip, and past the
+    // chips' 0.12s colour transition.
+    await page.focus("#before");
+    await page.waitForTimeout(400);
+    const off = await look("Changes in law");
+    const on = await look("Recessions");
+    expect(off).toMatchObject({ border: "dashed", color: "rgb(109, 109, 109)", opacity: "0.4", filter: "grayscale(1)" });
+    expect(on).toMatchObject({ border: "solid", color: "rgb(26, 26, 46)", opacity: "1", filter: "none" });
+    expect(on.height).toBe(28);
+    expect(off.height).toBe(28);
   });
 
   it("a resize redraws with the unchecked group still hidden", async () => {

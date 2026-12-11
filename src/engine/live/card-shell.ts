@@ -10,11 +10,13 @@ import type { HoverCtx } from "../../spec/hooks.js";
 import { ownValue } from "../../spec/own-key.js";
 import { resolveSelections } from "../../spec/title.js";
 import { applyViewState, defaultViewState, type ViewState } from "../../spec/view-state.js";
+import { liveControlTitle, titleMenus } from "../../spec/controls.js";
 import { renderSourceLine } from "../source-line.js";
 import { LiveLifecycle } from "./lifecycle.js";
 import { buildFigureHeader, type SelectorChange } from "./title-select.js";
 import { buildDownloadActions } from "./downloads.js";
-import { buildControlRow } from "./control-row.js";
+import { buildControlRow, type ControlRow } from "./control-row.js";
+import { titleMenuWiring } from "./controls-ui.js";
 import { appendAxisTitleEl } from "./axis-chrome.js";
 import { readPlotGeometry } from "./plot-geometry.js";
 import type { MountOptions, RenderCtx } from "../render-live.js";
@@ -223,21 +225,45 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // (applyViewState's, `shown`), as the PNG export prints them: a control can patch them, or put its
   // pick in the title. A control row change that moves them rebuilds that part (refreshChrome).
   let shown = shell.viewOpts().spec;
+  // Until the footer is in the card, a setState only updates `view`; the card catches up below.
+  let ready = false;
+
+  // Menus placed in the title (`placement: "title"`): the header draws each at its `{id}` token, so
+  // its title is the one with those tokens left in (liveControlTitle), not the drawn spec's, where
+  // they print the pick. A pick sets the state as a row menu's does, then redraws the row's range
+  // and series picker (control row's afterMenuPick).
+  const hasTitleMenus = titleMenus(spec).length > 0;
+  const headerTitle = (s: ChartSpec): string | undefined =>
+    hasTitleMenus ? liveControlTitle(spec, opts.rows, view) : s.title;
+  let controlRow: ControlRow | undefined;
+  const pickTitleMenu = (id: string, option: string): void => {
+    const before = header;
+    setState({ controls: { [id]: option } });
+    controlRow?.afterMenuPick();
+    // A pick that rebuilt the header (its patch moved the subtitle) gives the focus to the new
+    // header's widget, as the widget gives it back to its own button.
+    if (header !== before && !life.disposed) {
+      const widget = [...header.querySelectorAll<HTMLElement>("[data-control]")].find((w) => w.dataset.control === id);
+      widget?.querySelector<HTMLElement>(".inline-select")?.focus();
+    }
+  };
 
   // Header: eyebrow above a title row (title left, logo baseline-aligned top-right); subtitle
   // below (live/title-select.ts). Appended to the card; returns the header element. No logo when
   // MountOptions.screenChrome.logo or the spec's chrome.logo is false (live only: the export keeps it).
   const buildHeader = (s: ChartSpec): Element => {
+    const menus = hasTitleMenus ? titleMenuWiring(spec, view, pickTitleMenu) : undefined;
     shell.closeTitleSelectors = buildFigureHeader(
-      card, doc, s, opts.eyebrow,
-      s.title_selectors
+      card, doc, hasTitleMenus ? { ...s, title: headerTitle(s) } : s, opts.eyebrow,
+      s.title_selectors || menus
         ? {
-            selectors: s.title_selectors,
+            selectors: s.title_selectors ?? {},
             selections,
             onSelect: opts.onSelect,
             seriesColors: s.series_colors,
             afterChange: (change) => shell.onSelectorChange?.(change),
             isDisposed: life.isDisposed,
+            ...(menus ? { menus } : {}),
           }
         : undefined,
       opts.screenChrome?.logo !== false && s.chrome?.logo !== false,
@@ -245,21 +271,33 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
     return card.lastElementChild!;
   };
   let header = buildHeader(shown);
+  let shownTitle = headerTitle(shown);
 
   // The footer: the note, the source and the download buttons, built once and moved into each
   // rebuilt footer. A body goes before the footer (null when it has none: at the card's end). Built
   // after the control row, whose widgets may set the state as they are drawn.
   const actions = buildCardActions(doc, opts, view, () => shell.viewOpts().rows);
   let footer: HTMLElement | null = null;
-  // Until the footer is in the card, a setState only updates `view`; the card catches up below.
-  let ready = false;
+
+  /** The control row's `setState` (control-row.ts ControlRowCtx), which a title menu's pick calls too. */
+  function setState(patch: Partial<ViewState>): void {
+    if (life.disposed) return;
+    if (patch.selections) Object.assign(selections, patch.selections);
+    if (patch.controls) view.controls = { ...view.controls, ...patch.controls };
+    if (patch.toggles) view.toggles = { ...view.toggles, ...patch.toggles };
+    if (patch.seriesColors) view.seriesColors = patch.seriesColors;
+    if (!ready) return;
+    refreshChrome();
+    shell.onViewChange?.();
+  }
 
   /** Rebuild the header (its title, subtitle or the series colours its selector labels take) and,
    *  once it is built, the footer, where the spec drawn under the new state moved them. */
   const refreshChrome = (): void => {
     const next = shell.viewOpts().spec;
+    const nextTitle = headerTitle(next);
     if (
-      next.title !== shown.title ||
+      nextTitle !== shownTitle ||
       next.subtitle !== shown.subtitle ||
       mapKey(next.series_colors) !== mapKey(shown.series_colors)
     ) {
@@ -268,6 +306,7 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
       header = buildHeader(next);
       card.replaceChild(header, old);
     }
+    shownTitle = nextTitle;
     if (ready && (next.note !== shown.note || next.source !== shown.source)) {
       const old = footer;
       footer = buildCardFooter(doc, opts, next, actions);
@@ -283,22 +322,13 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // `selections` merge into the one selections object, so the header's selectors and the export keep
   // reading it; the selector widgets' own labels are theirs to change.
   const controlDisposers: Array<() => void> = [];
-  buildControlRow(card, {
+  controlRow = buildControlRow(card, {
     spec,
     rows: opts.rows,
     state: view,
     doc,
     onDispose: (fn) => { controlDisposers.push(fn); },
-    setState: (patch) => {
-      if (life.disposed) return;
-      if (patch.selections) Object.assign(selections, patch.selections);
-      if (patch.controls) view.controls = { ...view.controls, ...patch.controls };
-      if (patch.toggles) view.toggles = { ...view.toggles, ...patch.toggles };
-      if (patch.seriesColors) view.seriesColors = patch.seriesColors;
-      if (!ready) return;
-      refreshChrome();
-      shell.onViewChange?.();
-    },
+    setState,
   });
   // A widget may have set the state while the row was drawn: the header follows it now, the footer
   // is built from it below.

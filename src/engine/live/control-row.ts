@@ -1,7 +1,7 @@
-// A live card's control row: the explorer `controls` and the `annotation_toggles` checkboxes, between
-// the subtitle and the plot. Screen only: the PNG export draws no controls, only what they select
-// (buildExportSvg applies the same ViewState). Each kind of control draws itself into the row
-// (controls-ui.ts, toggles-ui.ts) and reports a change through `setState`.
+// A live card's control row: the explorer `controls` (less the menus placed in the title) and the
+// `annotation_toggles` chips, between the subtitle and the plot. Screen only: the PNG export draws no
+// controls, only what they select (buildExportSvg applies the same ViewState). Each kind of control
+// draws itself into the row (controls-ui.ts, toggles-ui.ts) and reports a change through `setState`.
 import type { ChartSpec } from "../../spec/types.js";
 import type { ViewState } from "../../spec/view-state.js";
 import type { TidyRow } from "../../data/index.js";
@@ -27,15 +27,26 @@ export interface ControlRowCtx {
   onDispose(fn: () => void): void;
 }
 
-/** Append the control row to `card` and draw its widgets: the controls, then the toggles. Returns the
- *  row, or null (and appends nothing) when the spec has neither `controls` nor `annotation_toggles`. */
-export function buildControlRow(card: HTMLElement, ctx: ControlRowCtx): HTMLElement | null {
+/** A card's control row as built. */
+export interface ControlRow {
+  /** The row, or null when it has nothing to draw. */
+  el: HTMLElement | null;
+  /** Redraw the row's widgets that follow the menus (the range and the series picker). A menu in
+   *  the title calls it after its pick has set the state. */
+  afterMenuPick(): void;
+}
+
+/** Append the control row to `card` and draw its widgets: the controls (selectors first), then the
+ *  toggle chips. Its `el` is null (and nothing is appended) when the spec has no `annotation_toggles`
+ *  and no `controls` but menus placed in the title. */
+export function buildControlRow(card: HTMLElement, ctx: ControlRowCtx): ControlRow {
   const { spec, doc } = ctx;
-  if (!spec.controls?.length && !spec.annotation_toggles?.length) return null;
+  const inRow = spec.controls?.some((c) => !(c.kind === "menu" && c.placement === "title"));
+  if (!inRow && !spec.annotation_toggles?.length) return { el: null, afterMenuPick: () => {} };
   const row = doc.createElement("div");
   row.className = "figure-controls";
   card.appendChild(row);
-  mountControlsUi(row, ctx);
+  const afterMenuPick = mountControlsUi(row, ctx);
   mountTogglesUi(row, ctx);
-  return row;
+  return { el: row, afterMenuPick };
 }

@@ -13,6 +13,7 @@ import { renderFigure, figurePaneHeight } from "../figure.js";
 import { HPANE_GAP } from "../horizontal-panes.js";
 import { renderLegend } from "../legend.js";
 import type { LegendHandle } from "../legend.js";
+import { screenLegendItems } from "./toggles-ui.js";
 import { resolveAccentColor } from "../palette.js";
 import { resolveTooltipIcons } from "../icon.js";
 import type { DrivableDetach, HighlightPillsHandle, HoverDrive } from "../crosshair.js";
@@ -361,8 +362,10 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
       // debounce-worthy.
       life.notify("tbl-legend-select", { active: [...active] }, opts.onLegendSelect);
     };
-    const handle = fig.legendItems || hasFigShape
-      ? renderLegend(legendSlot, fig.legendItems ?? [], {
+    // Less the rows the annotation_toggles chips stand for on screen (the PNG keeps them).
+    const figLegendItems = screenLegendItems(spec, fig.legendItems);
+    const handle = figLegendItems || hasFigShape
+      ? renderLegend(legendSlot, figLegendItems ?? [], {
           svg: grid,
           onHighlight,
           hooks: opts.hooks,

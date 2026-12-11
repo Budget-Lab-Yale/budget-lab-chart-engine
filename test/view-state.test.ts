@@ -70,7 +70,8 @@ vi.mock("../src/spec/controls", async (importOriginal) => {
     }),
   };
 });
-vi.mock("../src/engine/live/toggles-ui", () => ({
+vi.mock("../src/engine/live/toggles-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/engine/live/toggles-ui")>()),
   mountTogglesUi: vi.fn((_row: HTMLElement, ctx: ControlRowCtx) => {
     h.ctx = ctx;
     // A widget that sets the state as it is drawn.

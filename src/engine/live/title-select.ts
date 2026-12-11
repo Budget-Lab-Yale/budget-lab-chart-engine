@@ -29,6 +29,20 @@ export interface TitleSelectorWiring {
   /** The owning mount's disposal state. Read on every change, because teardown can re-enter the
    *  widget before it closes the header (its own `onHover(null)` may pick an option). */
   isDisposed?: () => boolean;
+  /** Explorer `menu` controls with `placement: "title"`, by control id: each `{id}` token in the
+   *  title draws its menu with the same widget. A pick calls the menu's `onSelect`, which changes
+   *  the mount's view state (the selections, the callback and the event above are the selectors'). */
+  menus?: Record<string, TitleMenu>;
+}
+
+/** A `placement: "title"` menu as the title draws it (TitleSelectorWiring.menus). */
+export interface TitleMenu {
+  /** The menu's `label`, naming its list of options for a screen reader. */
+  label: string;
+  items: InlineSelectItem[];
+  /** The id of the option shown. */
+  active: string;
+  onSelect: (id: string) => void;
 }
 
 /** The selection change `TitleSelectorWiring.afterChange` reports: the selector key, and whether
@@ -258,14 +272,26 @@ function buildSelectorTitle(
   // before the header is closed. The close stays last so it still cleans up a popover opened then.
   let closed = false;
   const cleanups: Array<() => void> = [() => { closed = true; }];
-  const { selectors, selections, onSelect, seriesColors, afterChange, isDisposed } = wiring;
+  const { selectors, selections, onSelect, seriesColors, afterChange, isDisposed, menus } = wiring;
   const off = (): boolean => closed || (isDisposed?.() ?? false);
-  for (const seg of parseTitleTokens(title, selectors)) {
+  const keys = menus ? { ...selectors, ...menus } : selectors;
+  for (const seg of parseTitleTokens(title, keys)) {
     if (seg.kind === "text") {
       h.appendChild(doc.createTextNode(seg.text));
       continue;
     }
     const key = seg.key;
+    const menu = menus && Object.hasOwn(menus, key) ? menus[key]! : undefined;
+    if (menu) {
+      const { el, destroy } = buildInlineSelect(doc, menu.items, menu.active, (value) => {
+        if (!off()) menu.onSelect(value);
+      });
+      el.dataset.control = key;
+      el.querySelector("ul")!.setAttribute("aria-label", menu.label);
+      h.appendChild(el);
+      cleanups.push(destroy);
+      continue;
+    }
     const selector = selectors[key]!;
     const items: InlineSelectItem[] = selector.options.map((opt) => ({
       id: opt.id,
@@ -333,7 +359,7 @@ export function buildFigureHeader(
   if (spec.title) {
     const h = doc.createElement("h3");
     h.className = "figure-title";
-    if (titleWiring && Object.keys(titleWiring.selectors).length) {
+    if (titleWiring && (Object.keys(titleWiring.selectors).length || Object.keys(titleWiring.menus ?? {}).length)) {
       cleanups = buildSelectorTitle(h, doc, spec.title, card, titleWiring);
     } else {
       h.textContent = spec.title;

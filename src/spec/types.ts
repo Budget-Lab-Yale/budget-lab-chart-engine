@@ -172,6 +172,9 @@ export interface MenuControl {
   options: MenuOption[];
   /** A data column the menu filters rows by. */
   column?: string;
+  /** Where the live card draws the menu: in the control row (default), or in the title at its
+   *  `{<id>}` token, as an inline title selector looks. */
+  placement?: "row" | "title";
 }
 
 /** One `controls` entry. */

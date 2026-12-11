@@ -1,9 +1,19 @@
-// The `annotation_toggles` checkboxes in a card's control row: one per group, in group order, each a
-// `<button role="checkbox">` (keyboard operable as a button is: Tab to it, Space or Enter flips it)
-// whose text is the group's `label`. Screen only: the PNG export draws no checkboxes, only the
-// annotations and note sentences they leave (applyToggles, under the state handed to it).
+// The `annotation_toggles` chips in a card's control row: one per group, in group order, each a
+// `<button role="switch">` (Tab to it, Space or Enter flips it) holding the swatch of the group's
+// annotations, drawn as the legend draws it, and the group's `label`. On screen the chip is the group's
+// legend entry, so the live legend leaves out the rows only the group's annotations give
+// (screenLegendItems). Screen only: the PNG export draws no chips, and keeps those rows for the groups
+// it shows (applyToggles, under the state handed to it).
+import type { ChartSpec } from "../../spec/types.js";
+import type { LegendItem } from "../index.js";
 import type { ControlRowCtx } from "./control-row.js";
 import { ownValue } from "../../spec/own-key.js";
+import { resolveAnnotations } from "../../spec/annotations.js";
+import { applyToggles } from "../../spec/annotation-toggles.js";
+import { annotationKey, buildAnnotationLegendItems } from "../annotation-legend.js";
+import { iconFromLegendItem, iconSvgElement, type IconSpec } from "../icon.js";
+import { resolveColorOr } from "../palette.js";
+import { TBL } from "../theme.js";
 
 /** Draw the spec's `annotation_toggles` into `row`; a change calls `ctx.setState`. */
 export function mountTogglesUi(row: HTMLElement, ctx: ControlRowCtx): void {
@@ -18,22 +28,92 @@ export function mountTogglesUi(row: HTMLElement, ctx: ControlRowCtx): void {
     const btn = doc.createElement("button");
     btn.type = "button";
     btn.className = "tbl-toggle";
-    btn.setAttribute("role", "checkbox");
+    btn.setAttribute("role", "switch");
     btn.dataset.toggle = g.id;
     btn.setAttribute("aria-checked", String(isChecked(g.id, g.default)));
-    const mark = doc.createElement("span");
-    mark.className = "tbl-toggle-box";
-    mark.setAttribute("aria-hidden", "true");
+    const swatch = doc.createElement("span");
+    swatch.className = "tbl-toggle-swatch";
+    swatch.setAttribute("aria-hidden", "true");
+    const icon = groupIcon(ctx.spec, g.id);
+    const svg = icon ? iconSvgElement(doc, icon) : null;
+    if (svg) swatch.appendChild(svg);
     const label = doc.createElement("span");
     label.className = "tbl-toggle-label";
     label.textContent = g.label;
-    btn.append(mark, label);
+    btn.append(swatch, label);
     btn.addEventListener("click", () => {
       ctx.setState({ toggles: { [g.id]: !isChecked(g.id, g.default) } });
-      // From the state, so a torn-down mount (whose setState is a no-op) leaves the box as drawn.
+      // From the state, so a torn-down mount (whose setState is a no-op) leaves the chip as drawn.
       btn.setAttribute("aria-checked", String(isChecked(g.id, g.default)));
     });
     wrap.appendChild(btn);
   }
   row.appendChild(wrap);
+}
+
+/** The swatch of group `id`: its first band's block, else its first xAxis line, as the legend draws
+ *  a `legend: true` row for it (buildAnnotationLegendItems, so the chip follows any change to the
+ *  legend's swatches); else its first point callout's dot, in the callout's `color` or the neutral
+ *  heading colour. null when the group names nothing drawable. */
+function groupIcon(spec: ChartSpec, id: string): IconSpec | null {
+  const ann = resolveAnnotations(spec);
+  const band = ann.bands.find((b) => b.toggle === id);
+  const line = band ? undefined : ann.xAxis.find((m) => m.toggle === id);
+  if (band || line) {
+    // The entry alone on the chart, keyed: the one row the legend gives it is its swatch.
+    const lone = {
+      ...spec,
+      legend: undefined,
+      shading: undefined,
+      overlays: undefined,
+      rug: undefined,
+      annotations: {
+        bands: band ? [{ ...band, label: "swatch", legend: true }] : [],
+        xAxis: line ? [{ ...line, label: "swatch", legend: true, legend_group: undefined }] : [],
+        yAxis: [],
+        points: [],
+      },
+    } as unknown as ChartSpec;
+    const row = buildAnnotationLegendItems(lone, [], new Map())[0];
+    if (row) return iconFromLegendItem(row);
+  }
+  const point = ann.points.find((p) => p.toggle === id);
+  return point ? iconFromLegendItem({ markerShape: "dot", color: resolveColorOr(point.color, TBL.color.heading) }) : null;
+}
+
+const chipKeysOf = new WeakMap<ChartSpec, ReadonlySet<string>>();
+
+/** The legend keys of the annotation rows that only toggle-grouped entries give: the rows the spec's
+ *  annotations key, less those it keys with every group unchecked. A row an untoggled entry shares
+ *  (same label) is not among them. Only `__annotation:` keys (annotationKey), so a row of another
+ *  kind in the legend's annotation dimension is never among them. */
+function chipKeys(spec: ChartSpec): ReadonlySet<string> {
+  const known = chipKeysOf.get(spec);
+  if (known) return known;
+  const groups = spec.annotation_toggles ?? [];
+  // Entries, so a group id `__proto__` is an ordinary key.
+  const allOff = applyToggles(spec, { toggles: Object.fromEntries(groups.map((g) => [g.id, false])) });
+  const kept = new Set(buildAnnotationLegendItems(allOff, [], new Map()).map((r) => r.series));
+  const prefix = annotationKey("");
+  const keys = new Set(
+    buildAnnotationLegendItems(spec, [], new Map())
+      .map((r) => r.series)
+      .filter((k) => k.startsWith(prefix) && !kept.has(k)),
+  );
+  chipKeysOf.set(spec, keys);
+  return keys;
+}
+
+/** The legend rows a live card draws for `spec` (the spec drawn, after applyToggles): `items` less
+ *  the annotation rows its toggle chips stand for (chipKeys). null when no row is left. `items`
+ *  itself when the spec has no `annotation_toggles` or none of its rows gives way. The PNG export
+ *  does not call this: it draws no chips, so it keeps the rows. */
+export function screenLegendItems(spec: ChartSpec, items: LegendItem[] | null): LegendItem[] | null {
+  if (!items || !spec.annotation_toggles?.length) return items;
+  const omit = chipKeys(spec);
+  if (!omit.size) return items;
+  // By key: only the `__annotation:` keys chipKeys returns give way.
+  const kept = items.filter((r) => !omit.has(r.series));
+  if (kept.length === items.length) return items;
+  return kept.length ? kept : null;
 }

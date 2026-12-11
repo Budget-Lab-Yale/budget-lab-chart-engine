@@ -214,17 +214,18 @@ combinations the spec is a validation error rather than left unchecked.
 ### Explorer controls (`controls`)
 
 Controls drawn in the card's control row, between the subtitle and the plot, that change what the
-chart draws. Each pick redraws the chart, and the card's **Download image** hands the PNG export the
+chart draws. A menu with `placement: "title"` is drawn in the title instead. Each pick redraws the chart, and the card's **Download image** hands the PNG export the
 picks on screen; the export draws the chart under them but no control row. A scripted export
 (`buildExportSvg`) draws each control at its default unless given the picks.
 
 | field | type | notes |
 |---|---|---|
-| `controls` | array | Each `{kind, id, label, default?}`. `kind` is `series`, `menu` or `range`; a chart takes at most one `series` and one `range`. `id` (letters, digits, `_` and `-`) must differ from every other control's id and from every `title_selectors` key. `label` is the text in front of the control (on a `series` picker, the start of its button's text). |
+| `controls` | array | Each `{kind, id, label, default?}`. `kind` is `series`, `menu` or `range`; a chart takes at most one `series` and one `range`. `id` (letters, digits, `_` and `-`) must differ from every other control's id and from every `title_selectors` key. `label` is the text in front of the control (on a `series` picker, the start of its button's text; on a menu placed in the title, the name a screen reader gives its list of options). |
 | `controls[].max` | integer | `series` only: the most series drawn at once, 1 to 8. Default 8. |
 | `controls[].presets` | array | `series` only. Each `{label, series}`: a button in the picker's panel that draws the `series` listed, which must name at least one and at most `max` series. A series the data lacks is skipped; a preset naming no series in the data at all is a validation error (validated with the data). |
 | `controls[].options` | array | `menu` only, at least one. Each `{id, label, column_value?, patch?}`. Option ids must be unique within the menu, and `column_value` may not be empty. |
 | `controls[].options[].patch` | object | `{subtitle?, note?, value_prefix?, value_suffix?, value_format?, color_scale?}`: the spec fields this option replaces while it is chosen. No other key is accepted. `value_format` takes `{decimals?, prefix?, suffix?}`. `color_scale` takes `{type?, hue?, hues?, midpoint?, classes?, breaks?}` (see [Colour scale](#colour-scale-color_scale)) and replaces the chart's `color_scale`, or `map.color_scale` when the map has one. |
+| `controls[].placement` | enum | `menu` only. `row` (the default) draws the menu in the control row. `title` draws it in the title at its `{<id>}` token, which the title must have (validated), and leaves it out of the row; a chart whose only controls are menus placed in the title has no control row. A menu in the title filters the rows, applies its option's `patch` and refits the axes as a menu in the row does, and the PNG export prints the chosen option's `label` at the token. |
 | `controls[].column` | string | `menu` only. A data column. The chart draws only the rows whose cell in it is exactly the chosen option's `column_value`, else its `id`. A blank cell matches no option. The data must have the column, and each option's `column_value` (else `id`) must be a cell in it (validated with the data). |
 | `controls[].default` | string or array | `series` (required): the series drawn at first, at least one and at most `max`, each a series in the data (validated with the data). `menu`: the id of the option chosen at first, which must be one of the options; by default the first option. `range`: `[from, to]`, two whole years written as numbers or strings, with `from` not after `to`; by default the span of the data's x years. A bound that is not a year in the data takes the nearest one (see **Range**). |
 | `series_notes` | object | `{ <series>: "sentence" }`: a sentence added to `note` while that series is drawn, after the note's own text (or a menu option's `patch.note`, which replaces it) and before any [annotation toggle](#annotation-toggles-annotation_toggles) sentences, in the order `series_notes` lists them. A series counts as drawn when the rows the explorer controls leave include it and `series_order`, when set, lists it, with or without `controls`; a title selector's filter is not counted. Each key must be a series in the data (validated with the data). |
@@ -256,8 +257,10 @@ Escape, a press outside the panel, or the focus leaving the picker closes it.
 - **Title token.** A `{<id>}` token in `title` prints `<drawn> of <offered>`.
 
 **Menu.** A menu is the inline title selector's widget (see [Inline title selector](#inline-title-selector)): a
-boxed label with a caret, opening a list of the options' labels. A `{<id>}` token in `title`
-prints the chosen option's `label`.
+boxed label with a caret, opening a list of the options' labels. In the control row it takes the
+row's type; placed in the title, it takes the title's, as a title selector does. A `{<id>}` token in
+`title` prints the chosen option's `label`; on screen, the token of a menu placed in the title is the
+menu itself.
 
 **Range.** `kind: range` picks a span of x years with two menus, **From** and **To**. A row's x year
 is a date's calendar year or, on a numeric x-axis, its x value rounded down (`2020.5` is in 2020).
@@ -652,24 +655,28 @@ annotations:
 
 ### Annotation toggles (`annotation_toggles`)
 
-Checkboxes that show or hide groups of annotations. Each group is one checkbox, and an
+Chips that show or hide groups of annotations. Each group is one chip, and an
 `annotations.xAxis`, `annotations.bands` or `annotations.points` entry joins a group by naming its
 `id` in `toggle`. The legacy `xAxisPolicy.markers` and `xAxisPolicy.bands` entries take `toggle` the
 same way; `annotations.yAxis` entries take no `toggle`.
 
 | field | type | notes |
 |---|---|---|
-| `annotation_toggles` | array | The groups, one checkbox each, in this order, in the control row (`figure-controls`) between the subtitle and the plot. Each `{id, label, default?, note?}`. |
+| `annotation_toggles` | array | The groups, one chip each, in this order, in the control row (`figure-controls`) between the subtitle and the plot, after the explorer controls. Each `{id, label, default?, note?}`. |
 | `annotation_toggles[].id` | string | The id an entry's `toggle` names. Unique among the groups. |
-| `annotation_toggles[].label` | string | The checkbox's text. |
+| `annotation_toggles[].label` | string | The chip's text. |
 | `annotation_toggles[].default` | boolean | Checked when the figure first draws. Default `true`. A PNG export given no state draws every group at its default. |
 | `annotation_toggles[].note` | string | A sentence added to `note` while the group is checked: after the note's own text and after the sentences of checked groups listed before it. With no `note`, the sentences are the note. |
-| `annotations.xAxis[].toggle`, `annotations.bands[].toggle`, `annotations.points[].toggle`, `xAxisPolicy.markers[].toggle`, `xAxisPolicy.bands[].toggle` | string | The group this entry belongs to. While the group is unchecked the entry is not drawn, in the plot or as a `legend: true` row. An entry with no `toggle` is always drawn. |
+| `annotations.xAxis[].toggle`, `annotations.bands[].toggle`, `annotations.points[].toggle`, `xAxisPolicy.markers[].toggle`, `xAxisPolicy.bands[].toggle` | string | The group this entry belongs to. While the group is unchecked the entry is not drawn, in the plot or as a `legend: true` row. On screen the entry's `legend: true` row is left out of the legend, where the group's chip stands for it, unless an entry with no `toggle` gives the same row; the PNG export draws the row while the group is checked. An entry with no `toggle` is always drawn. |
 
-Each checkbox is a `<button role="checkbox">` carrying `aria-checked`: Tab reaches it, and a click,
-Space or Enter checks or unchecks it and redraws the chart (`onRender` phase `"reselect"`). The
-state holds across a resize and a title-selector change. The PNG download draws the annotations and
-note sentences the checkboxes leave, but not the checkboxes.
+Each chip is a `<button role="switch">` carrying `aria-checked`, holding a swatch and the group's
+`label`. The swatch is the one the legend draws for a `legend: true` row of the group's first
+`bands` entry, else of its first `xAxis` line; else it is a dot in the colour of the group's first
+`points` callout (its `color`, by default the heading colour). An unchecked chip has a dashed border,
+a faded grey swatch and muted text. Tab reaches a chip, and a click, Space or Enter checks or
+unchecks it and redraws the chart (`onRender` phase `"reselect"`). The state holds across a resize
+and a title-selector change. The PNG download draws the annotations, `legend: true` rows and note
+sentences the chips leave, but not the chips.
 
 Unchecking a group refits the axes to the annotations left drawn: a hidden `points` callout no
 longer widens the value axis, and on a `temporal` or `quarterly` x axis a hidden `xAxis` line or
@@ -2030,8 +2037,8 @@ no callback wired through JavaScript at mount time.
 
 | event | callback | fires | frequency note |
 |---|---|---|---|
-| Hover | `onHover` | Every chart type that hovers — all but `timeline` — standalone and faceted, whether or not a card is drawn (a coordinated small-multiples pane, `chrome.tooltip: false`). `ctx.kind` names the hover; see the payloads below. | Fires on every `pointermove` (on a scatter point or a treemap tile, once, when the pointer enters it; on a state map, once each time the state it shows changes: see the `statemap` payload below), and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, a title-selector reselect, or a change of a `controls` control or an `annotation_toggles` checkbox) or the mount's teardown ends the hovered chart's wiring under a still pointer. Consumers wanting less than that should debounce/throttle themselves. |
-| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, once per change of a `controls` control or an `annotation_toggles` checkbox (also phase `"reselect"`), and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**, except [horizontal panes](#horizontal-panes) a narrow card draws as one chart, which fire once. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
+| Hover | `onHover` | Every chart type that hovers — all but `timeline` — standalone and faceted, whether or not a card is drawn (a coordinated small-multiples pane, `chrome.tooltip: false`). `ctx.kind` names the hover; see the payloads below. | Fires on every `pointermove` (on a scatter point or a treemap tile, once, when the pointer enters it; on a state map, once each time the state it shows changes: see the `statemap` payload below), and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, a title-selector reselect, or a change of a `controls` control or an `annotation_toggles` chip) or the mount's teardown ends the hovered chart's wiring under a still pointer. Consumers wanting less than that should debounce/throttle themselves. |
+| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, once per change of a `controls` control or an `annotation_toggles` chip (also phase `"reselect"`), and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**, except [horizontal panes](#horizontal-panes) a narrow card draws as one chart, which fire once. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
 | Legend select | `onLegendSelect` | Any chart with a legend. Reports the full active/dimmed series set. | Fires on a pin (click), **and also on hover, focus, blur, and the reset button** — issue #30's own gloss for this is "pin/**dim**", so hover-firing is intended, not a bug. A consumer that only cares about pins should debounce or de-duplicate. Pins survive the mount's own redraws (a resize, a title-selector reselect), except that moving a selector with `column` to another option clears them (see **Filtering rows**). A redraw whose legend no longer has a pinned row drops that pin and fires once with the active set that remains, even when that redraw's `onRender` throws, unless that `onRender` tore the mount down. |
 
 **`onHover`'s payload** carries a `kind` naming the hover, and per kind:
@@ -2312,8 +2319,8 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `figure-source-prefix` | the `Source: ` `<span>` inside `figure-source` | wherever `figure-source` is |
 | `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false` (on a chart, also when `data` and `image` are both `false`), except on a table with `collapsible.control: footer`, where it stays and holds only the Collapse-all button |
 | `figure-download-btn` | each download `<button>`, and the footer Collapse-all `<button>` of a table with `collapsible.control: footer` | wherever `figure-downloads` is |
-| `figure-controls` | the control row `<div>`, after the subtitle and before the legend and plot; screen only, the PNG export draws no control row | chart with `controls` or `annotation_toggles`; absent otherwise |
-| `tbl-toggles`, `tbl-toggle`, `tbl-toggle-box`, `tbl-toggle-label` | the `annotation_toggles` checkboxes: a `<div>` in `figure-controls` holding one `<button role="checkbox">` per group, each holding the drawn box and the label `<span>`s; the button's `aria-checked` is `"true"` or `"false"` | chart with `annotation_toggles` |
+| `figure-controls` | the control row `<div>`, after the subtitle and before the legend and plot; screen only, the PNG export draws no control row | chart with `annotation_toggles`, or with `controls` other than menus placed in the title; absent otherwise |
+| `tbl-toggles`, `tbl-toggle`, `tbl-toggle-swatch`, `tbl-toggle-label` | the `annotation_toggles` chips: a `<div>` in `figure-controls` holding one `<button role="switch">` per group, each holding the swatch and the label `<span>`s; the button's `aria-checked` is `"true"` or `"false"` | chart with `annotation_toggles` |
 | `figure-legend-slot` | `<div>` above the plot that holds the legend; with `legendPosition: "right"` it stays but is empty, and the legend is in `figure-legend-slot--right` | standalone chart |
 | `figure-canvas-scroll` | the scroll-wrapper `<div>` around the plot (chart) or the table | standalone chart and table |
 | `figure-canvas` | the `<div>` holding the re-rendered `<svg>`, inside `figure-canvas-scroll` | standalone chart |
@@ -2334,7 +2341,7 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `tbl-tooltip-swatch`, `tbl-tooltip-label`, `tbl-tooltip-value` | the parts of a `tbl-tooltip-row` | line chart, with the same `hooks.tooltip` exception; `tbl-tooltip-label` is also absent for an unnamed single series |
 | `tbl-crosshair`, `tbl-crosshair-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a temporal x axis |
 | `tbl-catline-guide`, `tbl-catline-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a categorical x axis |
-| `inline-select-wrap`, `inline-select`, `inline-select-label`, `inline-select-caret`, `inline-select-popover` | the title-selector widget: a wrapper, its `<button>`, the label and caret `<span>`s, and the option `<ul>` (its `<li>`s take `is-active`) | the `figure-title` of a chart with `title_selectors` |
+| `inline-select-wrap`, `inline-select`, `inline-select-label`, `inline-select-caret`, `inline-select-popover` | the title-selector widget: a wrapper, its `<button>`, the label and caret `<span>`s, and the option `<ul>` (its `<li>`s take `is-active`) | the `figure-title` of a chart with `title_selectors` or a menu placed in the title (whose wrapper carries `data-control`, the menu's id) |
 | `tbl-table` | the `<table>` | table |
 | `tbl-table--sticky-first` | added to `tbl-table` | a table with `sticky.firstColumn` |
 | `tbl-table-stub-header` | the corner `<th>` | table |

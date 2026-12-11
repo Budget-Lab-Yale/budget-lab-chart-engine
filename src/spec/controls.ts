@@ -46,7 +46,7 @@ export function validateControls(spec: ChartSpec): string[] {
       errors.push(`${at}.id "${c.id}" is also a title_selectors key`);
     }
     if (c.kind === "range") errors.push(...rangeErrors(spec, c, at));
-    else if (c.kind === "menu") errors.push(...menuErrors(c, at));
+    else if (c.kind === "menu") errors.push(...menuErrors(spec, c, at));
     else if (c.kind === "series") errors.push(...seriesErrors(spec, c, at));
   });
   return errors;
@@ -88,8 +88,11 @@ function rangeErrors(spec: ChartSpec, c: RangeControl, at: string): string[] {
   return errors;
 }
 
-function menuErrors(c: MenuControl, at: string): string[] {
+function menuErrors(spec: ChartSpec, c: MenuControl, at: string): string[] {
   const errors: string[] = [];
+  if (c.placement === "title" && !spec.title?.includes(`{${c.id}}`)) {
+    errors.push(`${at}.placement "title" needs a {${c.id}} token in title, where the menu is drawn`);
+  }
   const firstAt = new Map<string, number>();
   c.options.forEach((o, oi) => {
     const prior = firstAt.get(o.id);
@@ -112,9 +115,15 @@ function menuErrors(c: MenuControl, at: string): string[] {
  *  the x annotations inside the rows drawn. The series picker applies last, over the rows the menus
  *  and the range leave (resolveSeriesPicker): it keeps the picked series' rows and merges their
  *  colours into `series_colors`. Then each `series_notes` sentence of a series in the rows left is
- *  added to `note`, and each `{<control id>}` token in the title is replaced by the control's pick.
- *  Returns `spec` and `rows` themselves when nothing changes. */
-export function applyControls(spec: ChartSpec, rows: TidyRow[], state: ViewState): { spec: ChartSpec; rows: TidyRow[] } {
+ *  added to `note`, and each `{<control id>}` token in the title is replaced by the control's pick,
+ *  except the tokens of the ids in `keepTokens` (liveControlTitle). Returns `spec` and `rows`
+ *  themselves when nothing changes. */
+export function applyControls(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  state: ViewState,
+  { keepTokens }: { keepTokens?: ReadonlySet<string> } = {},
+): { spec: ChartSpec; rows: TidyRow[] } {
   if (!spec.controls?.length && !spec.series_notes) return { spec, rows };
   const seriesCol = resolveColumns(spec, rows).series;
   const menus = applyMenus(spec, rows, state);
@@ -136,6 +145,7 @@ export function applyControls(spec: ChartSpec, rows: TidyRow[], state: ViewState
     }
   }
   s = withSeriesNotes(s, r, seriesCol);
+  for (const id of keepTokens ?? []) tokens.delete(id);
   if (s.title) {
     const title = substituteTitleTokens(s.title, Object.fromEntries(tokens));
     if (title !== s.title) s = { ...s, title };
@@ -368,6 +378,25 @@ function snapRange(bounds: [number, number] | null, years: number[]): [number, n
   const from = nearest(bounds[0], true);
   const to = nearest(bounds[1], false);
   return [from, Math.max(from, to)];
+}
+
+/** The menus the live card draws in the title (`placement: "title"`), in `controls` order. */
+export function titleMenus(spec: ChartSpec): MenuControl[] {
+  return (spec.controls ?? []).filter((c): c is MenuControl => c.kind === "menu" && c.placement === "title");
+}
+
+/** The title the live card's header draws: `spec.title` as applyControls prints it under `state`,
+ *  except that each title menu's `{<id>}` token is left in place for the header to draw the menu at.
+ *  undefined when the spec has no title. */
+export function liveControlTitle(spec: ChartSpec, rows: TidyRow[], state: ViewState): string | undefined {
+  const keep = new Set(titleMenus(spec).map((c) => c.id));
+  return applyControls(spec, rows, state, keep.size ? { keepTokens: keep } : {}).spec.title;
+}
+
+/** The id of a menu's active option under `state` (as applyControls draws it), or undefined for a
+ *  menu with no options. */
+export function activeMenuId(c: MenuControl, state: ViewState): string | undefined {
+  return activeOption(c, ownValue(state.controls ?? {}, c.id))?.id;
 }
 
 /** A menu's active option: `pick` when it names one, else `default` when it does, else the first. */

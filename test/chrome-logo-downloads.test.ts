@@ -27,7 +27,8 @@ vi.mock("../src/spec/controls", async (importOriginal) => {
       state.controls?.m === "x" ? { spec: { ...spec, title: "Picked x" }, rows } : m.applyControls(spec, rows, state),
   };
 });
-vi.mock("../src/engine/live/toggles-ui", () => ({
+vi.mock("../src/engine/live/toggles-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/engine/live/toggles-ui")>()),
   mountTogglesUi: (_row: HTMLElement, ctx: ControlRowCtx) => { ctl.ctx = ctx; },
 }));
 

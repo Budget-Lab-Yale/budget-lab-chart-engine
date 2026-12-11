@@ -1,19 +1,47 @@
-// The explorer `controls` (series picker, x range, menus) in a card's control row. A menu and each
-// end of a range are the inline title selector's widget (title-select.ts buildInlineSelect), so they
-// look and behave as it does. The series picker is a button opening a panel of checkboxes.
-import type { MenuControl, RangeControl, SeriesControl } from "../../spec/types.js";
+// The explorer `controls` (series picker, x range, menus) in a card's control row, and the menus
+// placed in the title. A menu and each end of a range are the inline title selector's widget
+// (title-select.ts buildInlineSelect), so they look and behave as it does. The series picker is a
+// button opening a panel of checkboxes.
+import type { ChartSpec, MenuControl, RangeControl, SeriesControl } from "../../spec/types.js";
 import type { ViewState } from "../../spec/view-state.js";
-import { defaultSeriesColors, resolveRange, resolveSeriesPicker, seriesPickColors, seriesPicks } from "../../spec/controls.js";
+import {
+  activeMenuId, defaultSeriesColors, resolveRange, resolveSeriesPicker, seriesPickColors, seriesPicks, titleMenus,
+} from "../../spec/controls.js";
 import { ownValue } from "../../spec/own-key.js";
 import type { ControlRowCtx } from "./control-row.js";
-import { buildInlineSelect } from "./title-select.js";
+import { buildInlineSelect, type TitleMenu } from "./title-select.js";
 
-/** Draw the spec's `controls` into `row`; a pick calls `ctx.setState`. Each control is a
- *  `figure-control` group: its label, then its menu(s); a series picker is its button and panel. The
- *  range (a chart has at most one) is redrawn after a menu pick, since the menus' rows decide the
- *  years it offers, and the series picker after a menu or range pick, since the rows those leave
- *  decide the series it offers. Teardown closes every menu and the picker's panel. */
-export function mountControlsUi(row: HTMLElement, ctx: ControlRowCtx): void {
+/** The spec's `placement: "title"` menus as the header's title draws them (TitleSelectorWiring.menus):
+ *  per control id, its label, its options' labels, the option active under `state`, and `pick`,
+ *  called with the control id and the option id picked. undefined when the spec has none. */
+export function titleMenuWiring(
+  spec: ChartSpec,
+  state: ViewState,
+  pick: (id: string, option: string) => void,
+): Record<string, TitleMenu> | undefined {
+  const menus = titleMenus(spec);
+  if (!menus.length) return undefined;
+  // Entries, so a control id `__proto__` is an ordinary key.
+  return Object.fromEntries(
+    menus.map((c): [string, TitleMenu] => [
+      c.id,
+      {
+        label: c.label,
+        items: c.options.map((o) => ({ id: o.id, label: o.label })),
+        active: activeMenuId(c, state) ?? "",
+        onSelect: (option) => pick(c.id, option),
+      },
+    ]),
+  );
+}
+
+/** Draw the spec's `controls` into `row`, less the menus placed in the title; a pick calls
+ *  `ctx.setState`. Each control is a `figure-control` group: its label, then its menu(s); a series
+ *  picker is its button and panel. The range (a chart has at most one) is redrawn after a menu pick,
+ *  since the menus' rows decide the years it offers, and the series picker after a menu or range
+ *  pick, since the rows those leave decide the series it offers. Teardown closes every menu and the
+ *  picker's panel. Returns that redraw, for a title menu's pick to call after setting the state. */
+export function mountControlsUi(row: HTMLElement, ctx: ControlRowCtx): () => void {
   const destroyers: Array<() => void> = [];
   let redrawRange: (() => void) | undefined;
   let redrawSeries: (() => void) | undefined;
@@ -30,8 +58,9 @@ export function mountControlsUi(row: HTMLElement, ctx: ControlRowCtx): void {
     },
   };
   for (const c of ctx.spec.controls ?? []) {
-    if (c.kind === "menu") row.appendChild(menuControl(c, ctx, setFromMenu, destroyers));
-    else if (c.kind === "range") {
+    if (c.kind === "menu") {
+      if (c.placement !== "title") row.appendChild(menuControl(c, ctx, setFromMenu, destroyers));
+    } else if (c.kind === "range") {
       const range = rangeControl(c, rangeCtx);
       redrawRange = range.redraw;
       destroyers.push(range.destroy);
@@ -48,6 +77,10 @@ export function mountControlsUi(row: HTMLElement, ctx: ControlRowCtx): void {
     redrawSeries = undefined;
     for (const d of destroyers.splice(0)) d();
   });
+  return () => {
+    redrawRange?.();
+    redrawSeries?.();
+  };
 }
 
 type SetState = (patch: Partial<ViewState>) => void;
@@ -68,16 +101,8 @@ function group(ctx: ControlRowCtx, id: string, label: string): HTMLElement {
 
 function menuControl(c: MenuControl, ctx: ControlRowCtx, set: SetState, destroyers: Array<() => void>): HTMLElement {
   const g = group(ctx, c.id, c.label);
-  const ids = c.options.map((o) => o.id);
-  const picked = Object.hasOwn(ctx.state.controls ?? {}, c.id) ? ctx.state.controls![c.id] : undefined;
-  const active =
-    typeof picked === "string" && ids.includes(picked)
-      ? picked
-      : c.default != null && ids.includes(c.default)
-        ? c.default
-        : ids[0]!;
   const items = c.options.map((o) => ({ id: o.id, label: o.label }));
-  const menu = buildInlineSelect(ctx.doc, items, active, (id) => set({ controls: { [c.id]: id } }));
+  const menu = buildInlineSelect(ctx.doc, items, activeMenuId(c, ctx.state)!, (id) => set({ controls: { [c.id]: id } }));
   destroyers.push(menu.destroy);
   g.appendChild(menu.el);
   return g;
