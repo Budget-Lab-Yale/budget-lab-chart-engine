@@ -201,9 +201,13 @@ function endLabelMarks(data: PreparedRow[], spec: ChartSpec, ctx: MarkContext): 
   })();
   const at = toPx ? ends.map((r) => toPx(r._y as number)) : ends.map(() => 0);
   const placed = toPx ? spreadLabels(at, END_LABEL_MIN_GAP, 0, ctx.plotHeight as number) : at;
+  // A categorical x draws its last category at the band's centre, inside the frame; a line reaching
+  // it is named from the frame's right edge (no x channel, frameAnchor "right"), in the gutter as on
+  // a numeric or temporal x. The band domain is the categories in data order (x-adapter.ts).
+  const lastCategory = ctx.xField === "_xc" ? [...new Set(data.map((r) => r._xc).filter((c) => c))].pop() : undefined;
   return ends.map((r, i) =>
     Plot.text([{ ...r, _endLabel: endLabelText(spec, r.series) }], {
-      x: ctx.xField,
+      ...(lastCategory != null && r._xc === lastCategory ? { frameAnchor: "right" as const } : { x: ctx.xField }),
       y: "_y",
       text: "_endLabel",
       textAnchor: "start",

@@ -15,6 +15,7 @@ import { FRAME_LABEL_EDGE_PAD } from "../src/engine/annotation-paint";
 import { resolveColor } from "../src/engine/palette";
 import { TBL_MARGIN_RIGHT } from "../src/engine/theme";
 import { edgeLabelWidth } from "../src/engine/annotation-paint";
+import { orderForRightLegend, legendSeriesCount } from "../src/engine/legend-layout";
 import { validateSpec, validateChartData } from "../src/spec/validate";
 import { bandLabelMode, bandLabelMarginBottom } from "../src/engine/axes";
 import type { ChartSpec } from "../src/spec/types";
@@ -263,6 +264,15 @@ describe("end_labels", () => {
       expect(ind.xy[1]).toBeCloseTo(top + plotH * (1 - 149 / 200) + 0.5, 1);
     });
 
+    it("xAxisPolicy.max past the data: the plot runs past every line's end, so each name sits inside it, the gap past its end", () => {
+      const r = renderChart(pinned({ max: 2030 }), rows, W);
+      const plotRight = 720 - Number(r.svg.dataset.marginRight);
+      const ind = labelInfo(r.svg).find((l) => l.text === "Individual")!;
+      const [ex] = lastPointPx(r.svg, "Individual");
+      expect(ind.xy[0] - ex).toBeCloseTo(END_LABEL_GAP, 2);
+      expect(ind.xy[0]).toBeLessThan(plotRight - 50);
+    });
+
     it("xAxisPolicy.min past a series' end: that series has nothing visible and takes no name", () => {
       const r = renderChart(pinned({ min: 2017 }), rows, W);
       expect(labelInfo(r.svg).map((l) => l.text).sort()).toEqual(["Business", "Individual"]);
@@ -378,6 +388,84 @@ describe("end_labels: the plot's frame ends at the last x and the names sit in a
       move(x);
       expect(guide.getAttribute("opacity")).toBe("0");
     }
+  });
+
+  it("a line that ends before the last x is named beside its own end, inside the plot", () => {
+    // "Early" has values through 2018 only; the other line reaches the last x.
+    const early = asRows(
+      YEARS.flatMap((time, i) => [
+        { time, series: "Late", value: String(40 + i) },
+        { time, series: "Early", value: i <= 2 ? String(10 + i) : "" },
+      ]),
+    );
+    const r = renderChart(spec({ ...LINE }), early, W);
+    const right = frameRight(r.svg, 720);
+    const byName = new Map(labelInfo(r.svg).map((l) => [l.text, l.xy]));
+    const [ex] = lastPointPx(r.svg, "Early");
+    expect(ex).toBeLessThan(right - 100);
+    // (The path's coordinates are rounded to 3 decimals.)
+    expect(byName.get("Early")![0] - ex).toBeCloseTo(END_LABEL_GAP, 2);
+    expect(byName.get("Early")![0]).toBeLessThan(right);
+    expect(byName.get("Late")![0] - right).toBeCloseTo(END_LABEL_GAP + 0.5, 6);
+  });
+
+  describe("on a categorical x", () => {
+    const CATS = ["Under $50k", "$50k-$100k", "$100k-$200k", "Over $200k"];
+    const catRows = asRows(
+      CATS.flatMap((time, i) => [
+        { time, series: "Reaches the last", value: String(10 + i) },
+        // Blank at the last category: its end is the third.
+        { time, series: "Stops early", value: i < 3 ? String(30 - i) : "" },
+      ]),
+    );
+    const CAT = spec({ ...LINE, xAxisType: "categorical" });
+
+    it("a line reaching the last category is named the gap past the frame's right edge; one that stops early, beside its end", () => {
+      const r = renderChart(CAT, catRows, W);
+      const right = frameRight(r.svg, 720);
+      const byName = new Map(labelInfo(r.svg).map((l) => [l.text, l.xy]));
+      // The last category's point sits inside the frame (band padding), so the name moves out to the gutter.
+      expect(lastPointPx(r.svg, "Reaches the last")[0]).toBeLessThan(right);
+      expect(byName.get("Reaches the last")![0] - right).toBeCloseTo(END_LABEL_GAP + 0.5, 6);
+      const [sx] = lastPointPx(r.svg, "Stops early");
+      expect(byName.get("Stops early")![0] - sx).toBeCloseTo(END_LABEL_GAP, 2);
+      // The PNG export places them the same way.
+      const png = buildExportSvg(CAT, catRows);
+      const inner = [...png.querySelectorAll("svg")].find((s) => s.getAttribute("data-margin-right") != null) as SVGSVGElement;
+      const [, , vw] = (inner.getAttribute("viewBox") ?? "").split(" ").map(Number) as [number, number, number];
+      const pngLast = labelInfo(inner).find((l) => l.text === "Reaches the last")!;
+      expect(pngLast.xy[0] - frameRight(inner, vw)).toBeCloseTo(END_LABEL_GAP + 0.5, 6);
+    });
+
+    it("hover stops at the frame: a pointer over the names shows no guide (without end_labels it still snaps)", () => {
+      const hover = (s: ChartSpec, at: (right: number, vw: number) => number[]) => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        mountChart(host, { spec: s, rows: catRows, width: 720, height: 400 });
+        const svg = host.querySelector<SVGSVGElement>(".figure-canvas svg")!;
+        const [, , vw, vh] = (svg.getAttribute("viewBox") ?? "").split(" ").map(Number) as [number, number, number, number];
+        Object.defineProperty(svg, "getBoundingClientRect", {
+          value: () => ({ width: vw, height: vh, top: 0, left: 0, right: vw, bottom: vh, x: 0, y: 0 }),
+          configurable: true,
+        });
+        // The axis-label centres are read from laid-out boxes: lay each category label out at its tick.
+        for (const t of [...svg.querySelectorAll<SVGTextElement>("text")].filter((el) => CATS.includes(el.textContent ?? ""))) {
+          const [x] = svgXY(t);
+          Object.defineProperty(t, "getBoundingClientRect", {
+            value: () => ({ width: 20, height: 10, left: x - 10, right: x + 10, top: vh - 10, bottom: vh, x: x - 10, y: vh - 10 }),
+            configurable: true,
+          });
+        }
+        const hit = svg.querySelector(".tbl-catline-hit")!;
+        const guide = svg.querySelector(".tbl-catline-guide")!;
+        return at(frameRight(svg, vw), vw).map((x) => {
+          hit.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: 100, bubbles: true }));
+          return guide.getAttribute("opacity");
+        });
+      };
+      expect(hover(CAT, (right, vw) => [right - 2, right + 2, right + END_LABEL_GAP, vw - 1])).toEqual(["1", "0", "0", "0"]);
+      expect(hover(spec({ ...CAT, end_labels: undefined }), (right) => [right + 2])).toEqual(["1"]);
+    });
   });
 
   it("the PNG export draws the same frame, rules and names as the live chart at its width", () => {
@@ -685,6 +773,22 @@ describe("category_legend rows hover and pin the bars of their category (live)",
     expectTagsMatchFills(wf.svg, COLOURS);
     wf.row("Total").dispatchEvent(new PointerEvent("pointerenter"));
     expect(wf.lit()).toEqual([resolveColor("amber")]);
+  });
+
+  it("a right-hand legend keeps the rows in category order, and they do not count as series rows", () => {
+    const s = spec({ ...BAR2, legendPosition: "right" });
+    const items = renderChart(s, ROWS, W).legendItems!;
+    expect(items.map((i) => i.label)).toEqual(["Estate", "Total"]);
+    expect(orderForRightLegend(items).map((i) => i.label)).toEqual(["Estate", "Total"]);
+    expect(legendSeriesCount(items)).toBe(0);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    mountChart(host, { spec: s, rows: ROWS, width: 900, height: 400 });
+    expect([...host.querySelectorAll(".tbl-legend-item")].map((b) => b.textContent)).toEqual(["Estate", "Total"]);
+    // The PNG's right column reads the same way, top to bottom.
+    const png = buildExportSvg(s, ROWS);
+    const ys = (name: string) => [...png.querySelectorAll("text")].filter((t) => t.textContent === name).map((t) => svgXY(t)[1]);
+    expect(Math.min(...ys("Estate"))).toBeLessThan(Math.min(...ys("Total")));
   });
 
   it("no keys without category_legend (the bars carry no data-annotation)", () => {

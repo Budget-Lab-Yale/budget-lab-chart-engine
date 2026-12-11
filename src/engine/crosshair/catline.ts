@@ -93,6 +93,9 @@ export interface CategoricalLineOptions {
   /** Dot plots: derive category centers from the data markers (data-category) rather than the
    *  x-axis labels — robust to rotated labels (whose bbox centers are offset / uneven). */
   centersFromMarks?: boolean;
+  /** `end_labels`: the right margin is the gutter the line names sit in, so a pointer past the
+   *  frame's right edge hovers nothing (rather than snapping to the last category). Vertical only. */
+  stopAtFrameRight?: boolean;
   /** "horizontal" puts categories on the Y axis (dumbbell rows): the cursor resolves a category by
    *  its screen-Y, and the band highlight is a full-width horizontal strip. Default "vertical". */
   orientation?: "vertical" | "horizontal";
@@ -238,6 +241,7 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     const svgCoord = horizontal
       ? (evt.clientY - rect.top) * (H / rect.height)
       : (evt.clientX - rect.left) * (W / rect.width);
+    if (opts.stopAtFrameRight && !horizontal && svgCoord > plotRight) { hide(); return; }
     const category = nearestCategory(centers, svgCoord);
     if (!category) { hide(); return; }
     active = true;

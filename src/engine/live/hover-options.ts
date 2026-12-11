@@ -80,6 +80,7 @@ import type { OverlayTooltipLine } from "../overlays.js";
 import type { BinLabelOpts, CalendarInterval } from "../histogram-label.js";
 import { TBL, markerSymbolForSeries } from "../theme.js";
 import { xPastPinnedBound } from "../../spec/x-bounds.js";
+import { drawsEndLabels } from "../../spec/end-labels.js";
 
 /** Format a numeric value for tooltip display. `decimals` (default 2) lets a tooltip be more
  *  precise than the axis — e.g. 4 for small magnitudes that round to 0.00 on a 2-decimal axis.
@@ -617,6 +618,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             yFormat,
             categoryLabels: spec.x_labels,
             showTooltip: chromeTooltip,
+            ...(drawsEndLabels(spec) ? { stopAtFrameRight: true } : {}),
             ...cardHooks,
             // Stacked area: a Total row, as the temporal crosshair's. Reaches only a frame that
             // hovers with a card (emitOnly builds none).
