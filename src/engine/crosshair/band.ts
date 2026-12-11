@@ -155,6 +155,9 @@ export interface BandCrosshairOptions {
   /** The horizontal panes' blocks fallback only (card.ts BlockOf): onHover and the card hooks report
    *  the pane and section a hovered row's block stands for, in place of `facet` and the block value. */
   blockOf?: BlockOf;
+  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, so the card's
+   *  Total row is the drawn stack's. */
+  totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
   /** Fires with the resolved category + its per-series values on every pointer resolve, and with
    *  `null` on pointer-leave / no category resolved. Fired from the SAME values `update()` already
    *  resolves to build the tooltip (see `resolveCategorySeriesValues`) — BEFORE the `emitOnly` and
@@ -172,6 +175,35 @@ export interface BandCrosshairOptions {
    *  rects) shows nothing here, no highlight, label accent or card, from the pointer or a drive. It
    *  still resolves, so `onResolve` and `onHover` fire for it and the other panes show the row. */
   emptyRowsInert?: boolean;
+}
+
+/** addCoordPill's text inset from a "start" / "end" pill's anchored edge. */
+const PILL_PAD_X = 4;
+
+/** Where a horizontal bar's value pill goes, as addCoordPill's anchor x and anchor: just past the
+ *  bar's tip (right of a positive bar, left of a negative one). A pill that would leave the svg's
+ *  `[0, W]` there goes inside the bar, on the other side of the tip; one that fits neither way is
+ *  clamped into the svg at the nearest position. A pill that fits past the tip is placed exactly as
+ *  it always was. `width` is the pill's (coordPillWidth). */
+export function tipPillPlacement(
+  tipX: number,
+  positive: boolean,
+  gap: number,
+  width: number,
+  W: number,
+): { x: number; anchor: "start" | "end" } {
+  // The rect each anchor draws: "start" at x spans [x - pad, x - pad + width]; "end" mirrors it.
+  const fits = (x: number, anchor: "start" | "end"): boolean => {
+    const left = anchor === "start" ? x - PILL_PAD_X : x + PILL_PAD_X - width;
+    return left >= 0 && left + width <= W;
+  };
+  const right = { x: tipX + gap, anchor: "start" as const };
+  const left = { x: tipX - gap, anchor: "end" as const };
+  const [outside, inside] = positive ? [right, left] : [left, right];
+  if (fits(outside.x, outside.anchor)) return outside;
+  if (fits(inside.x, inside.anchor)) return inside;
+  const outsideLeft = outside.anchor === "start" ? outside.x - PILL_PAD_X : outside.x + PILL_PAD_X - width;
+  return { x: Math.max(0, Math.min(W - width, outsideLeft)) + PILL_PAD_X, anchor: "start" };
 }
 
 /** The categories that have a finite value in `rows`: the rows a frame draws something for. */
@@ -403,6 +435,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
       tooltipHeader: opts.tooltipHeader,
       facet: opts.facet,
       ...(opts.blockOf ? { blockOf: opts.blockOf } : {}),
+      ...(opts.totalRows ? { totalRows: opts.totalRows } : {}),
       ...(icons ? { icons } : {}),
       ...(opts.tooltipSection ? { tooltipSection: true, sectionLabels: opts.sectionLabels } : {}),
     });
@@ -688,16 +721,9 @@ export function attachSecondaryBandCursor(
             addCoordPill(g, doc, x.rect.cx, cy, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight);
           } else {
             const tipX = x.v >= 0 ? x.rect.x + x.rect.w : x.rect.x;
-            addCoordPill(
-              g,
-              doc,
-              tipX + (x.v >= 0 ? pillGap : -pillGap),
-              cy,
-              x.v >= 0 ? "start" : "end",
-              texts.label(category, x.rect.series, x.v, yFormat),
-              pillColor(x.rect),
-              weight,
-            );
+            const text = texts.label(category, x.rect.series, x.v, yFormat);
+            const at = tipPillPlacement(tipX, x.v >= 0, pillGap, coordPillWidth(text), W);
+            addCoordPill(g, doc, at.x, cy, at.anchor, text, pillColor(x.rect), weight);
           }
         }
       }

@@ -44,6 +44,9 @@ type Row = Record<string, unknown>;
 export interface CrosshairOptions extends CardHooks {
   /** A row's `_hoverText` (`tooltip_text_column`) replaces its value in the card and the pill. */
   rows: Row[];
+  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, so a stacked
+   *  area's Total row is the drawn stack's. Read by `attachCrosshair`'s card only. */
+  totalRows?: Row[];
   xField?: string;
   yField?: string;
   seriesField?: string;
@@ -151,6 +154,17 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
     if (!bySeries.has(k)) bySeries.set(k, new Map());
     bySeries.get(k)!.set(xParse(r[xField]), +(v as number));
     texts.note(xParse(r[xField]), k, r._hoverText as string | undefined);
+  }
+  let totalBySeries: Map<string, Map<number, number>> | undefined;
+  if (opts.totalRows) {
+    totalBySeries = new Map();
+    for (const r of opts.totalRows) {
+      const v = r[yField];
+      if (v === "" || v == null) continue;
+      const k = r[seriesField] as string;
+      if (!totalBySeries.has(k)) totalBySeries.set(k, new Map());
+      totalBySeries.get(k)!.set(xParse(r[xField]), +(v as number));
+    }
   }
   // The x the hooks and onHover report: the number on a numeric axis, else the data's own x string
   // (the first row's, where two strings parse to one x).
@@ -267,6 +281,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
       overlays: opts.overlays,
       hoverX: hoverX(snap),
       texts,
+      ...(totalBySeries ? { totalBySeries } : {}),
       tooltipHook: opts.tooltipHook,
       tooltipHeader: opts.tooltipHeader,
       facet: opts.facet,

@@ -384,9 +384,13 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
   const yFormat = hoverValueFormat(spec, i.valueAffixes);
   // `no_hover_series`: the rows every hover reads. A listed series still draws (and still counts
   // toward a band chart's categories and a waterfall's steps, read off `dataInScope` below), but no
-  // card row, pill, dot or `onHover` value comes from it.
+  // card row, pill, dot or `onHover` value comes from it. A stack's Total is the DRAWN stack's, so
+  // where rows are left out every Total is handed the drawn rows as `totalRows`.
   const noHover = noHoverSeriesOf(spec);
   const hoverRows = noHover ? i.dataInScope.filter((r) => !noHover.has(r.series)) : i.dataInScope;
+  const bandTotalRows = noHover
+    ? { totalRows: i.dataInScope.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y })) }
+    : {};
   const tooltipHook = i.hooks?.tooltip;
   const facet = i.facet !== undefined ? { facet: i.facet } : {};
   // What every primary hover takes for the host: the two card hooks, the pane's facet, the notifier.
@@ -616,7 +620,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             ...cardHooks,
             // Stacked area: a Total row, as the temporal crosshair's. Reaches only a frame that
             // hovers with a card (emitOnly builds none).
-            ...(spec.chartType === "area" ? { showTotal: true } : {}),
+            ...(spec.chartType === "area" ? { showTotal: true, ...bandTotalRows } : {}),
             ...(coordinated ? { emitOnly: true, onResolve: i.onResolve } : {}),
           },
         },
@@ -667,8 +671,8 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       const horizontal = spec.orientation === "horizontal" && (!pane || horizontalPanes(spec));
       // A pane of horizontal panes shows nothing on a row whose cells are all blank in it.
       const inertEmpty = pane && horizontal ? { emptyRowsInert: true } : {};
-      // Waterfall: `delta` steps get a signed value pill CENTERED in the bar on hover; `total`/`skip`
-      // steps shade only (their value is the always-on running-total label). Computed from THIS
+      // Waterfall: `delta` (and `branch`) steps get a signed value pill CENTERED in the bar on hover,
+      // `total` steps a pill with their level, and `skip` steps shade only. Computed from THIS
       // frame's rows, so a step that is a delta in one facet and a skip in another is handled
       // correctly (e.g. the April 2 decomposition's "Apply ηs"). `skip` steps render a zero-height
       // rect in the builder, so every category still has a rect and the rect-index→category mapping
@@ -685,9 +689,11 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                   .map((r) => r._xc as string),
               ),
               // A total step's pill reads its level: the walk's, since a blank-valued total draws
-              // the running total and so has no `_y` of its own.
+              // the running total and so has no `_y` of its own. Not a `no_hover_series` step's.
               totalLevels: new Map(
-                computeWaterfallSteps(i.dataInScope).filter((s) => s.kind === "total").map((s) => [s.cat, s.level] as const),
+                computeWaterfallSteps(i.dataInScope)
+                  .filter((s) => s.kind === "total" && !noHover?.has(s.row.series))
+                  .map((s) => [s.cat, s.level] as const),
               ),
             }
           : undefined;
@@ -751,6 +757,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             showTooltip: chromeTooltip,
             ...cardHooks,
             ...(i.blockOf ? { blockOf: i.blockOf } : {}),
+            ...(isStacked ? bandTotalRows : {}),
             ...(coord
               ? { emitOnly: true, onResolve: i.onResolve }
               : echoWithCard
@@ -770,6 +777,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
               yFormat: cardYFormat,
               horizontal,
               hasNetDots: hasNetDots(i.netMode),
+              ...(isStacked ? bandTotalRows : {}),
             }
           : null,
         // The cursor suppresses the hovered category in the legend-highlight pills so they don't
@@ -882,6 +890,15 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       const rows = hoverRows
         .filter((r) => !xPastPinnedBound(spec, r._xn))
         .map((r) => ({ time: r.time, series: r.series, value: r._y, ...hoverText(r) }));
+      // A stacked area's Total is the drawn stack's (`no_hover_series`).
+      const lineTotalRows =
+        noHover && spec.chartType === "area"
+          ? {
+              totalRows: i.dataInScope
+                .filter((r) => !xPastPinnedBound(spec, r._xn))
+                .map((r) => ({ time: r.time, series: r.series, value: r._y })),
+            }
+          : {};
       return plan({
         primary: {
           kind: "line",
@@ -903,6 +920,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             // Stacked area: the cumulative stack height is the meaningful aggregate — show a Total
             // row. A coordinated pane (`emitOnly`) never builds the card.
             showTotal: spec.chartType === "area",
+            ...lineTotalRows,
             ...(i.overlayTooltips ? { overlays: i.overlayTooltips } : {}),
             showTooltip: chromeTooltip,
             // onHover's `x`: the data's own x string unless the axis is numeric.

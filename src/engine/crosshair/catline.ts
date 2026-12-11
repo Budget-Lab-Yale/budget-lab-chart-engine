@@ -108,6 +108,9 @@ export interface CategoricalLineOptions {
   /** `tooltip_section: true` (a sectioned chart): the card header reads "<section> · <category>",
    *  the section being the hovered category's `_section` row value through `sectionLabels`. */
   tooltipSection?: boolean;
+  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, so the card's
+   *  Total row is the drawn stack's. */
+  totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
   /** `spec.section_labels` — raw section value → its header text, for `tooltipSection`. */
   sectionLabels?: Record<string, string>;
   /** Series → resolved swatch fill (e.g. ink→ink token) so the tooltip marker matches the legend.
@@ -301,6 +304,7 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
       kind: "catline",
       ...(tooltipIcons ? { icons: tooltipIcons } : {}),
       ...(opts.showTotal ? { isStacked: true, totalRow: "text" as const } : {}),
+      ...(opts.totalRows ? { totalRows: opts.totalRows } : {}),
       ...(opts.tooltipSection ? { tooltipSection: true, sectionLabels: opts.sectionLabels } : {}),
     });
     if (detached) return; // hooks.tooltip tore the chart down
