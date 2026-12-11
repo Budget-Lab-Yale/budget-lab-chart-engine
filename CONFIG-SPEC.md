@@ -1526,7 +1526,7 @@ The `map:` block is a validation error on every other chart type.
 |---|---|---|
 | `map.columns` | object | `{ state?, value?, note? }`: the data columns holding each row's state (default `state`), its value (default `value`) and, optionally, a note the hover card shows. Each column named must exist in the data (a validation error names it otherwise). |
 | `map.layout` | enum | `tiles` (default) \| `outline`: the tile grid (see **Tiles**) or the states' outlines (see **Outline**). |
-| `map.labels` | array | Up to 3 callouts beside the map, each `{ pick, text? }` (`pick` is `highest` or `lowest`) or `{ state, text }`, on either layout (see **Labels**). A `state` must name one of the 50 states or DC, by its name, abbreviation or FIPS code (a validation error otherwise). |
+| `map.labels` | array | Up to 3 callouts around the map, each `{ pick, text? }` (`pick` is `highest` or `lowest`) or `{ state, text }`, on either layout (see **Labels**). A `state` must name one of the 50 states or DC, by its name, abbreviation or FIPS code (a validation error otherwise). |
 | `map.color_scale` | object | `{ type?, hue?, hues?, midpoint?, classes?, breaks? }`: the scale the tiles are filled by, as described under [Colour scale](#colour-scale-color_scale). It wins over a top-level `color_scale`; with neither, the scale's defaults apply (five `quantile` classes of blue). |
 
 A statemap reads only these other fields: `title` (with `title_selectors`), `subtitle`, `note`,
@@ -1564,7 +1564,7 @@ Island, Connecticut, New Jersey, Delaware, Maryland and DC, labelled in the Atla
 thin leader to its state. Pointing at one of those labels points at its state. A map drawn at under
 45% of full size (narrower than about 439px) has no abbreviations; DC's circle is still drawn.
 
-**Labels.** `map.labels` draws up to three callouts beside or below the map, on either layout.
+**Labels.** `map.labels` draws up to three callouts around the map, on either layout.
 `{ pick: highest }` labels the state with the highest value drawn and `{ pick: lowest }` the
 lowest, among the rows the title selectors keep (so each year labels its own), the first by name of
 a tie, and none when no state has a value. `{ state, text }` labels the state named. In `text`,
@@ -1574,17 +1574,26 @@ a tie, and none when no state has a value. `{ state, text }` labels the state na
 braces included, prints as written. A `pick` with no `text` reads `Highest: {state}, {value}` (or
 `Lowest: {state}, {value}`). A state takes one callout, its first entry's, and an entry whose text
 is blank draws none. Callouts are in the house callout style (11px, weight 600, the heading colour,
-with a white halo), on the side of the map their state is on, each as near its state's height as
-it can be without overlapping another, with a 1px leader ending in a dot on the state (for DC on
-the outline, at DC's own circle, with no dot). A callout's text wraps at 140px, or at a fifth of
-the chart's width where that is less. Where the callouts fit beside the map at full size they sit
-in its margins; otherwise the map is narrowed to make room, and drawn taller where the callouts
-need more height than it has. Where making room would shrink the map below its readable size
-(tiles under 28px, or an outline under the 45% at which it drops its abbreviations), the callouts
-go in a row below the map instead, which keeps the chart's full width: left to right in the order
-of their states, each centred in an equal share of the width and wrapped to it, with its leader up
-to its state. A callout is never a pointer target: where its leader or dot crosses a state,
-pointing there points at the state. The same on screen and in the PNG export.
+with a white halo), each outside the map in one of its margins: left or right of it, or a row above
+or below it. A 1px leader runs from the callout's text to a dot on the state (for DC on an outline
+too small for abbreviations, to the edge of DC's own circle, with no dot). On the outline, a state labelled in the Atlantic is
+reached through that label: the leader ends just past it, with no dot, and the label's own leader
+runs on to the state. Each callout takes the margin from which its leader runs over the least of the
+map (on the tile grid, the fewest tiles, so a leader may run through the grid's empty cells): the
+one nearest its state, a side rather than the top or bottom where the two are as near. Placement
+first avoids leaders that meet, a leader through another callout's text, and on the outline a leader
+through an offshore label or its leader, and chooses another margin where that avoids one. Callouts
+in a side margin stack in the order of their states' heights, each as near its state's height as it
+can be without overlapping another; a row's run left to right in the order of their states, each as
+near its state as it can be. A callout beside the map wraps at 140px, or at a fifth of the chart's
+width where that is less; one in a row wraps to an equal share of the width. Side margins narrow the
+map, which stays centred where the width allows and otherwise moves only as far as its callouts
+need; the chart is drawn taller where a side's callouts need more height than the map has, and by
+the height of a row above or below. Where a side margin would shrink the map below its readable size
+(tiles under 28px, or an outline under the 45% at which it drops its abbreviations), no callout
+takes it: the map keeps the chart's full width and each callout goes in the row above or below,
+whichever is nearer its state. A callout is never a pointer target: where its leader or dot crosses
+a state, pointing there points at the state. The same on screen and in the PNG export.
 
 **Breaks and legend.** The scale's breaks come from the values drawn. With a filtering title
 selector (a `year` selector with `column: year`), those are the rows its active option keeps, so
