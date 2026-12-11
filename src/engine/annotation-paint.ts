@@ -6,7 +6,7 @@
 import { TBL } from "./theme";
 import { resolveColor } from "./palette";
 import { rugTrackColor } from "../spec/rug";
-import { measuredLabelWidth } from "./axes";
+import { measuredLabelWidth, type PxBox } from "./axes";
 
 export { SHADE_FILL_OPACITY } from "../spec/defaults";
 
@@ -155,4 +155,94 @@ export function bandLabelInwardDx(text: string, px: number, svgWidth: number, dx
   const limit = svgWidth - FRAME_LABEL_EDGE_PAD;
   if (end <= limit) return null;
   return Math.max(FRAME_LABEL_EDGE_PAD - px, dx - (end - limit));
+}
+
+/**
+ * The span an `annotations.bands` entry covers on a temporal axis of annual data: from half a year
+ * (six calendar months) before `start` to half a year after `end`, so every year it names is
+ * covered whole and a one-year band is a year wide (D2). Annual points sit on 1 January, so
+ * "2020" to "2020" covers 1 July 2019 to 1 July 2020, centred on the 2020 point. The padding
+ * stops at `drawn`, the axis' drawn range, so it never widens the axis; a bound already at or past
+ * an end of that range is kept as written (the range was fitted to it).
+ */
+export function annualBandSpan(start: Date, end: Date, drawn: [number, number]): [Date, Date] {
+  const [a, b] = start.getTime() <= end.getTime() ? [start, end] : [end, start];
+  const lo = new Date(a.getFullYear(), a.getMonth() - 6, a.getDate());
+  const hi = new Date(b.getFullYear(), b.getMonth() + 6, b.getDate());
+  return [
+    a.getTime() <= drawn[0] ? a : new Date(Math.max(lo.getTime(), drawn[0])),
+    b.getTime() >= drawn[1] ? b : new Date(Math.min(hi.getTime(), drawn[1])),
+  ];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Callouts on a bar chart (O31, D3) and the tick labels under a callout (D10). Estimates, like the
+// fitting above, so live, PNG export and SSR agree.
+// ---------------------------------------------------------------------------------------------
+
+/** A callout on a vertical bar chart sits this far (px) beyond a bar that grows UP, from the end
+ *  of the bar to the nearest edge of the label. */
+export const BAR_CALLOUT_GAP_ABOVE = 8;
+/** ...and this far beyond a bar that grows DOWN (a negative bar). */
+export const BAR_CALLOUT_GAP_BELOW = 16;
+/** A bar callout whose point is closer than this (px) to the plot frame's left or right edge is
+ *  anchored inward, its text running away from that edge. */
+export const BAR_CALLOUT_EDGE_PX = 40;
+
+/** Where a callout on a vertical bar chart draws, relative to its point. */
+export interface BarCalloutPlacement {
+  /** SVG dy (+ = down) from the point to the label's near edge; undefined: the author's `dy`. */
+  dy?: number;
+  /** Plot's lineAnchor: the label grows away from the bar, so every line of a wrapped label is
+   *  clear of it. Undefined with the author's `dy`, which keeps the default middle anchor. */
+  lineAnchor?: "top" | "bottom";
+  /** Undefined: the anchor the callout's `dx` gives it. */
+  textAnchor?: "start" | "end";
+}
+
+/**
+ * O31/D3: a callout on a vertical bar chart is placed clear of its bar. Without an author's `dy`,
+ * the label sits beyond the end of the bar its point names, away from the baseline: its nearest
+ * edge BAR_CALLOUT_GAP_ABOVE px above a bar that grows up, BAR_CALLOUT_GAP_BELOW px below one that
+ * grows down, with the label growing away from the bar. Without an author's `dx`, a point within
+ * BAR_CALLOUT_EDGE_PX of the frame's left or right edge anchors the label inward. `up` is whether
+ * the bar grows up the screen; `px` the point's svg x, null when unknown (no edge rule then).
+ */
+export function barCalloutPlacement(
+  p: { dx?: number; dy?: number },
+  up: boolean,
+  px: number | null,
+  frame: { left: number; right: number },
+): BarCalloutPlacement {
+  const out: BarCalloutPlacement = {};
+  if (p.dy == null) {
+    out.dy = up ? -BAR_CALLOUT_GAP_ABOVE : BAR_CALLOUT_GAP_BELOW;
+    out.lineAnchor = up ? "bottom" : "top";
+  }
+  if (p.dx == null && px != null) {
+    if (px - frame.left < BAR_CALLOUT_EDGE_PX) out.textAnchor = "start";
+    else if (frame.right - px < BAR_CALLOUT_EDGE_PX) out.textAnchor = "end";
+  }
+  return out;
+}
+
+/**
+ * The estimated svg-px box of a Plot text drawn at (`x`, `y`) with these anchors, `lines` its lines
+ * at `fontSize`: each line's baseline where Plot puts it (its lineAnchor offsets, one em apart), the
+ * box from the first line's cap height (0.71 em, Plot's own figure) to the last line's descender
+ * (0.21 em), as wide as the widest line by Figtree's advances.
+ */
+export function textBox(
+  lines: string[],
+  x: number,
+  y: number,
+  textAnchor: "start" | "middle" | "end",
+  lineAnchor: "top" | "middle" | "bottom",
+  fontSize: number,
+): PxBox {
+  const n = lines.length;
+  const first = lineAnchor === "top" ? 0.71 : lineAnchor === "bottom" ? 1 - n : (164 - n * 100) / 200;
+  const w = Math.max(...lines.map((l) => measuredLabelWidth(l, fontSize)));
+  const x0 = textAnchor === "start" ? x : textAnchor === "end" ? x - w : x - w / 2;
+  return { x0, x1: x0 + w, y0: y + (first - 0.71) * fontSize, y1: y + (first + n - 1 + 0.21) * fontSize };
 }

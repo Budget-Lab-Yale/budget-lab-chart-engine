@@ -29,6 +29,9 @@ export interface XOpts {
    *  attachCrosshair (it is dispatched to the catline or band crosshair first). */
   tooltipXParse?: (v: string) => number;
   tooltipXFormat?: (v: number) => string;
+  /** A temporal axis whose data is annual (`isAnnualSeries`): an `annotations.bands` entry then
+   *  covers its years whole (assemble-plot.ts). Absent on every other axis. */
+  annualData?: true;
 }
 
 /** Per-chart options for `buildXOpts`. Named rather than positional: the axis has accumulated
@@ -212,6 +215,12 @@ function dateAdapter(cfg: {
         markerToX: (m) => parse(m.x),
         tooltipXParse: (v) => +parse(v),
         tooltipXFormat,
+        ...(xType === "temporal" &&
+        !histogramDomain &&
+        data.every((r) => (r._xd as unknown) instanceof Date) &&
+        isAnnualSeries(data.map((r) => r._xd as Date))
+          ? { annualData: true as const }
+          : {}),
       };
     },
   };

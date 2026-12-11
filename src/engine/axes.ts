@@ -145,6 +145,65 @@ export function keepTickLabelsInside(fontSize: number = TBL.size.axis) {
   };
 }
 
+/** An svg-px rectangle. */
+export interface PxBox {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+/** Whether two boxes overlap by more than a pixel each way: estimates that merely touch do not. */
+function boxesMeet(a: PxBox, b: PxBox): boolean {
+  return a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && a.y0 < b.y1 - 1 && b.y0 < a.y1 - 1;
+}
+
+/**
+ * D10: hide every tick label among `marks` whose estimated box meets one of `boxes` (the placed
+ * callouts), with `fill-opacity` 0 as a thinned year label is hidden, so the <text> stays for the
+ * hover code that reads labels by index. A label's box: its translate plus its group's, Figtree's
+ * advances at its font size for the width, and the line's cap height to its descender for the
+ * height. A rotated label is left alone. Composed onto each mark's render (as Plot composes a
+ * `render` option), so it runs inside Plot's render and the live chart and the PNG export, which
+ * re-renders the spec, agree. With no boxes the marks are not touched.
+ */
+export function hideTickLabelsUnder(marks: unknown[], boxes: PxBox[]): void {
+  if (!boxes.length) return;
+  for (const m of marks.flat(Infinity)) {
+    const mark = m as { render?: (...args: unknown[]) => SVGGElement | null };
+    if (typeof mark?.render !== "function") continue;
+    const render = mark.render;
+    mark.render = function (this: unknown, ...args: unknown[]): SVGGElement | null {
+      const g = render.apply(this, args);
+      if (g) hideLabelsUnder(g, boxes);
+      return g;
+    };
+  }
+}
+
+function hideLabelsUnder(g: SVGGElement, boxes: PxBox[]): void {
+  const tr = (el: Element): [number, number] | null => {
+    const m = /translate\(([-\d.e]+)[ ,]+([-\d.e]+)\)/.exec(el.getAttribute("transform") ?? "");
+    return m ? [Number(m[1]), Number(m[2])] : null;
+  };
+  const [gx, gy] = tr(g) ?? [0, 0];
+  const fs = Number(g.getAttribute("font-size")) || TBL.size.axis;
+  const em = (v: string | null): number => (v?.endsWith("em") ? parseFloat(v) * fs : 0);
+  for (const t of Array.from(g.querySelectorAll("text"))) {
+    const at = tr(t);
+    if (!at || /rotate/.test(t.getAttribute("transform") ?? "")) continue;
+    const spans = Array.from(t.querySelectorAll("tspan"));
+    const lines = spans.length ? spans.map((s) => s.textContent ?? "") : [t.textContent ?? ""];
+    const first = at[1] + gy + em(spans.length ? spans[0]!.getAttribute("y") : t.getAttribute("y"));
+    const w = Math.max(...lines.map((l) => measuredLabelWidth(l, fs)));
+    const anchor = t.getAttribute("text-anchor") ?? g.getAttribute("text-anchor") ?? "middle";
+    const x = at[0] + gx;
+    const x0 = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+    const box = { x0, x1: x0 + w, y0: first - 0.71 * fs, y1: first + (lines.length - 1) * fs + 0.21 * fs };
+    if (boxes.some((b) => boxesMeet(box, b))) t.setAttribute("fill-opacity", "0");
+  }
+}
+
 // X-axis tick labels (numeric): left-anchored at each tick, just below the bottom
 // gridline. `ticks` is Plot's: the tick values, or a target count (`xAxisPolicy.tickCount`).
 export function tblXAxis(

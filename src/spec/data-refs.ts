@@ -15,6 +15,7 @@
 import type { ChartSpec } from "./types";
 import { resolveAnnotations } from "./annotations";
 import { categoryOrderFor } from "./columns";
+import { valueAxisIsX } from "./dumbbell-orientation";
 
 export type RefDomain = "series" | "shape" | "category" | "section" | "pane" | "paneScope" | "columnValue";
 
@@ -75,6 +76,12 @@ const markerScopes = (spec: ChartSpec, axis: "xAxis" | "yAxis"): KeyRef[] => {
   const legacy = axis === "xAxis" ? "xAxisPolicy.markers" : "yAxisPolicy.markers";
   const at = spec.annotations?.[axis] ? `annotations.${axis}` : legacy;
   return each(resolveAnnotations(spec)[axis] as Array<{ facet?: string }>, (m, i) => one(`${at}[${i}].facet`, m.facet));
+};
+
+/** Every xAxis marker's `x`, as resolveAnnotations reads it (a number as its string). */
+const markerXs = (spec: ChartSpec): KeyRef[] => {
+  const at = spec.annotations?.xAxis ? "annotations.xAxis" : "xAxisPolicy.markers";
+  return each(resolveAnnotations(spec).xAxis, (m, i) => one(`${at}[${i}].x`, m.x));
 };
 
 const notHistogram = (s: ChartSpec): boolean => s.chartType !== "histogram";
@@ -145,6 +152,12 @@ export const DATA_KEY_REFERENCES: readonly KeyRefRule[] = [
   {
     field: "x_order / category_order", domain: "category",
     refs: (s) => list(s.category_order ? "category_order" : "x_order", categoryOrderFor(s)),
+  },
+  {
+    // A categorical x draws a marker at its category (O28); where x is the value axis (a horizontal
+    // bar, stack or dumbbell) a marker's `x` is a value, not a category.
+    field: "annotations.xAxis[].x (or xAxisPolicy.markers)", domain: "category", readBy: (s) => !valueAxisIsX(s),
+    refs: (s) => markerXs(s),
   },
   { field: "category_colors", domain: "category", refs: (s) => list("category_colors", s.category_colors) },
   { field: "x_labels", domain: "category", readBy: xLabelsRead, refs: (s) => list("x_labels", s.x_labels) },
