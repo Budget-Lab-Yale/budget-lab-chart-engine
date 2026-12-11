@@ -98,6 +98,35 @@ describe("toggle chips", () => {
     expect(chip(c, "Plain point").querySelector(".tbl-toggle-label")!.textContent).toBe("Plain point");
   });
 
+  it("a callout on a series and without color: the chip's dot takes the series' colour, as the callout does", () => {
+    const spec = {
+      ...SPEC,
+      annotations: { points: [{ x: "2006", y: 1180, label: "Peak refunds", series: "Refunds", toggle: "peak" }] },
+      annotation_toggles: [{ id: "peak", label: "Peak" }],
+    } as unknown as ChartSpec;
+    const c = mount(spec);
+    const drawn = c.querySelector('.figure-canvas svg path[data-series="Refunds"]')!.getAttribute("stroke")!.toLowerCase();
+    expect(drawn).toMatch(/^#/);
+    expect(drawn).not.toBe(TBL.color.heading.toLowerCase());
+    const fill = chip(c, "Peak").querySelector(".tbl-toggle-swatch circle")!.getAttribute("style")!.toLowerCase();
+    expect(fill).toContain(`fill:${drawn}`);
+  });
+
+  it("a group whose band draws no row (past a pinned x bound) takes its xAxis line's swatch", () => {
+    const spec = {
+      ...SPEC,
+      xAxisPolicy: { max: 2012 },
+      annotations: {
+        bands: [{ start: "2015", end: "2016", label: "Later", toggle: "g" }],
+        xAxis: [{ x: "2005", label: "Law", color: "teal", toggle: "g" }],
+      },
+      annotation_toggles: [{ id: "g", label: "Group" }],
+    } as unknown as ChartSpec;
+    const svg = chip(mount(spec), "Group").querySelector(".tbl-toggle-swatch svg");
+    expect(shapes(svg)).toContain("line");
+    expect(shapes(svg)).not.toContain("rect");
+  });
+
   it("the swatch is the one the legend draws for the group's annotation", () => {
     const c = mount(SPEC);
     // The export's legend row for the band (checked), and the chip, from one swatch description.
@@ -157,6 +186,26 @@ describe("toggle chips", () => {
       annotation_toggles: [{ id: "rec", label: "Recessions" }],
     } as unknown as ChartSpec;
     expect(legend(mount(spec))).toContain("Recession");
+  });
+
+  it("a toggled dashed line keeps no row beside an untoggled solid line of the same label", () => {
+    const spec = {
+      ...SPEC,
+      annotations: {
+        xAxis: [
+          { x: "2003", label: "Tax law", legend: true, style: "dashed", toggle: "laws" },
+          { x: "2010", label: "Tax law", legend: true, style: "solid" },
+        ],
+      },
+      annotation_toggles: [{ id: "laws", label: "Changes in law" }],
+    } as unknown as ChartSpec;
+    const rows = (root: Element): Element[] => [...root.querySelectorAll(".tbl-legend-item")].filter((b) => b.textContent === "Tax law");
+    const c = mount(spec);
+    const live = rows(c.querySelector(".figure-legend-slot")!);
+    expect(live.length).toBe(1);
+    expect(live[0]!.querySelector("line")!.getAttribute("stroke-dasharray")).toBeNull();
+    // The export keeps both.
+    expect([...buildExportSvg(spec, ROWS).querySelectorAll("text")].filter((n) => n.textContent === "Tax law").length).toBe(2);
   });
 
   it("a legend left with only toggle rows is not drawn on screen", () => {

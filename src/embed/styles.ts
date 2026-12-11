@@ -223,16 +223,6 @@ body {
   cursor: pointer;
   transition: border-color 0.12s, background 0.12s, color 0.12s;
 }
-.figure-controls .inline-select:hover,
-.figure-controls .inline-select:focus-visible,
-.figure-controls .inline-select[aria-expanded="true"],
-.tbl-toggle:hover,
-.tbl-toggle:focus-visible {
-  border-color: var(--tbl-navy);
-  border-style: solid;
-  background: var(--tbl-bg-subtle);
-  outline: none;
-}
 .figure-controls .inline-select-caret {
   margin-left: 0;
 }
@@ -270,6 +260,20 @@ body {
 .tbl-toggle[aria-checked="false"] .tbl-toggle-swatch {
   opacity: 0.4;
   filter: grayscale(1);
+}
+/* Hover and keyboard focus, after the chip states so they win over them (same specificity): hover
+   borders the box in navy on the subtle ground; focus also rings it, 2px outside the box. */
+.figure-controls .inline-select:hover,
+.figure-controls .inline-select[aria-expanded="true"],
+.tbl-toggle:hover {
+  border-color: var(--tbl-navy);
+  background: var(--tbl-bg-subtle);
+}
+.figure-controls .inline-select:focus-visible,
+.tbl-toggle:focus-visible {
+  border-color: var(--tbl-navy);
+  outline: 2px solid var(--tbl-navy);
+  outline-offset: 2px;
 }
 
 .figure-control-range {

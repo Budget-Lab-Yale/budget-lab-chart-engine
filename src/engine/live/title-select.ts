@@ -83,7 +83,7 @@ export function buildInlineSelect(
   items: InlineSelectItem[],
   initialActiveId: string,
   onSelect: (id: string) => void,
-): { el: HTMLElement; destroy: () => void } {
+): { el: HTMLElement; destroy: () => void; setActive: (id: string) => void } {
   const btn = doc.createElement("button");
   btn.type = "button";
   btn.className = "inline-select";
@@ -250,7 +250,12 @@ export function buildInlineSelect(
   wrap.appendChild(btn);
   wrap.appendChild(popover);
   wrap.addEventListener("keydown", keyHandler);
-  return { el: wrap, destroy };
+  // Show `id` as active without a pick (no onSelect): another widget for the same control picked it.
+  const setActive = (id: string): void => {
+    activeId = id;
+    refresh();
+  };
+  return { el: wrap, destroy, setActive };
 }
 
 /** Render a title with inline-selector tokens into `h`: text segments become text nodes; each
@@ -275,6 +280,9 @@ function buildSelectorTitle(
   const { selectors, selections, onSelect, seriesColors, afterChange, isDisposed, menus } = wiring;
   const off = (): boolean => closed || (isDisposed?.() ?? false);
   const keys = menus ? { ...selectors, ...menus } : selectors;
+  // Every widget drawn for a menu, by control id: a title may hold a menu's token more than once,
+  // and a pick in one shows in the others.
+  const menuWidgets = new Map<string, Array<(id: string) => void>>();
   for (const seg of parseTitleTokens(title, keys)) {
     if (seg.kind === "text") {
       h.appendChild(doc.createTextNode(seg.text));
@@ -283,9 +291,11 @@ function buildSelectorTitle(
     const key = seg.key;
     const menu = menus && Object.hasOwn(menus, key) ? menus[key]! : undefined;
     if (menu) {
-      const { el, destroy } = buildInlineSelect(doc, menu.items, menu.active, (value) => {
+      const { el, destroy, setActive } = buildInlineSelect(doc, menu.items, menu.active, (value) => {
+        for (const set of menuWidgets.get(key) ?? []) if (set !== setActive) set(value);
         if (!off()) menu.onSelect(value);
       });
+      menuWidgets.set(key, [...(menuWidgets.get(key) ?? []), setActive]);
       el.dataset.control = key;
       el.querySelector("ul")!.setAttribute("aria-label", menu.label);
       h.appendChild(el);

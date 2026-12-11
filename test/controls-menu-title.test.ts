@@ -162,6 +162,21 @@ describe("menu placement: title", () => {
     expect(titleText(host)).toBe("Revenue, Percent of GDP (nominal)");
   });
 
+  it("a menu whose token the title holds twice: a pick in one widget shows in both", () => {
+    const spec = {
+      ...SPEC,
+      title: "{measure}: revenue, {measure}",
+      controls: [{ ...MENU, options: [{ id: "level", label: "Dollars" }, { id: "pct", label: "Percent of GDP", column_value: "share" }] }],
+    } as unknown as ChartSpec;
+    const host = mount(spec);
+    const ws = [...host.querySelectorAll<HTMLElement>('.figure-title [data-control="measure"]')];
+    expect(ws.length).toBe(2);
+    pick(ws[0]!, "pct");
+    const labels = [...host.querySelectorAll('.figure-title [data-control="measure"] .inline-select-label')].map((l) => l.textContent);
+    expect(labels).toEqual(["Percent of GDP", "Percent of GDP"]);
+    expect([...host.querySelectorAll('.figure-title [data-control="measure"] li.is-active')].map((li) => li.textContent)).toEqual(["Percent of GDP", "Percent of GDP"]);
+  });
+
   it("a pick reports onRender once, with phase reselect", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);

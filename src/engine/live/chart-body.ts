@@ -35,7 +35,7 @@ import { type OverlayEl, appendXAxisTitle, attachYAxisOverlay } from "./axis-chr
 import { rugStripTop, resolveRugAnnotationAtPoint, wireClickToPin } from "./hit-test.js";
 import { createRestackController } from "./area-restack.js";
 import { createLegendSlots } from "./legend-layout-dom.js";
-import { screenLegendItems } from "./toggles-ui.js";
+import { recolourToggleChips, screenLegendItems } from "./toggles-ui.js";
 import { attachPlanPills, attachPrimaryHover, attachSecondaryHover, buildHoverPlan, type CursorDriver } from "./hover-options.js";
 import { cardFitHeight } from "./card-height.js";
 import type { CardShell } from "./card-shell.js";
@@ -299,6 +299,7 @@ export function createChartBody(
     } = built;
     // Less the rows the annotation_toggles chips stand for on screen (the PNG keeps them).
     const legendItems = screenLegendItems(spec, built.legendItems);
+    recolourToggleChips(card, colors);
     // Legend-highlight value pills: attached after the crosshair below, but the legend's
     // onHighlight closure (set when the legend is created) calls through this holder, so the
     // pill renderer just needs to exist by the time the user interacts.

@@ -667,13 +667,14 @@ same way; `annotations.yAxis` entries take no `toggle`.
 | `annotation_toggles[].label` | string | The chip's text. |
 | `annotation_toggles[].default` | boolean | Checked when the figure first draws. Default `true`. A PNG export given no state draws every group at its default. |
 | `annotation_toggles[].note` | string | A sentence added to `note` while the group is checked: after the note's own text and after the sentences of checked groups listed before it. With no `note`, the sentences are the note. |
-| `annotations.xAxis[].toggle`, `annotations.bands[].toggle`, `annotations.points[].toggle`, `xAxisPolicy.markers[].toggle`, `xAxisPolicy.bands[].toggle` | string | The group this entry belongs to. While the group is unchecked the entry is not drawn, in the plot or as a `legend: true` row. On screen the entry's `legend: true` row is left out of the legend, where the group's chip stands for it, unless an entry with no `toggle` gives the same row; the PNG export draws the row while the group is checked. An entry with no `toggle` is always drawn. |
+| `annotations.xAxis[].toggle`, `annotations.bands[].toggle`, `annotations.points[].toggle`, `xAxisPolicy.markers[].toggle`, `xAxisPolicy.bands[].toggle` | string | The group this entry belongs to. While the group is unchecked the entry is not drawn, in the plot or as a `legend: true` row. On screen the entry's `legend: true` row is left out of the legend, where the group's chip stands for it, unless an entry with no `toggle` gives the same row (same label, swatch and dash); the PNG export draws the row while the group is checked. An entry with no `toggle` is always drawn. |
 
 Each chip is a `<button role="switch">` carrying `aria-checked`, holding a swatch and the group's
 `label`. The swatch is the one the legend draws for a `legend: true` row of the group's first
-`bands` entry, else of its first `xAxis` line; else it is a dot in the colour of the group's first
-`points` callout (its `color`, by default the heading colour). An unchecked chip has a dashed border,
-a faded grey swatch and muted text. Tab reaches a chip, and a click, Space or Enter checks or
+`bands` entry, else (no band, or one that draws no row because it lies past a pinned x bound) of its
+first `xAxis` line; else it is a dot in the colour the group's first `points` callout draws in: its
+`color`, else the colour of its `series`, else the heading colour. An unchecked chip has a dashed
+border, a faded grey swatch and muted text; a focused chip is ringed in navy. Tab reaches a chip, and a click, Space or Enter checks or
 unchecks it and redraws the chart (`onRender` phase `"reselect"`). The state holds across a resize
 and a title-selector change. The PNG download draws the annotations, `legend: true` rows and note
 sentences the chips leave, but not the chips.

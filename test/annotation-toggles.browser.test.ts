@@ -94,6 +94,43 @@ describe.skipIf(!HAS_BROWSER)("annotation_toggles in Chromium", () => {
     expect(off.height).toBe(28);
   });
 
+  it("a keyboard-focused chip is ringed in navy, on or off, and a hovered one is bordered in navy", async () => {
+    const ring = (label: string) =>
+      page.$$eval(".tbl-toggle", (bs, l) => {
+        const s = getComputedStyle(bs.find((x) => x.textContent === l)!);
+        return { outline: `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}`, border: s.borderTopColor };
+      }, label);
+    const settle = () => page.waitForTimeout(400);
+    const NAVY = "rgb(16, 31, 91)";
+    // Changes in law is off and Recessions on (the first test). Read each while it has the focus.
+    await page.focus("#before");
+    await page.keyboard.press("Tab");
+    await settle();
+    const offFocused = await ring("Changes in law");
+    await page.keyboard.press("Tab");
+    await settle();
+    const onFocused = await ring("Recessions");
+    const offPlain = await ring("Changes in law");
+    await page.focus("#before");
+    await settle();
+    const onPlain = await ring("Recessions");
+    for (const f of [offFocused, onFocused]) {
+      expect(f.outline).toBe(`solid 2px ${NAVY}`);
+      expect(f.border).toBe(NAVY);
+    }
+    for (const p of [offPlain, onPlain]) {
+      expect(p.outline.startsWith("none")).toBe(true);
+      expect(p.border).not.toBe(NAVY);
+    }
+    await page.hover('.tbl-toggle[aria-checked="true"]');
+    await settle();
+    expect((await ring("Recessions")).border).toBe(NAVY);
+    await page.hover('.tbl-toggle[aria-checked="false"]');
+    await settle();
+    expect((await ring("Changes in law")).border).toBe(NAVY);
+    await page.mouse.move(0, 0);
+  });
+
   it("a resize redraws with the unchecked group still hidden", async () => {
     await page.$eval("#chart", (el) => { (el as HTMLElement).style.width = "560px"; });
     await page.waitForFunction(() => document.querySelector("#chart .figure-canvas svg")?.getAttribute("width") === "560");
