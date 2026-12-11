@@ -47,11 +47,134 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   an annotation's `{value}`, with or without `value_format` (an `xAxis` label's where x is the value
   axis). x values (numeric x ticks, `{x}`, an `xAxis` label on a vertical chart) are unchanged. Locale-independent. A `tickLabel` hook still wins. A validation error on a timeline and
   a treemap. Absent, nothing changes.
+- `chartType: statemap`: the 50 states and DC, each filled by its value through a colour scale and
+  labelled with its abbreviation, as a 12 × 8 grid of square tiles (the default) or, with
+  `map.layout: outline`, the states' outlines with Alaska and Hawaii inset, DC as a 6px circle and
+  the small north-eastern states labelled offshore with leaders. `map.columns` names the state,
+  value and optional hover-note columns; a state is named by its name, abbreviation or FIPS code,
+  and a row naming anything else is skipped. `map.labels` draws up to three callouts (`pick:
+  highest` or `lowest`, or a named `state`). A state with no value takes a dashed no-data style.
+  Title selectors and `menu` controls filter the rows, each selection with its own breaks and
+  legend. Pointing at a state, or reaching it from the keyboard (Tab, or an arrow key to its
+  neighbour), shows its name, value and note. Live through `mountChart` and in the PNG export
+  through `buildExportSvg`; `renderChart` and `renderFigure` throw on it. A field a statemap does
+  not read is a validation error.
+- `color_scale` (or `map.color_scale`, which wins): the scale a statemap fills by. `type:
+  sequential` takes one `hue` (default blue); `diverging` takes `hues: [below, above]` either side
+  of `midpoint` (default `[amber, blue]` about 0), a class with the midpoint inside it neutral grey.
+  `classes` is 3 to 7 (default 5) or `continuous`; `breaks` is `quantile` (default), `equal`
+  or a list. Stepped shades are house tonal tiers, and text on a shade is black or white, whichever
+  reaches 4.5:1. Its legend, above the map, is a swatch per class labelled with its range (`Under
+  10`, `10 – 20`, `20 and over`), or a 200px bar for `continuous`, plus a dashed `No data` swatch
+  when a state has no value; `legend: false` hides it, on screen and in the PNG export. A
+  validation error on every other chart type.
+- `annotation_toggles`, with `toggle` on `annotations.xAxis`, `bands` and `points` entries (and the
+  legacy `xAxisPolicy.markers` and `bands`): one checkbox per group in the card's control row
+  (`figure-controls`, between the subtitle and the plot) that shows or hides the group's entries,
+  and while checked can add its `note` sentence. The axes refit to the annotations left drawn. The
+  PNG download draws what the checkboxes leave, without the checkboxes. Absent, charts are unchanged.
+- `controls`, explorer controls in the same row: a `menu` (the title selector's widget; an option
+  can keep only the rows of its `column` value and, through `patch`, replace `subtitle`, `note`,
+  `value_prefix`, `value_suffix`, `value_format` or `color_scale`), a `range` of x years (**From**
+  and **To** menus; the rows, the x-axis and the annotations follow the span) and a `series` picker
+  (up to `max` series, presets, Reset, a filter box past 12 series, and a picked series keeps its
+  colour while drawn). A `{<id>}` token in `title` prints the pick. The value axis fits the rows
+  drawn, Download data serves them, and Download image hands the export the picks on screen. Each
+  change fires `onRender` phase `"reselect"` and ends a hover. `series_notes` adds a sentence to
+  `note` while its series is drawn, with or without `controls`. Absent, charts are unchanged.
+- One view state for every live control, `ViewState` in `src/spec/view-state.ts` (`selections`,
+  `controls`, `toggles`, `seriesColors`), which the live card and the PNG export both draw through
+  `applyViewState`. `buildExportSvg` and `exportChartPng` take it as `view`, laid over the spec's
+  defaults id by id, so a scripted export can draw any picks; without it every control and toggle
+  draws at its default.
+- `tooltip_value_words`: hover values of a million or more read in words (`$641.7 billion`,
+  `-$1.2 trillion`) in hover cards, value pills and the coordinated cursor, and in a statemap's card
+  and the `{value}` of its `map.labels` callouts (there in the PNG export too). A value under a
+  million prints as it does without the field. Absent, hover values are unchanged.
+- `tooltip_text_column`: a data column whose non-blank cell the hover shows verbatim in place of the
+  row's value, in hover cards, value pills and a statemap's card. Hover-only. Absent, hover is
+  unchanged.
+- `no_hover_series`: series drawn as usual but never hovered: no card row, pill, cursor dot or
+  `onHover` entry. A stack's Total still sums the stack drawn. Hover-only. Absent, hover is unchanged.
+- `legend_group` on an `annotations.xAxis` marker: markers sharing it give one legend row labelled
+  with the group, in the first member's colour and dash, and each keeps its own label in the frame;
+  on a vertical chart the row's hover and pin light every member. Absent, legends are unchanged.
+- `end_labels: true` on a line chart: each line is named just right of its last point, in its
+  colour, in place of its legend row, live and in the PNG export. Names closer than 13px move apart,
+  and the right margin widens to fit them. Absent, line charts are unchanged.
+- `category_legend: true` on a single-series `bar` or a `waterfall` with `category_colors`: a legend
+  row, keyed by a chip of its colour, for each `category_colors` category the chart draws, live and
+  in the PNG export. Absent, legends are unchanged.
+- `chrome.logo: false` on a chart spec (every chart type, and the page `tbl-chart render` writes) or
+  a table spec leaves the logo off the live card, as `MountOptions.screenChrome.logo: false` does.
+  With the logo hidden either way, the title takes the card's full width. The PNG export keeps the
+  logo. Absent, cards are unchanged.
+- `MountOptions.screenChrome.data` and `.image` on a chart: `false` removes only the Data or only
+  the Image button; both `false` is `downloads: false`. `mountTable` ignores them.
+- `cell_style_column`, `cell_hover_column` and `cell_decimals_column` on a table: per-cell named
+  styles (`italic`, `underline`, and at most one of the engine's tints `fill-1` light green,
+  `fill-2` light blue and `fill-3` light red; a styled cell keeps its type and alignment, and a sign
+  colour on a fill darkens to keep 4.5:1), per-cell hover text (the cell's `title` and `aria-label`,
+  and a small card at the cell on a tap or keyboard focus; live only) and per-cell decimal places (0
+  to 6). Styles and decimals draw live and in the PNG export. Any other value is a validation error.
+  Absent, tables are unchanged.
+- `key` on a table: lines above the footnotes saying what a mark (`{ mark: "—", text }`) or a cell
+  style (`{ style: fill-1, text }`) means, each listed only when a cell the table draws shows it
+  (per pane on a multi-pane table), live and in the PNG export. Absent, tables are unchanged.
+- `header_footnotes`, `row_footnotes` and `corner_footnote` on a table: footnote markers after a
+  column header's label, a row's label or the corner label, counted in the column's width and kept
+  with the label's last word when it wraps (after the ellipsis under `header_max_lines`), live and in
+  the PNG export. Absent, tables are unchanged.
+- `mountTable` gains `onRender(ctx)` and a bubbling `tbl-render` event after every draw (`ctx` is
+  `{ table, phase, rebuilt }`, type `TableRenderCtx`: `phase` is `mount`, `resize`, `fonts`, `sort`
+  or `collapse`, and `rebuilt` says whether the `<table>` elements were replaced), and `headingLevel`
+  (2 to 6), which makes the title an `h<n>` and each pane title an `h<n+1>`. Live only.
 
 ### Fixed
 - Tables with two or more group columns in `stub`: a nested group heading (and its caret and note)
   now indents one step per level on screen, as the PNG export already drew it. It sat flush left with
   the top-level heading. Top-level headings are unchanged, and no published table has nested groups.
+- Line charts: a point with no value beside it on either side in its series (a year between gaps,
+  or a series' first or last row) draws a dot in its line's colour, radius 1.5 times the line's
+  width, live and in the PNG export. It drew as a speck. Unchanged under `points: true`.
+- `annotations.bands` on a `temporal` axis of annual data cover their years whole, from six months
+  before `start` to six months after `end`, stopping at the axis ends, so a one-year band has width;
+  a `rug: true` block follows the band. It ran from `start` to `end` exactly. Other axes are unchanged.
+- `annotations.xAxis` labels on a vertical chart stay inside the svg: a label that would cross an
+  edge on one line wraps (past 120px, at a word) or moves to the other side of its line, and a label
+  that fits stays on one line unless wrapping lifts it to a higher stagger row. A band label that
+  would run past the right edge moves left to end inside it. Live and in the PNG export.
+- A numeric x-axis' last tick label, and a horizontal chart's value-axis tick label, that would run
+  past the chart's right edge now ends at that edge, live and in the PNG export.
+- A categorical axis of years (`2025`, `FY2025`) no longer tilts its labels: once they crowd, they
+  stay flat and every k-th is shown, plus the last, so none overlap. Live and in the PNG export.
+- A tick or category label that a callout covers is hidden, on a vertical chart other than grouped
+  bars, live and in the PNG export.
+- An `annotations.xAxis` marker on a vertical categorical axis draws at its category's centre (its
+  bar, its group of bars, or its point); it was silently dropped. An `x` that is not one of the
+  categories is a validation error. A marker `x` written as a number (`x: 1996`) is accepted and
+  reads as its string; it was a schema error.
+- A callout on a vertical `bar` or `stacked` chart (not grouped bars or a waterfall) without `dy`
+  sits clear of its bar: its last line 8px above a bar that grows up, its first line 16px below one
+  that grows down (a reversed axis included), anchored inward within 40px of the frame's edges. A
+  wrapped label that would leave the top of the svg raises the value axis, unless `yAxisPolicy.max`
+  pins it. Live and in the PNG export.
+- Hover pills say what they are: on a horizontal `bar` or `stacked` the pill names its category, on
+  one of several series its series (`Alpha, Apples: 10.00`), and a waterfall `total` step's pill
+  shows its level, where it had none. Hover only.
+- A hover card with no row to show (every series blank at that x or category) is not drawn; it
+  showed its header alone. The guide or highlight still draws, and `onHover` still fires.
+- A table's corner label (`stub_header`) under `stub_width` that would run into the next column
+  wraps inside the row-label column, and the header grows to hold it; a word wider than the column
+  breaks inside it, never inside inline math. Live and in the PNG export.
+- Table column widths count footnote markers, so a figure and its marker stay on one line inside
+  their column, and in a wrapping cell the marker stays on its last word's line. A number cell
+  never wraps outside `column_wrap`, live as in the PNG, and floors a capped `column_width` column
+  at its whole figure; under `column_wrap` it is measured in the tabular figures drawn live.
+- A number cell that wraps under `column_wrap` draws its lines in the PNG export; it was one line.
+- On screen, a table's footnote markers link to their notes, and every `<table>` starts with a
+  visually hidden `<caption>` holding the title (with the pane's title on a multi-pane table). Live
+  DOM only, with no visual change; the PNG export is unchanged.
 
 ### Upgrading
 - **Standard figure marks** (`budget-lab-charts` at main 3142ae6, every `table.yaml`, 22 tables,
@@ -64,6 +187,54 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   loads (that redraw floors `column_width` at a text cell's widest word, and `n.a.` is narrower
   than its 68 px column). The appendix tables of `revenue-potential-top-taxes` keep their `—`
   cells as text, since those columns hold no numbers. No golden moved.
+- **Defect fixes** (`budget-lab-charts` at main 3142ae6: found by reading the specs, then every one
+  of the 120 published figures rendered by main and by this branch, live and in the PNG): the
+  figures below move. Paths are under `charts/articles/2026/*/` (the scorecard under
+  `charts/trackers/`). No existing golden SVG or export hash pin moved; four new goldens cover the
+  statemap.
+- **Lone points:** `rapid-adoption-ai-firms/btos-adoption-by-industry` gains four grey dots
+  (Agriculture 2023Q4; Mining 2023Q4, 2024Q2 and 2025Q2), live and in the PNG.
+- **One-year bands:** in `ai-fiscal/gdp-growth-history` and `ai-fiscal/labor-share-history` each of
+  the 10 recession bands widens by half a year at each end; in
+  `blsmm-interest-rates-fiscal-outlook/spf-rates-march-vs-november` the "Extrapolated" band and its
+  label start at mid-2028, and the axis is unchanged. Live and in the PNG.
+- **Edge tick labels:** in `revenue-potential-top-taxes/revenue-by-tax-deemed-realization` and
+  `revenue-by-tax-step-up`, the last value tick, `$2000`, ends at the svg edge instead of running
+  past it. Live and in the PNG.
+- **Year labels:** in `ces-qcew-benchmark-revisions/revisions-since-2015` at live widths up to about
+  360px, and `k-consumption/sigma-combined` up to about 640px, the year labels draw flat and thinned
+  where they were tilted or under 4px apart. The PNG is unchanged.
+- **Marker labels**, live only, at narrow widths: "March survey" in
+  `blsmm-interest-rates-fiscal-outlook/treasury-yields-rise` (300 to 370px, also one row down),
+  "Question change" in `btos-adoption-by-industry` (300 to 335px) and "2025b" in
+  `deficit-management-scorecard/deviation-distribution` (300 to 320px) move to the left of their
+  line. No export or slide frame moves.
+- **Hover pills**, hover only: pills name their series in `atus-childcare/childcare-by-activity`,
+  `ai-fiscal/debt-to-gdp`, `ai-fiscal/revenue-fixed-vs-reallocated`, `ai-fiscal/revenue-headline`,
+  `ai-fiscal/revenue-by-income-type`, `ai-fiscal/revenue-by-instrument` and
+  `k-consumption/sigma-combined`; their row (and series, where there are several) in
+  `tariff-model-update-july2026/eta-effect` and `etas`, `ecec-macro/potential-gdp-2055-by-financing`,
+  `ecec-macro/full-workforce-gdp-universal` and `ecec-macro/parental-contributions-universal` (and the
+  horizontal slide fixtures, which are static); and total steps gain a pill in
+  `tariff-model-update-july2026/price-waterfall` and
+  `blsmm-interest-rates-fiscal-outlook/debt-waterfall-march-to-november`.
+- **Empty hover card**, hover only: `emp-dispersion-graphs/lfp-by-education`, `lfp-quintiles-rf` and
+  `unemployment-quintiles-rf`, and `nov-jobs-preview/college-inflation`, `college-nominal-wages` and
+  `inflation-v-wages`, are blank at 2025-10-01: hovering Oct 2025 draws the guide alone, not a card
+  holding only its header.
+- **Table caption**, live DOM only: all 22 published tables gain the hidden `<caption>`, with no
+  visual change; their PNGs are byte-identical. No published table has footnotes, so none gains a
+  marker link.
+- **Logo hidden:** a host mounting with `screenChrome.logo: false` now gets a title as wide as the
+  card (live only). No published spec sets `chrome.logo`.
+- No published figure moves under the categorical markers, bar callouts, hidden tick labels, corner
+  wrap, footnote-marker widths, number-cell floor or wrapped number cells in the PNG.
+- A capped number column can now widen: under `column_width`, a number cell outside `column_wrap`
+  floors its column at its whole figure and marker, where it used to overflow the cap. No published
+  capped column binds.
+- Validation: the new errors are for the new fields, and for an `annotations.xAxis` or
+  `xAxisPolicy.markers` `x` that is not one of the categories on a vertical categorical axis. No
+  archive spec newly fails. A numeric marker `x` is now accepted.
 
 ## [1.22.0] - 2026-12-08
 
