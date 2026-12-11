@@ -5,7 +5,7 @@
 // separately). Geometry is read off the SVG Plot writes: a mark's <g> carries its dx/dy (and a band
 // scale's half-bandwidth) as a translate, each <text>/<rect>/<line> its own position.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { renderChart } from "../src/engine/index";
+import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { validateChart } from "../src/spec/validate";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../src/engine/annotation-paint";
@@ -265,6 +265,22 @@ describe("O31/D3: bar-chart callouts sit clear of their bar", () => {
         // Still clear of its bar, 8px above it.
         near(barOf(svg, 5).y - lines[2]!, 8);
       }
+    });
+
+    it("in a shared-mode figure the shared axis rises, so the label fits in its pane and every pane keeps one axis", () => {
+      const fr = rowsOf(["A", "B"].flatMap((f) => Array.from({ length: 6 }, (_, i) => ({ f, c: `FY${2014 + i}`, v: f === "A" && i === 3 ? 95 : 40 + i }))));
+      const fbase = { ...base, columns: { x: "c", value: "v", facet: "f" }, small_multiples: { columns: 2, mode: "shared" } };
+      const fspec = { ...fbase, annotations: { points: [{ x: "FY2017", y: 95, label: "FY2017: +19.0%, COVID-19 funds and more", maxWidth: 80, facet: "A" }] } };
+      const tops = (s: Record<string, unknown>) =>
+        renderFigure(s as unknown as ChartSpec, fr, { document, width: 507, gridWidth: 507, height: 300 }).panes.map(
+          (p) => (p.svg as unknown as { scale: (n: string) => { domain: number[] } }).scale("y").domain[1],
+        );
+      expect(tops(fbase)).toEqual([100, 100]);
+      expect(tops(fspec)).toEqual([120, 120]);
+      const pane = renderFigure(fspec as unknown as ChartSpec, fr, { document, width: 507, gridWidth: 507, height: 300 }).panes[0]!.svg!;
+      const t = textsMatching(pane, /^FY2017:/)[0]!;
+      expect(lineBaselines(t)[0]! - 0.71 * Number(t.parentElement?.getAttribute("font-size"))).toBeGreaterThanOrEqual(0);
+      expect(topTick(buildExportSvg(fspec as unknown as ChartSpec, fr))).toBe(120);
     });
 
     it("does not raise a top pinned by yAxisPolicy.max", () => {

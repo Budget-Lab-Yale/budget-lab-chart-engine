@@ -1273,7 +1273,8 @@ function assemblePaneResult(
   // A callout on a vertical bar chart grows up from a positive bar (assemblePlot, O31/D3); one on a
   // bar reaching the top of the axis would run off the svg, so the axis top rises until every such
   // label's first line is inside it (barCalloutAxisTop). Only where the top is the engine's own: not
-  // under a pinned `yAxisPolicy.max` or a shared small-multiples domain. Grouped bars draw no
+  // under a pinned `yAxisPolicy.max`. A shared small-multiples pane takes the figure's domain as is,
+  // but the probe the figure builds that domain from raises here, so the shared axis rises. Grouped bars draw no
   // callouts, so they are left alone. The line count is the drawn label's, `maxWidth` wrap included;
   // a `{value}` token is measured as written.
   if (
