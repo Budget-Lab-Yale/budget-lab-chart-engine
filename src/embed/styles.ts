@@ -236,6 +236,8 @@ body {
   border: solid var(--tbl-bg);
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
+}
+
 /* Explorer controls (spec controls) in the card's control row: each a muted label, then one or
    two inline-select widgets set in body text rather than the title's. */
 .figure-controls {
