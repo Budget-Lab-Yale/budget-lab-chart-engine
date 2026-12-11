@@ -9,6 +9,7 @@
 // BOTH modes support line/bar/stacked (each pane is an independent single frame, so grouped
 // bars' own `fx` faceting never collides with the grid — the grid is CSS-composed).
 import type { ChartSpec, ValueAffixes } from "../spec/types";
+import { emptyPickerMessage } from "../spec/controls";
 import type { NetMode } from "../spec/bar-stack";
 import { resolveColumns, isPreBinned, categoryOrderFor, SINGLE_SERIES_KEY } from "../spec/columns";
 import { parseDate } from "../spec/parse-time";
@@ -963,8 +964,11 @@ export function renderFigure(
   // also counts series found only in panes pane_order leaves out.
   const drawnPanes = new Set(paneValues);
   const drawnSeries = new Set<string>();
-  for (const r of rows) {
-    if (drawnPanes.has(r[facetField] as string)) drawnSeries.add(cols.series ? (r[cols.series] ?? "") : SINGLE_SERIES_KEY);
+  // A series picker with no picks draws none (engine/empty-pane.ts), so the legend keys none.
+  if (!emptyPickerMessage(spec)) {
+    for (const r of rows) {
+      if (drawnPanes.has(r[facetField] as string)) drawnSeries.add(cols.series ? (r[cols.series] ?? "") : SINGLE_SERIES_KEY);
+    }
   }
   const listedSeries = spec.series_order?.length ? new Set(spec.series_order) : null;
   const chartSeriesCount = [...drawnSeries].filter((s) => !listedSeries || listedSeries.has(s)).length;

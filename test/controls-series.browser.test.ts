@@ -72,7 +72,7 @@ describe.skipIf(!HAS_BROWSER)("series picker in Chromium", () => {
     ]);
     expect(panel.top).toBeGreaterThanOrEqual(btn.bottom);
     expect(panel.height).toBeGreaterThan(40);
-    // Tab past Reset and the two drawn boxes to Arizona.
+    // Tab past the two drawn boxes to Arizona.
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
     expect(await focused()).toBe("box:Arizona");
@@ -112,5 +112,57 @@ describe.skipIf(!HAS_BROWSER)("series picker in Chromium", () => {
       return p != null && p.getAttribute("d") !== old;
     }, d);
     expect(await strokes()).toEqual(before);
+  });
+
+  it("Clear draws no lines and a message centred in the plot; a hover over it shows no card", async () => {
+    const cards = () =>
+      page.$$eval(".tbl-tooltip", (ts) =>
+        ts.filter((t) => {
+          const s = getComputedStyle(t);
+          return s.display !== "none" && s.visibility !== "hidden" && Number(s.opacity) > 0 && t.textContent !== "";
+        }).length,
+      );
+    // The centre of the plot frame: the plot svg's own x and y scale ranges.
+    const mid = await page.$$eval("#chart .figure-canvas svg", (svgs) => {
+      type Scaled = SVGSVGElement & { scale?: (n: string) => { range: number[] } | undefined };
+      const s = (svgs as Scaled[]).find((v) => typeof v.scale === "function" && v.scale("y") != null)!;
+      const r = s.getBoundingClientRect();
+      const [x0, x1] = s.scale!("x")!.range;
+      const [y0, y1] = s.scale!("y")!.range;
+      return { x: r.left + (x0! + x1!) / 2, y: r.top + (y0! + y1!) / 2 };
+    });
+    // With picks, the same hover shows a card (so the check below would see one).
+    await page.mouse.move(mid.x, mid.y);
+    await page.mouse.move(mid.x + 5, mid.y);
+    await expect.poll(cards, { timeout: 10_000 }).toBeGreaterThan(0);
+    await page.mouse.move(1, 1);
+    await expect.poll(cards, { timeout: 10_000 }).toBe(0);
+    await page.click(".figure-series-button");
+    await page.click(".figure-series-clear");
+    await page.keyboard.press("Escape");
+    await expect.poll(strokes, { timeout: 10_000 }).toEqual({});
+    const msg = await page.$eval("#chart .figure-canvas .figure-empty-message", (t) => {
+      const r = t.getBoundingClientRect();
+      const owner = (t as SVGTextElement).ownerSVGElement!;
+      const svg = owner as unknown as { scale: (n: string) => { range: number[] } };
+      const box = owner.getBoundingClientRect();
+      const [x0, x1] = svg.scale("x").range;
+      const [y0, y1] = svg.scale("y").range;
+      return {
+        text: t.textContent, w: r.width,
+        dx: r.left + r.width / 2 - (box.left + (x0! + x1!) / 2),
+        dy: r.top + r.height / 2 - (box.top + (y0! + y1!) / 2),
+      };
+    });
+    expect(msg.text).toBe("Pick series to show");
+    expect(msg.w).toBeGreaterThan(50);
+    expect(Math.abs(msg.dx)).toBeLessThan(2);
+    expect(Math.abs(msg.dy)).toBeLessThan(4);
+    await page.mouse.move(mid.x, mid.y);
+    await page.mouse.move(mid.x + 5, mid.y);
+    // Give a card the time it took to show with picks; none comes.
+    await page.waitForTimeout(500);
+    expect(await cards()).toBe(0);
+    await page.mouse.move(1, 1);
   });
 });

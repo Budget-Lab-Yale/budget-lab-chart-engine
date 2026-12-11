@@ -52,12 +52,15 @@ export function validateControls(spec: ChartSpec): string[] {
   return errors;
 }
 
-/** The most series a picker draws at once: its `max`, else 8 (the schema caps `max` at 8). */
-const DEFAULT_SERIES_MAX = 8;
-const seriesMax = (c: SeriesControl): number => c.max ?? DEFAULT_SERIES_MAX;
+/** The most series a picker draws at once: its `max`, else no cap. */
+const seriesMax = (c: SeriesControl): number => c.max ?? Infinity;
 
 function seriesErrors(spec: ChartSpec, c: SeriesControl, at: string): string[] {
   const errors: string[] = [];
+  // A cleared picker draws an empty plot (engine/empty-pane.ts), which these chart types have not.
+  if (spec.chartType === "timeline" || spec.chartType === "treemap") {
+    errors.push(`${at}: a "series" control is not supported on chartType "${spec.chartType}"`);
+  }
   if (spec.series_ramp != null) {
     errors.push(`${at}: a series picker colours its picks from the palette, which series_ramp would replace; remove series_ramp`);
   }
@@ -136,21 +139,55 @@ export function applyControls(
     ({ spec: s, rows: r } = applyRange(s, r, range.from, range.to));
   }
   const picker = pickerOver(spec, seriesCol, r, state);
+  let empty = false;
   if (picker && seriesCol != null) {
     tokens.set(picker.id, `${picker.picks.length} of ${picker.series.length}`);
-    const picked = new Set(picker.picks);
+    empty = !picker.picks.length;
+    // No picks: the rows `default` would draw, which set the axes; the render draws none of them
+    // (EMPTY_PICKER_MESSAGE).
+    const picked = new Set(empty ? picker.axisPicks : picker.picks);
     r = r.filter((row) => picked.has(seriesCell(row, seriesCol)));
-    if (Object.keys(picker.colors).length) {
+    if (!empty && Object.keys(picker.colors).length) {
       s = { ...s, series_colors: Object.fromEntries([...Object.entries(s.series_colors ?? {}), ...Object.entries(picker.colors)]) };
     }
+    const grey = new Set(picker.picks.filter((p) => ownValue(picker.colors, p) === SERIES_PICK_OVERFLOW));
+    if (grey.size) {
+      // Grey picks paint beneath the coloured ones: their rows first (a line's paint order is its
+      // series' first row), with `series_order` keeping the legend in the order offered.
+      r = [...r.filter((row) => grey.has(seriesCell(row, seriesCol))), ...r.filter((row) => !grey.has(seriesCell(row, seriesCol)))];
+      s = { ...s, series_order: picker.series.filter((x) => picked.has(x)) };
+    }
   }
-  s = withSeriesNotes(s, r, seriesCol);
+  s = withSeriesNotes(s, empty ? [] : r, seriesCol);
   for (const id of keepTokens ?? []) tokens.delete(id);
   if (s.title) {
     const title = substituteTitleTokens(s.title, Object.fromEntries(tokens));
     if (title !== s.title) s = { ...s, title };
   }
+  if (empty) s = { ...s, [EMPTY_PICKER]: EMPTY_PICKER_MESSAGE } as ChartSpec;
   return { spec: s, rows: r };
+}
+
+/** The message a series picker with no picks draws in the plot. */
+export const EMPTY_PICKER_MESSAGE = "Pick series to show";
+
+/** Set by applyControls on the spec it draws when the series picker has no picks; its rows are
+ *  then those of the `default` picks, which set the axes, and the pane draws none of them
+ *  (engine/pane.ts). A symbol key: it is no spec field (schema, CONFIG-SPEC), a spread spec keeps
+ *  it, and it never reaches JSON, so nothing an author writes can set it. */
+const EMPTY_PICKER = Symbol("tbl.emptyPicker");
+
+/** The message to draw in place of the series, when `spec` is a series picker's with no picks
+ *  (applyControls); else undefined. */
+export function emptyPickerMessage(spec: ChartSpec): string | undefined {
+  const v = (spec as { [EMPTY_PICKER]?: unknown })[EMPTY_PICKER];
+  return typeof v === "string" ? v : undefined;
+}
+
+/** `spec` without the empty-picker mark: the spec whose rows set the empty pane's axes. */
+export function withoutEmptyPicker(spec: ChartSpec): ChartSpec {
+  const { [EMPTY_PICKER]: _mark, ...rest } = spec as ChartSpec & { [EMPTY_PICKER]?: string };
+  return rest as ChartSpec;
 }
 
 /** A row's series cell as a string ("" when blank or absent). */
@@ -186,16 +223,21 @@ export const SERIES_PICK_SLOTS: readonly string[] = [
   ...tokens.categorical.map((c) => `${c.key}-light`),
 ];
 
+/** The colour of a pick made while no slot of SERIES_PICK_SLOTS is free: the house grey. */
+export const SERIES_PICK_OVERFLOW = "grey";
+
 /** A series picker as drawn: the series it offers, the series drawn, and their colours. */
 export interface ResolvedSeriesPicker {
   id: string;
   /** The series of the rows the menus and the range leave, each once: `series_order`'s order and
    *  filter when set, else the order of the rows. A blank series cell is not a series here. */
   series: string[];
-  /** The series drawn, each one of `series`: the pick's, else `default`'s, else the first series,
-   *  at most `max`. Never empty while `series` is not. */
+  /** The series drawn, each one of `series`: none when the pick is an empty list (Clear), else the
+   *  pick's, else `default`'s, else the first series, at most `max`. */
   picks: string[];
-  /** The control's `max` (default 8). */
+  /** The series whose rows set the axes while `picks` is empty: what `default` draws. */
+  axisPicks: string[];
+  /** The control's `max`; Infinity when it sets none. */
   max: number;
   /** Picked series -> palette name, for the picks the picker colours (seriesPickColors). */
   colors: Record<string, string>;
@@ -222,13 +264,15 @@ function pickerOver(spec: ChartSpec, seriesCol: string | null, rows: TidyRow[], 
   if (!series.length) return null;
   const max = seriesMax(c);
   const picks = seriesPicks(c, series, ownValue(state.controls ?? {}, c.id));
+  const axisPicks = picks.length ? picks : seriesPicks(c, series, undefined);
   const prior = state.seriesColors ?? defaultSeriesColors(spec, c, series);
-  return { id: c.id, series, picks, max, colors: seriesPickColors(spec, series, picks, prior) };
+  return { id: c.id, series, picks, axisPicks, max, colors: seriesPickColors(spec, series, picks, prior) };
 }
 
-/** The colour map before any pick, and after Reset: `default`'s series in palette slot order,
- *  whichever of them the rows offer (`series`), so a menu or range that hides one default series
- *  repaints no other, and an export with no view draws what the live card first draws. */
+/** The colour map before any pick, and after the Presets menu's "Default": `default`'s series in
+ *  palette slot order, whichever of them the rows offer (`series`), so a menu or range that hides
+ *  one default series repaints no other, and an export with no view draws what the live card first
+ *  draws. */
 export function defaultSeriesColors(spec: ChartSpec, c: SeriesControl, series: readonly string[]): Record<string, string> {
   const listed = [...new Set(c.default)].slice(0, seriesMax(c));
   return seriesPickColors(spec, [...new Set([...series, ...listed])], listed, undefined);
@@ -244,10 +288,11 @@ function offeredSeries(spec: ChartSpec, rows: TidyRow[], seriesCol: string): str
   return spec.series_order?.length ? [...new Set(spec.series_order)].filter((s) => seen.has(s)) : [...seen];
 }
 
-/** The series a picker draws (see ResolvedSeriesPicker.picks): `pick` (a list) less any series not
- *  offered, else the same of `default`, else the first series offered; repeats dropped, at most
- *  `max`. */
+/** The series a picker draws (see ResolvedSeriesPicker.picks): none when `pick` is an empty list,
+ *  else `pick` less any series not offered, else the same of `default`, else the first series
+ *  offered; repeats dropped, at most `max`. */
 export function seriesPicks(c: SeriesControl, series: readonly string[], pick: unknown): string[] {
+  if (Array.isArray(pick) && !pick.length) return [];
   const offered = new Set(series);
   const usable = (v: unknown): string[] =>
     Array.isArray(v) ? [...new Set(v.filter((s): s is string => typeof s === "string" && offered.has(s)))] : [];
@@ -264,9 +309,10 @@ const colorKey = (c: string): string => (isPaletteName(c) ? TBL_COLORS[c]! : c).
  *  here. Every colour the author gave a series offered (its `series_colors` entry, the `color` of a
  *  group with a member offered) is held, picked or not, so no two drawn series share a colour and
  *  picking an author-coloured series repaints no other. Each other pick keeps its colour in `prior`
- *  (the view's `seriesColors`) when that is a palette name not yet held, and the rest take, in
- *  `picks` order, the first slot of SERIES_PICK_SLOTS not held. So with no prior map the picks take
- *  the free slots in order, and a series keeps its colour for as long as it is drawn. */
+ *  (the view's `seriesColors`) when that is a palette name not yet held (grey excepted), and the
+ *  rest take, in `picks` order, the first slot of SERIES_PICK_SLOTS not held, or SERIES_PICK_OVERFLOW
+ *  (grey) when none is free. So with no prior map the picks take the free slots in order, a series
+ *  keeps its colour for as long as it is drawn, and a grey series takes the first slot freed. */
 export function seriesPickColors(
   spec: ChartSpec,
   series: readonly string[],
@@ -284,16 +330,16 @@ export function seriesPickColors(
   const out = new Map<string, string>();
   for (const s of free) {
     const c = ownValue(prior, s);
-    if (typeof c === "string" && isPaletteName(c) && !taken.has(colorKey(c))) {
+    if (typeof c === "string" && c !== SERIES_PICK_OVERFLOW && isPaletteName(c) && !taken.has(colorKey(c))) {
       out.set(s, c);
       taken.add(colorKey(c));
     }
   }
   for (const s of free) {
     if (out.has(s)) continue;
-    const slot = SERIES_PICK_SLOTS.find((name) => !taken.has(colorKey(name))) ?? SERIES_PICK_SLOTS[0]!;
-    out.set(s, slot);
-    taken.add(colorKey(slot));
+    const slot = SERIES_PICK_SLOTS.find((name) => !taken.has(colorKey(name)));
+    out.set(s, slot ?? SERIES_PICK_OVERFLOW);
+    if (slot) taken.add(colorKey(slot));
   }
   // In `picks` order; entries, so a series named `__proto__` is an ordinary key.
   return Object.fromEntries(free.map((s) => [s, out.get(s)!]));

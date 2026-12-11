@@ -448,7 +448,7 @@ const SERIES_CONTROL = {
     kind: { const: "series" },
     id: CONTROL_ID,
     label: { type: "string", minLength: 1 },
-    max: { type: "integer", minimum: 1, maximum: 8 },
+    max: { type: "integer", minimum: 1 },
     default: { type: "array", items: { type: "string" } },
     presets: {
       type: "array",

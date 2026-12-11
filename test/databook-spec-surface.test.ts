@@ -112,7 +112,7 @@ describe("v1.23 spec surface", () => {
 
   it("checks the new chart fields' shapes", () => {
     const bad = (patch: Record<string, unknown>): string[] => validateSpec({ ...LINE, ...patch }).errors;
-    expect(bad({ controls: [{ kind: "series", id: "p", label: "P", default: [], max: 9 }] }).join("\n")).toMatch(/max/);
+    expect(bad({ controls: [{ kind: "series", id: "p", label: "P", default: [], max: 0 }] }).join("\n")).toMatch(/max/);
     expect(bad({ controls: [{ kind: "slider", id: "p", label: "P" }] })).not.toEqual([]);
     expect(bad({ controls: [{ kind: "menu", id: "has space", label: "M", options: [{ id: "a", label: "A" }] }] }).join("\n")).toMatch(/pattern/);
     expect(bad({ controls: [{ kind: "menu", id: "m", label: "M", options: [{ id: "a", label: "A", patch: { title: "x" } }] }] }).join("\n")).toMatch(/unknown property "title"/);

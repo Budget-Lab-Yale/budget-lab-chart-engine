@@ -126,7 +126,7 @@ export interface SeriesControl {
   kind: "series";
   id: string;
   label: string;
-  /** Most series drawn at once, at most 8. Default 8. */
+  /** Most series drawn at once, at least 1. Default: no cap. */
   max?: number;
   /** The series drawn at first. */
   default: string[];

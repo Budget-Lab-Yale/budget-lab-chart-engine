@@ -102,8 +102,17 @@ const box = (host: HTMLElement, series: string): HTMLInputElement => {
 function toggle(host: HTMLElement, series: string): void {
   box(host, series).click();
 }
-const preset = (host: HTMLElement, label: string): HTMLButtonElement =>
-  Array.from(host.querySelectorAll<HTMLButtonElement>(".figure-series-preset")).find((b) => b.textContent === label)!;
+const selectAll = (host: HTMLElement): void => host.querySelector<HTMLButtonElement>(".figure-series-all")!.click();
+const clearPicks = (host: HTMLElement): void => host.querySelector<HTMLButtonElement>(".figure-series-clear")!.click();
+const presetsButton = (host: HTMLElement): HTMLButtonElement | null => host.querySelector<HTMLButtonElement>(".figure-series-presets .inline-select");
+const presetItems = (host: HTMLElement): HTMLElement[] =>
+  Array.from(host.querySelectorAll<HTMLElement>(".figure-series-presets .inline-select-popover li"));
+const presetItem = (host: HTMLElement, label: string): HTMLElement => presetItems(host).find((li) => li.textContent === label)!;
+/** Every line path drawn, in paint order (bottom first). */
+const linePaths = (root: Element): Element[] => Array.from(root.querySelectorAll('g[aria-label="line"] path[data-series]'));
+const emptyMessage = (root: Element): string | null => root.querySelector(".figure-empty-message")?.textContent ?? null;
+const yTicks = (root: Element): string[] =>
+  Array.from(root.querySelectorAll('g[aria-label="y-axis tick label"] text')).map((t) => t.textContent ?? "");
 const noteText = (host: HTMLElement): string => host.querySelector(".figure-note")?.textContent ?? "";
 /** The view the Download image button hands the export. */
 function downloadedView(host: HTMLElement): ViewState {
@@ -245,56 +254,24 @@ describe("series picker: limits", () => {
     expect(new Set(nine.rows.map((r) => r.series)).size).toBe(8);
   });
 
-  it("zero picks is impossible: the last checked box is disabled, and an empty pick draws the default", () => {
+  it("unchecking the last box leaves zero picks; an empty pick draws nothing, a pick naming no series offered the default", () => {
     const { host } = mount({ ...SPEC, controls: [{ ...SPEC.controls![0]!, default: ["Alabama"] }] } as ChartSpec);
     expect(box(host, "Alabama").checked).toBe(true);
-    expect(box(host, "Alabama").disabled).toBe(true);
-    // Even a change event on it (a script, not a reader) keeps it.
-    box(host, "Alabama").checked = false;
-    box(host, "Alabama").dispatchEvent(new Event("change"));
-    expect(box(host, "Alabama").checked).toBe(true);
-    expect(Object.keys(strokes(canvas(host)))).toEqual(["Alabama"]);
-    // A second pick enables it again.
-    toggle(host, "Alaska");
     expect(box(host, "Alabama").disabled).toBe(false);
+    toggle(host, "Alabama");
+    expect(box(host, "Alabama").checked).toBe(false);
+    expect(strokes(canvas(host))).toEqual({});
+    expect(button(host).textContent).toContain("Series: 0 of 10");
+    expect(downloadedView(host).controls!.states).toEqual([]);
 
-    expect(new Set(applyControls(SPEC, ROWS, { controls: { states: [] } }).rows.map((r) => r.series))).toEqual(
-      new Set(["Alabama", "Alaska", "Arizona"]),
-    );
+    const empty = applyControls(SPEC, ROWS, { controls: { states: [] } });
+    expect(empty.spec.title).toBe("Returns filed, 0 of 10");
+    expect(resolveSeriesPicker(SPEC, ROWS, { controls: { states: [] } })!.picks).toEqual([]);
     // A pick and a default naming no series in the rows draw the first series.
     const none = { ...SPEC, controls: [{ ...SPEC.controls![0]!, default: ["Guam"] }] } as ChartSpec;
     expect(new Set(applyControls(none, ROWS, { controls: { states: ["Guam"] } }).rows.map((r) => r.series))).toEqual(new Set(["Alabama"]));
   });
 
-  it("a preset naming an absent series picks the rest; one naming only absent series is disabled", () => {
-    const { host } = mount(SPEC);
-    preset(host, "South").click();
-    expect(Object.keys(strokes(canvas(host))).sort()).toEqual(["Alabama", "Arkansas", "Georgia"]);
-    expect(preset(host, "South").getAttribute("aria-pressed")).toBe("true");
-    // Alabama keeps its colour; the new picks take the first free slots.
-    expect(strokes(canvas(host))).toEqual({ Alabama: hex("blue"), Arkansas: hex("amber"), Georgia: hex("violet") });
-    expect(panel(host).hidden).toBe(true); // never opened: the preset buttons work from the panel's DOM
-    expect(preset(host, "Territories").disabled).toBe(true);
-    preset(host, "Territories").click();
-    expect(Object.keys(strokes(canvas(host))).sort()).toEqual(["Alabama", "Arkansas", "Georgia"]);
-    // A pick off the preset clears its pressed state.
-    toggle(host, "Alaska");
-    expect(preset(host, "South").getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("Reset returns to `default` and its colours, as first drawn and as the export draws with no view", () => {
-    const { host } = mount(SPEC);
-    const first = strokes(canvas(host));
-    toggle(host, "Alabama");
-    toggle(host, "Georgia");
-    toggle(host, "Alabama");
-    expect(strokes(canvas(host)).Alabama).toBe(hex("green"));
-    host.querySelector<HTMLButtonElement>(".figure-series-reset")!.click();
-    expect(strokes(canvas(host))).toEqual(first);
-    expect(button(host).textContent).toContain("Series: 3 of 10");
-    expect(box(host, "Georgia").checked).toBe(false);
-    expect(strokes(buildExportSvg(SPEC, ROWS, { view: downloadedView(host) }))).toEqual(strokes(buildExportSvg(SPEC, ROWS)));
-  });
 });
 
 describe("series picker: the panel", () => {
@@ -342,8 +319,8 @@ describe("series picker: the panel", () => {
     expect(shown).toEqual(["S1", "S10", "S11", "S12"]);
     // 10 series: no filter box.
     expect(mount(SPEC).host.querySelector(".figure-series-filter")).toBeNull();
-    // Without `max`, at most 8 are drawn.
-    expect(new Set(applyControls(spec, rows, { controls: { s: many } }).rows.map((r) => r.series)).size).toBe(8);
+    // Without `max`, every series picked is drawn.
+    expect(new Set(applyControls(spec, rows, { controls: { s: many } }).rows.map((r) => r.series)).size).toBe(13);
   });
 
   it("series_order orders and filters the series offered", () => {
@@ -544,11 +521,12 @@ describe("series picker validation", () => {
   const ctl = (extra: Record<string, unknown>) =>
     ({ ...SPEC, controls: [{ ...SPEC.controls![0]!, ...extra }] }) as unknown as ChartSpec;
 
-  it("accepts the picker; `max` above 8 or below 1 is a schema error", () => {
+  it("accepts the picker; `max` is a whole number of at least 1, with no upper bound", () => {
     expect(valid(SPEC).errors).toEqual([]);
-    expect(valid(ctl({ max: 9 })).valid).toBe(false);
     expect(valid(ctl({ max: 0 })).valid).toBe(false);
+    expect(valid(ctl({ max: 2.5 })).valid).toBe(false);
     expect(valid(ctl({ max: 8 })).valid).toBe(true);
+    expect(valid(ctl({ max: 20 })).errors).toEqual([]);
     const { default: _omit, ...noDefault } = SPEC.controls![0] as unknown as Record<string, unknown>;
     expect(valid({ ...SPEC, controls: [noDefault] }).valid).toBe(false);
   });
@@ -587,5 +565,238 @@ describe("series picker validation", () => {
     expect(validateChart(noted, ROWS).errors).toEqual([
       `series_notes names series ["Guam"] not found in the data (data series: ${JSON.stringify([...STATES].sort())})`,
     ]);
+  });
+});
+
+describe("series picker: Select all, Clear, presets menu, no cap (round 2)", () => {
+  const FIFTEEN = [...STATES, "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa"];
+  const rowsOf = (series: string[]): TidyRow[] =>
+    series.flatMap((s, i) => YEARS.map((time, t) => ({ time, series: s, value: String(10 * (i + 1) + t) }))) as unknown as TidyRow[];
+  const ROWS15 = rowsOf(FIFTEEN);
+  const UNCAPPED = { ...SPEC, controls: [{ ...SPEC.controls![0]!, max: undefined }] } as unknown as ChartSpec;
+  const GREY = hex("grey");
+
+  it("the panel's toolbar: Select all, Clear and a Presets menu; no preset buttons, no Reset", () => {
+    const { host } = mount(SPEC);
+    const actions = host.querySelector(".figure-series-actions")!;
+    expect(actions.querySelector(".figure-series-all")!.textContent).toBe("Select all");
+    expect(actions.querySelector(".figure-series-clear")!.textContent).toBe("Clear");
+    expect(presetsButton(host)!.textContent).toContain("Presets");
+    expect(presetItems(host).map((li) => li.textContent)).toEqual(["Default", "South", "Territories"]);
+    expect(host.querySelector(".figure-series-preset")).toBeNull();
+    expect(host.querySelector(".figure-series-reset")).toBeNull();
+    // No presets: no menu, Select all and Clear still there.
+    const { host: bare } = mount(UNCAPPED.controls ? ({ ...UNCAPPED, controls: [{ ...UNCAPPED.controls[0]!, presets: undefined }] } as ChartSpec) : UNCAPPED);
+    expect(presetsButton(bare)).toBeNull();
+    expect(bare.querySelector(".figure-series-all")).not.toBeNull();
+    expect(bare.querySelector(".figure-series-clear")).not.toBeNull();
+  });
+
+  it("Select all on 15 series draws 15 lines: 14 in distinct palette colours, the 15th grey beneath them; the export matches", () => {
+    expect(SERIES_PICK_SLOTS).toHaveLength(14);
+    const { host } = mount(UNCAPPED, ROWS15);
+    selectAll(host);
+    expect(button(host).textContent).toContain("Series: 15 of 15");
+    const live = strokes(canvas(host));
+    expect(Object.keys(live)).toHaveLength(15);
+    // The 3 default picks keep their colours; the rest take the free slots in the order offered.
+    expect(live.Alabama).toBe(hex("blue"));
+    expect(live.Alaska).toBe(hex("amber"));
+    expect(live.Arizona).toBe(hex("violet"));
+    const coloured = Object.entries(live).filter(([, c]) => c !== GREY);
+    expect(coloured).toHaveLength(14);
+    expect(new Set(coloured.map(([, c]) => c)).size).toBe(14);
+    expect(live.Iowa).toBe(GREY);
+    // Grey paints first, beneath every coloured line; the legend keeps the order offered.
+    expect(linePaths(canvas(host))[0]!.getAttribute("data-series")).toBe("Iowa");
+    const legend = Array.from(host.querySelectorAll(".tbl-legend-item[data-series]")).map((e) => e.getAttribute("data-series"));
+    expect(legend).toEqual(FIFTEEN);
+    const view = downloadedView(host);
+    expect(view.controls!.states).toEqual(FIFTEEN);
+    const exported = buildExportSvg(UNCAPPED, ROWS15, { view });
+    expect(strokes(exported)).toEqual(live);
+    expect(linePaths(exported)[0]!.getAttribute("data-series")).toBe("Iowa");
+  });
+
+  it("past the palette every further pick draws grey; a colour freed goes to a grey series", () => {
+    const twenty = [...FIFTEEN, "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland"];
+    const rows = rowsOf(twenty);
+    const { host } = mount(UNCAPPED, rows);
+    selectAll(host);
+    const live = strokes(canvas(host));
+    expect(Object.values(live).filter((c) => c === GREY)).toHaveLength(6);
+    expect(twenty.slice(14).every((s) => live[s] === GREY)).toBe(true);
+    // The grey lines all paint before the first coloured one.
+    const order = linePaths(canvas(host)).map((p) => p.getAttribute("data-series")!);
+    expect(new Set(order.slice(0, 6))).toEqual(new Set(twenty.slice(14)));
+    // Unpicking a coloured series frees its colour for the first grey series in pick order.
+    toggle(host, "Alaska");
+    const after = strokes(canvas(host));
+    expect(after.Iowa).toBe(hex("amber"));
+    expect(Object.values(after).filter((c) => c === GREY)).toHaveLength(5);
+    expect(after.Alabama).toBe(hex("blue"));
+    expect(strokes(buildExportSvg(UNCAPPED, rows, { view: downloadedView(host) }))).toEqual(after);
+  });
+
+  it("max: 3 caps Select all at the first 3 series offered", () => {
+    const capped = { ...SPEC, controls: [{ ...SPEC.controls![0]!, max: 3, default: ["Georgia"], presets: undefined }] } as unknown as ChartSpec;
+    const { host } = mount(capped);
+    selectAll(host);
+    expect(Object.keys(strokes(canvas(host))).sort()).toEqual(["Alabama", "Alaska", "Arizona"]);
+    expect(button(host).textContent).toContain("Series: 3 of 10");
+    expect(host.querySelector(".figure-series-cap")!.textContent).toBe("Up to 3 series");
+  });
+
+  it("Clear draws no series: the axes of the default picks, the frame and a centred message; the export matches", () => {
+    const { host } = mount(SPEC);
+    const firstY = yDomain(plotSvgs(canvas(host))[0]!);
+    const firstTicks = yTicks(canvas(host));
+    clearPicks(host);
+    expect(linePaths(canvas(host))).toHaveLength(0);
+    expect(emptyMessage(canvas(host))).toBe("Pick series to show");
+    expect(yDomain(plotSvgs(canvas(host))[0]!)).toEqual(firstY);
+    expect(yTicks(canvas(host))).toEqual(firstTicks);
+    expect(host.querySelector(".figure-title")!.textContent).toBe("Returns filed, 0 of 10");
+    expect(button(host).textContent).toContain("Series: 0 of 10");
+    expect(host.querySelectorAll(".tbl-legend-item[data-series]")).toHaveLength(0);
+    for (const s of STATES) expect(box(host, s).checked).toBe(false);
+    const view = downloadedView(host);
+    expect(view.controls!.states).toEqual([]);
+    const exported = buildExportSvg(SPEC, ROWS, { view });
+    expect(linePaths(exported)).toHaveLength(0);
+    expect(emptyMessage(exported)).toBe("Pick series to show");
+    expect(yDomain(plotSvgs(exported)[0]!)).toEqual(firstY);
+    expect(exported.textContent).toContain("Returns filed, 0 of 10");
+    // The message sits at the centre of the plot frame.
+    const svg = plotSvgs(exported)[0]!;
+    const msg = svg.querySelector(".figure-empty-message")!;
+    const [x0, x1] = (svg.scale("x") as unknown as { range: number[] }).range;
+    const [y0, y1] = (svg.scale("y") as unknown as { range: number[] }).range;
+    expect(Number(msg.getAttribute("x"))).toBeCloseTo((x0! + x1!) / 2, 5);
+    expect(Number(msg.getAttribute("y"))).toBeCloseTo((y0! + y1!) / 2, 5);
+    // A pick after Clear takes the first palette colour.
+    toggle(host, "Georgia");
+    expect(strokes(canvas(host))).toEqual({ Georgia: hex("blue") });
+    expect(emptyMessage(canvas(host))).toBeNull();
+  });
+
+  it("Clear on a bar chart draws no bars and keeps the default picks' axis", () => {
+    const bars = { ...SPEC, chartType: "bar", xAxisType: "categorical" } as unknown as ChartSpec;
+    const empty = buildExportSvg(bars, ROWS, { view: { controls: { states: [] } } });
+    const full = buildExportSvg(bars, ROWS);
+    expect(full.querySelectorAll("rect[data-series]").length).toBeGreaterThan(0);
+    expect(empty.querySelectorAll("rect[data-series]")).toHaveLength(0);
+    expect(emptyMessage(empty)).toBe("Pick series to show");
+    expect(yDomain(plotSvgs(empty)[0]!)).toEqual(yDomain(plotSvgs(full)[0]!));
+  });
+
+  it("the Presets menu lists Default then the presets; a preset applies, Default restores the first draw", () => {
+    const { host } = mount(SPEC);
+    const first = strokes(canvas(host));
+    expect(presetItem(host, "Default").classList.contains("is-active")).toBe(true);
+    presetsButton(host)!.click();
+    presetItem(host, "South").click();
+    expect(Object.keys(strokes(canvas(host))).sort()).toEqual(["Alabama", "Arkansas", "Georgia"]);
+    // Alabama keeps its colour; the new picks take the first free slots.
+    expect(strokes(canvas(host))).toEqual({ Alabama: hex("blue"), Arkansas: hex("amber"), Georgia: hex("violet") });
+    expect(presetItem(host, "South").classList.contains("is-active")).toBe(true);
+    expect(presetItem(host, "South").getAttribute("aria-checked")).toBe("true");
+    expect(presetItem(host, "Default").classList.contains("is-active")).toBe(false);
+    // A preset naming only series the data lacks is disabled and does nothing.
+    expect(presetItem(host, "Territories").getAttribute("aria-disabled")).toBe("true");
+    presetItem(host, "Territories").click();
+    expect(Object.keys(strokes(canvas(host))).sort()).toEqual(["Alabama", "Arkansas", "Georgia"]);
+    toggle(host, "Alaska");
+    expect(presetItem(host, "South").classList.contains("is-active")).toBe(false);
+    toggle(host, "Alabama");
+    presetItem(host, "Default").click();
+    expect(strokes(canvas(host))).toEqual(first);
+    expect(button(host).textContent).toContain("Series: 3 of 10");
+    expect(strokes(buildExportSvg(SPEC, ROWS, { view: downloadedView(host) }))).toEqual(strokes(buildExportSvg(SPEC, ROWS)));
+  });
+
+  it("the Presets menu opens from its button, moves with the arrow keys, and Escape closes only the menu", () => {
+    const { host } = mount(SPEC);
+    button(host).click();
+    const pb = presetsButton(host)!;
+    const popover = host.querySelector<HTMLElement>(".figure-series-presets .inline-select-popover")!;
+    expect(popover.hidden).toBe(true);
+    pb.click();
+    expect(popover.hidden).toBe(false);
+    expect(pb.getAttribute("aria-expanded")).toBe("true");
+    presetItem(host, "Default").focus();
+    presetItem(host, "Default").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(presetItem(host, "South"));
+    presetItem(host, "South").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(popover.hidden).toBe(true);
+    expect(panel(host).hidden).toBe(false);
+    expect(document.activeElement).toBe(pb);
+    pb.click();
+    expect(document.activeElement).toBe(presetItem(host, "Default"));
+    presetItem(host, "South").focus();
+    presetItem(host, "South").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(popover.hidden).toBe(true);
+    expect(Object.keys(strokes(canvas(host))).sort()).toEqual(["Alabama", "Arkansas", "Georgia"]);
+  });
+
+  it("no cap by default: no box is ever disabled, and no cap line shows", () => {
+    const { host } = mount(UNCAPPED, ROWS15);
+    selectAll(host);
+    expect(Array.from(host.querySelectorAll<HTMLInputElement>(".figure-series-option input")).some((b) => b.disabled)).toBe(false);
+    expect(host.querySelector(".figure-series-cap")!.textContent).toBe("");
+    expect(resolveSeriesPicker(UNCAPPED, ROWS15, { controls: { states: FIFTEEN } })!.picks).toEqual(FIFTEEN);
+  });
+
+  it("Clear on a small-multiples figure: every pane draws its message and no line, and the legend keys no series", () => {
+    const rows = ROWS.flatMap((r) => ["North", "South"].map((panel) => ({ ...r, panel }))) as unknown as TidyRow[];
+    const sm = { ...SPEC, columns: { facet: "panel" }, small_multiples: { facet: "panel" } } as unknown as ChartSpec;
+    const full = buildExportSvg(sm, rows);
+    expect(linePaths(full).length).toBeGreaterThan(0);
+    expect(full.textContent).toContain("Alaska");
+    const empty = buildExportSvg(sm, rows, { view: { controls: { states: [] } } });
+    expect(linePaths(empty)).toHaveLength(0);
+    expect(plotSvgs(empty).map(yDomain)).toEqual(plotSvgs(full).map(yDomain));
+    expect(empty.querySelectorAll(".figure-empty-message")).toHaveLength(2);
+    expect(empty.textContent).not.toContain("Alaska");
+  });
+
+  it("with picks hidden by a menu, unchecking the last box drawn leaves no picks at all", () => {
+    const rows = [
+      ...ROWS.map((r) => ({ ...r, measure: "returns" })),
+      ...ROWS.filter((r) => r.series !== "Alaska").map((r) => ({ ...r, measure: "income" })),
+    ] as unknown as TidyRow[];
+    const spec = {
+      ...SPEC,
+      controls: [
+        { kind: "menu", id: "measure", label: "Measure", column: "measure", options: [{ id: "returns", label: "Returns" }, { id: "income", label: "Income" }] },
+        { ...SPEC.controls![0]!, default: ["Alabama", "Alaska"] },
+      ],
+    } as unknown as ChartSpec;
+    const { host } = mount(spec, rows);
+    const menu = host.querySelector<HTMLElement>('.figure-control[data-control="measure"] .inline-select-wrap')!;
+    menu.querySelector<HTMLButtonElement>(".inline-select")!.click();
+    menu.querySelector<HTMLElement>('li[data-id="income"]')!.click();
+    expect(Object.keys(strokes(canvas(host)))).toEqual(["Alabama"]);
+    toggle(host, "Alabama");
+    expect(downloadedView(host).controls!.states).toEqual([]);
+    expect(strokes(canvas(host))).toEqual({});
+    expect(emptyMessage(canvas(host))).toBe("Pick series to show");
+  });
+
+  it("a series picker is refused on a timeline or a treemap, which have no empty plot to draw", () => {
+    for (const chartType of ["timeline", "treemap"]) {
+      expect(validateControls({ ...SPEC, chartType } as ChartSpec)).toContain(
+        `controls[0]: a "series" control is not supported on chartType "${chartType}"`,
+      );
+    }
+    expect(validateControls(SPEC)).toEqual([]);
+  });
+
+  it("a spec without a picker draws no empty message, and applyControls leaves it as it was", () => {
+    const plain = { chartType: "line", title: "T", xAxisType: "temporal", data: "d.csv" } as unknown as ChartSpec;
+    expect(emptyMessage(buildExportSvg(plain, ROWS))).toBeNull();
+    const out = applyControls(plain, ROWS, { controls: { states: [] } });
+    expect(out.spec).toBe(plain);
+    expect(out.rows).toBe(ROWS);
   });
 });

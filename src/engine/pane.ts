@@ -60,6 +60,8 @@ import type { OverlayTooltipLine } from "./overlays";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
 import { endLabelsMarginRight } from "./marks/line";
 import { netDotsDrawn } from "./marks/stacked";
+import { emptyPickerMessage } from "../spec/controls";
+import { renderEmptyPane } from "./empty-pane";
 import { stackRank, drawnStackOrder } from "./marks/stack-order";
 import { areaVisibleExtent, lineBoundaryYs } from "./pinned-x-extent";
 
@@ -349,6 +351,8 @@ export function renderPane(
   opts: RenderOptions = {},
   classNameSuffix?: string,
 ): PaneResult {
+  const emptyMessage = emptyPickerMessage(spec);
+  if (emptyMessage) return renderEmptyPane(spec, rows, opts, classNameSuffix, emptyMessage, renderPane);
   spec = normalizeSpec(spec);
   // A state map is no pane: it has no axes, and draws through renderStatemap (marks/statemap.ts),
   // which mountChart and buildExportSvg call for it.

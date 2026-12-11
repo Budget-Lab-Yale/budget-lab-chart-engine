@@ -223,8 +223,8 @@ picks on screen; the export draws the chart under them but no control row. A scr
 | field | type | notes |
 |---|---|---|
 | `controls` | array | Each `{kind, id, label, default?}`. `kind` is `series`, `menu` or `range`; a chart takes at most one `series` and one `range`. `id` (letters, digits, `_` and `-`) must differ from every other control's id and from every `title_selectors` key. `label` is the text in front of the control (on a `series` picker, the start of its button's text; on a menu placed in the title, the name a screen reader gives its list of options). |
-| `controls[].max` | integer | `series` only: the most series drawn at once, 1 to 8. Default 8. |
-| `controls[].presets` | array | `series` only. Each `{label, series}`: a button in the picker's panel that draws the `series` listed, which must name at least one and at most `max` series. A series the data lacks is skipped; a preset naming no series in the data at all is a validation error (validated with the data). |
+| `controls[].max` | integer | `series` only: the most series drawn at once, a whole number of at least 1. Default: no cap. |
+| `controls[].presets` | array | `series` only. Each `{label, series}`: an item in the picker's **Presets** menu that draws the `series` listed, which must name at least one and at most `max` series. A series the data lacks is skipped; a preset naming no series in the data at all is a validation error (validated with the data). |
 | `controls[].options` | array | `menu` only, at least one. Each `{id, label, column_value?, patch?}`. Option ids must be unique within the menu, and `column_value` may not be empty. |
 | `controls[].options[].patch` | object | `{subtitle?, note?, value_prefix?, value_suffix?, value_format?, color_scale?}`: the spec fields this option replaces while it is chosen. No other key is accepted. `value_format` takes `{decimals?, prefix?, suffix?}`. `color_scale` takes `{type?, hue?, hues?, midpoint?, classes?, breaks?}` (see [Colour scale](#colour-scale-color_scale)) and replaces the chart's `color_scale`, or `map.color_scale` when the map has one. |
 | `controls[].placement` | enum | `menu` only. `row` (the default) draws the menu in the control row. `title` draws it in the title at its `{<id>}` token, which the title must have (validated), and leaves it out of the row; a chart whose only controls are menus placed in the title has no control row. A menu in the title filters the rows, applies its option's `patch` and refits the axes as a menu in the row does, and the PNG export prints the chosen option's `label` at the token. |
@@ -233,29 +233,41 @@ picks on screen; the export draws the chart under them but no control row. A scr
 | `series_notes` | object | `{ <series>: "sentence" }`: a sentence added to `note` while that series is drawn, after the note's own text (or a menu option's `patch.note`, which replaces it) and before any [annotation toggle](#annotation-toggles-annotation_toggles) sentences, in the order `series_notes` lists them. A series counts as drawn when the rows the explorer controls leave include it and `series_order`, when set, lists it, with or without `controls`; a title selector's filter is not counted. Each key must be a series in the data (validated with the data). |
 
 **Series picker.** `kind: series` picks the series drawn. Its button reads `<label>: <drawn> of
-<offered>` ("Series: 3 of 51") and opens a panel holding the presets, a **Reset** button that returns
-to `default` and its colours (as the chart first drew them), and a checkbox per series, named by
-`series_labels`. With more than 12 series the panel also has a box that filters the list by name.
-Escape, a press outside the panel, or the focus leaving the picker closes it.
+<offered>` ("Series: 3 of 51") and opens a panel. The panel's first line holds **Select all**,
+**Clear** and, when the control has `presets`, a **Presets** menu; below it is a checkbox per series,
+named by `series_labels`. With more than 12 series the panel also has a box that filters the list by
+name. Escape, a press outside the panel, or the focus leaving the picker closes it.
 - **Series offered.** The series of the rows the `menu` and `range` controls leave, each once, in
   `series_order` when it is set (which also filters them), else in the order of the rows.
 - **Rows.** The chart draws only the rows of the series picked. A picked series that is not offered
   is not drawn; when none of the picks is offered, `default`'s are, and when none of those is, the
   first series offered. A series a menu or the range hides stays picked, and is drawn again, room
-  under `max` permitting, when the rows offer it once more.
-- **At most `max`, at least one.** With `max` series drawn the other boxes are disabled, and the
-  panel says "Up to `max` series"; with one drawn, its box is disabled.
-- **Presets.** A preset draws those of its series that are offered, up to `max`, and is disabled
-  when it offers none. It shows as pressed while the series drawn are exactly its own.
+  under `max` permitting, when the rows offer it once more; unchecking the last box drawn leaves no
+  picks, hidden ones included.
+- **Select all** draws every series offered (the first `max` of them, with `max` set). **Clear**
+  draws none.
+- **No picks.** With nothing picked (Clear, or the last box unchecked) the plot keeps the axes and
+  frame that `default`'s series give it, draws no series, keys none in the legend, shows no hover
+  card, and shows "Pick series to show" at the centre of the plot; each pane of a `small_multiples`
+  figure does the same. The title token reads `0 of <offered>`, and the **Download image** PNG draws
+  the same. A `timeline` or `treemap` may not have a series picker (validated).
+- **At most `max`.** With `max` set and `max` series drawn, the other boxes are disabled and the
+  panel says "Up to `max` series". Without `max` there is no cap.
+- **Presets.** The **Presets** menu lists **Default**, which returns to `default` and its colours (as
+  the chart first drew them), then each preset in order. A preset draws those of its series that
+  are offered, up to `max`, and is disabled when it offers none. The item whose series are exactly
+  those drawn is marked.
 - **Colours.** A picked series takes the first palette colour (blue, amber, violet, green, red, rose,
-  russet, then the light tiers) that no other series holds: no other drawn series, and no
-  `series_colors` entry or coloured `series_groups` group of a series offered, picked or not. It
-  keeps that colour while it is drawn, so adding or removing a series repaints no other. Unpicking a
-  series frees its colour for the next pick. Before any pick, and after **Reset**, `default`'s series
-  take the free colours in `default` order. A series with its own `series_colors` entry, or in a
-  `series_groups` group, keeps that colour. The **Download image** PNG draws the colours on screen. A
-  chart with a series picker may not set `series_ramp` (validated): the picker's colours would
-  replace its shades.
+  russet, then the light tiers: 14 in all) that no other series holds: no other drawn series, and no
+  `series_colors` entry or coloured `series_groups` group of a series offered, picked or not. When
+  none is free it draws in the house grey (`grey`), beneath the coloured series, with a legend row
+  like any other. A series keeps its colour while it is drawn, so adding or removing a series
+  repaints no other coloured series. Unpicking a series frees its colour: the first grey series in
+  pick order takes it, else the next pick does. Before any pick, and after **Default**,
+  `default`'s series take the free colours in `default` order. A series with its own
+  `series_colors` entry, or in a `series_groups` group, keeps that colour. The **Download image** PNG
+  draws the colours on screen. A chart with a series picker may not set `series_ramp` (validated):
+  the picker's colours would replace its shades.
 - **Title token.** A `{<id>}` token in `title` prints `<drawn> of <offered>`.
 
 **Menu.** A menu is the inline title selector's widget (see [Inline title selector](#inline-title-selector)): a

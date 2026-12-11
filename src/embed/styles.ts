@@ -282,7 +282,8 @@ body {
   gap: 6px;
 }
 /* The series picker (live/controls-ui.ts seriesControl): an inline-select button and a panel of
-   presets, a filter box and one checkbox per series, opening under it. */
+   a toolbar (Select all, Clear, a Presets menu), a filter box and one checkbox per series, opening
+   under it. */
 .figure-control-series {
   position: relative;
 }
@@ -312,14 +313,17 @@ body {
 .figure-series-panel:focus {
   outline: none;
 }
+/* One line however many presets there are: they live in the Presets menu, not as buttons. */
 .figure-series-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 4px;
   padding: 0 10px 6px;
+  white-space: nowrap;
 }
-.figure-series-preset,
-.figure-series-reset {
+.figure-series-all,
+.figure-series-clear {
   appearance: none;
   background: transparent;
   border: 1px solid var(--tbl-border);
@@ -327,24 +331,34 @@ body {
   padding: 2px 8px;
   font: inherit;
   font-size: 13px;
+  line-height: 1.15;
   color: inherit;
   cursor: pointer;
 }
-.figure-series-preset:hover,
-.figure-series-preset:focus-visible,
-.figure-series-reset:hover,
-.figure-series-reset:focus-visible {
+.figure-series-all:hover,
+.figure-series-all:focus-visible,
+.figure-series-clear:hover,
+.figure-series-clear:focus-visible {
   border-color: var(--tbl-navy);
   background: var(--tbl-bg-subtle);
   outline: none;
 }
-.figure-series-preset[aria-pressed="true"] {
-  border-color: var(--tbl-navy);
-  color: var(--tbl-navy);
-  font-weight: var(--tw-semi);
+/* The Presets menu: the inline-select widget at the toolbar's size, pushed to its right end. */
+.figure-series-presets {
+  margin-left: auto;
+  font-size: 13px;
 }
-.figure-series-preset:disabled {
-  opacity: 0.45;
+.figure-series-presets > .inline-select {
+  margin: 0;
+  padding: 2px 6px 2px 8px;
+}
+.figure-series-presets .inline-select-popover {
+  left: auto;
+  right: 0;
+}
+.figure-series-presets .inline-select-popover li[aria-disabled="true"] {
+  color: var(--tbl-text-muted);
+  opacity: 0.6;
   cursor: default;
 }
 .figure-series-filter {
