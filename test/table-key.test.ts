@@ -7,9 +7,10 @@
 // Text measurement: getContext is stubbed to null, so every measurer uses its fallback.
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { mountTable } from "../src/table/mount";
-import { buildTableExportSvg } from "../src/embed/export-table-png";
+import { buildTableExportSvg, tableExportLayout } from "../src/embed/export-table-png";
+import { makeMeasureText } from "../src/table/measure";
 import { serializeExportSvg } from "./helpers/export-golden";
-import { buildTableModel } from "../src/table/model";
+import { buildTableModel, applyCollapse } from "../src/table/model";
 import { keyEntriesDrawn, modelCells } from "../src/table/notes-key";
 import { CELL_FILLS } from "../src/table/cell-styles";
 import { TBL } from "../src/engine/theme";
@@ -212,10 +213,29 @@ describe("collapsed groups", () => {
     c.querySelector<HTMLButtonElement>('tr[data-group-key] .tbl-table-group-toggle')!.click();
     expect(liveKeyTexts(c.querySelector(".tbl-table-key")!)).toEqual(before);
   });
-  it("PNG: an entry shown only in a collapsed group's rows is left out", () => {
+  it("PNG: an entry shown only in a collapsed group's rows is still listed, as live", () => {
     const keyOf = (opts: { collapsed?: string[] }) =>
       pngKeyTexts(buildTableExportSvg(spec, rows, opts).querySelector("g.tbl-table-key")!);
-    expect(keyOf({})).toEqual([KEY[1]!.text, KEY[2]!.text]);
+    expect(keyOf({})).toEqual(KEY.map((e) => e.text));
+    expect(keyOf({ collapsed: ["Taxable", "Nontaxable"] })).toEqual(KEY.map((e) => e.text));
+    expect(keyOf({ collapsed: [] })).toEqual(KEY.map((e) => e.text));
+  });
+  it("tableExportLayout reserves the export's key height when given the uncollapsed cells", () => {
+    const full = buildTableModel(spec, rows);
+    // Nontaxable, collapsed by default.
+    const collapsed = applyCollapse(full, new Set(full.body.flatMap((b) => (b.kind === "group" && b.group.collapsed ? [b.group.key] : []))));
+    expect(collapsed.body.length).toBeLessThan(full.body.length);
+    const layout = tableExportLayout(collapsed, spec, makeMeasureText(), modelCells(full));
+    expect(layout.key!.lines.map((l) => l.text)).toEqual(KEY.map((e) => e.text));
+    const g = buildTableExportSvg(spec, rows).querySelector("g.tbl-table-key")!;
+    expect(g.querySelectorAll("text.tbl-table-key-text").length).toBe(layout.key!.lines.length);
+  });
+  it("PNG, multi-pane: a pane lists what its rows show, collapsed or not", () => {
+    const pspec: TableSpec = { ...spec, pane: "pane" };
+    const prows = rows.map((r) => ({ ...r, pane: "s" }) as TidyRow);
+    const keyOf = (opts: { collapsed?: string[] }) =>
+      pngKeyTexts(buildTableExportSvg(pspec, prows, opts).querySelector("g.tbl-table-key")!);
+    expect(keyOf({})).toEqual(KEY.map((e) => e.text));
     expect(keyOf({ collapsed: [] })).toEqual(KEY.map((e) => e.text));
   });
 });

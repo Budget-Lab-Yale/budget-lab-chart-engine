@@ -5,13 +5,13 @@
 
 import type { TableSpec } from "../spec/table-types.js";
 import type { TidyRow } from "../data/index.js";
-import type { TableModel } from "../table/model.js";
+import type { TableModel, Cell } from "../table/model.js";
 import { buildTableModel, applyCollapse } from "../table/model.js";
 import { layoutTable, layoutOptionsFromSpec, footnoteListLines, keyListLines, wrapRichLines, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT } from "../table/layout.js";
 import type { TableLayout } from "../table/layout.js";
 import { renderTableSvg, renderFootnoteLinesSvg, renderKeyLinesSvg } from "../table/render-svg.js";
 import { makeMeasureText } from "../table/measure.js";
-import { layoutPanes } from "../table/panes.js";
+import { layoutPanes, splitPanes } from "../table/panes.js";
 import { paneFootnoteLists, type FootnoteEntry } from "../table/pane-footnotes.js";
 import { keyEntriesDrawn, modelCells } from "../table/notes-key.js";
 import { noteBreakLines, richWidth, hasMath, renderRichSvgText } from "../table/richtext.js";
@@ -115,12 +115,14 @@ export function buildTableExportSvg(
   // own collapsible defaults so a direct (CLI/batch) export shows the declared default view.
   const measureText = makeMeasureText();
   let model = buildTableModel(spec, rows);
+  // The notes key lists what the whole table shows, collapsed rows included, as the live key does.
+  const keyCells = modelCells(model);
   const collapsedKeys =
     exportOpts.collapsed != null ? new Set(exportOpts.collapsed) : defaultCollapsedKeys(model);
   if (collapsedKeys.size > 0) {
     model = applyCollapse(model, collapsedKeys);
   }
-  const { layout, stretched } = exportLayout(model, spec, measureText);
+  const { layout, stretched } = exportLayout(model, spec, measureText, keyCells);
 
   // Frame width: standard frame, widened if the table itself is wider than the inner content box.
   const width = frameWidth(layout.totalWidth, stretched);
@@ -171,17 +173,21 @@ export function tableExportLayout(
   model: TableModel,
   spec: TableSpec,
   measureText: (s: string, fontPx: number, weight: number) => number,
+  keyCells?: Cell[],
 ): TableLayout {
-  return exportLayout(model, spec, measureText).layout;
+  return exportLayout(model, spec, measureText, keyCells).layout;
 }
 
+/** `keyCells`: the cells the notes key is listed from, the table's before any collapse (default:
+ *  `model`'s own, for a model nothing collapsed). */
 function exportLayout(
   model: TableModel,
   spec: TableSpec,
   measureText: (s: string, fontPx: number, weight: number) => number,
+  keyCells: Cell[] = modelCells(model),
 ): { layout: TableLayout; stretched: boolean } {
-  // The notes key the drawn rows carry, listed above the footnotes (absent: no key height).
-  const keyEntries = keyEntriesDrawn(spec, modelCells(model));
+  // The notes key, listed above the footnotes (absent: no key height).
+  const keyEntries = keyEntriesDrawn(spec, keyCells);
   const opts = { ...layoutOptionsFromSpec(spec), ...(keyEntries.length ? { keyEntries } : {}) };
   const natural = layoutTable(model, { measureText, ...opts });
   if (natural.totalWidth >= MIN_TABLE_CONTENT) return { layout: natural, stretched: false };
@@ -253,10 +259,13 @@ function buildMultiPaneExportSvg(
     cursor += FN_TOP_GAP + lines.length * FN_LINE;
   };
 
-  // A pane's notes key at the cursor, above its footnotes and laid out as they are (keyEntriesDrawn
-  // over the pane's drawn rows).
-  const drawKey = (model: TableModel): void => {
-    const entries = keyEntriesDrawn(spec, modelCells(model));
+  // A pane's notes key at the cursor, above its footnotes and laid out as they are: keyEntriesDrawn
+  // over the pane's rows before any collapse, as the live pane's key.
+  const paneKeyCells = new Map(spec.key?.length
+    ? splitPanes(spec, rows).map((p) => [p.value, modelCells(buildTableModel(spec, p.rows))] as const)
+    : []);
+  const drawKey = (value: string): void => {
+    const entries = keyEntriesDrawn(spec, paneKeyCells.get(value) ?? []);
     if (entries.length === 0) return;
     const key = keyListLines(entries, (s) => richWidth(s, FN_FONT, FOOTNOTE_LIST_WEIGHT, measureText), width - MARGIN * 2);
     const g = document.createElementNS(SVG_NS, "g");
@@ -303,7 +312,7 @@ function buildMultiPaneExportSvg(
     bodySvg.setAttribute("height", String(layout.totalHeight));
     root.appendChild(bodySvg);
     cursor += layout.totalHeight;
-    drawKey(model);
+    drawKey(value);
     const own = fnLists.perPane.get(value);
     if (own) drawFootnotes(own, "tbl-pane-footnotes");
   });
