@@ -339,12 +339,15 @@ describe("O31/D3: a bar callout belongs to its bar", () => {
 
   it("an end pinned by yAxisPolicy stays exactly where it is while the other end grows", () => {
     const yDomain = (svg: Element) => (svg as unknown as { scale: (n: string) => { domain: number[] } }).scale("y").domain;
-    const up = { ...base, yAxisPolicy: { min: -5 }, annotations: { points: [CALLOUTS[0]] } };
+    // Six-line callouts: the free end has to grow more than one step, where nicing both ends moved the
+    // pinned one too ([-10, 40], [-20, 30]).
+    const six = "One\nTwo\nThree\nFour\nFive\nSix";
+    const up = { ...base, yAxisPolicy: { min: -5 }, annotations: { points: [{ x: "FY2021", y: 19, label: six }] } };
     expect(yDomain(render({ ...up, annotations: undefined }, rows, 430, 260))).toEqual([-5, 20]);
     const upDomain = yDomain(render(up, rows, 430, 260));
     expect(upDomain[0]).toBe(-5);
     expect(upDomain[1]).toBeGreaterThan(20);
-    const down = { ...base, yAxisPolicy: { max: 25 }, annotations: { points: [{ x: "FY2020", y: -3.6, label: "FY2020: -3.6%, a long label that wraps to lines" }] } };
+    const down = { ...base, yAxisPolicy: { max: 25 }, annotations: { points: [{ x: "FY2020", y: -3.6, label: six }] } };
     expect(yDomain(render({ ...down, annotations: undefined }, rows, 430, 260))).toEqual([-5, 25]);
     const downDomain = yDomain(render(down, rows, 430, 260));
     expect(downDomain[1]).toBe(25);
