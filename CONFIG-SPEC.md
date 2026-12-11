@@ -183,7 +183,8 @@ every option, beside the one industry chosen, and an `all: true` option draws ev
   series drawn.
 - **Small multiples.** Each pane draws the rows kept in it, and a pane with none is left out. The
   shared value axis is the union over every selection and pane; in `mode: per-pane`, each pane's
-  axis is the union of that pane's axes under every selection.
+  axis is the union of that pane's axes under every selection. With explorer `controls`, both are
+  measured over the active selection only (see [Explorer controls](#explorer-controls-controls)).
 - **Live.** A mounted chart draws the active option's rows from the start (`MountOptions.selections`,
   else the defaults), and changing the selection redraws it with the new option's rows, every pane of
   a small-multiples figure included. Moving a filtering selector to another option clears every
@@ -217,30 +218,35 @@ picks on screen; the export draws the chart under them but no control row. A scr
 
 | field | type | notes |
 |---|---|---|
-| `controls` | array | Each `{kind, id, label, default?}`. `kind` is `menu` or `range`. `id` (letters, digits, `_` and `-`) must differ from every other control's id and from every `title_selectors` key. `label` is the text in front of the control. |
-| `controls[].options` | array | `menu` only, at least one. Each `{id, label, column_value?, patch?}`. Option ids must be unique within the menu. |
+| `controls` | array | Each `{kind, id, label, default?}`. `kind` is `menu` or `range`; a chart takes at most one `range`. `id` (letters, digits, `_` and `-`) must differ from every other control's id and from every `title_selectors` key. `label` is the text in front of the control. |
+| `controls[].options` | array | `menu` only, at least one. Each `{id, label, column_value?, patch?}`. Option ids must be unique within the menu, and `column_value` may not be empty. |
 | `controls[].options[].patch` | object | `{subtitle?, note?, value_prefix?, value_suffix?, value_format?, color_scale?}`: the spec fields this option replaces while it is chosen. No other key is accepted. `value_format` takes `{decimals?, prefix?, suffix?}`. `color_scale` takes `{type?, hue?, hues?, midpoint?, classes?, breaks?}` (see [Colour scale](#colour-scale-color_scale)) and replaces the chart's `color_scale`, or `map.color_scale` when the map has one. |
-| `controls[].column` | string | `menu` only. A data column. The chart draws only the rows whose cell in it is exactly the chosen option's `column_value`, else its `id`. A blank cell matches no option. |
-| `controls[].default` | string or array | `menu`: the id of the option chosen at first, which must be one of the options; by default the first option. `range`: `[from, to]`, two whole years written as numbers or strings, with `from` not after `to`; by default the span of the data's x years. |
+| `controls[].column` | string | `menu` only. A data column. The chart draws only the rows whose cell in it is exactly the chosen option's `column_value`, else its `id`. A blank cell matches no option. The data must have the column, and each option's `column_value` (else `id`) must be a cell in it (validated with the data). |
+| `controls[].default` | string or array | `menu`: the id of the option chosen at first, which must be one of the options; by default the first option. `range`: `[from, to]`, two whole years written as numbers or strings, with `from` not after `to`; by default the span of the data's x years. A bound that is not a year in the data takes the nearest one (see **Range**). |
 
 **Menu.** A menu is the inline title selector's widget (see [Inline title selector](#inline-title-selector)): a
 boxed label with a caret, opening a list of the options' labels. A `{<id>}` token in `title`
 prints the chosen option's `label`.
 
-**Range.** `kind: range` picks a span of x years with two menus, **From** and **To**. Each lists every
-x year in the data once: a date's calendar year or, on a numeric x-axis, the x value rounded down.
-**To** lists only the years from **From** on, and choosing a **From** later than **To** moves **To**
-to it. A range needs a numeric, temporal or quarterly x-axis (validated).
-- **Rows.** The chart draws the rows whose x year lies within `[from, to]`. On a numeric x-axis,
-  that means the rows whose x value lies within it.
+**Range.** `kind: range` picks a span of x years with two menus, **From** and **To**. A row's x year
+is a date's calendar year or, on a numeric x-axis, its x value rounded down (`2020.5` is in 2020).
+Each lists every x year of the rows the `menu` controls leave, once. **To** lists only the years from
+**From** on, and choosing a **From** later than **To** moves **To** to it. A range needs a numeric,
+temporal or quarterly x-axis (validated).
+- **Bounds.** The range drawn is the one picked, else `default`, else every year. A bound that is not
+  one of the listed years moves to the nearest one (on a tie, **From** moves later and **To**
+  earlier), and **To** is never before **From**; a range wholly before or after the data's years
+  gives every year. The menus show exactly the bounds drawn.
+- **Rows.** The chart draws the rows whose x year lies within `[from, to]`.
 - **x-axis.** The x-axis spans the rows drawn. An `annotations.xAxis` marker or an
   `annotations.points` callout outside that span is dropped. A band wholly outside it is dropped, and a
   band that crosses its edge is cut there. So no annotation widens the axis past the rows drawn.
-- **Numeric line, area or scatter.** A range of more than one year also sets `xAxisPolicy.min` and
-  `max` to `[from, to]`, kept within any bounds the spec sets itself, and the x-axis spans exactly
-  that.
-- **One year.** A line chart left with a single x value draws its points as markers, as
-  `points: true` does.
+- **Numeric line, area or scatter.** The range also sets `xAxisPolicy.min` to `from` and `max` to
+  `to`, or to the last x drawn when that is later (`2020.5` in a range ending 2020), kept within any
+  bounds the spec sets itself, and the x-axis spans exactly that. Nothing is set when that leaves
+  `min` equal to `max`.
+- **A single x.** A line chart's lone point is drawn as a dot. An area chart left with a single x
+  value draws a dot at the top of each series' band.
 - **Title token.** A `{<id>}` token in `title` prints `<from>-<to>`, or the year once when `from` equals
   `to`. When the spec's `tooltip_x_format` uses no directives other than `%Y`, `%y` and `%%`, each year
   is printed in that format, and the second year drops the text the first one has before its digits:

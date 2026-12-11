@@ -13,10 +13,10 @@ vi.mock("../src/embed/export-png", async (importOriginal) => {
 
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
-import { applyControls, validateControls, rangeYears } from "../src/spec/controls";
+import { applyControls, validateControls, rangeYears, resolveRange } from "../src/spec/controls";
 import { applyViewState, defaultViewState } from "../src/spec/view-state";
 import { formatYearLabel, yearRangeLabel } from "../src/spec/title";
-import { validateSpec } from "../src/spec/validate";
+import { validateSpec, validateChart } from "../src/spec/validate";
 import { buildExportSvg, exportChartPng } from "../src/embed/export-png";
 import { mountChart } from "../src/engine/render-live";
 import { renderChart } from "../src/engine/index";
@@ -191,9 +191,9 @@ describe("range", () => {
     const host = mount(RANGE_SPEC, YEAR_ROWS);
     expect(xYears(liveSvg(host))).toEqual([1990, 2020]);
     expect(yDomain(liveSvg(host))[1]).toBeGreaterThanOrEqual(30);
-    const [from, to] = widgets(host);
-    pick(from!, "2000");
-    pick(to!, "2005");
+    // A pick redraws both menus, so each is found afresh.
+    pick(widgets(host)[0]!, "2000");
+    pick(widgets(host)[1]!, "2005");
     expect(xYears(liveSvg(host))).toEqual([2000, 2005]);
     expect(yDomain(liveSvg(host))).toEqual(yDomain(exported));
   });
@@ -205,11 +205,40 @@ describe("range", () => {
     const svg = buildExportSvg(RANGE_SPEC, YEAR_ROWS, { view });
     const plot = plotSvgs(svg)[0]!;
     expect(xYears(plot)).toEqual([2003, 2003]);
-    // A line needs two points: the lone one is drawn as a point marker.
-    expect(plot.querySelectorAll('g[aria-label="dot"] > *').length).toBe(1);
+    // A line's lone point draws as a dot (marks/line.ts lonePoints).
+    expect(plot.querySelectorAll(".tbl-lone-point circle").length).toBe(1);
     const twoYears = plotSvgs(buildExportSvg(RANGE_SPEC, YEAR_ROWS, { view: { controls: { years: ["2003", "2004"] } } }))[0]!;
-    expect(twoYears.querySelector('g[aria-label="dot"]')).toBeNull();
+    expect(twoYears.querySelector(".tbl-lone-point")).toBeNull();
     expect(svg.textContent).toContain("Spending, 2003");
+  });
+
+  it("a numeric line asked for years around a single x draws that point", () => {
+    const spec = { ...RANGE_SPEC, xAxisType: "numeric" } as unknown as ChartSpec;
+    const rows = [{ time: "2000", value: "1" }, { time: "2010", value: "2" }] as unknown as TidyRow[];
+    const view = { controls: { years: ["2000", "2005"] as [string, string] } };
+    // To 2005 is as near 2000 as 2010, and a tied To moves earlier: the range is 2000 alone, which
+    // pins nothing (min would equal max).
+    expect(resolveRange(spec, rows, view)).toMatchObject({ from: 2000, to: 2000 });
+    expect(applyControls(spec, rows, view).spec.xAxisPolicy).toBeUndefined();
+    const plot = plotSvgs(buildExportSvg(spec, rows, { view }))[0]!;
+    expect(plot.querySelectorAll(".tbl-lone-point circle").length).toBe(1);
+  });
+
+  it("an area chart left with a single x draws a dot on top of each band, tagged with its series", () => {
+    const area = { ...RANGE_SPEC, chartType: "area" } as unknown as ChartSpec;
+    const rows = YEAR_ROWS.flatMap((r) => [{ ...r, series: "A" }, { ...r, series: "B" }]) as unknown as TidyRow[];
+    const view = { controls: { years: ["2003", "2003"] as [string, string] } };
+    expect(applyControls(area, rows, view).spec.points).toBe(true);
+    expect(applyControls(area, rows, { controls: { years: ["2003", "2004"] } }).spec.points).toBeUndefined();
+    const svg = buildExportSvg(area, rows, { view });
+    const dots = Array.from(plotSvgs(svg)[0]!.querySelectorAll(".tbl-area-point circle"));
+    expect(dots.map((d) => d.getAttribute("data-series"))).toEqual(["A", "B"]);
+    // Stacked: B's dot sits above A's.
+    expect(Number(dots[1]!.getAttribute("cy"))).toBeLessThan(Number(dots[0]!.getAttribute("cy")));
+    const host = mount(area, rows);
+    pick(widgets(host)[0]!, "2003");
+    pick(widgets(host)[1]!, "2003");
+    expect(host.querySelectorAll(".figure-canvas .tbl-area-point circle").length).toBe(2);
   });
 
   it("{years} prints the range, the full span by default, as tooltip_x_format draws the years", () => {
@@ -281,7 +310,7 @@ describe("range", () => {
     expect(host.querySelector(".figure-canvas")!.textContent).toContain("Dot-com");
   });
 
-  it("on a numeric line x, the range pins xAxisPolicy.min/max (within the author's), except for one year", () => {
+  it("on a numeric line x, the range pins xAxisPolicy.min/max (within the author's), except when min would equal max", () => {
     const spec = { ...RANGE_SPEC, xAxisType: "numeric" } as unknown as ChartSpec;
     expect(applyControls(spec, YEAR_ROWS, { controls: { years: ["2000", "2005"] } }).spec.xAxisPolicy).toEqual({ min: 2000, max: 2005 });
     const bounded = { ...spec, xAxisPolicy: { min: 2002 } } as unknown as ChartSpec;
@@ -297,7 +326,15 @@ describe("range", () => {
     const n = { ...RANGE_SPEC, xAxisType: "numeric", chartType: "scatter" } as unknown as ChartSpec;
     const nRows = ["2000.5", "2001", "2002.25"].map((time) => ({ time, value: "1" })) as unknown as TidyRow[];
     expect(rangeYears(n, nRows)).toEqual([2000, 2001, 2002]);
-    expect(applyControls(n, nRows, { controls: { years: ["2000", "2002"] } }).rows.map((r) => r.time)).toEqual(["2000.5", "2001"]);
+    // No pick: every row; the pin reaches the fractional x in the last year.
+    const all = applyControls(n, nRows, {});
+    expect(all.rows).toEqual(nRows);
+    expect(all.spec.xAxisPolicy).toEqual({ min: 2000, max: 2002.25 });
+    // A one-year pick of an offered year keeps that year's rows, 2000.5 among them.
+    const one = applyControls(n, [{ time: "2000", value: "1" }, ...nRows] as unknown as TidyRow[], { controls: { years: ["2000", "2000"] } });
+    expect(one.rows.map((r) => r.time)).toEqual(["2000", "2000.5"]);
+    expect(one.spec.xAxisPolicy).toEqual({ min: 2000, max: 2000.5 });
+    expect(applyControls(n, nRows, { controls: { years: ["2000", "2001"] } }).rows.map((r) => r.time)).toEqual(["2000.5", "2001"]);
     const q = { ...RANGE_SPEC, xAxisType: "quarterly" } as unknown as ChartSpec;
     const qRows = ["2000Q1", "2000Q2", "2001Q4", "2003Q1"].map((time, i) => ({ time, value: String(i) })) as unknown as TidyRow[];
     expect(rangeYears(q, qRows)).toEqual([2000, 2001, 2003]);
@@ -425,5 +462,160 @@ describe("validateControls", () => {
     expect(errs({ ...RANGE_SPEC, controls: [menu({ options: [{ id: "a", label: "A" }, { id: "a", label: "B" }] })] })).toEqual([
       `controls[0].options[1].id "a" is already the id of options[0]`,
     ]);
+  });
+});
+
+describe("range bounds: one rule for the menus and the drawing (resolveRange)", () => {
+  /** Biennial rows, 1996-2010. */
+  const BIENNIAL = Array.from({ length: 8 }, (_, i) => ({ time: String(1996 + 2 * i), value: String(i) })) as unknown as TidyRow[];
+  const withDefault = (d: unknown): ChartSpec =>
+    ({ ...RANGE_SPEC, controls: [{ kind: "range", id: "years", label: "Years", default: d }] }) as unknown as ChartSpec;
+  const labels = (host: HTMLElement): string[] =>
+    widgets(host).map((w) => w.querySelector(".inline-select-label")!.textContent ?? "");
+
+  it("a default between the data's years snaps to them; the menus, the title and the drawing agree", () => {
+    const spec = withDefault([1995, 2007]);
+    // 1995 lies before the data, so From takes its first year; 2007 is a tie and To moves earlier.
+    expect(resolveRange(spec, BIENNIAL, defaultViewState(spec))).toMatchObject({ from: 1996, to: 2006 });
+    const host = mount(spec, BIENNIAL);
+    expect(labels(host)).toEqual(["1996", "2006"]);
+    expect(xYears(liveSvg(host))).toEqual([1996, 2006]);
+    expect(host.querySelector(".figure-title")!.textContent).toBe("Spending, 1996-2006");
+    const exported = buildExportSvg(spec, BIENNIAL);
+    expect(xYears(plotSvgs(exported)[0]!)).toEqual([1996, 2006]);
+    expect(exported.textContent).toContain("Spending, 1996-2006");
+  });
+
+  it("a default wholly outside the data draws every year", () => {
+    const spec = withDefault([1980, 1990]);
+    expect(resolveRange(spec, BIENNIAL, defaultViewState(spec))).toMatchObject({ from: 1996, to: 2010 });
+    expect(applyControls(spec, BIENNIAL, defaultViewState(spec)).rows).toEqual(BIENNIAL);
+    expect(labels(mount(spec, BIENNIAL))).toEqual(["1996", "2010"]);
+  });
+
+  it("the menus list the years of the rows the menus leave, and follow a menu pick", () => {
+    const rows = [
+      ...["2000", "2001", "2002"].map((time) => ({ time, src: "a", value: "1" })),
+      ...["2010", "2011"].map((time) => ({ time, src: "b", value: "2" })),
+    ] as unknown as TidyRow[];
+    const spec = {
+      ...RANGE_SPEC,
+      controls: [
+        { kind: "menu", id: "src", label: "Source", column: "src", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
+        { kind: "range", id: "years", label: "Years" },
+      ],
+    } as unknown as ChartSpec;
+    expect(resolveRange(spec, rows, { controls: { src: "b" } })!.years).toEqual([2010, 2011]);
+    const host = mount(spec, rows);
+    expect(optionIds(widgets(host)[1]!)).toEqual(["2000", "2001", "2002"]);
+    pick(widgets(host)[0]!, "b");
+    expect(optionIds(widgets(host)[1]!)).toEqual(["2010", "2011"]);
+    expect(labels(host).slice(1)).toEqual(["2010", "2011"]);
+    expect(xYears(liveSvg(host))).toEqual([2010, 2011]);
+  });
+
+  it("a chart takes one range control", () => {
+    const two = { ...RANGE_SPEC, controls: [{ kind: "range", id: "a", label: "A" }, { kind: "range", id: "b", label: "B" }] };
+    expect(validateControls(two as unknown as ChartSpec)).toEqual([`controls[1]: a chart takes one range control, and controls[0] is one`]);
+  });
+});
+
+describe("menu: more patch keys, data checks, ids and teardown", () => {
+  const patched = (patch: Record<string, unknown>): ChartSpec =>
+    ({
+      ...MENU_SPEC,
+      controls: [{ kind: "menu", id: "measure", label: "M", column: "measure", options: [{ id: "level", label: "L" }, { id: "share", label: "S", patch }] }],
+    }) as unknown as ChartSpec;
+
+  it("patch value_prefix changes the drawn ticks, live and in the export", () => {
+    const spec = patched({ value_prefix: "$" });
+    const host = mount(spec, MEASURE_ROWS);
+    expect(yTicks(host).some((t) => t.startsWith("$"))).toBe(false);
+    pick(widgets(host)[0]!, "share");
+    const live = yTicks(host);
+    expect(live.length).toBeGreaterThan(0);
+    expect(live.every((t) => t.startsWith("$"))).toBe(true);
+    expect(yTicks(buildExportSvg(spec, MEASURE_ROWS, { view: { controls: { measure: "share" } } }))).toEqual(live);
+    expect(yTicks(buildExportSvg(spec, MEASURE_ROWS)).some((t) => t.startsWith("$"))).toBe(false);
+  });
+
+  it("patch value_format changes a dumbbell's gap label, live and in the export", () => {
+    const spec = {
+      chartType: "dumbbell",
+      title: "Rates",
+      xAxisType: "categorical",
+      orientation: "horizontal",
+      columns: { category: "group", series: "measure", value: "rate" },
+      value_format: { decimals: 1, suffix: "%" },
+      gap_annotation: { series_a: "static", series_b: "collected" },
+      data: "d.csv",
+      controls: [{ kind: "menu", id: "fmt", label: "Format", options: [{ id: "pct", label: "Percent" }, { id: "pts", label: "Points", patch: { value_format: { decimals: 2, suffix: " pts" } } }] }],
+    } as unknown as ChartSpec;
+    const rows = [
+      { group: "Q5", measure: "static", rate: "34.9" },
+      { group: "Q5", measure: "collected", rate: "32.6" },
+    ] as unknown as TidyRow[];
+    const gap = (root: Element): string[] => Array.from(root.querySelectorAll("g.tbl-dumbbell-gap text")).map((t) => t.textContent ?? "");
+    const host = mount(spec, rows);
+    expect(gap(host)).toEqual(["Δ2.3%"]);
+    pick(widgets(host)[0]!, "pts");
+    expect(gap(host)).toEqual(["Δ2.30 pts"]);
+    expect(gap(buildExportSvg(spec, rows, { view: { controls: { fmt: "pts" } } }))).toEqual(["Δ2.30 pts"]);
+    expect(gap(buildExportSvg(spec, rows))).toEqual(["Δ2.3%"]);
+  });
+
+  it("an empty column_value is refused", () => {
+    expect(validateControls(patched({}) as ChartSpec)).toEqual([]);
+    const spec = { ...MENU_SPEC, controls: [{ kind: "menu", id: "m", label: "M", column: "measure", options: [{ id: "a", label: "A", column_value: "" }] }] };
+    expect(validateControls(spec as unknown as ChartSpec)).toEqual([`controls[0].options[0].column_value is empty: a blank cell matches no option`]);
+  });
+
+  it("with the data: `column` must be a column, and every option's value a cell in it", () => {
+    expect(validateChart(MENU_SPEC, MEASURE_ROWS).errors).toEqual([]);
+    const typo = { ...MENU_SPEC, controls: [{ ...MENU_SPEC.controls![0]!, column: "measur" }] };
+    expect(validateChart(typo, MEASURE_ROWS).errors).toContain(`controls[0].column names column "measur", which the data does not have`);
+    const missing = {
+      ...MENU_SPEC,
+      controls: [{ kind: "menu", id: "measure", label: "M", column: "measure", options: [{ id: "level", label: "L" }, { id: "gdp", label: "G" }] }],
+    };
+    expect(validateChart(missing, MEASURE_ROWS).errors).toContain(
+      `controls[0].options name value ["gdp"] not found in column "measure" (data values: ["level","share"])`,
+    );
+  });
+
+  it("control ids `__proto__` and `constructor` are ordinary ids", () => {
+    const spec = {
+      ...MENU_SPEC,
+      title: "{__proto__} / {constructor}",
+      controls: [
+        { kind: "menu", id: "__proto__", label: "P", options: [{ id: "x", label: "X" }, { id: "y", label: "Y" }] },
+        { kind: "menu", id: "constructor", label: "C", options: [{ id: "u", label: "U" }, { id: "v", label: "V" }] },
+      ],
+    } as unknown as ChartSpec;
+    const defaults = defaultViewState(spec);
+    expect(Object.hasOwn(defaults.controls!, "__proto__")).toBe(true);
+    expect(Object.getPrototypeOf(defaults.controls)).toBe(Object.prototype);
+    expect(applyControls(spec, MEASURE_ROWS, defaults).spec.title).toBe("X / U");
+    expect(applyControls(spec, MEASURE_ROWS, {}).spec.title).toBe("X / U");
+    const host = mount(spec, MEASURE_ROWS);
+    pick(widgets(host)[0]!, "y");
+    pick(widgets(host)[1]!, "v");
+    expect(host.querySelector(".figure-title")!.textContent).toBe("Y / V");
+    expect(buildExportSvg(spec, MEASURE_ROWS, { view: { controls: JSON.parse('{"__proto__": "y"}') } }).textContent).toContain("Y / U");
+  });
+
+  it("teardown closes an open control menu and its document listener", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const handle = mountChart(host, { spec: RANGE_SPEC, rows: YEAR_ROWS, width: 700, height: 400 });
+    const w = widgets(host)[0]!;
+    w.querySelector<HTMLButtonElement>(".inline-select")!.click();
+    const popover = w.querySelector<HTMLElement>(".inline-select-popover")!;
+    expect(popover.hidden).toBe(false);
+    const removed = vi.spyOn(document, "removeEventListener");
+    handle();
+    expect(popover.hidden).toBe(true);
+    expect(removed.mock.calls.some(([type]) => type === "click")).toBe(true);
+    removed.mockRestore();
   });
 });

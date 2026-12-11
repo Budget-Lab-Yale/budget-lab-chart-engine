@@ -1431,6 +1431,7 @@ function refDomains(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns, col
       ? { column: facet, values: facetValues, rendered: new Set(figurePaneValues(spec, rows, facet)) }
       : undefined,
     faceted: spec.small_multiples != null,
+    columns: { names: columns, values },
   };
 }
 

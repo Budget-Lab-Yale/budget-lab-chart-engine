@@ -158,7 +158,8 @@ export interface CardShell {
   /** Redraw on a change of the card's width (ResizeObserver, one per animation frame; none without
    *  one, as in jsdom). A hidden card (width 0) waits for its first non-zero width. */
   observeWidth(onWidth: (width: number) => void): void;
-  /** The teardown's last steps: stop observing the width, then close the title selectors. */
+  /** The teardown's last steps: stop observing the width (and run the control row's `onDispose`
+   *  callbacks), then close the title selectors. */
   stopObserving(): void;
   closeTitleSelectors(): void;
 }
@@ -281,11 +282,13 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // `selections`, `controls` and `toggles` merge per id; its `seriesColors` replaces the map whole.
   // `selections` merge into the one selections object, so the header's selectors and the export keep
   // reading it; the selector widgets' own labels are theirs to change.
+  const controlDisposers: Array<() => void> = [];
   buildControlRow(card, {
     spec,
     rows: opts.rows,
     state: view,
     doc,
+    onDispose: (fn) => { controlDisposers.push(fn); },
     setState: (patch) => {
       if (life.disposed) return;
       if (patch.selections) Object.assign(selections, patch.selections);
@@ -337,6 +340,7 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   shell.stopObserving = () => {
     ro?.disconnect();
     if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+    for (const fn of controlDisposers.splice(0)) fn();
   };
   return shell;
 }

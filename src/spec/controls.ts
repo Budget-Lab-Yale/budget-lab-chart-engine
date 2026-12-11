@@ -24,11 +24,16 @@ const WHOLE_YEAR_RE = /^-?\d+$/;
 export function validateControls(spec: ChartSpec): string[] {
   const errors: string[] = [];
   const firstAt = new Map<string, number>();
+  let firstRange: number | undefined;
   (spec.controls ?? []).forEach((c, i) => {
     const at = `controls[${i}]`;
     const prior = firstAt.get(c.id);
     if (prior !== undefined) errors.push(`${at}.id "${c.id}" is already the id of controls[${prior}]`);
     else firstAt.set(c.id, i);
+    if (c.kind === "range") {
+      if (firstRange !== undefined) errors.push(`${at}: a chart takes one range control, and controls[${firstRange}] is one`);
+      else firstRange = i;
+    }
     if (spec.title_selectors && Object.hasOwn(spec.title_selectors, c.id)) {
       errors.push(`${at}.id "${c.id}" is also a title_selectors key`);
     }
@@ -61,6 +66,7 @@ function menuErrors(c: MenuControl, at: string): string[] {
     const prior = firstAt.get(o.id);
     if (prior !== undefined) errors.push(`${at}.options[${oi}].id "${o.id}" is already the id of options[${prior}]`);
     else firstAt.set(o.id, oi);
+    if (o.column_value === "") errors.push(`${at}.options[${oi}].column_value is empty: a blank cell matches no option`);
     for (const key of Object.keys(o.patch ?? {})) {
       if (!(MENU_PATCH_KEYS as readonly string[]).includes(key)) {
         errors.push(`${at}.options[${oi}].patch.${key}: a menu patch may set only ${MENU_PATCH_KEYS.join(", ")}`);
@@ -71,43 +77,108 @@ function menuErrors(c: MenuControl, at: string): string[] {
   return errors;
 }
 
-/** The spec and rows drawn under `state.controls`, each control applied in `controls` order: a menu
- *  filters by its `column` and merges its option's `patch`; a range keeps the rows whose x year lies
- *  in it and the x annotations inside the rows drawn. Each `{<control id>}` token in the title is
- *  replaced by the control's pick. Returns `spec` and `rows` themselves when nothing changes. */
+/** The spec and rows drawn under `state.controls`. The menus apply first, in `controls` order: each
+ *  filters by its `column` and merges its option's `patch`. The range applies last, over the rows
+ *  the menus leave (resolveRange): it keeps the rows whose x year lies in it and the x annotations
+ *  inside the rows drawn. Each `{<control id>}` token in the title is replaced by the control's pick.
+ *  Returns `spec` and `rows` themselves when nothing changes. */
 export function applyControls(spec: ChartSpec, rows: TidyRow[], state: ViewState): { spec: ChartSpec; rows: TidyRow[] } {
-  const controls = spec.controls;
-  if (!controls?.length) return { spec, rows };
-  const picks = state.controls ?? {};
-  let s = spec;
-  let r = rows;
-  const tokens: Record<string, string> = {};
-  for (const c of controls) {
-    const pick = ownValue(picks, c.id);
-    if (c.kind === "menu") {
-      const opt = activeOption(c, pick);
-      if (!opt) continue;
-      tokens[c.id] = opt.label;
-      if (c.column != null) {
-        const column = c.column;
-        const want = opt.column_value ?? opt.id;
-        r = r.filter((row) => ownValue(row, column) === want);
-      }
-      if (opt.patch) s = applyPatch(s, opt.patch);
-    } else if (c.kind === "range") {
-      if (!RANGE_AXES.has(s.xAxisType as string)) continue;
-      const years = rangeYears(s, r);
-      if (!years.length) continue;
-      const [from, to] = rangeBounds(c, pick, years);
-      tokens[c.id] = yearRangeLabel(from, to, s.tooltip_x_format);
-      ({ spec: s, rows: r } = applyRange(s, r, from, to));
-    }
+  if (!spec.controls?.length) return { spec, rows };
+  const menus = applyMenus(spec, rows, state);
+  let s = menus.spec;
+  let r = menus.rows;
+  const tokens = menus.tokens;
+  const range = rangeOver(spec, r, state);
+  if (range) {
+    tokens.set(range.id, yearRangeLabel(range.from, range.to, spec.tooltip_x_format));
+    ({ spec: s, rows: r } = applyRange(s, r, range.from, range.to));
   }
   if (s.title) {
-    const title = substituteTitleTokens(s.title, tokens);
+    const title = substituteTitleTokens(s.title, Object.fromEntries(tokens));
     if (title !== s.title) s = { ...s, title };
   }
   return { spec: s, rows: r };
+}
+
+/** The menus applied in `controls` order: the rows each option's `column` keeps, the spec with each
+ *  option's `patch` merged, and each menu's title token (its option's label). A Map, so a control id
+ *  such as `__proto__` is an ordinary key. */
+function applyMenus(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  state: ViewState,
+): { spec: ChartSpec; rows: TidyRow[]; tokens: Map<string, string> } {
+  const picks = state.controls ?? {};
+  let s = spec;
+  let r = rows;
+  const tokens = new Map<string, string>();
+  for (const c of spec.controls ?? []) {
+    if (c.kind !== "menu") continue;
+    const opt = activeOption(c, ownValue(picks, c.id));
+    if (!opt) continue;
+    tokens.set(c.id, opt.label);
+    if (c.column != null) {
+      const column = c.column;
+      const want = opt.column_value ?? opt.id;
+      r = r.filter((row) => ownValue(row, column) === want);
+    }
+    if (opt.patch) s = applyPatch(s, opt.patch);
+  }
+  return { spec: s, rows: r, tokens };
+}
+
+/** A range control as drawn: the x years its menus offer (`rangeYears` of the rows the other controls
+ *  leave), and the bounds it resolves to. */
+export interface ResolvedRange {
+  id: string;
+  years: number[];
+  from: number;
+  to: number;
+}
+
+/** The spec's range control under `state`, resolved over `rows` (the host's): the one rule both the
+ *  live From/To menus and applyControls read, so the menus show exactly the span drawn. The years
+ *  are those of the rows the menus leave. The bounds are the pick when both are whole years, else the
+ *  control's `default`, else the span of the years; each is then snapped to the nearest year in the
+ *  data (a tie: From up, To down), and To is never below From. Bounds wholly outside the data's years
+ *  give the whole span. Null without a range control, on an axis it does not apply to, or when no
+ *  row's x parses. */
+export function resolveRange(spec: ChartSpec, rows: TidyRow[], state: ViewState): ResolvedRange | null {
+  if (!spec.controls?.some((c) => c.kind === "range")) return null;
+  return rangeOver(spec, applyMenus(spec, rows, state).rows, state);
+}
+
+/** resolveRange over rows the menus have already filtered. */
+function rangeOver(spec: ChartSpec, rows: TidyRow[], state: ViewState): ResolvedRange | null {
+  const c = spec.controls?.find((k): k is RangeControl => k.kind === "range");
+  if (!c || !RANGE_AXES.has(spec.xAxisType as string)) return null;
+  const years = rangeYears(spec, rows);
+  if (!years.length) return null;
+  const [from, to] = snapRange(parseBounds(ownValue(state.controls ?? {}, c.id)) ?? parseBounds(c.default), years);
+  return { id: c.id, years, from, to };
+}
+
+/** `[from, to]` when `v` is a pair of whole years (numbers or strings), ascending; else null. */
+function parseBounds(v: unknown): [number, number] | null {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const [a, b] = v.map((x) => (WHOLE_YEAR_RE.test(String(x)) ? Number(x) : NaN));
+  return Number.isFinite(a) && Number.isFinite(b) ? [Math.min(a!, b!), Math.max(a!, b!)] : null;
+}
+
+/** `bounds` snapped to `years` (ascending, not empty): see resolveRange. */
+function snapRange(bounds: [number, number] | null, years: number[]): [number, number] {
+  const first = years[0]!;
+  const last = years[years.length - 1]!;
+  if (!bounds || bounds[1] < first || bounds[0] > last) return [first, last];
+  const nearest = (v: number, tieUp: boolean): number =>
+    years.reduce((best, y) => {
+      const d = Math.abs(y - v);
+      const bd = Math.abs(best - v);
+      return d < bd || (d === bd && (tieUp ? y > best : y < best)) ? y : best;
+    });
+  const from = nearest(bounds[0], true);
+  const to = nearest(bounds[1], false);
+  return [from, Math.max(from, to)];
 }
 
 /** A menu's active option: `pick` when it names one, else `default` when it does, else the first. */
@@ -134,8 +205,8 @@ function applyPatch(spec: ChartSpec, patch: MenuPatch): ChartSpec {
   return out;
 }
 
-/** A row's x as a number on the axis (a date as its time) and its year; null when the cell is
- *  blank or does not parse. */
+/** A row's x as a number on the axis (a date as its time) and its x year (a date's calendar year, a
+ *  numeric x rounded down); null when the cell is blank or does not parse. */
 function xPoint(spec: ChartSpec, raw: unknown): { at: number; year: number } | null {
   if (raw == null || raw === "") return null;
   let v: number | Date | string;
@@ -145,41 +216,33 @@ function xPoint(spec: ChartSpec, raw: unknown): { at: number; year: number } | n
     return null;
   }
   if (v instanceof Date) return { at: v.getTime(), year: v.getFullYear() };
-  return typeof v === "number" && Number.isFinite(v) ? { at: v, year: v } : null;
+  return typeof v === "number" && Number.isFinite(v) ? { at: v, year: Math.floor(v) } : null;
 }
 
-/** Each x year of `rows` once, ascending: a date's calendar year, a numeric x's value rounded down.
- *  The range control's menus list these. */
+/** Each x year of `rows` once, ascending (see xPoint). */
 export function rangeYears(spec: ChartSpec, rows: TidyRow[]): number[] {
   const x = resolveColumns(spec, rows).x;
   const years = new Set<number>();
   for (const row of rows) {
     const p = xPoint(spec, ownValue(row, x));
-    if (p) years.add(Math.floor(p.year));
+    if (p) years.add(p.year);
   }
   return [...years].sort((a, b) => a - b);
-}
-
-/** The range drawn: the pick when both bounds are years, else the control's `default`, else the
- *  span of `years`; ascending. */
-function rangeBounds(c: RangeControl, pick: unknown, years: number[]): [number, number] {
-  const parse = (v: unknown): [number, number] | null => {
-    if (!Array.isArray(v) || v.length !== 2) return null;
-    const [a, b] = v.map((x) => (WHOLE_YEAR_RE.test(String(x)) ? Number(x) : NaN));
-    return Number.isFinite(a) && Number.isFinite(b) ? [Math.min(a!, b!), Math.max(a!, b!)] : null;
-  };
-  return parse(pick) ?? parse(c.default) ?? [years[0]!, years[years.length - 1]!];
 }
 
 /** The axes `xAxisPolicy.min`/`max` pin (spec/x-bounds.ts). */
 const PINNABLE = new Set(["line", "area", "scatter"]);
 
-/** `spec` and `rows` under a range [from, to]: the rows whose x year lies in it; on a numeric
- *  line/area/scatter x of more than one year, `xAxisPolicy.min`/`max` set to it (within the
- *  author's own); and the x annotations kept inside the window the axis then spans (the pinned
- *  bounds, else the drawn rows' x extent): markers and point callouts outside it dropped, bands wholly
- *  outside it dropped and a band across its edge cut at that edge. A line chart left with one x
- *  draws its point markers (`points`). A row whose x does not parse is kept. */
+/** `spec` and `rows` under a range [from, to] of x years.
+ *  - Rows: those whose x year lies in it. A row whose x does not parse is kept.
+ *  - Numeric line/area/scatter x: `xAxisPolicy.min`/`max` pinned to from and the later of to and the
+ *    last x drawn (a fractional x in year `to`), within the author's own bounds, when that leaves
+ *    min below max.
+ *  - Annotations: kept inside the window the axis then spans (the pinned bounds, else the drawn
+ *    rows' x extent). Markers and point callouts outside it are dropped, bands wholly outside it
+ *    dropped, and a band across its edge cut at that edge.
+ *  - An area chart left with a single x draws its points (`points`), as a line chart's lone points do
+ *    already (marks/line.ts lonePoints). */
 function applyRange(spec: ChartSpec, rows: TidyRow[], from: number, to: number): { spec: ChartSpec; rows: TidyRow[] } {
   const x = resolveColumns(spec, rows).x;
   // The window's ends, each with the x string that names it.
@@ -194,10 +257,12 @@ function applyRange(spec: ChartSpec, rows: TidyRow[], from: number, to: number):
     if (!hi || p.at > hi.at) hi = { at: p.at, raw: String(raw) };
     return true;
   });
+  // From the rows drawn, before any pin widens the window.
+  const singleX = lo !== undefined && hi !== undefined && lo.at === hi.at;
   let out = spec;
-  if (spec.xAxisType === "numeric" && PINNABLE.has(spec.chartType) && from < to) {
+  if (spec.xAxisType === "numeric" && PINNABLE.has(spec.chartType)) {
     const min = Math.max(from, spec.xAxisPolicy?.min ?? -Infinity);
-    const max = Math.min(to, spec.xAxisPolicy?.max ?? Infinity);
+    const max = Math.min(Math.max(to, hi?.at ?? to), spec.xAxisPolicy?.max ?? Infinity);
     if (min < max) {
       out = { ...out, xAxisPolicy: { ...out.xAxisPolicy, min, max } };
       lo = { at: min, raw: String(min) };
@@ -205,8 +270,7 @@ function applyRange(spec: ChartSpec, rows: TidyRow[], from: number, to: number):
     }
   }
   if (lo && hi) out = clipAnnotations(out, lo, hi);
-  // One x drawn: a line needs two points, so a line chart marks its points instead.
-  if (spec.chartType === "line" && lo && hi && lo.at === hi.at && !spec.points) out = { ...out, points: true };
+  if (singleX && spec.chartType === "area" && !spec.points) out = { ...out, points: true };
   return { spec: out, rows: kept };
 }
 

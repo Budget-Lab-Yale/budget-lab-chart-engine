@@ -25,16 +25,18 @@ export interface ViewState {
  *  control's default (a menu without one: its first option; a range without one is absent, the
  *  full range), and each toggle's default (true when unset). */
 export function defaultViewState(spec: ChartSpec): ViewState {
-  const controls: Record<string, string | string[] | [string, string]> = {};
+  // Entries, not assignment: a control id may be `__proto__`, which assignment would not store.
+  const entries: Array<[string, string | string[] | [string, string]]> = [];
   for (const c of spec.controls ?? []) {
-    if (c.kind === "series") controls[c.id] = [...c.default];
+    if (c.kind === "series") entries.push([c.id, [...c.default]]);
     else if (c.kind === "range") {
-      if (c.default) controls[c.id] = [String(c.default[0]), String(c.default[1])];
+      if (c.default) entries.push([c.id, [String(c.default[0]), String(c.default[1])]]);
     } else {
       const ids = c.options.map((o) => o.id);
-      controls[c.id] = c.default != null && ids.includes(c.default) ? c.default : (ids[0] ?? "");
+      entries.push([c.id, c.default != null && ids.includes(c.default) ? c.default : (ids[0] ?? "")]);
     }
   }
+  const controls: Record<string, string | string[] | [string, string]> = Object.fromEntries(entries);
   // fromEntries defines own keys, so a toggle id "__proto__" is a key rather than a prototype set.
   const toggles: Record<string, boolean> = Object.fromEntries(
     (spec.annotation_toggles ?? []).map((t) => [t.id, t.default ?? true]),

@@ -23,6 +23,8 @@ export interface ControlRowCtx {
    *  it. A no-op once the mount is torn down. */
   setState(patch: Partial<ViewState>): void;
   doc: Document;
+  /** Register a callback run once when the mount is torn down (a widget's listeners and timers). */
+  onDispose(fn: () => void): void;
 }
 
 /** Append the control row to `card` and draw its widgets: the controls, then the toggles. Returns the

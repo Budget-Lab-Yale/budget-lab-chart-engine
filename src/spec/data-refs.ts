@@ -16,7 +16,7 @@ import type { ChartSpec } from "./types";
 import { resolveAnnotations } from "./annotations";
 import { categoryOrderFor } from "./columns";
 
-export type RefDomain = "series" | "shape" | "category" | "section" | "pane" | "paneScope";
+export type RefDomain = "series" | "shape" | "category" | "section" | "pane" | "paneScope" | "columnValue";
 
 /** One reference as the author wrote it: the path to name in the message, and the keys it holds.
  *  `single` marks a field holding ONE key (a string), quoted bare in the message rather than as a
@@ -25,6 +25,8 @@ export interface KeyRef {
   where: string;
   keys: string[];
   single?: boolean;
+  /** columnValue only: the data column the keys name values of. */
+  column?: string;
 }
 
 export interface KeyRefRule {
@@ -54,6 +56,8 @@ export interface RefDomains {
   /** Whether the chart sets `small_multiples` (a paneScope reference on a chart without it is either
    *  an error or ignored, per rule). */
   faceted?: boolean;
+  /** Every column the rows have, and the cells of one column (columnValue). */
+  columns?: { names: Set<string>; values: (column: string) => Set<string> };
 }
 
 const keysOf = (v: string[] | Readonly<Record<string, unknown>>): string[] =>
@@ -175,6 +179,17 @@ export const DATA_KEY_REFERENCES: readonly KeyRefRule[] = [
     drawnNowhere: "the callout would be drawn nowhere",
     refs: (s) => each(s.annotations?.points, (p, i) => (p.point == null ? one(`annotations.points[${i}].facet`, p.facet) : [])),
   },
+  {
+    // spec/controls.ts applyMenus: a menu with `column` draws the rows whose cell is exactly the chosen
+    // option's `column_value`, else its `id`, so an option no cell spells draws nothing.
+    field: "controls[].column / options[].column_value", domain: "columnValue",
+    refs: (s) =>
+      each(s.controls, (c, i) =>
+        c.kind === "menu" && c.column != null
+          ? [{ where: `controls[${i}]`, keys: c.options.map((o) => o.column_value ?? o.id), column: c.column }]
+          : [],
+      ),
+  },
 ];
 
 const sorted = (values: Set<string>): string => JSON.stringify([...values].sort());
@@ -237,6 +252,17 @@ function ruleErrors(rule: KeyRefRule, ref: KeyRef, d: RefDomains): string[] {
           ? `${ref.where} names pane ${JSON.stringify(facet)}, which small_multiples.pane_order excludes — that pane is never rendered, so ${rule.drawnNowhere} (rendered panes: ${JSON.stringify([...p.rendered])})`
           : `${ref.where} names pane ${JSON.stringify(facet)} not found in facet column "${p.column}" (data values: ${sorted(panes)})`,
       ];
+    }
+    case "columnValue": {
+      const c = d.columns;
+      const column = ref.column;
+      if (!c || column == null) return [];
+      if (!c.names.has(column)) return [`${ref.where}.column names column ${JSON.stringify(column)}, which the data does not have`];
+      const values = c.values(column);
+      const unknown = ref.keys.filter((k) => !values.has(k));
+      return unknown.length
+        ? [`${ref.where}.options name ${unknown.length === 1 ? "value" : "values"} ${JSON.stringify(unknown)} not found in column "${column}" (data values: ${sorted(values)})`]
+        : [];
     }
   }
 }
