@@ -52,6 +52,7 @@ function spans(g: SVGGElement, skip: string[] = []): Array<[number, number]> {
     return [left, left + w];
   }).sort((p, q) => p[0] - q[0]);
 }
+const textW13 = (s: string): number => timelineTextWidth(s, 13, 500);
 const apart = (s: Array<[number, number]>, gap = 8): boolean =>
   s.every(([, r], i) => i === s.length - 1 || r + gap <= s[i + 1]![0] + 1e-9);
 
@@ -172,13 +173,16 @@ describe("labels never collide", () => {
     }
   });
 
-  it.each([720, 480, 320, 240, 160])("at maxWidth %i, no two labels come within 8px; both ends stay", (maxWidth) => {
+  it.each([720, 480, 320, 240, 160])("at maxWidth %i, no two labels come within 8px; the ends stay while they fit", (maxWidth) => {
     for (const f of [fmt, wide]) {
       const g = scaleLegendSvg(seven, f, { maxWidth });
       expect(apart(spans(g))).toBe(true);
       const labels = svgLabels(g);
       expect(labels[0]).toBe(f(seven.steps[0]!.from, 0));
-      expect(labels[labels.length - 1]).toBe(f(seven.steps[6]!.to, 0));
+      const hi = f(seven.steps[6]!.to, 0);
+      const endsFit = textW13(labels[0]!) + 8 + textW13(hi) <= maxWidth;
+      if (endsFit) expect(labels[labels.length - 1]).toBe(hi);
+      else expect(labels).not.toContain(hi);
       // Live and export list the same labels at the same width.
       expect(htmlLabels(scaleLegendHtml(seven, f, { maxWidth }))).toEqual(labels);
       expect(scaleLegendLabels(seven, f, { maxWidth })).toEqual(labels);
@@ -206,6 +210,32 @@ describe("labels never collide", () => {
     const sp = spans(g);
     expect(apart(sp)).toBe(true);
     expect(Number(g.getAttribute("data-width"))).toBeGreaterThanOrEqual(Math.floor(sp[1]![1]));
+  });
+
+  it.each([
+    ["explicit breaks", scale({ breaks: [1e6, 2e6, 3e6, 4e6, 5e6, 6e6] }, [500_000, 6_500_000])],
+    ["quantile", seven],
+  ])("%s: the whole legend, labels' overhang included, is never wider than maxWidth", (_name, sc) => {
+    for (const maxWidth of [720, 400, 280, 240, 200]) {
+      for (const f of [fmt, wide]) {
+        const opts = { maxWidth, noData: "No data" };
+        const g = scaleLegendSvg(sc, f, opts);
+        expect(Number(g.getAttribute("data-width")), `${maxWidth}`).toBeLessThanOrEqual(maxWidth);
+        const sp = spans(g);
+        expect(sp[0]![0]).toBeGreaterThanOrEqual(0);
+        expect(sp[sp.length - 1]![1]).toBeLessThanOrEqual(maxWidth);
+        expect(apart(spans(g, ["No data"]))).toBe(true);
+        const block = scaleLegendHtml(sc, f, opts).querySelector<HTMLElement>(".tbl-scale-legend-bar")!;
+        expect(px(block.style.width)).toBeLessThanOrEqual(maxWidth);
+        expect(htmlLabels(scaleLegendHtml(sc, f, opts))).toEqual(svgLabels(g));
+      }
+    }
+  });
+
+  it("explicit breaks at 280px keep their labels where they fit by narrowing the bar", () => {
+    const sc = scale({ breaks: [1e6, 2e6, 3e6, 4e6, 5e6, 6e6] }, [500_000, 6_500_000]);
+    const labels = svgLabels(scaleLegendSvg(sc, fmt, { maxWidth: 280, noData: "No data" }));
+    expect(labels.filter((l) => l !== "No data").length).toBeGreaterThan(0);
   });
 
   it("no label starts left of the legend's edge", () => {
@@ -283,6 +313,11 @@ describe("live segments are focusable and named", () => {
     // A class holding one value is named by it.
     const one = scale({ breaks: "equal", classes: 3 }, [0, 10, 60]);
     expect(scaleLegendHtml(one, plain, {}).querySelector("[data-class='2']")!.getAttribute("aria-label")).toBe("60: 1 state");
+    // With a list of breaks a one-value class keeps its range (CONFIG-SPEC scopes the rule above to
+    // quantile and equal breaks).
+    const listed = scale({ breaks: [0, 10, 20] }, [5]);
+    expect(listed.steps[1]).toMatchObject({ min: 5, max: 5 });
+    expect(scaleLegendHtml(listed, plain, {}).querySelector("[data-class='1']")!.getAttribute("aria-label")).toBe("0 to 10: 1 state");
   });
 
   it("markScaleLegend rings one item and clears the rest", () => {

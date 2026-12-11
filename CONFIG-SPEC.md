@@ -523,9 +523,11 @@ type, `color_scale` and a menu option's `patch.color_scale` are validation error
   as an end (a top class holding one value) is labelled at the end only, and a single class whose
   values are all equal has one label, its value. Labels never come within 8px of each other: a
   segment is as wide as its labels need, from 40px to 120px, and narrower (down to 12px) where the
-  legend has less room. Where the labels still do not fit, the two ends are kept, then a diverging
+  legend has less room, labels reaching past the bar's ends included. Where the labels still do not
+  fit, the two ends come first, then a diverging
   scale's midpoint when it is a break, then as many other breaks as fit, left to right; end
-  labels too long to sit side by side under the bar run on past its right end. Where two
+  labels too long to sit side by side under the bar run on past its right end, and a label that
+  would still reach past the legend's width is left out. Where two
   different numbers in the legend would read the same, it shows up to three more decimal places
   until they differ. A no-data swatch, when the legend has one, sits on the bar's row after it, as
   tall as the bar and top-aligned with it, in the no-data style with a dashed outline, its label
@@ -1580,7 +1582,7 @@ pointing there points at the state. The same on screen and in the PNG export.
 selector (a `year` selector with `column: year`), those are the rows its active option keeps, so
 each year has its own breaks and its own legend. The legend sits above the map: the stepped bar
 of the [Colour scale](#colour-scale-color_scale) legend, no wider than the card (in the PNG export,
-the frame's inner width), with a dashed `No data` swatch on its row when some state has no value;
+the frame's inner width) unless the card is too narrow even for 12px segments, with a dashed `No data` swatch on its row when some state has no value;
 the swatch and the no-data tiles share one dash. Its numbers
 take `value_prefix` and `value_suffix`, group thousands under `thousands_separator`, and show
 `value_format.decimals` places (default 0), with more only where two numbers would otherwise read
@@ -1608,7 +1610,8 @@ it; `map.labels` callouts never dim); the `No data` swatch does the same for the
 value. Pointing at or focusing a state rings its segment, or the `No data` swatch for a state with
 no value. Leaving restores the map and the legend. Each segment's screen-reader label is its range
 and how many states fall in it (`701,400 to 1,703,400: 12 states`; with a list of breaks, the
-outer classes read `Under 10` and `20 and over`; a class holding one value reads as that value),
+outer classes read `Under 10` and `20 and over`; under `quantile` or `equal` breaks, a class
+holding one value reads as that value),
 and the `No data` swatch's is `No data: 1 state`. After a title-selector or menu change the legend
 follows that view's breaks. Live only: the PNG export draws the legend without either.
 

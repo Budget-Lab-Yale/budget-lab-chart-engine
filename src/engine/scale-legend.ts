@@ -111,7 +111,8 @@ function decimalsFor(values: number[], fmt: ScaleFormatter, base: number): numbe
  *  break, then the other breaks left to right; one that would come within LABEL_GAP of a label
  *  already placed is left out. End labels too wide to sit side by side put the high one just right
  *  of the low one, past the bar's end. Anything left of the legend's edge shifts the whole legend
- *  right.
+ *  right. Under `maxWidth`, the whole legend (labels reaching past the bar's ends included) is
+ *  fitted by narrowing the segments, down to SEG_FLOOR; a label still outside it is left out.
  *
  *  Every number is written at one precision: the base, plus up to three decimals until no two
  *  different numbers shown read the same. */
@@ -145,40 +146,53 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
     const b = cands[i]!;
     need = Math.max(need, (reachR(a) + LABEL_GAP + reachL(b)) / (b.p - a.p));
   }
-  let segW = Math.min(SEG_MAX, Math.max(SEG_MIN, Math.ceil(need)));
   const noDataText = opts.noData ? opts.noData : "";
   const noDataW = noDataText ? NO_DATA_GAP + BAR_H + GAP + textW(noDataText) : 0;
-  if (opts.maxWidth != null && segW * n + noDataW > opts.maxWidth) {
-    segW = Math.max(SEG_FLOOR, Math.floor((opts.maxWidth - noDataW) / n));
-  }
-  const barW = segW * n;
 
-  // Place the labels: ends, then the midpoint break, then the other breaks left to right.
-  const placed: Array<BarLabel & { l: number; r: number }> = [];
-  const span = (c: Cand, anchor: Anchor, x: number): BarLabel & { l: number; r: number } => {
+  // Place the labels on a bar of `segW` segments: ends, then the midpoint break, then the other
+  // breaks left to right. `pad` shifts everything right of a label reaching left of the bar.
+  type Placed = BarLabel & { l: number; r: number };
+  const span = (c: Cand, anchor: Anchor, x: number): Placed => {
     const l = anchor === "start" ? x : anchor === "end" ? x - c.w : x - c.w / 2;
     return { text: c.text, anchor, x, l, r: l + c.w };
   };
-  const fits = (s: { l: number; r: number }): boolean => placed.every((q) => s.r + LABEL_GAP <= q.l || q.r + LABEL_GAP <= s.l);
-  if (single) placed.push(span(single, "middle", barW / 2));
   const loC = cands.find((c) => c.end === "lo");
   const hiC = cands.find((c) => c.end === "hi");
-  if (loC) placed.push(span(loC, "start", 0));
-  if (hiC) {
-    const flush = span(hiC, "end", barW);
-    placed.push(fits(flush) ? flush : span(hiC, "start", (loC ? loC.w : 0) + LABEL_GAP));
-  }
   const inner = cands.filter((c) => !c.end);
   const midIdx = scale.midpoint != null ? breaks.indexOf(scale.midpoint) : -1;
   const order = midIdx >= 0 ? [...inner.filter((c) => c.p === midIdx + 1), ...inner.filter((c) => c.p !== midIdx + 1)] : inner;
-  for (const c of order) {
-    const s = span(c, "middle", c.p * segW);
-    if (fits(s)) placed.push(s);
-  }
-  placed.sort((a, b) => a.l - b.l);
+  const layout = (segW: number, keep: (q: Placed) => boolean = () => true): { placed: Placed[]; pad: number; width: number } => {
+    const barW = segW * n;
+    const placed: Placed[] = [];
+    const fits = (s: { l: number; r: number }): boolean => placed.every((q) => s.r + LABEL_GAP <= q.l || q.r + LABEL_GAP <= s.l);
+    const add = (s: Placed): void => { if (keep(s) && fits(s)) placed.push(s); };
+    if (single) add(span(single, "middle", barW / 2));
+    if (loC) add(span(loC, "start", 0));
+    if (hiC) {
+      const flush = span(hiC, "end", barW);
+      add(fits(flush) ? flush : span(hiC, "start", (loC ? loC.w : 0) + LABEL_GAP));
+    }
+    for (const c of order) add(span(c, "middle", c.p * segW));
+    placed.sort((a, b) => a.l - b.l);
+    const pad = Math.ceil(Math.max(0, -Math.min(0, ...placed.map((q) => q.l))));
+    return { placed, pad, width: Math.ceil(Math.max(pad + barW + noDataW, ...placed.map((q) => pad + q.r))) };
+  };
 
-  // Nothing left of the legend's edge.
-  const pad = Math.ceil(Math.max(0, -Math.min(0, ...placed.map((q) => q.l))));
+  // Fit `maxWidth`, labels reaching past the bar's ends included: narrow the segments while that
+  // narrows the legend (down to SEG_FLOOR), then leave out any label still outside it.
+  const max = opts.maxWidth;
+  let segW = Math.min(SEG_MAX, Math.max(SEG_MIN, Math.ceil(need)));
+  if (max != null) segW = Math.max(SEG_FLOOR, Math.min(segW, Math.floor((max - noDataW) / n)));
+  let fit = layout(segW);
+  while (max != null && fit.width > max && segW > SEG_FLOOR) {
+    const next = layout(segW - 1);
+    if (next.width >= fit.width) break;
+    segW -= 1;
+    fit = next;
+  }
+  if (max != null && fit.width > max) fit = layout(segW, (q) => q.l >= 0 && q.r <= max);
+  const { placed, pad } = fit;
+  const barW = segW * n;
 
   // Accessible names: the class's range, then its count.
   const rangeOf = (i: number): string => {
@@ -193,8 +207,7 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
   const noData = noDataText
     ? { x: pad + barW + NO_DATA_GAP, labelX: pad + barW + NO_DATA_GAP + BAR_H + GAP, text: noDataText }
     : null;
-  const width = Math.ceil(Math.max(pad + barW + noDataW, ...placed.map((q) => pad + q.r)));
-  return { segments, segW, labels, noData, width, height: LEGEND_H };
+  return { segments, segW, labels, noData, width: fit.width, height: LEGEND_H };
 }
 
 /** The labels the legend draws under its bar, left to right, without the no-data label (see
