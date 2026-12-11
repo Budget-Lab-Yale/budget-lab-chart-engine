@@ -35,7 +35,7 @@ const DOLLARS = { prefix: "$", suffix: "" };
 const NONE = { prefix: "", suffix: "" };
 
 /** The rounding hoverValueFormat builds for a spec with no `tooltip_decimals`. */
-const R = (o: Partial<HoverRounding>): HoverRounding => ({ unitDecimals: 1, plainDecimals: 2, group: false, ...o });
+const R = (o: Partial<HoverRounding>): HoverRounding => ({ unitDecimals: 1, plainDecimals: 0, group: false, ...o });
 
 describe("formatHoverAmount", () => {
   it.each([
@@ -47,13 +47,17 @@ describe("formatHoverAmount", () => {
     // Rounding up across a word moves to the next one, never "1,000.0 million".
     ["auto", 999_999_999, NONE, R({ units: "auto" }), "1.0 billion"],
     ["auto", 999_999.999, NONE, R({ units: "auto" }), "1.0 million"],
-    // auto under a million: grouped digits, at the hover's own decimals.
-    ["auto", 95226, DOLLARS, R({ units: "auto" }), "$95,226.00"],
-    ["auto", 95226, DOLLARS, R({ units: "auto", plainDecimals: 0 }), "$95,226"],
-    ["auto", 999_999, NONE, R({ units: "auto", plainDecimals: 0 }), "999,999"],
-    ["auto", 0, NONE, R({ units: "auto" }), "0.00"],
+    // auto under a million: grouped digits, at tooltip_decimals, else 0.
+    ["auto", 95226, DOLLARS, R({ units: "auto" }), "$95,226"],
+    ["auto", 95226.456, DOLLARS, R({ units: "auto", plainDecimals: 2 }), "$95,226.46"],
+    ["auto", 999_999, NONE, R({ units: "auto" }), "999,999"],
+    ["auto", 0, NONE, R({ units: "auto" }), "0"],
     // A value that rounds to zero carries no minus sign.
-    ["auto", -0.001, NONE, R({ units: "auto" }), "0.00"],
+    ["auto", -0.001, NONE, R({ units: "auto" }), "0"],
+    // Tiny values at significant digits: no toFixed past 100 places.
+    ["none", 1e-100, NONE, R({ significant: 3 }), `0.${"0".repeat(99)}100`],
+    ["none", 0.000123, NONE, R({ significant: 3 }), "0.000123"],
+    ["auto", -0.000123, DOLLARS, R({ units: "auto", significant: 3 }), "-$0.000123"],
     // A fixed unit divides at any size and groups the integer part.
     ["million", 1_717_857e6, DOLLARS, R({ units: "million" }), "$1,717,857.0 million"],
     ["million", 500, NONE, R({ units: "million" }), "0.0 million"],
@@ -88,6 +92,10 @@ describe("formatHoverAmount", () => {
     expect(significantFixed(999.7, 3)).toBe("1000");
     expect(significantFixed(1717857, 3)).toBe("1720000");
     expect(significantFixed(0, 3)).toBe("0");
+    expect(significantFixed(3, 1)).toBe("3");
+    expect(significantFixed(1e-100, 3)).toBe(`0.${"0".repeat(99)}100`);
+    expect(significantFixed(0.000123, 3)).toBe("0.000123");
+    expect(significantFixed(1.5e21, 2)).toBe("1500000000000000000000");
   });
 });
 
@@ -170,7 +178,7 @@ describe("tooltip_units: auto", () => {
     const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", ...AUTO }), r);
     m.container.querySelector<HTMLElement>('.tbl-legend-item[data-series="T"]')!.dispatchEvent(new Event("pointerenter"));
     const hl = Array.from(m.svgs[0]!.querySelectorAll("g.tbl-hl-pills text")).map((t) => t.textContent);
-    expect(hl).toEqual(["$95,226.00"]);
+    expect(hl).toEqual(["$95,226"]);
   });
 
   it("stacked: the pills and the card, its Total row included", () => {
@@ -232,6 +240,16 @@ describe("tooltip_units: auto", () => {
     hoverPlotAt(m.svgs[0]!, 0);
     const overlay = document.querySelector(".tbl-tooltip .tbl-tooltip-row--overlay .tbl-tooltip-value")!;
     expect(overlay.textContent).toBe("$2.0 billion");
+  });
+
+  it("under a million, tooltip_decimals sets the decimals, else none", () => {
+    expect(barPill("95226.4", { value_prefix: "$", tooltip_units: "auto" })).toContain("$95,226");
+    expect(barPill("95226.4", { value_prefix: "$", tooltip_units: "auto", tooltip_decimals: 2 })).toContain("$95,226.40");
+  });
+
+  it("a tiny value at significant digits does not throw", () => {
+    expect(barPill("1e-100", { tooltip_significant_digits: 3 })).toContain(`0.${"0".repeat(99)}100`);
+    expect(barPill("0.000123", { tooltip_significant_digits: 3 })).toContain("0.000123");
   });
 
   it("tooltip_decimals sets the decimals with a unit, on a waterfall's pills too", () => {

@@ -10,6 +10,8 @@ import { mountHover, cardShown, cardText, cardHtml, coordShown, coordTexts, hove
 import { TOTAL_SERIES_KEY } from "../src/engine/series-keys";
 import { CROSSHAIR_HIT_SELECTOR } from "../src/engine/crosshair";
 import { tipPillPlacement } from "../src/engine/crosshair/band";
+import { addCoordAxisLabel } from "../src/engine/crosshair/coord-draw";
+import { timelineTextWidth } from "../src/engine/timeline-text";
 import { validateSpec, validateChartData } from "../src/spec/validate";
 import { buildExportSvg } from "../src/embed/export-png";
 import type { ChartSpec } from "../src/spec/types";
@@ -381,6 +383,27 @@ describe("no_hover_series", () => {
     expect(Array.from(m.svgs[0]!.querySelectorAll("g.tbl-hl-pills text")).map((t) => t.textContent)).toEqual(["4.00"]);
   });
 
+  it("a temporal line: an x whose values are all in listed series is hovered, with a header-only card (none under tooltip_hide_empty)", () => {
+    // A has no row at all in 2021; B (listed) has one there.
+    const gap = rows([
+      { time: "2020-01-01", series: "A", value: "1" }, { time: "2020-01-01", series: "B", value: "5" },
+      { time: "2021-01-01", series: "B", value: "6" },
+      { time: "2022-01-01", series: "A", value: "3" }, { time: "2022-01-01", series: "B", value: "7" },
+    ]);
+    const S = { chartType: "line", xAxisType: "temporal", no_hover_series: ["B"] };
+    let seenX: unknown = null;
+    const m = mountHover(spec(S), gap, false, { onHover: (ctx) => { if (ctx?.kind === "crosshair") seenX = ctx.x; } });
+    hoverPlotAt(m.svgs[0]!, 0.5);
+    expect(seenX).toBe("2021-01-01");
+    expect(cardShown()).toBe(true);
+    expect(cardText()).toBe("2021");
+    document.body.innerHTML = "";
+    const hidden = mountHover(spec({ ...S, tooltip_hide_empty: true }), gap);
+    hoverPlotAt(hidden.svgs[0]!, 0.5);
+    expect(cardShown()).toBe(false);
+    expect(hidden.svgs[0]!.querySelector(".tbl-crosshair")!.getAttribute("opacity")).toBe("1");
+  });
+
   it("a category whose values are all in listed series shows a header-only card (none under tooltip_hide_empty), and no shade or pill on a pills hover", () => {
     const onlyC = rows([
       { time: "Alpha", series: "A", value: "1" }, { time: "Alpha", series: "C", value: "2" },
@@ -545,5 +568,19 @@ describe("tooltip_hide_empty: a hover card with no rows", () => {
 
   it("is a static no-op: the PNG export is unchanged", () => {
     expect(buildExportSvg(spec({ ...BROKEN, ...HIDE }), broken).outerHTML).toBe(buildExportSvg(spec(BROKEN), broken).outerHTML);
+  });
+});
+
+describe("the coordinated cursor's axis echo pill", () => {
+  it("is as wide as its widest line in Figtree (700) plus 4px each side, centred on its x", () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g") as SVGGElement;
+    svg.appendChild(g);
+    const box = addCoordAxisLabel(g, document, 100, [{ text: "Jan", cy: 10 }, { text: "2008", cy: 22 }])!;
+    const want = Math.max(timelineTextWidth("Jan", 10.5, 700), timelineTextWidth("2008", 10.5, 700)) + 8;
+    const rect = g.querySelector("rect.tbl-coord-axis-label")!;
+    expect(Number(rect.getAttribute("width"))).toBeCloseTo(want, 6);
+    expect(box.right - box.left).toBeCloseTo(want, 6);
+    expect((box.left + box.right) / 2).toBeCloseTo(100, 6);
   });
 });

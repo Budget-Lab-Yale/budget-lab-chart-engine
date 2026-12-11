@@ -15,6 +15,7 @@ import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
 interface PillBox {
+  kind: "value" | "axis";
   text: string;
   anchor: string;
   rect: { left: number; right: number };
@@ -44,11 +45,12 @@ async function pills(spec: Record<string, unknown>, rows: Array<Record<string, s
       };
       const handle = w.BudgetLabChart.mountChart(document.getElementById("m")!, { spec, rows, width: 720 });
       handle.setHover(category);
-      return Array.from(document.querySelectorAll<SVGRectElement>("g.tbl-coord rect.tbl-coord-pill")).map((r) => {
+      return Array.from(document.querySelectorAll<SVGRectElement>("g.tbl-coord rect.tbl-coord-pill, g.tbl-coord rect.tbl-coord-axis-label")).map((r) => {
         const t = r.nextElementSibling as SVGTextElement;
         const box = t.getBBox();
         const x = +r.getAttribute("x")!;
         return {
+          kind: r.classList.contains("tbl-coord-pill") ? "value" : "axis",
           text: t.textContent ?? "",
           anchor: t.getAttribute("text-anchor") ?? "",
           rect: { left: x, right: x + +r.getAttribute("width")! },
@@ -76,8 +78,8 @@ const insets = (p: PillBox): [number, number] => [p.glyphs.left - p.rect.left, p
 describe.skipIf(!HAS_BROWSER)("value pill width in Chromium", () => {
   it("a left-aligned pill (a horizontal bar's) is its text plus the padding on each side", async () => {
     const got = await pills({ ...BASE, chartType: "bar", orientation: "horizontal" }, ROWS, "Alpha");
-    expect(got.length).toBe(1);
-    const p = got[0]!;
+    expect(got.filter((x) => x.kind === "value").length).toBe(1);
+    const p = got.filter((x) => x.kind === "value")[0]!;
     expect(p.anchor).toBe("start");
     expect(p.text).toBe("$641,732.50");
     const width = p.rect.right - p.rect.left;
@@ -89,7 +91,7 @@ describe.skipIf(!HAS_BROWSER)("value pill width in Chromium", () => {
 
   it("an end-aligned pill (a negative horizontal bar's) has the same space on each side", async () => {
     const got = await pills({ ...BASE, chartType: "bar", orientation: "horizontal" }, ROWS, "Beta");
-    const p = got[0]!;
+    const p = got.filter((x) => x.kind === "value")[0]!;
     expect(p.anchor).toBe("end");
     const width = p.rect.right - p.rect.left;
     expect(Math.abs(width - (p.glyphs.right - p.glyphs.left + 2 * COORD_PILL_PAD_X)), JSON.stringify(p)).toBeLessThanOrEqual(2);
@@ -99,8 +101,18 @@ describe.skipIf(!HAS_BROWSER)("value pill width in Chromium", () => {
 
   it("a centred pill (a vertical bar's) is its text plus the padding on each side", async () => {
     const got = await pills({ ...BASE, chartType: "bar" }, ROWS, "Alpha");
-    const p = got[0]!;
+    const p = got.filter((x) => x.kind === "value")[0]!;
     expect(p.anchor).toBe("middle");
+    const width = p.rect.right - p.rect.left;
+    expect(Math.abs(width - (p.glyphs.right - p.glyphs.left + 2 * COORD_PILL_PAD_X)), JSON.stringify(p)).toBeLessThanOrEqual(2);
+    const [left, right] = insets(p);
+    expect(Math.abs(right - left), JSON.stringify(p)).toBeLessThanOrEqual(2);
+  });
+
+  it("the category echo pill on the axis (a vertical bar's) is its text plus the padding on each side", async () => {
+    const got = await pills({ ...BASE, chartType: "bar" }, ROWS, "Alpha");
+    const p = got.find((x) => x.text === "Alpha")!;
+    expect(p).toBeDefined();
     const width = p.rect.right - p.rect.left;
     expect(Math.abs(width - (p.glyphs.right - p.glyphs.left + 2 * COORD_PILL_PAD_X)), JSON.stringify(p)).toBeLessThanOrEqual(2);
     const [left, right] = insets(p);
@@ -109,7 +121,7 @@ describe.skipIf(!HAS_BROWSER)("value pill width in Chromium", () => {
 
   it("a named pill (tooltip_pill_names) with letters and punctuation fits the same way", async () => {
     const got = await pills({ ...BASE, chartType: "bar", orientation: "horizontal", tooltip_pill_names: true }, ROWS, "Alpha");
-    const p = got[0]!;
+    const p = got.filter((x) => x.kind === "value")[0]!;
     expect(p.text).toBe("Alpha: $641,732.50");
     const width = p.rect.right - p.rect.left;
     expect(Math.abs(width - (p.glyphs.right - p.glyphs.left + 2 * COORD_PILL_PAD_X)), JSON.stringify(p)).toBeLessThanOrEqual(2);

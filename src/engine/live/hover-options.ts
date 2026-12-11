@@ -97,7 +97,7 @@ export function formatValue(v: number, affixes: ValueAffixes, decimals = 2, grou
  *  `formatValue` at `decimals`, grouped under `thousands_separator`. `tooltip_units` and
  *  `tooltip_significant_digits` round through number-words.ts instead: a value printed with a unit
  *  word takes `tooltip_decimals` (else 1) and no waterfall precision; one printed without a word
- *  keeps `decimals`; significant digits replace both. Without either field, `formatValue` alone. */
+ *  (`auto` below a million) takes `decimals` (else 0); significant digits replace both. Without either field, `formatValue` alone. */
 export function hoverValueFormat(spec: ChartSpec, affixes: ValueAffixes, decimals = spec.tooltip_decimals): (v: number) => string {
   const group = spec.thousands_separator === true;
   const units = spec.tooltip_units;
@@ -107,7 +107,7 @@ export function hoverValueFormat(spec: ChartSpec, affixes: ValueAffixes, decimal
     ...(units != null ? { units } : {}),
     ...(significant != null ? { significant } : {}),
     unitDecimals: spec.tooltip_decimals ?? 1,
-    plainDecimals: decimals ?? 2,
+    plainDecimals: decimals ?? 0,
     group,
   };
   return (v) => formatHoverAmount(v, affixes, rounding);
@@ -906,9 +906,9 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       const rows = hoverRows
         .filter((r) => !xPastPinnedBound(spec, r._xn))
         .map((r) => ({ time: r.time, series: r.series, value: r._y }));
-      // A stacked area's Total is the drawn stack's (`no_hover_series`).
+      // `no_hover_series`: a stacked area's Total is the drawn stack's, and every drawn x is hovered.
       const lineTotalRows =
-        noHover && spec.chartType === "area"
+        noHover
           ? {
               totalRows: i.dataInScope
                 .filter((r) => !xPastPinnedBound(spec, r._xn))

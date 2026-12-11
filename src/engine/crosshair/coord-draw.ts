@@ -209,10 +209,10 @@ export function addCoordAxisLabel(
   lines: Array<{ text: string; cy: number }>,
 ): { left: number; right: number; top: number; bot: number } | null {
   if (!lines.length) return null;
-  const fontSize = 10.5;
-  const padX = 4;
+  const fontSize = COORD_PILL_FONT_PX;
   const padY = 2;
-  const w = Math.max(...lines.map((l) => l.text.length)) * fontSize * 0.62 + padX * 2;
+  // As wide as its widest line (Figtree's 700 advances, as it draws) plus the pills' padding.
+  const w = Math.max(...lines.map((l) => coordPillWidth(l.text)));
   const top = Math.min(...lines.map((l) => l.cy)) - fontSize / 2 - padY;
   const bot = Math.max(...lines.map((l) => l.cy)) + fontSize / 2 + padY;
   const rect = doc.createElementNS(COORD_NS, "rect");

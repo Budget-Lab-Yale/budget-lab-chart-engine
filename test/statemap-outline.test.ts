@@ -321,7 +321,7 @@ describe("statemap labels", () => {
     const big = [{ state: "Texas", value: "641732000000" }, { state: "Ohio", value: "12" }] as unknown as TidyRow[];
     expect(statemapModel(withLabels({ ...TILES, value_prefix: "$", tooltip_units: "auto", tooltip_decimals: undefined } as ChartSpec,
       [{ pick: "highest", text: "{value}" }, { pick: "lowest", text: "{value}" }]), big).labels.map((l) => l.text))
-      .toEqual(["$641.7 billion", "$12.00"]);
+      .toEqual(["$641.7 billion", "$12"]);
     expect(labels(TILES, [{ state: "Wyoming", text: "{state}: {value}" }])).toEqual(["Wyoming: No data"]);
     expect(labels({ ...TILES, value_suffix: " returns" } as ChartSpec, [{ state: "CA", text: "{value}" }]))
       .toEqual([`${fmt(valueOf(US_STATES.findIndex((s) => s.abbr === "CA")))} returns`]);

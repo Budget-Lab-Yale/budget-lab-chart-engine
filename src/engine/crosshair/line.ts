@@ -43,8 +43,10 @@ type Row = Record<string, unknown>;
 
 export interface CrosshairOptions extends CardHooks {
   rows: Row[];
-  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, so a stacked
-   *  area's Total row is the drawn stack's. Read by `attachCrosshair`'s card only. */
+  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out: a stacked
+   *  area's Total row is the drawn stack's, and the guide snaps to every drawn x, so an x whose
+   *  values are all in listed series is still hovered (a card with no row). Read by
+   *  `attachCrosshair` only. */
   totalRows?: Row[];
   xField?: string;
   yField?: string;
@@ -147,7 +149,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
   const plotW = W - ml - mr;
   const plotH = H - mt - mb;
 
-  const xs = Array.from(new Set(rows.map((r) => xParse(r[xField])))).sort((a, b) => a - b);
+  const xs = Array.from(new Set((opts.totalRows ?? rows).map((r) => xParse(r[xField])))).sort((a, b) => a - b);
   const bySeries = new Map<string, Map<number, number>>();
   for (const r of rows) {
     const v = r[yField];
@@ -171,7 +173,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
   // (the first row's, where two strings parse to one x).
   const rawX = new Map<number, string>();
   if (opts.xAxisType != null && opts.xAxisType !== "numeric") {
-    for (const r of rows) {
+    for (const r of opts.totalRows ?? rows) {
       const n = xParse(r[xField]);
       if (!rawX.has(n)) rawX.set(n, String(r[xField]));
     }

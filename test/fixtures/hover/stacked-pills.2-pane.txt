@@ -5,7 +5,7 @@
 <g class="tbl-hl-pills" opacity="0" style="pointer-events: none;"/>
 <g class="tbl-coord" opacity="1" style="pointer-events: none;">
   <rect class="tbl-coord-region" x="61" y="18" width="169" height="280" fill="#BBBBBB" opacity="0.12"/>
-  <rect class="tbl-coord-axis-label" x="138.745" y="303.25" width="14.51" height="14.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-axis-label" x="138.2515" y="303.25" width="15.497" height="14.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-axis-label-text" x="146" y="310.5" dy="0.32em" text-anchor="middle" fill="#1A1A2E" font-size="10.5" font-weight="700">
     "A"
   </text>
