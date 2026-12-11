@@ -869,9 +869,11 @@ function assemblePaneResult(
 
   sortByCategoryOrder(spec, dataInScope);
   if (opts.sharedRowOrder) sortToSharedRows(dataInScope, opts.sharedRowOrder, opts.sharedSeries);
-  // `end_labels`: the right margin holds the widest line-end name. Undefined (every other chart)
-  // leaves the caller's margin as it was.
-  const marginRight = endLabelsMarginRight(spec, seriesNames, opts.marginRight ?? TBL_MARGIN_RIGHT) ?? opts.marginRight;
+  // `end_labels`: the right margin holds the widest line-end name, over every series the chart can
+  // draw (`paletteSeries`: a filtering selector's every option, a figure's every pane), so the frame
+  // does not move between options. Undefined (every other chart) leaves the caller's margin as it was.
+  const marginRight =
+    endLabelsMarginRight(spec, opts.paletteSeries ?? seriesNames, opts.marginRight ?? TBL_MARGIN_RIGHT) ?? opts.marginRight;
 
   // Y-axis: fold CI band bounds into the computed range when present, plus any horizontal
   // reference-line (yAxisPolicy.markers) values so a marker at/beyond the data extent gets a

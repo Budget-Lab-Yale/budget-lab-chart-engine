@@ -907,6 +907,8 @@ export function renderFigure(
   // panes' frames stay aligned (each pane names only its own lines).
   const endLabelsMargin = endLabelsMarginRight(spec, figureSeries, opts.marginRight ?? TBL_MARGIN_RIGHT);
   if (endLabelsMargin != null) opts = { ...opts, marginRight: endLabelsMargin };
+  // The right margin every pane renders with, which the data widths below subtract.
+  const paneMarginRight = opts.marginRight ?? TBL_MARGIN_RIGHT;
   rows = inSectionOrder(spec, cols, rows);
   // A filtering title selector (`title_selectors.<key>.column`): the panes DRAW the rows it keeps, while
   // the series list above (colours), the shape list, the bin edges and the probes that set the shared
@@ -1302,8 +1304,8 @@ export function renderFigure(
     // pane draws its own x-axis, so a pane with longer/rotated labels would otherwise sit lower.
     // Data width per column: the variable per-pane widths, else the single equal pane width.
     const perPaneDataW = perPaneWidths
-      ? perPaneWidths.map((w) => w - TBL_MARGIN_LEFT - TBL_MARGIN_RIGHT)
-      : Array.from({ length: columns }, () => (opts.width ?? availW) - TBL_MARGIN_LEFT - TBL_MARGIN_RIGHT);
+      ? perPaneWidths.map((w) => w - TBL_MARGIN_LEFT - paneMarginRight)
+      : Array.from({ length: columns }, () => (opts.width ?? availW) - TBL_MARGIN_LEFT - paneMarginRight);
     const { mode: ppXLabelMode, marginBottom: ppMarginBottom } = coordinateXLabels(perPaneDataW);
     // The panes share one x range (see sharesXRange), read off a probe render of each pane.
     const xProbes = sharesXRange(spec) ? allPaneValues.map(probePane) : [];
@@ -1412,7 +1414,7 @@ export function renderFigure(
   // 3b. Vertical categorical facets: coordinate the x-axis label layout so panes' baselines align
   //     (shared by both modes — see coordinateXLabels). Data width per column: the shared-mode
   //     column outer width minus its own left margin + the right margin.
-  const colDataW = colWidths.map((w, c) => w - (colMarginLeft[c] as number) - TBL_MARGIN_RIGHT);
+  const colDataW = colWidths.map((w, c) => w - (colMarginLeft[c] as number) - paneMarginRight);
   const { mode: forcedXLabelMode, marginBottom: forcedMarginBottom } = coordinateXLabels(colDataW);
   // 3c. x ticks (the shared x range is above, with the y probes); ticks fit the narrowest column.
   //     Under `x_range: per-pane` each pane ticks its own values (filterPaneOpts, else renderPane's).

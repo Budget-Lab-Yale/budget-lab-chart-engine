@@ -18,6 +18,7 @@ import { resolveSeriesGroups } from "../../spec/series-groups";
 import { ownValue } from "../../spec/own-key";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
 import { LABEL_HALO } from "../assemble-plot";
+import { pinnedXBounds } from "../../spec/x-bounds";
 
 /** Stamped on every `shading` fill group so tagging (and any future styling) can address the fills
  *  without catching confidence bands, which render as `g[aria-label="area"]` too. Plot puts `class`
@@ -120,8 +121,17 @@ export function spreadLabels(desired: readonly number[], gap: number, lo: number
 }
 
 /** Each drawn series' last point: its rightmost row with a value (by x on a numeric or date axis,
- *  by category position on a categorical one), in `seriesNames` order. */
-function lineEnds(data: PreparedRow[], seriesNames: readonly string[], xField: string): PreparedRow[] {
+ *  by category position on a categorical one), in `seriesNames` order. Under a pinned numeric x
+ *  (`bounds`, spec/x-bounds.ts) it is the rightmost point of the line that is VISIBLE: a point inside
+ *  the bounds, or where a drawn segment crosses one (the line is clipped there), so a name never sits
+ *  past the frame. A series with nothing inside the bounds has no end. */
+function lineEnds(
+  data: PreparedRow[],
+  seriesNames: readonly string[],
+  xField: string,
+  bounds: { min: number; max: number } | null,
+): PreparedRow[] {
+  if (bounds && xField === "_xn") return visibleLineEnds(data, seriesNames, bounds);
   const catRank = new Map<string, number>();
   if (xField === "_xc") for (const r of data) if (r._xc != null && !catRank.has(r._xc)) catRank.set(r._xc, catRank.size);
   const xOf = (r: PreparedRow): number =>
@@ -142,6 +152,40 @@ function lineEnds(data: PreparedRow[], seriesNames: readonly string[], xField: s
   });
 }
 
+/** lineEnds under pinned numeric x bounds. Segments join consecutive rows of a series in row order
+ *  (Plot's own join), both with a value; a crossing point is a copy of the segment's later row at the
+ *  bound, its value interpolated. */
+function visibleLineEnds(data: PreparedRow[], seriesNames: readonly string[], b: { min: number; max: number }): PreparedRow[] {
+  const defined = (r: PreparedRow | undefined): r is PreparedRow => !!r && Number.isFinite(r._y) && Number.isFinite(r._xn);
+  const bySeries = new Map<string, PreparedRow[]>();
+  for (const r of data) {
+    const list = bySeries.get(r.series);
+    if (list) list.push(r);
+    else bySeries.set(r.series, [r]);
+  }
+  return seriesNames.flatMap((s) => {
+    let best: PreparedRow | null = null;
+    const consider = (r: PreparedRow): void => {
+      const x = r._xn as number;
+      if (x >= b.min && x <= b.max && (!best || x >= (best._xn as number))) best = r;
+    };
+    const list = bySeries.get(s) ?? [];
+    list.forEach((r, i) => {
+      if (!defined(r)) return;
+      consider(r);
+      const prev = list[i - 1];
+      if (!defined(prev)) return;
+      const [x0, y0, x1, y1] = [prev._xn as number, prev._y as number, r._xn as number, r._y as number];
+      for (const bound of [b.min, b.max]) {
+        if (Number.isFinite(bound) && (x0 - bound) * (x1 - bound) < 0) {
+          consider({ ...r, _xn: bound, _y: y0 + ((bound - x0) / (x1 - x0)) * (y1 - y0) });
+        }
+      }
+    });
+    return best ? [best] : [];
+  });
+}
+
 /** `end_labels`: one text mark per drawn series, its name right of its last point in its colour (the
  *  `fill: "series"` channel maps through the chart's colour scale, as the lines' stroke does). Names
  *  whose ends sit closer than END_LABEL_MIN_GAP are nudged apart vertically (spreadLabels), in px
@@ -149,7 +193,7 @@ function lineEnds(data: PreparedRow[], seriesNames: readonly string[], xField: s
  *  name sits at its end. Never clipped, like every other in-frame label. */
 function endLabelMarks(data: PreparedRow[], spec: ChartSpec, ctx: MarkContext): unknown[] {
   const names = ctx.seriesNames ?? Array.from(new Set(data.map((r) => r.series)));
-  const ends = lineEnds(data, endLabelledSeries(spec, names), ctx.xField);
+  const ends = lineEnds(data, endLabelledSeries(spec, names), ctx.xField, pinnedXBounds(spec));
   if (!ends.length) return [];
   const toPx = ((): ((v: number) => number) | null => {
     const d = ctx.yDomain;

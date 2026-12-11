@@ -176,6 +176,37 @@ function highlightSeriesChartTypeError(spec: { chartType?: unknown; highlightSer
   return `highlightSeries is supported on chartType "bar" and "histogram" only (got ${JSON.stringify(spec.chartType)})`;
 }
 
+/** `end_labels: true` names a line chart's lines at their ends; on any other chart type it would do
+ *  nothing, so it is an error there. `false` is accepted anywhere. */
+function endLabelsChartTypeError(spec: ChartSpec): string | null {
+  if (spec.end_labels !== true || spec.chartType === "line") return null;
+  return `end_labels names lines at their ends and is supported on chartType "line" only (got ${JSON.stringify(spec.chartType)})`;
+}
+
+/** `category_legend: true` keys the bars `category_colors` colours, which needs `category_colors` and
+ *  a chart that paints it: a `bar` (single-series: see categoryLegendDataErrors) or a `waterfall`. */
+function categoryLegendSpecError(spec: ChartSpec): string | null {
+  if (spec.category_legend !== true) return null;
+  if (spec.chartType !== "bar" && spec.chartType !== "waterfall") {
+    return `category_legend keys category_colors, which colours bars on chartType "bar" and "waterfall" only (got ${JSON.stringify(spec.chartType)})`;
+  }
+  if (!spec.category_colors || !Object.keys(spec.category_colors).length) {
+    return "category_legend keys the category_colors entries, and this chart has none: add category_colors or remove category_legend";
+  }
+  return null;
+}
+
+/** A `bar` drawing two or more series ignores `category_colors`, so `category_legend` would key
+ *  nothing. The series counted are the ones drawn: `series_order` filters them. */
+function categoryLegendDataErrors(spec: ChartSpec, rows: TidyRow[], seriesColumn: string | undefined): string[] {
+  if (spec.category_legend !== true || spec.chartType !== "bar" || !seriesColumn) return [];
+  const order = spec.series_order?.length ? new Set(spec.series_order) : null;
+  const drawn = new Set(rows.map((r) => (r[seriesColumn] as string | undefined) ?? "").filter((s) => !order || order.has(s)));
+  return drawn.size > 1
+    ? [`category_legend: a bar chart of ${drawn.size} series ignores category_colors, so there is nothing to key; remove category_legend`]
+    : [];
+}
+
 /** `tooltip_section` puts the section in the hover CARD's header, so it needs sections: rejected
  *  without `columns.section` (no section to name). PRESENCE, not value, as the sibling gates.
  *  Accepted on every chart type `columns.section` allows (horizontal bar / stacked / dumbbell, by
@@ -1347,6 +1378,8 @@ const SPEC_RULES: readonly SpecRule[] = [
   validateAnnotationToggles,
   validateControls,
   tooltipTextColumnSpecErrors,
+  single(endLabelsChartTypeError),
+  single(categoryLegendSpecError),
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>
@@ -1651,6 +1684,7 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   errors.push(...missingColumnErrors(requiredRoles, columns));
   errors.push(...tooltipTextColumnDataErrors(spec, columns));
   errors.push(...titleSelectorDataErrors(spec, rows, cols, columns));
+  errors.push(...categoryLegendDataErrors(spec, rows, cols.series && columns.has(cols.series) ? cols.series : undefined));
 
   // A `point:` callout must match EXACTLY one row's raw `columns.point_label` cell, across every row
   // (a faceted chart's match lives in one pane; the pane drop happens at render). Zero matches is a

@@ -14,7 +14,8 @@ import { END_LABEL_CLASS, END_LABEL_MIN_GAP, spreadLabels } from "../src/engine/
 import { resolveColor } from "../src/engine/palette";
 import { TBL_MARGIN_RIGHT } from "../src/engine/theme";
 import { edgeLabelWidth } from "../src/engine/annotation-paint";
-import { validateSpec } from "../src/spec/validate";
+import { validateSpec, validateChartData } from "../src/spec/validate";
+import { bandLabelMode, bandLabelMarginBottom } from "../src/engine/axes";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -225,14 +226,88 @@ describe("end_labels", () => {
     expect(endLabels(renderChart(s, FOUR, W).svg).map((t) => t.textContent).sort()).toEqual(["Employment taxes", "Excise taxes"]);
   });
 
-  it("is ignored on other chart types, and absent or false is byte-identical", () => {
+  it("absent or false is byte-identical", () => {
     const off = renderChart({ ...LINE, end_labels: undefined } as ChartSpec, FOUR, W).svg.outerHTML;
     expect(renderChart({ ...LINE, end_labels: false } as ChartSpec, FOUR, W).svg.outerHTML).toBe(off);
-    const bar = spec({ chartType: "bar", xAxisType: "categorical", columns: { x: "time", series: "series", value: "value" } });
-    const barOff = renderChart(bar, FOUR, W);
-    const barOn = renderChart({ ...bar, end_labels: true } as ChartSpec, FOUR, W);
-    expect(barOn.svg.outerHTML).toBe(barOff.svg.outerHTML);
-    expect(barOn.legendItems).toEqual(barOff.legendItems);
+  });
+
+  describe("a pinned numeric x frame names a line at its last visible point", () => {
+    // Returns filed (millions) by year; the frame stops at 2019.5, between two points.
+    const rows = asRows(
+      [2015, 2016, 2017, 2018, 2019, 2020, 2021].flatMap((y, i) => [
+        { time: String(y), series: "Individual", value: String(140 + i * 2) },
+        { time: String(y), series: "Business", value: String(10 + i) },
+        // Ends at 2016: entirely left of the `min` case's frame.
+        ...(y <= 2016 ? [{ time: String(y), series: "Early", value: String(60 + i) }] : []),
+      ]),
+    );
+    const pinned = (policy: Record<string, number>) =>
+      spec({ ...LINE, xAxisType: "numeric", xAxisPolicy: policy, yAxisPolicy: { min: 0, max: 200 } });
+
+    it("xAxisPolicy.max below the last point: the name sits at the line's crossing with the bound", () => {
+      const r = renderChart(pinned({ max: 2019.5 }), rows, W);
+      const svgW = 720;
+      const plotRight = svgW - Number(r.svg.dataset.marginRight);
+      const labels = labelInfo(r.svg);
+      expect(labels.map((l) => l.text).sort()).toEqual(["Business", "Early", "Individual"]);
+      const ind = labels.find((l) => l.text === "Individual")!;
+      // At the frame's right edge (+ the 6 px gap), not past the clip at 2021.
+      expect(ind.xy[0]).toBeGreaterThan(plotRight);
+      expect(ind.xy[0] - plotRight).toBeLessThan(10);
+      for (const l of labels) expect(l.xy[0] + edgeLabelWidth(l.text!)).toBeLessThanOrEqual(svgW);
+      // Its height is the line's value at 2019.5 (148 + 1 = 149 on a 0-200 axis), not its 2021 value.
+      const top = Number(r.svg.dataset.marginTop);
+      const plotH = 400 - top - Number(r.svg.dataset.marginBottom);
+      // (+ the 0.5 px offset Plot gives every mark group.)
+      expect(ind.xy[1]).toBeCloseTo(top + plotH * (1 - 149 / 200) + 0.5, 1);
+    });
+
+    it("xAxisPolicy.min past a series' end: that series has nothing visible and takes no name", () => {
+      const r = renderChart(pinned({ min: 2017 }), rows, W);
+      expect(labelInfo(r.svg).map((l) => l.text).sort()).toEqual(["Business", "Individual"]);
+    });
+  });
+
+  it("the right margin is measured over every option of a filtering title selector", () => {
+    const rows = asRows([
+      ...FOUR.map((r) => ({ ...(r as unknown as Record<string, string>), view: (r as unknown as Record<string, string>).series === "Individual income taxes" ? "income" : "" })),
+    ]);
+    const s = spec({
+      ...LINE,
+      title: "Receipts: {view}",
+      title_selectors: { view: { column: "view", options: [{ id: "all", label: "all", all: true }, { id: "income", label: "income" }, { id: "other", label: "other" }] } },
+    });
+    const margins = ["all", "income", "other"].map((view) => Number(renderChart(s, rows, { ...W, selections: { view } }).svg.dataset.marginRight));
+    const other = renderChart(s, rows, { ...W, selections: { view: "other" } });
+    expect(endLabels(other.svg).map((t) => t.textContent)).not.toContain("Individual income taxes");
+    expect(new Set(margins).size).toBe(1);
+    expect(margins[0]).toBeGreaterThan(6 + edgeLabelWidth("Individual income taxes"));
+  });
+
+  it("small multiples fit categorical labels to the data width the widened margin leaves", () => {
+    const cats = ["Category one", "Category two", "Category six", "Category ten", "Category for", "Category fiv", "Category sev", "Category eig"];
+    const rows = asRows(
+      ["Receipts", "Refunds"].flatMap((pane) =>
+        Object.keys(SOURCES).flatMap((series, k) => cats.map((x, i) => ({ x, series, pane, value: String(10 * k + i) }))),
+      ),
+    );
+    const s = spec({
+      chartType: "line",
+      xAxisType: "categorical",
+      columns: { x: "x", series: "series", value: "value", facet: "pane" },
+      small_multiples: { columns: 1 },
+      end_labels: true,
+    });
+    const f = renderFigure(s, rows, W);
+    const svg = f.panes[0]!.svg!;
+    const width = Number(svg.getAttribute("width") ?? svg.getAttribute("viewBox")!.split(" ")[2]);
+    const dataW = width - Number(svg.dataset.marginLeft) - Number(svg.dataset.marginRight);
+    const atDefault = dataW + Number(svg.dataset.marginRight) - TBL_MARGIN_RIGHT;
+    // The case under test: these labels fit flat only at the default margin.
+    expect(bandLabelMode(cats, atDefault)).toBe("single");
+    const mode = bandLabelMode(cats, dataW);
+    expect(mode).not.toBe("single");
+    expect(Number(svg.dataset.marginBottom)).toBe(bandLabelMarginBottom(cats, mode));
   });
 });
 
@@ -305,6 +380,23 @@ describe("category_legend", () => {
     expect(renderChart(wf, rows, W).legendItems!.map((i) => i.label)).toEqual(["Corporate"]);
   });
 
+  it("a waterfall step with a blank delta (a zero-height bar) draws no row; a blank total does", () => {
+    const rows = asRows([
+      { category: "Start", value: "100", kind: "total" },
+      { category: "Corporate", value: "", kind: "" },
+      { category: "Estate", value: "-5", kind: "" },
+      { category: "End", value: "", kind: "total" },
+    ]);
+    const wf = spec({
+      chartType: "waterfall",
+      xAxisType: "categorical",
+      columns: { x: "category", value: "value", kind: "kind" },
+      category_colors: { Corporate: "violet", Estate: "red", End: "amber" },
+      category_legend: true,
+    });
+    expect(renderChart(wf, rows, W).legendItems!.map((i) => i.label)).toEqual(["Estate", "End"]);
+  });
+
   it("a waterfall without columns.kind keys its category_colors", () => {
     const wf = spec({
       chartType: "waterfall",
@@ -353,11 +445,28 @@ describe("category_legend", () => {
 
 describe("where the fields validate", () => {
   const base = { title: "t", data: "d.csv" };
-  it("both are accepted on a line and a bar chart", () => {
-    for (const chartType of ["line", "bar"]) {
-      const res = validateSpec({ ...base, chartType, xAxisType: "categorical", end_labels: true, category_legend: true });
-      expect(res.errors).toEqual([]);
+  it("end_labels is accepted on a line chart and category_legend on a bar or waterfall with category_colors", () => {
+    expect(validateSpec({ ...base, chartType: "line", xAxisType: "temporal", end_labels: true }).errors).toEqual([]);
+    for (const chartType of ["bar", "waterfall"]) {
+      expect(validateSpec({ ...base, chartType, xAxisType: "categorical", category_colors: { Total: "amber" }, category_legend: true }).errors).toEqual([]);
     }
+  });
+  it("end_labels: true on any other chart type is an error; false is accepted", () => {
+    for (const chartType of ["bar", "area", "scatter"]) {
+      const res = validateSpec({ ...base, chartType, xAxisType: "numeric", end_labels: true });
+      expect(res.errors.join(" ")).toMatch(/end_labels .*"line" only/);
+    }
+    expect(validateSpec({ ...base, chartType: "bar", xAxisType: "categorical", end_labels: false }).errors).toEqual([]);
+  });
+  it("category_legend with nothing to key is an error", () => {
+    expect(validateSpec({ ...base, chartType: "line", xAxisType: "categorical", category_colors: { A: "amber" }, category_legend: true }).errors.join(" ")).toMatch(/category_legend/);
+    expect(validateSpec({ ...base, chartType: "bar", xAxisType: "categorical", category_legend: true }).errors.join(" ")).toMatch(/category_legend .*has none/);
+    // A grouped bar ignores category_colors: a data error, as the series count is the data's.
+    const grouped = spec({ chartType: "bar", xAxisType: "categorical", columns: { x: "x", series: "s", value: "v" }, category_colors: { a: "amber" }, category_legend: true });
+    const rows = asRows([{ x: "a", s: "A", v: "1" }, { x: "a", s: "B", v: "2" }]);
+    expect(validateChartData(grouped, rows).errors.join(" ")).toMatch(/category_legend: a bar chart of 2 series/);
+    // series_order down to one series: it paints.
+    expect(validateChartData(spec({ ...grouped, series_order: ["A"] }), rows).errors.join(" ")).not.toMatch(/category_legend/);
   });
   it("both are validation errors on a timeline and a treemap", () => {
     for (const field of ["end_labels", "category_legend"]) {

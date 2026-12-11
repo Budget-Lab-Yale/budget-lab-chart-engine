@@ -320,11 +320,19 @@ export function buildLegendItems(
   return legendItems;
 }
 
+/** Whether a waterfall row paints a bar with height: not a `skip` step, and not a delta or branch
+ *  with a blank value (drawn as a zero-height bar). A blank `total` draws the running total. */
+function waterfallDrawsBar(r: PreparedRow): boolean {
+  const kind = (r._kind ?? "").trim();
+  if (kind === "skip") return false;
+  return kind === "total" || Number.isFinite(r._y);
+}
+
 /** `category_legend: true`: one non-interactive chip per `category_colors` entry whose category the
  *  chart draws a bar for, in drawn (category) order, labelled with the category and filled with its
  *  colour. Only where `category_colors` paints: a single-series `bar` and a `waterfall` (a grouped
- *  bar ignores it). A bar with no value and a waterfall `skip` step draw no bar, so they key
- *  nothing. A sectioned axis keys each category name once, as the bars colour it in every section. */
+ *  bar ignores it). A bar with no value, a waterfall `skip` step and a waterfall step with a blank
+ *  delta draw no bar (or one of no height), so they key nothing. A sectioned axis keys each category name once, as the bars colour it in every section. */
 function buildCategoryLegendItems(spec: ChartSpec, seriesNames: string[], drawnRows: readonly PreparedRow[]): LegendItem[] {
   if (spec.category_legend !== true || !spec.category_colors) return [];
   const waterfall = spec.chartType === "waterfall";
@@ -333,7 +341,7 @@ function buildCategoryLegendItems(spec: ChartSpec, seriesNames: string[], drawnR
   const rows: LegendItem[] = [];
   for (const r of drawnRows) {
     if (r._xc == null) continue;
-    if (waterfall ? (r._kind ?? "").trim() === "skip" : !Number.isFinite(r._y)) continue;
+    if (waterfall ? !waterfallDrawsBar(r) : !Number.isFinite(r._y)) continue;
     const cat = categoryText(r._xc);
     if (seen.has(cat)) continue;
     const color = resolveColor(ownValue(spec.category_colors, cat));
