@@ -27,8 +27,11 @@ import {
   domainBounds,
   makeTickFormatter,
 } from "./scales";
-import { bandLabelMode, wrapToWidth } from "./axes";
-import { barCalloutAxisTop } from "./annotation-paint";
+import { bandLabelMode } from "./axes";
+import { barCalloutBlock } from "./annotation-paint";
+import { layoutBarCallouts, barCalloutDomain, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
+import { Plot } from "./vendor";
+import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { BandLabelMode } from "./axes";
 import { makeXAdapter, numericAxisDomain, drawnDateDomain, type SidewaysLeader } from "./x-adapter";
 import type { XAdapter, SharedXDomain } from "./x-adapter";
@@ -1276,37 +1279,110 @@ function assemblePaneResult(
     };
   });
 
-  // A callout on a vertical bar chart grows up from a positive bar (assemblePlot, O31/D3); one on a
-  // bar reaching the top of the axis would run off the svg, so the axis top rises until every such
-  // label's first line is inside it (barCalloutAxisTop). Only where the top is the engine's own: not
-  // under a pinned `yAxisPolicy.max`. A shared small-multiples pane takes the figure's domain as is,
-  // but the probe the figure builds that domain from raises here, so the shared axis rises. Grouped bars draw no
-  // callouts, so they are left alone. The line count is the drawn label's, `maxWidth` wrap included;
-  // a `{value}` token is measured as written.
+  // Callouts on a vertical bar or stacked chart (O31/D3): each is laid out against its bar here,
+  // where the rows and the value domain are (layoutBarCallouts), and the value axis grows a nice
+  // step at a time until every block sits inside the plot frame (barCalloutDomain): never over the
+  // title, legend or logo above the svg, nor the category labels under the frame. Only the axis ends
+  // the engine chose move: not one pinned by `yAxisPolicy`, nor a shared small-multiples pane's
+  // (`opts.yDomain`), whose figure builds the shared domain from probe panes that grow here. Grouped
+  // bars draw no callouts and a waterfall keeps its own placement. A callout with its own `dx` or
+  // `dy` is placed as written and takes no part. A `{value}` token is measured as written.
+  const barSpotFor = new Map<number, BarCalloutSpot & { wrapPx: number }>();
   if (
     (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) &&
     !valueAxisIsX(spec) &&
     spec.xAxisType === "categorical" &&
-    policy.max == null &&
-    opts.yDomain == null &&
+    opts.width != null &&
     height != null &&
-    yDomain[1] > yDomain[0]
+    yDomain[1] !== yDomain[0]
   ) {
-    const callouts = pointsForPlot
-      .filter((p) => p.dy == null && p.x != null && xOpts.markerToX({ x: p.x }) != null && Number.isFinite(p.y as number))
-      .map((p) => {
-        const text = substituteRowTokens(p.label, p.rowTokens ?? {});
-        const drawn = p.maxWidth != null ? wrapToWidth(text, p.maxWidth, TBL.size.annotation) : text;
-        return { y: p.y as number, lines: drawn.split("\n").length };
+    const mLeft = opts.marginLeft ?? TBL_MARGIN_LEFT;
+    const mRight = marginRight ?? TBL_MARGIN_RIGHT;
+    const { axis: _axis, label: _label, ...bandOpts } = (xOpts.xPlotOpts ?? {}) as Record<string, unknown>;
+    // The band the bars draw on, rounded to whole px where Plot's render rounds it (its
+    // autoScaleRound: when flooring the step loses at most 30px over the band).
+    const nCats = Array.isArray(bandOpts.domain) ? bandOpts.domain.length : 0;
+    const roundLoss = ((): number => {
+      const m = nCats - VBAND_PADDING_INNER;
+      const s = (opts.width - mRight - mLeft) / Math.max(1, m + 2 * VBAND_PADDING_OUTER);
+      return (s - Math.floor(s)) * m;
+    })();
+    const band = nCats > 0
+      ? (Plot.scale({
+          x: {
+            type: "band",
+            ...bandOpts,
+            paddingInner: VBAND_PADDING_INNER,
+            paddingOuter: VBAND_PADDING_OUTER,
+            ...(bandOpts.round === undefined && roundLoss <= 30 ? { round: true } : {}),
+            range: [mLeft, opts.width - mRight],
+          },
+        }) as { apply: (v: unknown) => number; bandwidth?: number; step?: number })
+      : null;
+    const fs = TBL.size.annotation;
+    const entries = band
+      ? resolvedPoints.flatMap((p, i) => {
+          if (p.dx != null || p.dy != null || p.x == null || !Number.isFinite(p.y as number)) return [];
+          const cat = xOpts.markerToX({ x: p.x });
+          const x0 = typeof cat === "string" ? band.apply(cat) : NaN;
+          return Number.isFinite(x0) ? [{ i, x0 }] : [];
+        })
+      : [];
+    if (band && entries.length) {
+      const bw = band.bandwidth ?? 0;
+      const step = band.step ?? bw / (1 - VBAND_PADDING_INNER);
+      const autoWrap = Math.max(BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES * step);
+      // Each category's bar as drawn: [min(0, v), max(0, v)], or a stack's [negative sum, positive sum]
+      // ([0, 100] on a normalized stack).
+      const ext = new Map<string, [number, number]>();
+      for (const r of dataInScope) {
+        const c = r._xc;
+        const v = r._y;
+        if (c == null || v == null || !Number.isFinite(v)) continue;
+        const e = ext.get(c) ?? [0, 0];
+        if (chartType === "stacked") {
+          if (spec.barStack?.normalize === true) e[1] = 100;
+          else if (v >= 0) e[1] += v;
+          else e[0] += v;
+        } else {
+          e[0] = Math.min(e[0], v);
+          e[1] = Math.max(e[1], v);
+        }
+        ext.set(c, e);
+      }
+      const bars: BarSlot[] = [];
+      for (const [c, [lo, hi]] of ext) {
+        const x0 = band.apply(c);
+        if (Number.isFinite(x0)) bars.push({ x0, x1: x0 + bw, lo, hi });
+      }
+      const callouts: BarCalloutIn[] = entries.map(({ i, x0 }) => {
+        const p = pointsForPlot[i]!;
+        const wrapPx = p.maxWidth ?? autoWrap;
+        const { w, h } = barCalloutBlock(substituteRowTokens(p.label, p.rowTokens ?? {}), wrapPx, fs);
+        return { cx: x0 + bw / 2, y: p.y as number, w, h };
       });
-    const plot = { top: TBL_MARGIN_TOP, innerHeight: height - TBL_MARGIN_TOP - xOpts.marginBottom };
-    // Nicing the raised top can move the floor too, so check again against the domain drawn.
-    for (let k = 0; k < 4 && callouts.length; k++) {
-      const top = barCalloutAxisTop(callouts, yDomain, plot, TBL.size.annotation);
-      if (top == null) break;
-      ({ domain: yDomain, ticks: yTicks } = computeYAxis([], { domain: [yDomain[0], top], tickCount }));
+      const frameAt = (domain: [number, number]): BarFrame => ({
+        left: mLeft,
+        right: opts.width! - mRight,
+        top: TBL_MARGIN_TOP,
+        bottom: height - xOpts.marginBottom,
+        domain,
+      });
+      const can = { raise: policy.max == null && opts.yDomain == null, lower: policy.min == null && opts.yDomain == null };
+      let spots = layoutBarCallouts(callouts, bars, frameAt(yDomain));
+      for (let k = 0; k < 6; k++) {
+        const need = barCalloutDomain(callouts, spots, frameAt(yDomain), can);
+        if (need == null) break;
+        ({ domain: yDomain, ticks: yTicks } = computeYAxis([], { domain: need, tickCount }));
+        spots = layoutBarCallouts(callouts, bars, frameAt(yDomain));
+      }
+      entries.forEach(({ i }, k) => {
+        const p = pointsForPlot[i]!;
+        barSpotFor.set(i, { ...spots[k]!, wrapPx: p.maxWidth ?? autoWrap });
+      });
     }
   }
+  for (const [i, spot] of barSpotFor) pointsForPlot[i] = { ...pointsForPlot[i]!, barSpot: spot };
 
   // The resolved x-axis domain as a numeric span, for anything that maps px <-> data against the
   // DRAWN axis: annotation-label stagger geometry and point-callout connectors (assemblePlot), and

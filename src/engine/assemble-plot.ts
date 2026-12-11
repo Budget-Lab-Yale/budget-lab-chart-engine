@@ -20,7 +20,7 @@ import {
   X_BAND_CLASS,
 } from "./facet-chrome";
 import { annotationValueGrouping, domainBounds, makeTickFormatter } from "./scales";
-import { placePointCallouts, type CalloutBox } from "./callout-placement";
+import { placePointCallouts, type CalloutBox, type BarCalloutSpot, DESCENDER_EM } from "./callout-placement";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
 import { resolveHatch, isHatchChar, hatchSvgPattern, type SeriesHatch } from "./hatch";
@@ -38,7 +38,7 @@ import {
 } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutPlacement, textBox, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, textBox, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -230,6 +230,11 @@ function labelsInside(
  *  to contain "{value}" is never re-expanded by a second pass. */
 export interface ResolvedPointCallout extends PointCallout {
   rowTokens?: RowTokenValues;
+  /** A callout on a vertical bar chart, laid out by pane.ts (layoutBarCallouts), which also grew the
+   *  value axis to hold it: drawn at its bar's category and the value `anchor`, its block centred
+   *  `dx` px across from the bar, its near edge `off` px (svg, + = down) from `anchor`, growing in
+   *  `dir`, its label wrapped at `wrapPx`. */
+  barSpot?: BarCalloutSpot & { wrapPx: number };
 }
 
 export interface AssembleOptions {
@@ -1022,15 +1027,19 @@ export function assemblePlot({
   // "rules above veil" without moving the fill is to defer this push until AFTER overlay+veil —
   // but ONLY when a veil is present, so the overwhelming majority of charts (no veil) keep
   // today's exact push order (byte-identical goldens).
+  // A categorical x's markers (O28) also paint over the data: a marker there names a category, and
+  // drawn under the marks it vanished behind that category's bar. Markers on any other axis keep
+  // their place under the data.
   const hasVeil = !!(layers.veil && layers.veil.length);
-  if (!hasVeil) drawVerticalXAxisMarkers();
+  const markersOverData = hasVeil || spec.xAxisType === "categorical";
+  if (!markersOverData) drawVerticalXAxisMarkers();
 
   // 6. Line/area overlay (on top).
   marks.push(...layers.overlay);
   // Veil (area projected-range fade), painted immediately above the fill it fades.
   if (layers.veil) marks.push(...layers.veil);
 
-  if (hasVeil) drawVerticalXAxisMarkers();
+  if (markersOverData) drawVerticalXAxisMarkers();
 
   // 6a. HORIZONTAL bars: value-axis reference line(s) — a vertical rule drawn at a raw numeric
   //     `x` against the VALUE scale (which runs along x here; see `plotOpts.x` below). This is
@@ -1241,8 +1250,6 @@ export function assemblePlot({
   //     the leader aims exactly at the point, then stops `LEADER_END_INSET` short of its centre.
   //     No arrowhead: at these offsets the head was most of the mark, and the label's own
   //     proximity already says which point is meant.
-  const barCallouts =
-    !horizontal && !faceted && spec.xAxisType === "categorical" && (spec.chartType === "bar" || spec.chartType === "stacked");
   for (let pi = 0; pi < pointsAnn.length; pi++) {
     const p = pointsAnn[pi]!;
     // `px` is a number/Date on a numeric/temporal axis, or the CATEGORY STRING on a band scale
@@ -1259,24 +1266,22 @@ export function assemblePlot({
     // the same map the marks are painted from, so a label cannot disagree with its own point.
     const pSeriesColor = p.series != null ? colors.get(p.series) : undefined;
     const pColor = resolveColorOr(p.color, pSeriesColor ?? TBL.color.heading);
-    // A vertical bar chart's callout sits clear of its bar (O31/D3): beyond the bar's end, growing
-    // away from it, and anchored inward near a frame edge. An author's dy / dx still wins. A bar
-    // grows from the baseline toward its value: up the screen for a value of zero or more on an
-    // ascending axis, down on a reversed one (`yAxisPolicy.min` > `max`, domain [high, low]).
-    const bar = barCallouts
-      ? barCalloutPlacement(p, (py >= 0) === (yDomain[1] >= yDomain[0]), typeof px === "string" ? (categoryPx?.(px) ?? null) : null, {
-          left: effMarginLeft,
-          right: (width ?? 0) - effMarginRight,
-        })
-      : undefined;
+    // A vertical bar chart's callout, laid out by pane.ts (O31/D3): drawn at its anchor value, its
+    // lines centred on its block, the last line's descender (growing up) or the first line's cap
+    // height (growing down) `off` px from the anchor.
+    const bar = p.barSpot && typeof px === "string" ? p.barSpot : undefined;
+    const barLineAnchor = bar ? (bar.dir < 0 ? "bottom" : "top") : undefined;
     // Default offset is slightly larger when a connector is drawn, so the leader has room. dy is
     // + = UP, so negate the user's value for SVG (defaults are already SVG-up: -6 / -12). An
     // auto-placed label (6b) overrides the default; an explicit dx/dy always wins. `autoDx` carries the frame
     // -edge flip and holds an entry ONLY for a flipped label, so an unflipped one takes the same
     // 0 it always did — and `anchor` reads the flip straight off dx, as it does an author's.
-    const dx = p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
-    const dy = bar?.dy ?? autoDy.get(pi) ?? defaultDy(p);
-    const anchor = bar?.textAnchor ?? (dx < 0 ? "end" : dx > 0 ? "start" : "middle");
+    const dx = bar ? bar.dx : p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
+    const dy = bar ? (bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off) : (autoDy.get(pi) ?? defaultDy(p));
+    const anchor = bar ? "middle" : dx < 0 ? "end" : dx > 0 ? "start" : "middle";
+    // The value the text is drawn at: the bar callout's anchor (its bar's end, or the bar or block it
+    // clears), else the point.
+    const ty = bar ? bar.anchor : py;
     // A leader is drawn when the author POSITIONED the label (an explicit dx or dy — they asked for
     // the connector and said where the label goes) or when the vertical sweep pushed the label off
     // its default. A label still sitting 12px above its own point needs no line: at that distance
@@ -1290,7 +1295,11 @@ export function assemblePlot({
     const leader = p.connector && (p.dx != null || p.dy != null || autoDy.has(pi));
     // Optional word-wrap to a max px width (Plot renders the "\n"s as multiple lines).
     // Hoisted above the leader so the leader can measure the label box it must start clear of.
-    const labelText = p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label;
+    const labelText = bar
+      ? barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation).text
+      : p.maxWidth != null
+        ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation)
+        : p.label;
     // Where the leader leaves the LABEL, from the label's anchor. The anchor is the box's
     // vertical CENTRE, so a leader drawn from it ran up through the label's own text — on a
     // wrapped label, through every row of it. With `dx === 0` the box straddles the anchor and
@@ -1342,22 +1351,22 @@ export function assemblePlot({
           ? effMarginLeft + (((typeof px === "number" ? px : px.getTime()) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx
           : null;
     if (boxX != null && innerHForPx != null && innerHForPx > 0 && yDomain[1] !== yDomain[0]) {
-      const boxY = TBL_MARGIN_TOP + ((yDomain[1] - py) / (yDomain[1] - yDomain[0])) * innerHForPx;
-      calloutBoxes.push(textBox(labelText.split("\n"), boxX + dx, boxY + dy, anchor, bar?.lineAnchor ?? "middle", TBL.size.annotation));
+      const boxY = TBL_MARGIN_TOP + ((yDomain[1] - ty) / (yDomain[1] - yDomain[0])) * innerHForPx;
+      calloutBoxes.push(textBox(labelText.split("\n"), boxX + dx, boxY + dy, anchor, barLineAnchor ?? "middle", TBL.size.annotation));
     }
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the
     // declaration), so a LATER callout's leader cannot paint over an EARLIER callout's text.
     // Pushed inline, callout N+1's shaft was drawn on top of callout N's label and the white
     // halo could not rescue it — the module's own rule, which point callouts were not using.
     labelMarks.push(
-      Plot.text([{ x: px, y: py, t: labelText }], {
+      Plot.text([{ x: px, y: ty, t: labelText }], {
         x: "x",
         y: "y",
         text: "t",
         dx,
         dy,
         textAnchor: anchor,
-        ...(bar?.lineAnchor ? { lineAnchor: bar.lineAnchor } : {}),
+        ...(barLineAnchor ? { lineAnchor: barLineAnchor } : {}),
         fill: pColor,
         fontSize: TBL.size.annotation,
         fontWeight: 600,

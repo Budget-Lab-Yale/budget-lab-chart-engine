@@ -615,10 +615,12 @@ describe("annotations.points — rendered auto-placement", () => {
   });
 
   it("is gated off on a categorical x-axis: colliding callouts keep their default offsets", () => {
-    // The band scale has no numeric domain to estimate px from, so — like the stagger and the
-    // connector leader — placement does not run and both labels sit at the default 6px up.
+    // The categorical scale has no numeric domain to estimate px from, so — like the stagger and the
+    // connector leader — placement does not run and both labels sit at the default 6px up. (A
+    // vertical bar or stacked chart lays its callouts out against its bars instead, and stacks two
+    // that collide: annotations-defects.test.ts.)
     const spec = {
-      title: "T", chartType: "bar", xAxisType: "categorical", data: "d.csv",
+      title: "T", chartType: "line", xAxisType: "categorical", data: "d.csv",
       annotations: { points: [{ x: "a", y: 1, label: "One" }, { x: "a", y: 1, label: "Two" }] },
     } as unknown as ChartSpec;
     const rows = rowsOf([{ time: "a", series: "s", value: "1" }, { time: "b", series: "s", value: "2" }]);

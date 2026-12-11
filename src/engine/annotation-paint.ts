@@ -7,6 +7,7 @@ import { TBL } from "./theme";
 import { resolveColor } from "./palette";
 import { rugTrackColor } from "../spec/rug";
 import { measuredLabelWidth, type PxBox } from "./axes";
+import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 
 export { SHADE_FILL_OPACITY } from "../spec/defaults";
 
@@ -354,50 +355,39 @@ export function annualBandSpan(start: Date, end: Date, drawn: [number, number]):
 // fitting above, so live, PNG export and SSR agree.
 // ---------------------------------------------------------------------------------------------
 
-/** A callout on a vertical bar chart sits this far (px) beyond a bar that grows UP, from the end
- *  of the bar to the nearest edge of the label. */
-export const BAR_CALLOUT_GAP_ABOVE = 8;
-/** ...and this far beyond a bar that grows DOWN (a negative bar). */
-export const BAR_CALLOUT_GAP_BELOW = 16;
-/** A bar callout whose point is closer than this (px) to the plot frame's left or right edge is
- *  anchored inward, its text running away from that edge. */
-export const BAR_CALLOUT_EDGE_PX = 40;
+/** Semibold allowance for a bar callout's block: Figtree's 500-weight advances run up to ~2% short
+ *  of the 600 weight callouts draw at (see FRAME_LABEL_EDGE_PAD), and the 3px white halo adds a
+ *  1.5px rim each side. */
+const CALLOUT_WIDTH_FACTOR = 1.03;
+const CALLOUT_HALO_PX = 3;
 
-/** Where a callout on a vertical bar chart draws, relative to its point. */
-export interface BarCalloutPlacement {
-  /** SVG dy (+ = down) from the point to the label's near edge; undefined: the author's `dy`. */
-  dy?: number;
-  /** Plot's lineAnchor: the label grows away from the bar, so every line of a wrapped label is
-   *  clear of it. Undefined with the author's `dy`, which keeps the default middle anchor. */
-  lineAnchor?: "top" | "bottom";
-  /** Undefined: the anchor the callout's `dx` gives it. */
-  textAnchor?: "start" | "end";
+/** A callout line's estimated drawn width (px) at `fontSize`, halo included. */
+export function calloutLineWidth(line: string, fontSize: number): number {
+  return measuredLabelWidth(line, fontSize) * CALLOUT_WIDTH_FACTOR + CALLOUT_HALO_PX;
 }
 
 /**
- * O31/D3: a callout on a vertical bar chart is placed clear of its bar. Without an author's `dy`,
- * the label sits beyond the end of the bar its point names, away from the baseline: its nearest
- * edge BAR_CALLOUT_GAP_ABOVE px above a bar that grows up, BAR_CALLOUT_GAP_BELOW px below one that
- * grows down, with the label growing away from the bar. Without an author's `dx`, a point within
- * BAR_CALLOUT_EDGE_PX of the frame's left or right edge anchors the label inward. `up` is whether
- * the bar grows up the screen; `px` the point's svg x, null when unknown (no edge rule then).
+ * A bar callout's text and block size: `label` word-wrapped so each line's estimated drawn width is
+ * at most `wrapPx` (a word wider than that keeps a line to itself; a `\n` in the label is kept and
+ * each segment wraps on its own), the block as wide as its widest line and as tall as Plot draws
+ * its lines, from the first line's cap height to the last line's descender.
  */
-export function barCalloutPlacement(
-  p: { dx?: number; dy?: number },
-  up: boolean,
-  px: number | null,
-  frame: { left: number; right: number },
-): BarCalloutPlacement {
-  const out: BarCalloutPlacement = {};
-  if (p.dy == null) {
-    out.dy = up ? -BAR_CALLOUT_GAP_ABOVE : BAR_CALLOUT_GAP_BELOW;
-    out.lineAnchor = up ? "bottom" : "top";
+export function barCalloutBlock(label: string, wrapPx: number, fontSize: number): { text: string; w: number; h: number } {
+  const lines: string[] = [];
+  for (const seg of label.split("\n")) {
+    let cur = "";
+    for (const word of seg.split(/\s+/).filter(Boolean)) {
+      const trial = cur ? `${cur} ${word}` : word;
+      if (!cur || calloutLineWidth(trial, fontSize) <= wrapPx) cur = trial;
+      else {
+        lines.push(cur);
+        cur = word;
+      }
+    }
+    lines.push(cur);
   }
-  if (p.dx == null && px != null) {
-    if (px - frame.left < BAR_CALLOUT_EDGE_PX) out.textAnchor = "start";
-    else if (frame.right - px < BAR_CALLOUT_EDGE_PX) out.textAnchor = "end";
-  }
-  return out;
+  const w = Math.max(...lines.map((l) => calloutLineWidth(l, fontSize)));
+  return { text: lines.join("\n"), w, h: (lines.length - 1 + CAP_EM + DESCENDER_EM) * fontSize };
 }
 
 /**
@@ -419,35 +409,4 @@ export function textBox(
   const w = Math.max(...lines.map((l) => measuredLabelWidth(l, fontSize)));
   const x0 = textAnchor === "start" ? x : textAnchor === "end" ? x - w : x - w / 2;
   return { x0, x1: x0 + w, y0: y + (first - 0.71) * fontSize, y1: y + (first + n - 1 + 0.21) * fontSize };
-}
-
-/**
- * The value-axis top a vertical bar chart needs so every callout growing UP from its bar (no `dy`,
- * value zero or more) keeps its first line inside the svg: the cap height of that line at least
- * FRAME_LABEL_EDGE_PAD below the svg's top edge. A wrapped label on a bar reaching the top of the
- * axis would otherwise run off the top. `domain` is the ascending value domain, `plot` the frame's
- * top margin and inner height; each callout's `lines` is its line count as drawn. Null when the
- * current top already holds every label (so the axis is untouched), or when no top could (a label
- * taller than the plot).
- */
-export function barCalloutAxisTop(
-  callouts: Array<{ y: number; lines: number }>,
-  domain: [number, number],
-  plot: { top: number; innerHeight: number },
-  fontSize: number,
-): number | null {
-  const [lo, hi] = domain;
-  if (!(hi > lo) || !(plot.innerHeight > 0)) return null;
-  let need = hi;
-  for (const c of callouts) {
-    if (!(c.y >= 0) || c.y > hi) continue;
-    // Px from the point up to the top of the label's first line, plus the edge pad.
-    const rise = FRAME_LABEL_EDGE_PAD + BAR_CALLOUT_GAP_ABOVE + (c.lines - 1 + 0.71) * fontSize;
-    // The point must sit at least `rise` below the svg top: (top - y) / (top - lo) >= f.
-    const f = (rise - plot.top) / plot.innerHeight;
-    if (f <= 0) continue;
-    if (f >= 1) return null;
-    need = Math.max(need, (c.y - f * lo) / (1 - f));
-  }
-  return need > hi ? need : null;
 }
