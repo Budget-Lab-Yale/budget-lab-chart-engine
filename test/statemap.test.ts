@@ -125,6 +125,16 @@ describe("statemap validation", () => {
     ]);
   });
 
+  it("a menu option's patch.value_format.prefix / .suffix is rejected on a statemap; .decimals is accepted", () => {
+    const menu = (patch: unknown) =>
+      ({ ...PLAIN, controls: [{ kind: "menu", id: "units", label: "Units", options: [{ id: "a", label: "A" }, { id: "b", label: "B", patch }] }] }) as ChartSpec;
+    expect(validateSpec(menu({ value_format: { decimals: 1 } })).errors).toEqual([]);
+    expect(validateSpec(menu({ value_format: { decimals: 1, prefix: "$", suffix: "%" } })).errors).toEqual([
+      `controls[0].options[1].patch.value_format.prefix is not supported on chartType "statemap": use value_prefix`,
+      `controls[0].options[1].patch.value_format.suffix is not supported on chartType "statemap": use value_suffix`,
+    ]);
+  });
+
   it("map.labels: at most 3, and a label's state must name a state", () => {
     const labels = (l: unknown[]) => validateSpec({ ...PLAIN, map: { labels: l } } as ChartSpec).errors;
     expect(labels([{ pick: "highest" }, { pick: "lowest" }, { pick: "highest" }, { pick: "lowest" }]).join("\n")).toMatch(/must NOT have more than 3 items/);

@@ -1526,8 +1526,8 @@ A statemap reads only these other fields: `title` (with `title_selectors`), `sub
 `source`, `data`, `tags`, `xAxisType` (ignored), `color_scale`, `legend`, `controls` (menus only),
 `value_prefix`, `value_suffix`, `value_format.decimals`, `thousands_separator`, `tooltip_decimals`,
 `tooltip_value_words`, `tooltip_text_column`, and `chrome.tooltip` and `chrome.logo`. Any other
-field, any other `chrome` key, `value_format.prefix` or `.suffix` (use `value_prefix` and
-`value_suffix`), and a `series` or `range` control are validation errors on a statemap, reported
+field, any other `chrome` key, `value_format.prefix` or `.suffix`, at the top level or in a menu
+option's `patch` (use `value_prefix` and `value_suffix`), and a `series` or `range` control are validation errors on a statemap, reported
 before any other rule's.
 
 **Data.** One row per state. A row's state cell names it by its name or two-letter abbreviation

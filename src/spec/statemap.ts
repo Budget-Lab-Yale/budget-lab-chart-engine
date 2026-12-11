@@ -47,7 +47,7 @@ export const STATEMAP_FIELDS: ReadonlySet<string> = new Set([
 const STATEMAP_CHROME: ReadonlySet<string> = new Set(["tooltip", "logo"]);
 
 /** The statemap gate (validate.ts SPEC_GATES): on a statemap, every field it does not read, every
- *  `chrome` key but `tooltip` and `logo`, `value_format.prefix` / `.suffix` (a statemap takes
+ *  `chrome` key but `tooltip` and `logo`, `value_format.prefix` / `.suffix`, top-level or in a menu option's `patch` (a statemap takes
  *  `value_prefix` / `value_suffix`) and every control but a menu. A failing gate ends validation,
  *  so these are a statemap's first errors rather than another rule's reading of the same field.
  *  None off a statemap. */
@@ -66,7 +66,17 @@ export function statemapGateErrors(spec: ChartSpec): string[] {
     }
   }
   (spec.controls ?? []).forEach((c, i) => {
-    if (c.kind !== "menu") errors.push(`controls[${i}]: a "${c.kind}" control is not supported on chartType "statemap" (only "menu")`);
+    if (c.kind !== "menu") {
+      errors.push(`controls[${i}]: a "${c.kind}" control is not supported on chartType "statemap" (only "menu")`);
+      return;
+    }
+    c.options.forEach((o, j) => {
+      for (const k of ["prefix", "suffix"] as const) {
+        if (o.patch?.value_format?.[k] != null) {
+          errors.push(`controls[${i}].options[${j}].patch.value_format.${k} is not supported on chartType "statemap": use value_${k}`);
+        }
+      }
+    });
   });
   return errors;
 }
