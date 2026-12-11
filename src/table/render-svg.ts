@@ -461,7 +461,19 @@ export function renderTableSvg(
   // Stub corner label (stub_header), left-aligned and bottom-aligned with the leaf headers, then
   // its corner_footnote marker (drawn alone when there is no label).
   const cornerMarker = spec?.corner_footnote;
-  if (model.stubHeader || cornerMarker) {
+  if (layout.cornerLines) {
+    // Wrapped to a set stub_width (layout.cornerLines): drawn as a wrapped leaf label is, the last
+    // line on the leaf labels' baseline and the marker after it.
+    const lines = layout.cornerLines;
+    for (const el2 of drawLines(lines, PAD_X, leafLabelBottom - (lines.length - 1) * HEADER_LINE_HEIGHT, HEADER_LINE_HEIGHT, {
+      anchor: "start", weight: 700, fill: TBL.color.heading, size: HEADER_FONT,
+    })) headerG.appendChild(el2);
+    if (cornerMarker) {
+      appendHeadingMarker(doc, headerG.lastChild as SVGElement, cornerMarker, HEADER_MARKER, {
+        drawn: lines[lines.length - 1]!, x: PAD_X, anchor: "start", baseline: leafLabelBottom, weight: 700, size: HEADER_FONT,
+      }, measure);
+    }
+  } else if (model.stubHeader || cornerMarker) {
     const cornerLines = breakLineCount(model.stubHeader);
     const cornerTop = leafLabelBottom - (cornerLines - 1) * HEADER_LINE_HEIGHT;
     const corner = drawText(PAD_X, cornerTop, model.stubHeader, {

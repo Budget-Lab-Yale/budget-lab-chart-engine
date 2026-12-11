@@ -82,6 +82,18 @@ function retag(el: Element, tag: string): HTMLElement {
   return h;
 }
 
+/** The live card's logo: hidden by either `screenChrome.logo: false` or the spec's `chrome.logo:
+ *  false`. The PNG export keeps it either way. */
+function showLogo(opts: MountTableOptions): boolean {
+  return opts.screenChrome?.logo !== false && opts.spec.chrome?.logo !== false;
+}
+
+/** With a set `stub_width` the stub is not sized to the corner, so a longer corner label wraps
+ *  inside it (styles.ts `th.tbl-table-stub-header.is-wrap`); the PNG wraps it in layoutTable. */
+function wrapCornerLive(table: HTMLTableElement, spec: TableSpec): void {
+  if (spec.stub_width != null) table.querySelector("thead th.tbl-table-stub-header")?.classList.add("is-wrap");
+}
+
 /** Apply `headingLevel` to a card's title; returns the pane-title tag (`div` when unset). Throws on
  *  a level outside 2 to 6. */
 function applyHeadingLevel(card: HTMLElement, level: number | undefined): string {
@@ -629,6 +641,102 @@ function watchFit(doc: Document, card: HTMLElement, scrolls: HTMLElement[], spec
 }
 
 /** Current group keys in a rendered region (read live so a re-render is always reflected). */
+/** The gap between a cell and its hover card, and the card's least distance from the viewport edge. */
+const CELL_TIP_GAP = 6;
+
+/**
+ * `cell_hover_column` on touch and keyboard, where the native `title` does not show: a tap on a cell
+ * with hover text, or keyboard focus on it, opens a card holding the text below the cell (above it
+ * when there is no room), in the chart hover card's look. One card per mount, one cell at a time: a
+ * tap elsewhere, Escape, or focus leaving the cell closes it. A mouse press does not open it (the
+ * mouse has the `title`). The card is `aria-hidden`: the cell's `aria-label` already reads the text.
+ * It is appended to the body, as the chart's card is, because the figure card's
+ * `container-type` would make it the containing block of a fixed-position child. Live only.
+ */
+function attachCellTips(card: HTMLElement, doc: Document): { hide: () => void; dispose: () => void } {
+  const win = doc.defaultView;
+  let tip: HTMLElement | undefined;
+  let open: HTMLElement | null = null;
+  let pointer = ""; // the pointerType of the last press; cleared by a key press
+  const cellOf = (t: EventTarget | null): HTMLElement | null => {
+    const cell = (t as Element | null)?.closest?.<HTMLElement>("td[title][tabindex]") ?? null;
+    return cell && card.contains(cell) ? cell : null;
+  };
+  const place = (): void => {
+    if (!tip || !open) return;
+    const r = open.getBoundingClientRect();
+    const vw = doc.documentElement.clientWidth || win?.innerWidth || 0;
+    const vh = doc.documentElement.clientHeight || win?.innerHeight || 0;
+    const w = tip.offsetWidth;
+    const h = tip.offsetHeight;
+    let top = r.bottom + CELL_TIP_GAP;
+    if (vh > 0 && top + h > vh && r.top - CELL_TIP_GAP - h >= 0) top = r.top - CELL_TIP_GAP - h;
+    const left = vw > 0 ? Math.max(CELL_TIP_GAP, Math.min(r.left, vw - w - CELL_TIP_GAP)) : r.left;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  };
+  const show = (cell: HTMLElement): void => {
+    const text = cell.getAttribute("title");
+    if (!text) return;
+    if (!tip) {
+      tip = doc.createElement("div");
+      tip.className = "tbl-tooltip tbl-table-cell-tip";
+      tip.setAttribute("aria-hidden", "true");
+    }
+    if (!tip.isConnected) doc.body.appendChild(tip);
+    tip.textContent = text;
+    tip.hidden = false;
+    open = cell;
+    place();
+  };
+  const hide = (): void => {
+    open = null;
+    if (tip) tip.hidden = true;
+  };
+  const onPointerDown = (e: Event): void => {
+    pointer = (e as PointerEvent).pointerType ?? "";
+    if (open && !open.contains(e.target as Node)) hide();
+  };
+  const onKeyDown = (e: Event): void => {
+    pointer = "";
+    if ((e as KeyboardEvent).key === "Escape" && open) hide();
+  };
+  const onFocusIn = (e: Event): void => {
+    const cell = cellOf(e.target);
+    if (cell && pointer !== "mouse") show(cell);
+  };
+  const onFocusOut = (e: Event): void => {
+    if (open && e.target === open) hide();
+  };
+  // A tap that does not focus the cell (some touch browsers) still opens it.
+  const onClick = (e: Event): void => {
+    const cell = cellOf(e.target);
+    if (cell && pointer !== "mouse" && pointer !== "") show(cell);
+  };
+  const onMove = (): void => place();
+  doc.addEventListener("pointerdown", onPointerDown, true);
+  doc.addEventListener("keydown", onKeyDown, true);
+  card.addEventListener("focusin", onFocusIn);
+  card.addEventListener("focusout", onFocusOut);
+  card.addEventListener("click", onClick);
+  // Capture, so a scrolling table region moves the card with its cell too.
+  win?.addEventListener("scroll", onMove, true);
+  win?.addEventListener("resize", onMove);
+  return {
+    hide,
+    dispose: () => {
+      doc.removeEventListener("pointerdown", onPointerDown, true);
+      doc.removeEventListener("keydown", onKeyDown, true);
+      card.removeEventListener("focusin", onFocusIn);
+      card.removeEventListener("focusout", onFocusOut);
+      card.removeEventListener("click", onClick);
+      win?.removeEventListener("scroll", onMove, true);
+      win?.removeEventListener("resize", onMove);
+      tip?.remove();
+    },
+  };
+}
+
 function liveGroupKeys(region: HTMLElement): string[] {
   return Array.from(region.querySelectorAll("tr.tbl-table-group[data-group-key]")).map(
     (tr) => tr.getAttribute("data-group-key")!,
@@ -655,9 +763,10 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
   card.className = "figure-card";
 
   // Header: eyebrow, title+logo, subtitle (reused from render-live, now exported).
-  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, opts.screenChrome?.logo !== false);
+  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, showLogo(opts));
   applyHeadingLevel(card, opts.headingLevel);
   const prefix = notePrefix(doc);
+  const tips = attachCellTips(card, doc);
   let disposed = false;
   const report = (phase: TableRenderCtx["phase"], rebuilt: boolean): void => {
     const table = canvasScroll.querySelector("table");
@@ -708,6 +817,8 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
     drawnLayout = layoutKey;
     const table = renderTableHtml(model, layout, doc, spec);
     captionTable(table, spec.title);
+    wrapCornerLive(table, spec);
+    tips.hide();
     canvasScroll.replaceChildren(table);
     if (spec.collapsible && !collapseSeeded) {
       collapseSeeded = true;
@@ -808,6 +919,7 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
     disposed = true;
     ro?.disconnect();
     unwatchFit();
+    tips.dispose();
     card.remove();
   };
 }
@@ -826,9 +938,10 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
 
   const card = doc.createElement("div");
   card.className = "figure-card";
-  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, opts.screenChrome?.logo !== false);
+  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, showLogo(opts));
   const paneTitleTag = applyHeadingLevel(card, opts.headingLevel);
   const prefix = notePrefix(doc);
+  const tips = attachCellTips(card, doc);
   // A pane's own notes take their pane's prefix, as two panes may number theirs alike.
   const panePrefix = (i: number): string => `${prefix}-p${i}`;
   let disposed = false;
@@ -946,9 +1059,11 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     }
     drawnLayout = layoutKey;
     drawnPanes = laid.map((lp) => lp.layout);
+    tips.hide();
     laid.forEach((lp, i) => {
       const table = renderTableHtml(lp.model, lp.layout, doc, spec, { flexDataCols: true });
       captionTable(table, lp.title ? `${spec.title} \u2014 ${lp.title}` : spec.title);
+      wrapCornerLive(table, spec);
       paneScrolls[i]!.replaceChildren(table);
       const pc = paneCollapse[i]!;
       if (spec.collapsible) {
@@ -1032,6 +1147,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     disposed = true;
     ro?.disconnect();
     unwatchFit();
+    tips.dispose();
     card.remove();
   };
 }

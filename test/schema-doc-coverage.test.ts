@@ -54,9 +54,7 @@ const V123_PENDING_CHART = [
   "map.layout", "map.labels", "controls[].max", "controls[].presets", "series_notes",
   "end_labels", "category_legend",
 ];
-const V123_PENDING_TABLE = [
-  "chrome",
-];
+const V123_PENDING_TABLE: string[] = [];
 for (const [schema, roots] of [[CHART_SPEC_SCHEMA, V123_PENDING_CHART], [TABLE_SPEC_SCHEMA, V123_PENDING_TABLE]] as const) {
   for (const p of walkSchema(schema).fields.keys()) {
     if (roots.some((r) => p === r || p.startsWith(`${r}.`) || p.startsWith(`${r}[]`))) {

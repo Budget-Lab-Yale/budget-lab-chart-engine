@@ -47,6 +47,9 @@ export interface LayoutOptions {
   /** The notes key entries to list above the footnotes (keyEntriesDrawn), wrapped to the table's
    *  width. The single-pane PNG passes them; nothing else reserves the key's height. */
   keyEntries?: KeyEntry[];
+  /** Wrap the corner label (stub_header) to the stub width: a spec `stub_width` sets it, as the
+   *  stub is then not sized to fit the corner. */
+  cornerWrap?: boolean;
 }
 
 /** A leaf's identity across panes: its full header path. Not `leaf.key`, whose `~n` suffix for a
@@ -82,6 +85,9 @@ export interface TableLayout {
   /** The notes key, between the body and the footnote list, and the height reserved for it (a top
    *  gap and its lines). Absent without `keyEntries`. */
   key?: KeyList & { height: number };
+  /** The corner label's lines when `cornerWrap` wraps it onto more lines than its `\\` breaks give
+   *  (absent otherwise, so a corner that fits draws as it always has). */
+  cornerLines?: string[];
   header: HeaderEntry[][];
   rows: RowEntry[];
 }
@@ -184,6 +190,21 @@ export function wrapWithMarker(
   const all = wrapToLines(label + MARK, maxWidth, UNLIMITED_LINES, gluedMeasure(measure, markW))
     .map((ln) => (ln.endsWith(MARK) ? ln.slice(0, -1) : ln));
   return all.length > maxLines ? clampWithEllipsis(all, maxLines, maxWidth - markW, measure) : all;
+}
+
+/** The corner label wrapped to `maxWidth`, its marker glued to the last word, or undefined when it
+ *  draws on no more lines than its hard breaks give (it fits the stub). */
+function wrapCorner(
+  label: string, maxWidth: number, marker: string | undefined,
+  measureText: LayoutOptions["measureText"], measure: (s: string) => number,
+): string[] | undefined {
+  if (!label) return undefined;
+  const avail = Math.max(1, maxWidth);
+  const lines = marker
+    ? wrapWithMarker(label, measureText(marker, HEADER_MARKER_SIZE, headerWeight), avail, UNLIMITED_LINES, measure)
+    : wrapToLines(label, avail, UNLIMITED_LINES, measure);
+  // Trimmed: a `\\` segment keeps the spaces around the break, which would indent its line.
+  return lines.length > breakLineCount(label) ? lines.map((l) => l.trim()) : undefined;
 }
 
 /** Lines a string draws on when only its hard breaks split it (1 when it has none). */
@@ -366,7 +387,7 @@ export function normalizeMaxLines(n: number | undefined): number | undefined {
  * paths so they size columns identically). */
 export function layoutOptionsFromSpec(spec: TableSpec): Partial<LayoutOptions> {
   return {
-    ...(spec.stub_width != null ? { stubWidth: spec.stub_width } : {}),
+    ...(spec.stub_width != null ? { stubWidth: spec.stub_width, cornerWrap: true } : {}),
     ...(spec.column_width != null ? { columnWidth: spec.column_width } : {}),
     ...(spec.column_wrap != null ? { columnWrap: spec.column_wrap } : {}),
     ...(normalizeMaxLines(spec.header_max_lines) != null ? { headerMaxLines: normalizeMaxLines(spec.header_max_lines)! } : {}),
@@ -615,10 +636,12 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     for (let r = 0; r < cell.rowSpan && tier + r < tiers; r++) covered += tierH[tier + r]!;
     if (need > covered) tierH[tier]! += need - covered;
   }
-  // A `\\` in the corner (stub_header): the corner bottom-aligns with the leaf labels and spans
-  // every tier, so it grows the leaf tier only by what the whole header cannot already hold. Its
-  // first line then sits no higher than a one-tier leaf label's first line.
-  const cornerLines = breakLineCount(model.stubHeader);
+  // A `\\` in the corner (stub_header), or a corner wrapped to its stub_width: the corner
+  // bottom-aligns with the leaf labels and spans every tier, so it grows the leaf tier only by what
+  // the whole header cannot already hold. Its first line then sits no higher than a one-tier leaf
+  // label's first line.
+  const cornerWrapped = opts.cornerWrap ? wrapCorner(model.stubHeader, stubWidth - padX, opts.cornerMarker, measureText, measureHeader) : undefined;
+  const cornerLines = cornerWrapped?.length ?? breakLineCount(model.stubHeader);
   if (cornerLines > 1) {
     const need = tierHeight + sublabelH + (cornerLines - 1) * headerLineHeight;
     const have = tierH.reduce((a, b) => a + b, 0);
@@ -734,6 +757,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     ...(maxSublabelLines > 1 ? { sublabelLines: maxSublabelLines } : {}),
     ...(footnoteLines ? { footnoteLines } : {}),
     ...(key ? { key } : {}),
+    ...(cornerWrapped ? { cornerLines: cornerWrapped } : {}),
     header, rows,
   };
 }

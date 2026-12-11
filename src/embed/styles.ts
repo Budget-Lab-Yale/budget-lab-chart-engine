@@ -950,6 +950,22 @@ ${SELECTABLE_CURSOR_SELECTOR} {
   text-align: left;
 }
 
+/* ---- Table notes B: the corner caption and the cell hover card ---- */
+/* With a set stub_width the stub is not sized to the corner (mount.ts adds is-wrap), so a longer
+   corner label wraps inside its column instead of running over the data columns. The PNG wraps it
+   to the stub width in layoutTable (cornerLines). */
+.tbl-table thead th.tbl-table-stub-header.is-wrap {
+  white-space: normal;
+}
+/* cell_hover_column on a tap or keyboard focus (mount.ts attachCellTips): the chart hover card's
+   look (.tbl-tooltip), shown while open. */
+.tbl-tooltip.tbl-table-cell-tip {
+  opacity: 1;
+}
+.tbl-tooltip.tbl-table-cell-tip[hidden] {
+  display: none;
+}
+
 /* Leaf header over a text column — left-aligned to match its left-aligned cells. */
 .tbl-table thead th.is-text {
   text-align: left;
