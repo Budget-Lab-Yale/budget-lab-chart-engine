@@ -226,6 +226,57 @@ describe("O31/D3: bar-chart callouts sit clear of their bar", () => {
     near(top - lines.at(-1)!, 8);
   });
 
+  it("on a reversed value axis a positive bar grows down, so its callout sits 16px below its end", () => {
+    const rev = rowsOf(Array.from({ length: 6 }, (_, i) => ({ c: String(2010 + i), v: 20 + i * 10 })));
+    const spec = {
+      chartType: "bar", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v" }, yAxisPolicy: { min: 100, max: 0 },
+      annotations: { points: [{ x: "2013", y: 50, label: "A wrapped callout on a reversed axis", maxWidth: 80 }] },
+    };
+    for (const svg of [render(spec, rev), buildExportSvg(spec as unknown as ChartSpec, rev)]) {
+      const bar = barOf(svg, 3);
+      expect(bar.y).toBeLessThan(bar.bottom - 50); // hangs from the top
+      const t = textsMatching(svg, /^A wrapped/)[0]!;
+      const fs = Number(t.parentElement?.getAttribute("font-size"));
+      const lines = lineBaselines(t);
+      expect(lines.length).toBeGreaterThan(1);
+      near(lines[0]! - 0.71 * fs - bar.bottom, 16);
+      for (const b of lines) expect(b - 0.71 * fs).toBeGreaterThan(bar.bottom);
+    }
+  });
+
+  describe("a wrapped callout on a bar reaching the axis top raises the axis", () => {
+    const tall = rowsOf(Array.from({ length: 8 }, (_, i) => ({ c: `FY${2014 + i}`, v: i === 5 ? 95 : 40 + i })));
+    const callout = { x: "FY2019", y: 95, label: "FY2019: +19.0%, COVID-19 funds and more", maxWidth: 100 };
+    const spec = { ...base, columns: { x: "c", value: "v" }, annotations: { points: [callout] } };
+    const topTick = (svg: Element): number => Math.max(...[...svg.querySelectorAll("g.tbl-y-tick-label text")].map((t) => Number(t.textContent)));
+
+    it("every line stays inside the svg, live and in the PNG export", () => {
+      const plain = render({ ...base, columns: { x: "c", value: "v" } }, tall);
+      expect(topTick(plain)).toBe(100);
+      // At 300px tall the label would start above the svg, so the axis rises (to 120). The export is
+      // 750px tall: there it fits under the plain axis, which stays at 100.
+      for (const [svg, raised] of [[render(spec, tall), true], [buildExportSvg(spec as unknown as ChartSpec, tall), false]] as const) {
+        const t = textsMatching(svg, /^FY2019:/)[0]!;
+        const fs = Number(t.parentElement?.getAttribute("font-size"));
+        const lines = lineBaselines(t);
+        expect(lines.length).toBe(3);
+        expect(lines[0]! - 0.71 * fs).toBeGreaterThanOrEqual(0);
+        expect(topTick(svg)).toBe(raised ? 120 : 100);
+        // Still clear of its bar, 8px above it.
+        near(barOf(svg, 5).y - lines[2]!, 8);
+      }
+    });
+
+    it("does not raise a top pinned by yAxisPolicy.max", () => {
+      expect(topTick(render({ ...spec, yAxisPolicy: { max: 100 } }, tall))).toBe(100);
+    });
+
+    it("does not raise the axis for a one-line callout, which always fits", () => {
+      const one = { ...spec, annotations: { points: [{ x: "FY2019", y: 95, label: "+19.0%" }] } };
+      expect(topTick(render(one, tall))).toBe(100);
+    });
+  });
+
   it("a line chart's callout keeps its default placement", () => {
     const lineRows = rowsOf(Array.from({ length: 6 }, (_, i) => ({ time: String(2010 + i), value: 10 + i })));
     const spec = { chartType: "line", title: "t", xAxisType: "temporal", columns: { x: "time", value: "value" }, annotations: { points: [{ x: "2012", y: 12, label: "Here" }] } };
@@ -256,6 +307,19 @@ describe("D10: tick labels under a callout are hidden", () => {
     const spec = { ...base, annotations: { points: [{ x: "2010", y: 30, label: "Starting level, 2010", dx: -40, dy: 0 }] } };
     const svg = render(spec, rows);
     expect(hidden(svg, /^\d+$/)).toEqual(["30"]);
+  });
+
+  it("hides a rotated category label a callout covers, and not its neighbours", () => {
+    const cats = ["Agriculture and forestry", "Mining and quarrying", "Utilities and power", "Construction trades", "Manufacturing goods", "Wholesale trade", "Retail trade", "Transportation", "Information services", "Finance and insurance"];
+    const r = rowsOf(cats.map((c, i) => ({ c, v: 10 + i })));
+    const spec = {
+      chartType: "bar", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v" },
+      // y 0 is the frame bottom; 30px under it is the rotated labels' band.
+      annotations: { points: [{ x: "Wholesale trade", y: 0, label: "Note", dy: -30 }] },
+    };
+    const svg = render(spec, r, 400);
+    expect(textsMatching(svg, /Manufacturing goods/)[0]!.getAttribute("transform")).toMatch(/rotate\(-45\)/);
+    expect(hidden(svg, /\w \w/)).toEqual(["Manufacturing goods"]);
   });
 
   it("leaves every tick label alone when no callout meets one", () => {
@@ -309,6 +373,17 @@ describe("D2: a band on annual data covers half a year either side", () => {
     expect(yearX(svg, "2024")).toBe(yearX(plain, "2024"));
     near(b!.x + b!.w, yearX(svg, "2024"));
     near(b!.x, (yearX(svg, "2021") + yearX(svg, "2022")) / 2, 1);
+  });
+
+  it("a band's rug block covers what the band covers", () => {
+    const spec = { ...base, annotations: { bands: [{ start: "2020", end: "2020", label: "Pandemic", rug: true }] } };
+    for (const svg of [render(spec, rows, 600), buildExportSvg(spec as unknown as ChartSpec, rows)]) {
+      const [band] = bandRects(svg);
+      const block = svg.querySelector("g.tbl-rug rect")!;
+      near(Number(block.getAttribute("x")), band!.x, 0.5);
+      near(Number(block.getAttribute("width")), band!.w, 0.5);
+      expect(band!.w).toBeGreaterThan(20);
+    }
   });
 
   it("leaves bands on monthly data where they were", () => {

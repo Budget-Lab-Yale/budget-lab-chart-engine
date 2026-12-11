@@ -153,9 +153,39 @@ export interface PxBox {
   y1: number;
 }
 
-/** Whether two boxes overlap by more than a pixel each way: estimates that merely touch do not. */
-function boxesMeet(a: PxBox, b: PxBox): boolean {
-  return a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && a.y0 < b.y1 - 1 && b.y0 < a.y1 - 1;
+/** Whether a box and a convex polygon overlap by more than a pixel each way: each is shrunk by half
+ *  a pixel on every side and the two must still overlap (separating-axis test), so estimates that
+ *  merely touch do not. `poly` is a rectangle's corners in order, possibly rotated. */
+function boxMeetsPolygon(b: PxBox, poly: Array<[number, number]>): boolean {
+  const box: Array<[number, number]> = [
+    [b.x0 + 0.5, b.y0 + 0.5],
+    [b.x1 - 0.5, b.y0 + 0.5],
+    [b.x1 - 0.5, b.y1 - 0.5],
+    [b.x0 + 0.5, b.y1 - 0.5],
+  ];
+  const axes: Array<[number, number]> = [[1, 0], [0, 1]];
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i]!;
+    const [x2, y2] = poly[(i + 1) % poly.length]!;
+    axes.push([y1 - y2, x2 - x1]);
+  }
+  const project = (pts: Array<[number, number]>, [ax, ay]: [number, number]): [number, number] => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const [x, y] of pts) {
+      const v = x * ax + y * ay;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    return [lo, hi];
+  };
+  for (const axis of axes) {
+    if (axis[0] === 0 && axis[1] === 0) continue;
+    const [a0, a1] = project(box, axis);
+    const [p0, p1] = project(poly, axis);
+    if (a1 <= p0 || p1 <= a0) return false;
+  }
+  return true;
 }
 
 /**
@@ -163,9 +193,10 @@ function boxesMeet(a: PxBox, b: PxBox): boolean {
  * callouts), with `fill-opacity` 0 as a thinned year label is hidden, so the <text> stays for the
  * hover code that reads labels by index. A label's box: its translate plus its group's, Figtree's
  * advances at its font size for the width, and the line's cap height to its descender for the
- * height. A rotated label is left alone. Composed onto each mark's render (as Plot composes a
- * `render` option), so it runs inside Plot's render and the live chart and the PNG export, which
- * re-renders the spec, agree. With no boxes the marks are not touched.
+ * height, turned with the label when it is rotated (a 45-degree category label). Composed onto each
+ * mark's render (as Plot composes a `render` option), so it runs inside Plot's render and the live
+ * chart and the PNG export, which re-renders the spec, agree. With no boxes the marks are not
+ * touched.
  */
 export function hideTickLabelsUnder(marks: unknown[], boxes: PxBox[]): void {
   if (!boxes.length) return;
@@ -191,16 +222,25 @@ function hideLabelsUnder(g: SVGGElement, boxes: PxBox[]): void {
   const em = (v: string | null): number => (v?.endsWith("em") ? parseFloat(v) * fs : 0);
   for (const t of Array.from(g.querySelectorAll("text"))) {
     const at = tr(t);
-    if (!at || /rotate/.test(t.getAttribute("transform") ?? "")) continue;
+    if (!at) continue;
+    const deg = Number(/rotate\(([-\d.e]+)/.exec(t.getAttribute("transform") ?? "")?.[1] ?? 0);
     const spans = Array.from(t.querySelectorAll("tspan"));
     const lines = spans.length ? spans.map((s) => s.textContent ?? "") : [t.textContent ?? ""];
-    const first = at[1] + gy + em(spans.length ? spans[0]!.getAttribute("y") : t.getAttribute("y"));
+    // The label's rectangle in its own (unrotated) frame, relative to its translate.
+    const first = em(spans.length ? spans[0]!.getAttribute("y") : t.getAttribute("y"));
     const w = Math.max(...lines.map((l) => measuredLabelWidth(l, fs)));
     const anchor = t.getAttribute("text-anchor") ?? g.getAttribute("text-anchor") ?? "middle";
-    const x = at[0] + gx;
-    const x0 = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
-    const box = { x0, x1: x0 + w, y0: first - 0.71 * fs, y1: first + (lines.length - 1) * fs + 0.21 * fs };
-    if (boxes.some((b) => boxesMeet(box, b))) t.setAttribute("fill-opacity", "0");
+    const x0 = anchor === "start" ? 0 : anchor === "end" ? -w : -w / 2;
+    const y0 = first - 0.71 * fs;
+    const y1 = first + (lines.length - 1) * fs + 0.21 * fs;
+    const rad = (deg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const ox = at[0] + gx;
+    const oy = at[1] + gy;
+    const corner = (x: number, y: number): [number, number] => [ox + x * cos - y * sin, oy + x * sin + y * cos];
+    const poly = [corner(x0, y0), corner(x0 + w, y0), corner(x0 + w, y1), corner(x0, y1)];
+    if (boxes.some((b) => boxMeetsPolygon(b, poly))) t.setAttribute("fill-opacity", "0");
   }
 }
 

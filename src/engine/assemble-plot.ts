@@ -361,6 +361,17 @@ export function withTickLabelHook(
   return (d) => hook(d, ctx) ?? fmt(d);
 }
 
+/** A band-derived rug interval padded as its band is (`annualBandSpan`), written back as local
+ *  `YYYY-MM-DD` strings, which the date adapter's `markerToX` parses to the same local midnight. */
+function annualRugInterval(iv: { from: string; to: string }, xOpts: XOpts, drawn: [number, number]): { from: string; to: string } {
+  const a = xOpts.markerToX({ x: iv.from });
+  const b = xOpts.markerToX({ x: iv.to });
+  if (!(a instanceof Date) || !(b instanceof Date)) return iv;
+  const ymd = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const [lo, hi] = annualBandSpan(a, b, drawn);
+  return { from: ymd(lo), to: ymd(hi) };
+}
+
 export function assemblePlot({
   layers,
   yDomain,
@@ -1163,10 +1174,11 @@ export function assemblePlot({
     const pSeriesColor = p.series != null ? colors.get(p.series) : undefined;
     const pColor = resolveColorOr(p.color, pSeriesColor ?? TBL.color.heading);
     // A vertical bar chart's callout sits clear of its bar (O31/D3): beyond the bar's end, growing
-    // away from it (up for a value of zero or more: the value axis is never reversed), and anchored
-    // inward near a frame edge. An author's dy / dx still wins.
+    // away from it, and anchored inward near a frame edge. An author's dy / dx still wins. A bar
+    // grows from the baseline toward its value: up the screen for a value of zero or more on an
+    // ascending axis, down on a reversed one (`yAxisPolicy.min` > `max`, domain [high, low]).
     const bar = barCallouts
-      ? barCalloutPlacement(p, py >= 0, typeof px === "string" ? (categoryPx?.(px) ?? null) : null, {
+      ? barCalloutPlacement(p, (py >= 0) === (yDomain[1] >= yDomain[0]), typeof px === "string" ? (categoryPx?.(px) ?? null) : null, {
           left: effMarginLeft,
           right: (width ?? 0) - effMarginRight,
         })
@@ -1537,7 +1549,9 @@ export function assemblePlot({
   // allowance. `parseX` resolves the tracks' x strings on this chart's own axis; a categorical
   // chart's band scale is unreadable as a linear scale, so drawRug no-ops there (validation rejects
   // that combination anyway).
-  drawRug(svg, resolveRugTracks(spec), {
+  // A band's rug block covers what the band covers: on annual data, half a year either side (D2).
+  const rugTracks = resolveRugTracks(spec);
+  drawRug(svg, xOpts.annualData && xAxisDomain ? rugTracks.map((tr) => (tr.origin === "bands" ? { ...tr, intervals: tr.intervals.map((iv) => annualRugInterval(iv, xOpts, xAxisDomain)) } : tr)) : rugTracks, {
     height: rugHeight(spec),
     ...(spec.rug?.rows ? { rows: spec.rug.rows } : {}),
     // A keyed track's blocks carry its annotation key, so the strip participates in legend

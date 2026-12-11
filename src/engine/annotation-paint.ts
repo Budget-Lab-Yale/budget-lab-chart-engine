@@ -246,3 +246,34 @@ export function textBox(
   const x0 = textAnchor === "start" ? x : textAnchor === "end" ? x - w : x - w / 2;
   return { x0, x1: x0 + w, y0: y + (first - 0.71) * fontSize, y1: y + (first + n - 1 + 0.21) * fontSize };
 }
+
+/**
+ * The value-axis top a vertical bar chart needs so every callout growing UP from its bar (no `dy`,
+ * value zero or more) keeps its first line inside the svg: the cap height of that line at least
+ * FRAME_LABEL_EDGE_PAD below the svg's top edge. A wrapped label on a bar reaching the top of the
+ * axis would otherwise run off the top. `domain` is the ascending value domain, `plot` the frame's
+ * top margin and inner height; each callout's `lines` is its line count as drawn. Null when the
+ * current top already holds every label (so the axis is untouched), or when no top could (a label
+ * taller than the plot).
+ */
+export function barCalloutAxisTop(
+  callouts: Array<{ y: number; lines: number }>,
+  domain: [number, number],
+  plot: { top: number; innerHeight: number },
+  fontSize: number,
+): number | null {
+  const [lo, hi] = domain;
+  if (!(hi > lo) || !(plot.innerHeight > 0)) return null;
+  let need = hi;
+  for (const c of callouts) {
+    if (!(c.y >= 0) || c.y > hi) continue;
+    // Px from the point up to the top of the label's first line, plus the edge pad.
+    const rise = FRAME_LABEL_EDGE_PAD + BAR_CALLOUT_GAP_ABOVE + (c.lines - 1 + 0.71) * fontSize;
+    // The point must sit at least `rise` below the svg top: (top - y) / (top - lo) >= f.
+    const f = (rise - plot.top) / plot.innerHeight;
+    if (f <= 0) continue;
+    if (f >= 1) return null;
+    need = Math.max(need, (c.y - f * lo) / (1 - f));
+  }
+  return need > hi ? need : null;
+}

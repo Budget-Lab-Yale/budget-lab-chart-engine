@@ -6,7 +6,7 @@ import type { ChartSpec, PointCallout, ValueAffixes } from "../spec/types";
 import type { RenderHooks } from "../spec/hooks";
 import { resolveColumns, isPreBinned, SINGLE_SERIES_KEY, categoryOrderFor } from "../spec/columns";
 import type { ResolvedColumns } from "../spec/columns";
-import { resolveAnnotations, filterAnnotationsByFacet } from "../spec/annotations";
+import { resolveAnnotations, filterAnnotationsByFacet, substituteRowTokens } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
@@ -27,7 +27,8 @@ import {
   domainBounds,
   makeTickFormatter,
 } from "./scales";
-import { bandLabelMode } from "./axes";
+import { bandLabelMode, wrapToWidth } from "./axes";
+import { barCalloutAxisTop } from "./annotation-paint";
 import type { BandLabelMode } from "./axes";
 import { makeXAdapter, numericAxisDomain, drawnDateDomain, type SidewaysLeader } from "./x-adapter";
 import type { XAdapter, SharedXDomain } from "./x-adapter";
@@ -37,7 +38,7 @@ import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
 import { assemblePlot, withTickLabelHook, sidewaysLeaderDx, type ResolvedPointCallout } from "./assemble-plot";
-import { TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
+import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { type SeriesHatch } from "./hatch";
 import { rugAllowance } from "../spec/rug";
@@ -1167,7 +1168,7 @@ function assemblePaneResult(
   // Shared-mode small multiples: opts.yDomain is the ONE domain the orchestrator computed over
   // all in-scope rows. It overrides both the line auto-domain and the bar extent so every pane
   // shares one scale; ticks are computed against it.
-  const { domain: yDomain, ticks: yTicks } = computeYAxis(yForAxis, {
+  let { domain: yDomain, ticks: yTicks } = computeYAxis(yForAxis, {
     includeZero,
     domain: opts.yDomain ?? hardDomain,
     tickCount,
@@ -1268,6 +1269,37 @@ function assemblePaneResult(
       },
     };
   });
+
+  // A callout on a vertical bar chart grows up from a positive bar (assemblePlot, O31/D3); one on a
+  // bar reaching the top of the axis would run off the svg, so the axis top rises until every such
+  // label's first line is inside it (barCalloutAxisTop). Only where the top is the engine's own: not
+  // under a pinned `yAxisPolicy.max` or a shared small-multiples domain. Grouped bars draw no
+  // callouts, so they are left alone. The line count is the drawn label's, `maxWidth` wrap included;
+  // a `{value}` token is measured as written.
+  if (
+    (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) &&
+    !valueAxisIsX(spec) &&
+    spec.xAxisType === "categorical" &&
+    policy.max == null &&
+    opts.yDomain == null &&
+    height != null &&
+    yDomain[1] > yDomain[0]
+  ) {
+    const callouts = pointsForPlot
+      .filter((p) => p.dy == null && p.x != null && xOpts.markerToX({ x: p.x }) != null && Number.isFinite(p.y as number))
+      .map((p) => {
+        const text = substituteRowTokens(p.label, p.rowTokens ?? {});
+        const drawn = p.maxWidth != null ? wrapToWidth(text, p.maxWidth, TBL.size.annotation) : text;
+        return { y: p.y as number, lines: drawn.split("\n").length };
+      });
+    const plot = { top: TBL_MARGIN_TOP, innerHeight: height - TBL_MARGIN_TOP - xOpts.marginBottom };
+    // Nicing the raised top can move the floor too, so check again against the domain drawn.
+    for (let k = 0; k < 4 && callouts.length; k++) {
+      const top = barCalloutAxisTop(callouts, yDomain, plot, TBL.size.annotation);
+      if (top == null) break;
+      ({ domain: yDomain, ticks: yTicks } = computeYAxis([], { domain: [yDomain[0], top], tickCount }));
+    }
+  }
 
   // The resolved x-axis domain as a numeric span, for anything that maps px <-> data against the
   // DRAWN axis: annotation-label stagger geometry and point-callout connectors (assemblePlot), and
