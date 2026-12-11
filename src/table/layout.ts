@@ -192,19 +192,47 @@ export function wrapWithMarker(
   return all.length > maxLines ? clampWithEllipsis(all, maxLines, maxWidth - markW, measure) : all;
 }
 
-/** The corner label wrapped to `maxWidth`, its marker glued to the last word, or undefined when it
- *  draws on no more lines than its hard breaks give (it fits the stub). */
+/** The corner label wrapped inside a `stubWidth` column, or undefined when it stays on its lines.
+ *  It wraps only when, drawn from the cell's left padding, the label (and its marker) would run past
+ *  the column's right edge into the next column; one that only reaches into the right padding stays
+ *  as it is. It wraps to the cell's content width with the marker glued to the last word, and a word
+ *  wider than that breaks by characters, as the live corner's `overflow-wrap: anywhere` does. */
 function wrapCorner(
-  label: string, maxWidth: number, marker: string | undefined,
+  label: string, stubWidth: number, marker: string | undefined,
   measureText: LayoutOptions["measureText"], measure: (s: string) => number,
 ): string[] | undefined {
   if (!label) return undefined;
-  const avail = Math.max(1, maxWidth);
+  const markW = marker ? measureText(marker, HEADER_MARKER_SIZE, headerWeight) : 0;
+  if (markedWidth(label, markW, measure) <= stubWidth - padX / 2) return undefined;
+  const avail = Math.max(1, stubWidth - padX);
   const lines = marker
-    ? wrapWithMarker(label, measureText(marker, HEADER_MARKER_SIZE, headerWeight), avail, UNLIMITED_LINES, measure)
+    ? wrapWithMarker(label, markW, avail, UNLIMITED_LINES, measure)
     : wrapToLines(label, avail, UNLIMITED_LINES, measure);
   // Trimmed: a `\\` segment keeps the spaces around the break, which would indent its line.
-  return lines.length > breakLineCount(label) ? lines.map((l) => l.trim()) : undefined;
+  const trimmed = lines.map((l) => l.trim());
+  const broken = trimmed.flatMap((ln, i) => breakLongWord(ln, avail, i === trimmed.length - 1 ? markW : 0, measure));
+  return broken.length > breakLineCount(label) ? broken : undefined;
+}
+
+/** A line wider than `maxWidth` (an over-long word) split by characters into lines that fit, the
+ *  last leaving `tailW` px for a marker. A line with math stays whole: a character cut could split
+ *  a math delimiter. */
+function breakLongWord(line: string, maxWidth: number, tailW: number, measure: (s: string) => number): string[] {
+  if (measure(line) + tailW <= maxWidth || hasMath(line)) return [line];
+  const out: string[] = [];
+  let cur = "";
+  for (const ch of Array.from(line)) {
+    if (cur && measure(cur + ch) > maxWidth) { out.push(cur); cur = ch; } else cur += ch;
+  }
+  if (tailW > 0 && measure(cur) + tailW > maxWidth) {
+    // The marker follows the last piece: keep the longest tail that fits beside it.
+    const cs = Array.from(cur);
+    let k = cs.length - 1;
+    while (k > 0 && measure(cs.slice(k - 1).join("")) + tailW <= maxWidth) k--;
+    if (k > 0) { out.push(cs.slice(0, k).join("")); cur = cs.slice(k).join(""); }
+  }
+  out.push(cur);
+  return out;
 }
 
 /** Lines a string draws on when only its hard breaks split it (1 when it has none). */
@@ -640,7 +668,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // bottom-aligns with the leaf labels and spans every tier, so it grows the leaf tier only by what
   // the whole header cannot already hold. Its first line then sits no higher than a one-tier leaf
   // label's first line.
-  const cornerWrapped = opts.cornerWrap ? wrapCorner(model.stubHeader, stubWidth - padX, opts.cornerMarker, measureText, measureHeader) : undefined;
+  const cornerWrapped = opts.cornerWrap ? wrapCorner(model.stubHeader, stubWidth, opts.cornerMarker, measureText, measureHeader) : undefined;
   const cornerLines = cornerWrapped?.length ?? breakLineCount(model.stubHeader);
   if (cornerLines > 1) {
     const need = tierHeight + sublabelH + (cornerLines - 1) * headerLineHeight;

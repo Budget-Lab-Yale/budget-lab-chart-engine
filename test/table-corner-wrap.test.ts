@@ -7,7 +7,7 @@
 import { describe, it, expect } from "vitest";
 import { mountTable } from "../src/table/mount";
 import { buildTableModel } from "../src/table/model";
-import { layoutTable, layoutOptionsFromSpec, HEADER_LINE_HEIGHT } from "../src/table/layout";
+import { layoutTable, layoutOptionsFromSpec, HEADER_LINE_HEIGHT, HEADER_MARKER_SIZE } from "../src/table/layout";
 import { makeMeasureText } from "../src/table/measure";
 import { buildTableExportSvg, tableExportLayout } from "../src/embed/export-table-png";
 import { CHART_CSS } from "../src/embed/styles";
@@ -33,11 +33,13 @@ const layoutOf = (spec: TableSpec, rows: TidyRow[] = ROWS) =>
 function exportCorner(spec: TableSpec, rows: TidyRow[] = ROWS): { lines: string[]; marker: string | null } {
   const svg = buildTableExportSvg(spec, rows);
   const texts = [...svg.querySelectorAll(".tbl-table-header text")];
-  const corner = texts.find((t) => (t.textContent ?? "").startsWith("Employment") || (t.textContent ?? "").startsWith("Short"));
+  const start = String(spec.stub_header).slice(0, 4);
+  const corner = texts.find((t) => (t.textContent ?? "").startsWith(start));
   if (!corner) throw new Error("no corner text");
   const marker = corner.querySelector(".tbl-table-fn-marker")?.textContent ?? null;
   const lineSpans = [...corner.children].filter((c) => !c.classList.contains("tbl-table-fn-marker"));
-  const lines = lineSpans.length ? lineSpans.map((c) => c.textContent ?? "") : [corner.textContent ?? ""];
+  const own = [...corner.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("");
+  const lines = lineSpans.length ? lineSpans.map((c) => c.textContent ?? "") : [own];
   return { lines, marker };
 }
 
@@ -70,7 +72,7 @@ describe("D6: a long corner caption wraps in a set stub_width", () => {
     const corner = c.querySelector("thead th.tbl-table-stub-header")!;
     expect(corner.classList.contains("is-wrap")).toBe(true);
     expect(corner.textContent).toBe(HEADER);
-    expect(CHART_CSS).toMatch(/\.tbl-table thead th\.tbl-table-stub-header\.is-wrap \{\s*white-space: normal;\s*\}/);
+    expect(CHART_CSS).toMatch(/\.tbl-table thead th\.tbl-table-stub-header\.is-wrap \{\s*white-space: normal;\s*overflow-wrap: anywhere;\s*\}/);
   });
 
   it("a multi-pane table wraps each pane's corner, live and in the PNG", () => {
@@ -117,6 +119,66 @@ describe("D6: a long corner caption wraps in a set stub_width", () => {
     expect(lines.length).toBeGreaterThan(2);
     expect(lines[lines.length - 1]).toBe("(thousands of dollars)");
     for (const ln of lines) expect(ln).toBe(ln.trim());
+  });
+
+  it("the threshold: it wraps only when the label would run past the column's right edge, not into its right padding", () => {
+    const label = "Employment status and budget activity";
+    const w = headerW(label);
+    // Drawn from the 8 px left padding: up to stub_width - 8 the label stays on one line.
+    const fits: TableSpec = { ...BASE, stub_header: label, stub_width: Math.ceil(w) + 8 };
+    const crosses: TableSpec = { ...BASE, stub_header: label, stub_width: Math.ceil(w) + 7 };
+    expect(w).toBeGreaterThan(fits.stub_width! - 16); // it reaches into the right padding
+    expect(layoutOf(fits).cornerLines).toBeUndefined();
+    expect(exportCorner(fits).lines).toEqual([label]);
+    expect(layoutOf(crosses).cornerLines!.length).toBe(2);
+    const live = (s: TableSpec) => {
+      const c = document.createElement("div");
+      mountTable(c, { spec: s, rows: ROWS });
+      return c.querySelector("thead th.tbl-table-stub-header")!.classList.contains("is-wrap");
+    };
+    expect(live(fits)).toBe(false);
+    expect(live(crosses)).toBe(true);
+    // In the PNG, on a table wide enough not to be stretched to the frame (so the stub is drawn at
+    // stub_width), at the same threshold.
+    const wide = ["2016", "2017", "2018", "2019", "2020", "2021", "2022", "2023"].map((year) => ({ row: "Total", year, value: "1234567" })) as unknown as TidyRow[];
+    expect(tableExportLayout(buildTableModel(crosses, wide), crosses, measureText).stubWidth).toBe(crosses.stub_width);
+    expect(exportCorner(fits, wide).lines).toEqual([label]);
+    expect(exportCorner(crosses, wide).lines).toHaveLength(2);
+    // The marker counts: the same label with a marker crosses at the marker's width more.
+    const markW = measureText("1", HEADER_MARKER_SIZE, 700);
+    const marked = { ...BASE, stub_header: label, corner_footnote: "1", footnotes: { "1": "N." } };
+    expect(layoutOf({ ...marked, stub_width: Math.ceil(w + markW) + 8 }).cornerLines).toBeUndefined();
+    expect(layoutOf({ ...marked, stub_width: Math.ceil(w + markW) + 7 }).cornerLines).toHaveLength(2);
+  });
+
+  it("a word wider than the column breaks inside it, in the PNG and live", () => {
+    const word = "Supercalifragilisticexpialidocious";
+    const narrow: TableSpec = { ...BASE, stub_header: word, stub_width: 60 };
+    const lines = layoutOf(narrow).cornerLines!;
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join("")).toBe(word);
+    for (const ln of lines) expect(headerW(ln)).toBeLessThanOrEqual(60 - 16);
+    const layout = tableExportLayout(buildTableModel(narrow, ROWS), narrow, measureText);
+    const drawn = exportCorner(narrow).lines;
+    expect(drawn).toEqual(layout.cornerLines);
+    expect(drawn.join("")).toBe(word);
+    for (const ln of drawn) expect(headerW(ln)).toBeLessThanOrEqual(layout.stubWidth - 16);
+    // With a marker, the last piece leaves it room.
+    const markW = measureText("1", HEADER_MARKER_SIZE, 700);
+    const marked = layoutOf({ ...narrow, corner_footnote: "1", footnotes: { "1": "N." } }).cornerLines!;
+    expect(marked.join("")).toBe(word);
+    expect(headerW(marked[marked.length - 1]!) + markW).toBeLessThanOrEqual(60 - 16);
+    const c = document.createElement("div");
+    mountTable(c, { spec: narrow, rows: ROWS });
+    expect(c.querySelector("thead th.tbl-table-stub-header")!.classList.contains("is-wrap")).toBe(true);
+  });
+
+  it("without stub_width or stub_wrap the column widens to fit the label and its marker unwrapped", () => {
+    const marked: TableSpec = { ...BASE, corner_footnote: "1", footnotes: { "1": "N." } };
+    const layout = layoutOf(marked);
+    expect(layout.cornerLines).toBeUndefined();
+    expect(layout.stubWidth).toBeGreaterThanOrEqual(headerW(HEADER) + measureText("1", HEADER_MARKER_SIZE, 700) + 16);
+    expect(exportCorner(marked).lines).toEqual([HEADER]);
   });
 
   it("a corner that fits its stub_width is drawn as before (no cornerLines)", () => {

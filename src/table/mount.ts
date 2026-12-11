@@ -88,10 +88,10 @@ function showLogo(opts: MountTableOptions): boolean {
   return opts.screenChrome?.logo !== false && opts.spec.chrome?.logo !== false;
 }
 
-/** With a set `stub_width` the stub is not sized to the corner, so a longer corner label wraps
- *  inside it (styles.ts `th.tbl-table-stub-header.is-wrap`); the PNG wraps it in layoutTable. */
-function wrapCornerLive(table: HTMLTableElement, spec: TableSpec): void {
-  if (spec.stub_width != null) table.querySelector("thead th.tbl-table-stub-header")?.classList.add("is-wrap");
+/** The corner wraps live (styles.ts `th.tbl-table-stub-header.is-wrap`) exactly when the layout
+ *  wrapped it for the PNG (`cornerLines`: a set stub_width the label would run past). */
+function wrapCornerLive(table: HTMLTableElement, layout: TableLayout): void {
+  if (layout.cornerLines) table.querySelector("thead th.tbl-table-stub-header")?.classList.add("is-wrap");
 }
 
 /** Apply `headingLevel` to a card's title; returns the pane-title tag (`div` when unset). Throws on
@@ -640,7 +640,6 @@ function watchFit(doc: Document, card: HTMLElement, scrolls: HTMLElement[], spec
   return () => ro.disconnect();
 }
 
-/** Current group keys in a rendered region (read live so a re-render is always reflected). */
 /** The gap between a cell and its hover card, and the card's least distance from the viewport edge. */
 const CELL_TIP_GAP = 6;
 
@@ -737,6 +736,7 @@ function attachCellTips(card: HTMLElement, doc: Document): { hide: () => void; d
   };
 }
 
+/** Current group keys in a rendered region (read live so a re-render is always reflected). */
 function liveGroupKeys(region: HTMLElement): string[] {
   return Array.from(region.querySelectorAll("tr.tbl-table-group[data-group-key]")).map(
     (tr) => tr.getAttribute("data-group-key")!,
@@ -766,7 +766,8 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
   buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, showLogo(opts));
   applyHeadingLevel(card, opts.headingLevel);
   const prefix = notePrefix(doc);
-  const tips = attachCellTips(card, doc);
+  // Only a table with hover text listens for taps and focus.
+  const tips = spec.cell_hover_column ? attachCellTips(card, doc) : undefined;
   let disposed = false;
   const report = (phase: TableRenderCtx["phase"], rebuilt: boolean): void => {
     const table = canvasScroll.querySelector("table");
@@ -817,8 +818,8 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
     drawnLayout = layoutKey;
     const table = renderTableHtml(model, layout, doc, spec);
     captionTable(table, spec.title);
-    wrapCornerLive(table, spec);
-    tips.hide();
+    wrapCornerLive(table, layout);
+    tips?.hide();
     canvasScroll.replaceChildren(table);
     if (spec.collapsible && !collapseSeeded) {
       collapseSeeded = true;
@@ -919,7 +920,7 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
     disposed = true;
     ro?.disconnect();
     unwatchFit();
-    tips.dispose();
+    tips?.dispose();
     card.remove();
   };
 }
@@ -941,7 +942,8 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, showLogo(opts));
   const paneTitleTag = applyHeadingLevel(card, opts.headingLevel);
   const prefix = notePrefix(doc);
-  const tips = attachCellTips(card, doc);
+  // Only a table with hover text listens for taps and focus.
+  const tips = spec.cell_hover_column ? attachCellTips(card, doc) : undefined;
   // A pane's own notes take their pane's prefix, as two panes may number theirs alike.
   const panePrefix = (i: number): string => `${prefix}-p${i}`;
   let disposed = false;
@@ -1059,11 +1061,11 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     }
     drawnLayout = layoutKey;
     drawnPanes = laid.map((lp) => lp.layout);
-    tips.hide();
+    tips?.hide();
     laid.forEach((lp, i) => {
       const table = renderTableHtml(lp.model, lp.layout, doc, spec, { flexDataCols: true });
       captionTable(table, lp.title ? `${spec.title} \u2014 ${lp.title}` : spec.title);
-      wrapCornerLive(table, spec);
+      wrapCornerLive(table, lp.layout);
       paneScrolls[i]!.replaceChildren(table);
       const pc = paneCollapse[i]!;
       if (spec.collapsible) {
@@ -1147,7 +1149,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     disposed = true;
     ro?.disconnect();
     unwatchFit();
-    tips.dispose();
+    tips?.dispose();
     card.remove();
   };
 }

@@ -95,6 +95,43 @@ describe.skipIf(!HAS_BROWSER)("table notes B in Chromium", () => {
     }
   });
 
+  it("D6: a label that only reaches into the right padding stays on one line; an over-long word breaks inside the column", async () => {
+    // The published appendix-tax-base-interactions corner (revenue-potential-top-taxes): about 86 px
+    // of "An increase in…" in a 96 px column ends inside the cell, so it does not move.
+    const base: TableSpec = {
+      title: "T", data: "inline", stub: [{ label: "row" }], header: ["year"], value: "value",
+      stub_width: 96, stub_wrap: true, column_width: 104, column_wrap: true,
+    };
+    const probe = async (stub_header: string) => {
+      const spec = { ...base, stub_header };
+      const page = await open(spec, CORNER_ROWS, true);
+      try {
+        return await page.evaluate((label) => {
+          const th = document.querySelector<HTMLElement>("#t thead th.tbl-table-stub-header")!;
+          const range = document.createRange();
+          range.selectNodeContents(th);
+          const lineTops = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+          const corner = [...document.querySelectorAll<SVGTextElement>("body > svg .tbl-table-header text")]
+            .find((t) => (t.textContent ?? "").startsWith(label.slice(0, 4)))!;
+          return {
+            wrapClass: th.classList.contains("is-wrap"), lineTops,
+            textRight: range.getBoundingClientRect().right, cellRight: th.getBoundingClientRect().right,
+            pngLines: corner.querySelectorAll("tspan").length || 1,
+          };
+        }, stub_header);
+      } finally {
+        await page.close();
+      }
+    };
+    const archive = await probe("An increase in\u2026");
+    expect(archive).toMatchObject({ wrapClass: false, lineTops: 1, pngLines: 1 });
+    const long = await probe("Supercalifragilisticexpialidocious");
+    expect(long.wrapClass).toBe(true);
+    expect(long.lineTops).toBeGreaterThan(1);
+    expect(long.textRight).toBeLessThanOrEqual(long.cellRight);
+    expect(long.pngLines).toBeGreaterThan(1);
+  });
+
   it("the cell hover card opens on keyboard focus and on a tap, at the cell, and closes on Escape and a tap elsewhere", async () => {
     const page = await open(TIP_SPEC, TIP_ROWS, false);
     const sel = '#t tbody tr[data-row="Total"] td[data-col="FY2023"]';

@@ -3,7 +3,7 @@
 // (mount.ts attachCellTips), one at a time, and closes on a tap elsewhere, Escape, or blur. A mouse
 // press does not open it (the mouse has the native title). Live only: the PNG draws no hover text.
 // Chromium evidence (look and position) is in table-notes-b.browser.test.ts.
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { mountTable } from "../src/table/mount";
 import { buildTableExportSvg } from "../src/embed/export-table-png";
 import type { TableSpec } from "../src/spec/table-types";
@@ -120,6 +120,20 @@ describe("cell hover card on tap and keyboard focus", () => {
     expect(tips()).toHaveLength(1);
     teardowns.shift()!();
     expect(tips()).toHaveLength(0);
+  });
+
+  it("a table without cell_hover_column adds no listeners", () => {
+    const spy = vi.spyOn(document, "addEventListener");
+    try {
+      const { cell_hover_column: _omit, ...plain } = SPEC;
+      mount(plain);
+      expect(spy.mock.calls.filter(([type]) => type === "pointerdown" || type === "keydown")).toHaveLength(0);
+      spy.mockClear();
+      mount();
+      expect(spy.mock.calls.filter(([type]) => type === "pointerdown" || type === "keydown")).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("the PNG export draws no hover text", () => {
