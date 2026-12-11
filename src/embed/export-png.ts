@@ -1147,12 +1147,12 @@ function buildStatemapExportSvg(
   let cursor = composeTopChrome(document, root, { title, subtitle: spec.subtitle ?? "", width: FW, logoRow, topPad: frame?.logoTop });
 
   const drawnRows = filterRowsBySelections(spec, rows, selections ?? {});
-  const { svg, model } = drawStatemap(spec, drawnRows, { width: innerW, medium: "svg", hooks, phase: "export" });
+  const { svg, model } = drawStatemap(spec, drawnRows, { width: innerW, medium: "svg", hooks, phase: "export", selections });
   // Its first row's baseline where a chart's top legend puts its first (drawLegend), and the map
   // the same distance below its last row as a chart's plot sits below its legend.
   if (spec.legend !== false) {
     const legend = scaleLegendSvg(model.scale, model.legendFormat, {
-      maxWidth: innerW, ...(model.hasNoData ? { noData: NO_DATA_LABEL } : {}),
+      maxWidth: innerW, decimals: model.legendDecimals, ...(model.hasNoData ? { noData: NO_DATA_LABEL } : {}),
     });
     const LEGEND_BASELINE = 14;
     const legendTop = cursor + 26 - LEGEND_BASELINE;

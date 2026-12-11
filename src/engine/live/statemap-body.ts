@@ -35,7 +35,7 @@ export function createStatemapBody(shell: CardShell, opts: MountOptions): LiveBo
       // The title selectors with `column` keep the rows of the year (or view) shown; the scale's
       // breaks come from those rows alone.
       built = drawStatemap(spec, filterRowsBySelections(spec, rows, selections), {
-        width, medium: "html", hooks: opts.hooks, document: doc,
+        width, medium: "html", hooks: opts.hooks, document: doc, selections,
       });
     } catch (e) {
       life.failDraw(canvas, e, () => legendSlot.replaceChildren());
@@ -51,7 +51,7 @@ export function createStatemapBody(shell: CardShell, opts: MountOptions): LiveBo
     if (spec.legend === false) legendSlot.replaceChildren();
     else {
       legendSlot.replaceChildren(scaleLegendHtml(model.scale, model.legendFormat, {
-        doc, ...(model.hasNoData ? { noData: NO_DATA_LABEL } : {}),
+        doc, decimals: model.legendDecimals, ...(model.hasNoData ? { noData: NO_DATA_LABEL } : {}),
       }));
     }
     life.addDetach(attachStatemapHover(svg, {

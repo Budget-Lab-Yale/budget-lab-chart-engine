@@ -67,6 +67,20 @@ describe.skipIf(!HAS_BROWSER)("live state map in Chromium", () => {
     expect((await card()).shown).toBe(false);
   });
 
+  it("a click does not hold the card after the pointer leaves; keyboard focus shows again when it does", async () => {
+    await page.click(state("CA"));
+    expect(await active()).toBe("CA");
+    await page.mouse.move(5, 5);
+    expect((await card()).shown).toBe(false);
+    await page.focus(state("WA"));
+    await page.hover(state("OR"));
+    expect((await card()).text).toContain("Oregon");
+    await page.mouse.move(5, 5);
+    expect(await card()).toEqual({ shown: true, text: expect.stringContaining("Washington") });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect((await card()).shown).toBe(false);
+  });
+
   it("a pointer on a no-data state shows No data and its note; leaving hides the card", async () => {
     await page.hover(state("DC"));
     const c = await card();

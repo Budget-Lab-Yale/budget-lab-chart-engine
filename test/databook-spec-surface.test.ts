@@ -115,10 +115,16 @@ describe("v1.23 spec surface", () => {
     expect(bad({ controls: [{ kind: "menu", id: "has space", label: "M", options: [{ id: "a", label: "A" }] }] }).join("\n")).toMatch(/pattern/);
     expect(bad({ controls: [{ kind: "menu", id: "m", label: "M", options: [{ id: "a", label: "A", patch: { title: "x" } }] }] }).join("\n")).toMatch(/unknown property "title"/);
     expect(bad({ annotation_toggles: [{ id: "t" }] }).join("\n")).toMatch(/missing required property "label"/);
-    expect(bad({ color_scale: { classes: 8 } })).not.toEqual([]);
-    expect(bad({ color_scale: { hue: "teal" } })).not.toEqual([]);
+    // The colour scale's shape checks run on a statemap, where color_scale is valid: off one it is
+    // rejected anyway, and the check could not fail.
+    const badMap = (patch: Record<string, unknown>): string[] => validateSpec({ ...MAP_SPEC, ...patch }).errors;
+    expect(validateSpec(MAP_SPEC).errors).toEqual([]);
+    expect(badMap({ color_scale: { classes: 8 } }).join("\n")).toMatch(/classes/);
+    expect(badMap({ color_scale: { hue: "teal" } }).join("\n")).toMatch(/hue/);
     expect(bad({ chrome: { logo: "no" } })).not.toEqual([]);
-    expect(bad({ controls: [{ kind: "menu", id: "m", label: "M", options: [{ id: "a", label: "A", patch: { color_scale: { classes: 2 } } }] }] })).not.toEqual([]);
+    const menu = (patch: Record<string, unknown>) => ({ controls: [{ kind: "menu", id: "m", label: "M", options: [{ id: "a", label: "A", patch }] }] });
+    expect(badMap(menu({ color_scale: { classes: 3 } }))).toEqual([]);
+    expect(badMap(menu({ color_scale: { classes: 2 } })).join("\n")).toMatch(/classes/);
     expect(validateSpec({ ...MAP_SPEC, map: { labels: [{ pick: "highest" }, { pick: "highest" }, { pick: "lowest" }, { pick: "lowest" }] } }).errors.join("\n")).toMatch(/must NOT have more than 3 items/);
   });
 

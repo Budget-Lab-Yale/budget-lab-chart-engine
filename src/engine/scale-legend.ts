@@ -40,8 +40,9 @@ const BAR_Y = (ROW_H - BAR_H) / 2;
 const BAR_LABEL_BASELINE = BAR_Y + BAR_H + FONT_PX;
 const BAR_BLOCK_H = BAR_LABEL_BASELINE + 4;
 
-/** The no-data swatch's dash: short enough to read as dashed on a 14px box. */
-const NO_DATA_DASH = "2 2";
+/** The no-data dash: short enough to read as dashed on a 14px box. A state map's no-data tile takes
+ *  the same (marks/statemap.ts), so the swatch keys the tile. */
+export const NO_DATA_DASH = "2 2";
 
 /** How many decimals past the base precision the legend may add to tell two labels apart. */
 const MAX_EXTRA_DECIMALS = 3;

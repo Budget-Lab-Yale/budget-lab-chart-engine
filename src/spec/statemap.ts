@@ -34,26 +34,51 @@ export function statemapValue(cell: string): number | null {
 }
 
 /** The top-level fields a statemap reads. Every other field is a validation error on a statemap
- *  (validateStatemap), a field added to the schema later included, so none is accepted and ignored.
- *  `xAxisType` is accepted (and ignored): a statemap may omit it. Inside `chrome`, only `tooltip`
- *  and `logo`. */
+ *  (statemapGateErrors), a field added to the schema later included, so none is accepted and
+ *  ignored. `xAxisType` is accepted (and ignored): a statemap may omit it. Inside `chrome`, only
+ *  `tooltip` and `logo`; of `value_format`, only `decimals` (the legend's precision); of
+ *  `controls`, only menus. */
 export const STATEMAP_FIELDS: ReadonlySet<string> = new Set([
   "chartType", "title", "title_selectors", "subtitle", "note", "source", "data", "tags", "xAxisType",
   "map", "color_scale", "legend", "chrome", "controls",
-  "value_prefix", "value_suffix", "thousands_separator",
+  "value_prefix", "value_suffix", "value_format", "thousands_separator",
   "tooltip_decimals", "tooltip_value_words", "tooltip_text_column",
 ]);
 const STATEMAP_CHROME: ReadonlySet<string> = new Set(["tooltip", "logo"]);
+
+/** The statemap gate (validate.ts SPEC_GATES): on a statemap, every field it does not read, every
+ *  `chrome` key but `tooltip` and `logo`, `value_format.prefix` / `.suffix` (a statemap takes
+ *  `value_prefix` / `value_suffix`) and every control but a menu. A failing gate ends validation,
+ *  so these are a statemap's first errors rather than another rule's reading of the same field.
+ *  None off a statemap. */
+export function statemapGateErrors(spec: ChartSpec): string[] {
+  if (spec.chartType !== "statemap") return [];
+  const errors: string[] = [];
+  for (const f of Object.keys(spec)) {
+    if (!STATEMAP_FIELDS.has(f)) errors.push(`${f} is not supported on chartType "statemap"`);
+  }
+  for (const k of Object.keys(spec.chrome ?? {})) {
+    if (!STATEMAP_CHROME.has(k)) errors.push(`chrome.${k} is not supported on chartType "statemap"`);
+  }
+  for (const k of ["prefix", "suffix"] as const) {
+    if (spec.value_format?.[k] != null) {
+      errors.push(`value_format.${k} is not supported on chartType "statemap": use value_${k}`);
+    }
+  }
+  (spec.controls ?? []).forEach((c, i) => {
+    if (c.kind !== "menu") errors.push(`controls[${i}]: a "${c.kind}" control is not supported on chartType "statemap" (only "menu")`);
+  });
+  return errors;
+}
 
 /** Cross-field rules for `map` and `chartType: statemap`, run by validateSpec after the schema
  *  check. Every error, in order; none when the spec passes.
  *
  *  Off a statemap: the `map` block, a top-level `color_scale` and a menu option's
  *  `patch.color_scale` are errors (only a statemap draws a colour scale). Each is a v1.23 field, so
- *  no earlier spec changes validity. On a statemap: a field outside STATEMAP_FIELDS (or a `chrome`
- *  key but `tooltip` and `logo`), and a `map.labels` entry whose `state` names none of the 50 states
- *  or DC, as a data row's key does. (`map.labels` holds at most 3 entries: the schema's
- *  `maxItems`.) */
+ *  no earlier spec changes validity. On a statemap (past statemapGateErrors): a `map.labels` entry
+ *  whose `state` names none of the 50 states or DC, as a data row's key does. (`map.labels` holds at
+ *  most 3 entries: the schema's `maxItems`.) */
 export function validateStatemap(spec: ChartSpec): string[] {
   const errors: string[] = [];
   if (spec.chartType !== "statemap") {
@@ -69,12 +94,6 @@ export function validateStatemap(spec: ChartSpec): string[] {
     });
     return errors;
   }
-  for (const f of Object.keys(spec)) {
-    if (!STATEMAP_FIELDS.has(f)) errors.push(`${f} is not supported on chartType "statemap"`);
-  }
-  for (const k of Object.keys(spec.chrome ?? {})) {
-    if (!STATEMAP_CHROME.has(k)) errors.push(`chrome.${k} is not supported on chartType "statemap"`);
-  }
   (spec.map?.labels ?? []).forEach((label, i) => {
     if (!("state" in label)) return;
     if (matchState(label.state) == null) {
@@ -89,9 +108,11 @@ export function validateStatemap(spec: ChartSpec): string[] {
 /** A statemap's data rules (validateChartData's statemap branch):
  *  1. The state and value columns exist (`map.columns.state` / `.value`, defaults `state` and
  *     `value`), and the note column when `map.columns.note` names one.
- *  2. No state has two rows among the rows one selection draws (every combination of the filtering
- *     title selectors' options; the whole data without one): a map draws one value per state. Rows
- *     whose key names no state (Puerto Rico, "United States") are not drawn and never conflict. */
+ *  2. No state has two rows among the rows one view draws: every combination of the filtering
+ *     title selectors' options and of the options of each menu control with a `column` (which keeps
+ *     the rows whose cell is the option's `column_value`, else its `id`); the whole data without
+ *     either. A map draws one value per state. Rows whose key names no state (Puerto Rico, "United
+ *     States") are not drawn and never conflict. */
 export function statemapDataErrors(spec: ChartSpec, rows: TidyRow[], columns: ReadonlySet<string>): string[] {
   const cols = statemapColumns(spec);
   const roles: Array<[string, string | null]> = [["state", cols.state], ["value", cols.value], ["note", cols.note]];
@@ -105,11 +126,23 @@ export function statemapDataErrors(spec: ChartSpec, rows: TidyRow[], columns: Re
   const index = new Map<TidyRow, number>(rows.map((r, i) => [r, i]));
   const errors: string[] = [];
   const reported = new Set<string>();
-  // No filtering selector: one selection, the whole data.
+  // No filtering selector: one selection, the whole data. Each menu with a column multiplies it.
   const all = [...filteringSelections(spec)];
-  for (const selections of all.length ? all : [{}]) {
+  let views: Array<{ selections: Record<string, string>; menus: Array<[string, string, string]> }> =
+    (all.length ? all : [{}]).map((selections) => ({ selections, menus: [] }));
+  for (const c of spec.controls ?? []) {
+    if (c.kind !== "menu" || c.column == null) continue;
+    const column = c.column;
+    views = views.flatMap((v) => c.options.map((o) => ({
+      selections: v.selections,
+      menus: [...v.menus, [c.id, column, o.column_value ?? o.id] as [string, string, string]],
+    })));
+  }
+  for (const { selections, menus } of views) {
     const seen = new Map<string, TidyRow>();
-    for (const row of filterRowsBySelections(spec, rows, selections)) {
+    const kept = filterRowsBySelections(spec, rows, selections)
+      .filter((r) => menus.every(([, column, value]) => cellOf(r, column) === value));
+    for (const row of kept) {
       const state = matchState(cellOf(row, cols.state));
       if (!state) continue;
       const first = seen.get(state.abbr);
@@ -122,9 +155,11 @@ export function statemapDataErrors(spec: ChartSpec, rows: TidyRow[], columns: Re
       const key = `${a}:${b}`;
       if (reported.has(key)) continue;
       reported.add(key);
-      const named = Object.keys(selections).length
-        ? ` under ${Object.entries(selections).map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(", ")}`
-        : "";
+      const parts = [
+        ...Object.entries(selections).map(([k, v]) => `${k} ${JSON.stringify(v)}`),
+        ...menus.map(([id, , value]) => `${id} ${JSON.stringify(value)}`),
+      ];
+      const named = parts.length ? ` under ${parts.join(", ")}` : "";
       errors.push(
         `rows ${a} and ${b} both name ${state.name} (${JSON.stringify(cellOf(first, cols.state))}, ${JSON.stringify(cellOf(row, cols.state))})${named} — a map draws one row per state`,
       );

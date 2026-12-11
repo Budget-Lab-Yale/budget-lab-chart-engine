@@ -16,6 +16,7 @@ import { STATEMAP_NOT_A_PANE } from "../src/engine/pane";
 import { formatValue } from "../src/engine/live/hover-options";
 import type { ChartSpec } from "../src/spec/types";
 import type { HoverCtx, TooltipHookCtx } from "../src/spec/hooks";
+import { NO_DATA_DASH as LEGEND_DASH } from "../src/engine/scale-legend";
 import type { TidyRow } from "../src/data/index";
 
 afterEach(() => {
@@ -101,6 +102,29 @@ describe("statemap validation", () => {
     expect(validateSpec(read).errors).toEqual([]);
   });
 
+  it("the statemap gate reports first and alone: x_ticks on a statemap names the field, not an x-axis rule", () => {
+    expect(validateSpec({ ...PLAIN, x_ticks: [2000, 2010] } as ChartSpec)).toEqual({
+      valid: false, errors: [`x_ticks is not supported on chartType "statemap"`],
+    });
+  });
+
+  it("a statemap takes menu controls only, and value_format.decimals only", () => {
+    const controls = [
+      { kind: "menu", id: "units", label: "Units", options: [{ id: "a", label: "A" }] },
+      { kind: "series", id: "picks", label: "Series", default: ["A"] },
+      { kind: "range", id: "years", label: "Years" },
+    ];
+    expect(validateSpec({ ...PLAIN, controls } as ChartSpec).errors).toEqual([
+      `controls[1]: a "series" control is not supported on chartType "statemap" (only "menu")`,
+      `controls[2]: a "range" control is not supported on chartType "statemap" (only "menu")`,
+    ]);
+    expect(validateSpec({ ...PLAIN, value_format: { decimals: 1 } } as ChartSpec).errors).toEqual([]);
+    expect(validateSpec({ ...PLAIN, value_format: { decimals: 1, prefix: "$", suffix: "%" } } as ChartSpec).errors).toEqual([
+      `value_format.prefix is not supported on chartType "statemap": use value_prefix`,
+      `value_format.suffix is not supported on chartType "statemap": use value_suffix`,
+    ]);
+  });
+
   it("map.labels: at most 3, and a label's state must name a state", () => {
     const labels = (l: unknown[]) => validateSpec({ ...PLAIN, map: { labels: l } } as ChartSpec).errors;
     expect(labels([{ pick: "highest" }, { pick: "lowest" }, { pick: "highest" }, { pick: "lowest" }]).join("\n")).toMatch(/must NOT have more than 3 items/);
@@ -134,6 +158,20 @@ describe("statemap validation", () => {
     ]);
     // Without a selector every row is drawn at once.
     expect(validateChart(PLAIN, RETURNS).errors[0]).toMatch(/^rows 1 and 2 both name Alabama/);
+  });
+
+  it("a menu with a column checks duplicates per option, by its column_value or id", () => {
+    const rows = RETURNS.filter((r) => r.year === "2023").flatMap((r) => [
+      { ...r, units: "count" }, { ...r, units: "share", value: "1" },
+    ]) as unknown as TidyRow[];
+    const menu = { kind: "menu", id: "show", label: "Show", column: "units", options: [{ id: "count", label: "Count" }, { id: "pct", label: "Share", column_value: "share" }] };
+    expect(validateChart({ ...PLAIN, controls: [menu] } as ChartSpec, rows).errors).toEqual([]);
+    // Without the menu every state has two rows.
+    expect(validateChart(PLAIN, rows).errors[0]).toMatch(/^rows 1 and 2 both name Alabama/);
+    const dup = [...rows, { year: "2023", state: "TX", value: "9", note: "", units: "share" }] as unknown as TidyRow[];
+    expect(validateChart({ ...PLAIN, controls: [menu] } as ChartSpec, dup).errors).toEqual([
+      `rows 88 and 103 both name Texas ("Texas", "TX") under show "share" — a map draws one row per state`,
+    ]);
   });
 
   it("a filtering selector's options must match the data", () => {
@@ -238,6 +276,7 @@ describe("statemap tiles", () => {
       { year: "2023", state: "Ohio", value: "(D)", note: "Not shown to avoid disclosure." },
     ] as unknown as TidyRow[];
     const svg = renderStatemap(PLAIN, rows, { width: 720, medium: "html" });
+    expect(NO_DATA_DASH).toBe(LEGEND_DASH);
     for (const abbr of ["TX", "OH", "UT"]) {
       const t = tileOf(svg, abbr);
       expect(t.getAttribute("fill"), abbr).toBe("#F6F7F9");
@@ -278,6 +317,16 @@ describe("statemap live card", () => {
     expect(labels).toHaveLength(5);
     for (const l of labels) expect(l).toMatch(/^(Under \$[\d,]+|\$[\d,]+ – \$[\d,]+|\$[\d,]+ and over)$/);
     expect(labels.join(" ")).toContain(",");
+  });
+
+  it("value_format.decimals sets the legend's places, live and in the export", () => {
+    const spec = { ...MAP, value_format: { decimals: 1 } } as ChartSpec;
+    const host = mount(spec, RETURNS);
+    const labels = legendLabels(host);
+    for (const l of labels) expect(l).toMatch(/^(Under \d+\.\d|\d+\.\d – \d+\.\d|\d+\.\d and over)$/);
+    const model = statemapModel(spec, year("2023"));
+    expect(labels).toEqual(scaleLegendLabels(model.scale, model.legendFormat, { decimals: 1 }));
+    expect([...buildExportSvg(spec, RETURNS).querySelectorAll("g.tbl-scale-legend > text")].map((t) => t.textContent)).toEqual(labels);
   });
 
   it("legend: false draws no legend, live or in the export", () => {
@@ -326,6 +375,26 @@ describe("statemap live card", () => {
     leave(ca);
     expect(cardShown()).toBe(false);
     expect(liveSvg(host).querySelector("rect.statemap-ring")).toBeNull();
+  });
+
+  it("hover values and tile labels group thousands under thousands_separator", () => {
+    const host = mount({ ...MAP, value_prefix: "$", thousands_separator: true, tooltip_decimals: 0 } as ChartSpec, RETURNS);
+    const tx = US_STATES.findIndex((s) => s.abbr === "TX");
+    const want = `$${value2023(tx).toLocaleString("en-US")}`;
+    expect(want).toContain(",");
+    const g = liveSvg(host).querySelector('g[data-state="TX"]')!;
+    expect(g.getAttribute("aria-label")).toBe(`Texas: ${want}`);
+    enter(g);
+    expect(tip()!.querySelector(".tbl-tooltip-value")!.textContent).toBe(want);
+  });
+
+  it("the map's label is the title as shown, and follows the year selector", () => {
+    const host = mount(MAP, RETURNS);
+    expect(liveSvg(host).getAttribute("aria-label")).toBe("Returns filed by state, 2023");
+    host.querySelector<HTMLLIElement>('ul.inline-select-popover li[data-id="2022"]')!.click();
+    expect(liveSvg(host).getAttribute("aria-label")).toBe("Returns filed by state, 2022");
+    expect(buildExportSvg(MAP, RETURNS, { selections: { year: "2022" } }).querySelector("svg.tbl-statemap")!.getAttribute("aria-label"))
+      .toBe("Returns filed by state, 2022");
   });
 
   it("hover on a no-data state shows No data and its note", () => {
@@ -396,6 +465,49 @@ describe("statemap live card", () => {
     expect(document.activeElement?.getAttribute("data-state")).toBe("NV");
     (document.activeElement as SVGGElement).blur();
     expect(cardShown()).toBe(false);
+  });
+
+  it("pointer and keyboard focus: the pointed state wins, and leaving it shows the focused one again", () => {
+    const seen: Array<HoverCtx | null> = [];
+    const host = mount(MAP, RETURNS, { onHover: (c: HoverCtx | null) => seen.push(c) });
+    const svg = liveSvg(host);
+    const wa = svg.querySelector<SVGGElement>('g[data-state="WA"]')!;
+    const or = svg.querySelector<SVGGElement>('g[data-state="OR"]')!;
+    const ringAt = () => svg.querySelectorAll("rect.statemap-ring").length === 1
+      ? Number(svg.querySelector("rect.statemap-ring")!.getAttribute("x")) - 1 : null;
+    wa.focus(); // Tab: no pointer press
+    enter(or);
+    expect(tip()!.querySelector(".tbl-tooltip-head")!.textContent).toBe("Oregon");
+    expect(ringAt()).toBe(Number(tileOf(svg, "OR").getAttribute("x")));
+    leave(or);
+    expect(cardShown()).toBe(true);
+    expect(tip()!.querySelector(".tbl-tooltip-head")!.textContent).toBe("Washington");
+    expect(ringAt()).toBe(Number(tileOf(svg, "WA").getAttribute("x")));
+    expect(seen.map((c) => c?.kind === "statemap" ? c.state : null)).toEqual(["WA", "OR", "WA"]);
+    wa.blur();
+    expect(cardShown()).toBe(false);
+    expect(seen.at(-1)).toBeNull();
+  });
+
+  it("a clicked state does not keep the card once the pointer leaves", () => {
+    const seen: Array<HoverCtx | null> = [];
+    const host = mount(MAP, RETURNS, { onHover: (c: HoverCtx | null) => seen.push(c) });
+    const svg = liveSvg(host);
+    const ca = svg.querySelector<SVGGElement>('g[data-state="CA"]')!;
+    enter(ca);
+    ca.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    ca.focus();
+    ca.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    expect(document.activeElement).toBe(ca);
+    leave(ca);
+    expect(cardShown()).toBe(false);
+    expect(svg.querySelector("rect.statemap-ring")).toBeNull();
+    expect(seen.at(-1)).toBeNull();
+    // An arrow key from the clicked state is keyboard focus: its neighbour holds the card.
+    ca.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    expect(document.activeElement?.getAttribute("data-state")).toBe("UT");
+    expect(cardShown()).toBe(true);
+    expect(seen.at(-1)).toMatchObject({ kind: "statemap", state: "UT" });
   });
 
   it("neighbours: the nearest tile that way, preferring the same row or column", () => {

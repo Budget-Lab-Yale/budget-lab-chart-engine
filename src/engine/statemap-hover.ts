@@ -1,10 +1,12 @@
-// State map hover and keyboard, live only. Pointing at a state, or focusing it (Tab, or an arrow key
-// from a focused neighbour), draws a 2px navy ring around its tile and shows the shared tooltip card:
-// the state's name, its value line (the `tooltip_text_column` cell, else the value with its affixes,
-// in words under `tooltip_value_words`, else "No data"), and its note below a divider. Leaving or
-// blurring restores the static render exactly, so a redraw (or the PNG export, which re-renders
-// from the spec) never sees hover state. The card lives outside the svg, so the returned detach
-// hides it on every redraw and on unmount.
+// State map hover and keyboard, live only. Pointing at a state, or focusing it from the keyboard (Tab,
+// or an arrow key from a focused neighbour), draws a 2px navy ring around its tile and shows the
+// shared tooltip card. The pointer wins while it is on a state; when it leaves, the keyboard-focused
+// state (if any) shows again. The card holds the state's name, its value line ("No data", else the
+// `tooltip_text_column` cell, else the value with its affixes, in words under
+// `tooltip_value_words`), and its note below a divider. With neither pointer nor keyboard focus on a
+// state the static render is restored exactly, so a redraw (or the PNG export, which re-renders from
+// the spec) never sees hover state. The card lives outside the svg, so the returned detach hides it
+// on every redraw and on unmount.
 import { escapeHtml } from "./util";
 import { getSharedTooltip, tooltipOwnership, listen, type HoverDetach } from "./crosshair";
 import { STATEMAP_RING, STATEMAP_STATE_CLASS, STATEMAP_TILE_CLASS, type StatemapStateInfo } from "./marks/statemap";
@@ -68,8 +70,8 @@ export function attachStatemapHover(
     states: readonly StatemapStateInfo[];
     showTooltip: boolean;
     tooltipContainer?: HTMLElement;
-    /** Fires with the state and its value when the pointer enters it or it takes focus, and with
-     *  `null` when that ends or the detach ends it. Ahead of the `showTooltip` gate. */
+    /** Fires with each state the map shows (see the pointer/focus rule below), and with `null` when
+     *  it shows none any more or the detach ends it. Ahead of the `showTooltip` gate. */
     onHover?: (ctx: StatemapHoverCtx | null) => void;
   } & StatemapCardHooks,
 ): HoverDetach {
@@ -84,6 +86,12 @@ export function attachStatemapHover(
   let ring: SVGRectElement | null = null;
   let active: string | null = null;
   let detached = false; // set by the detach; a host callback mid-show may run it
+  // What the map shows: the state under the pointer, else the state with keyboard focus. Focus a
+  // pointer press gave (a click) is not keyboard focus: the press sets `pressing` until it ends, so
+  // the focus it causes is not recorded, and the card goes with the pointer.
+  let pointed: StatemapStateInfo | null = null;
+  let keyFocus: StatemapStateInfo | null = null;
+  let pressing = false;
 
   const clear = (): void => {
     ring?.remove();
@@ -146,22 +154,53 @@ export function attachStatemapHover(
     at();
   };
 
+  const atTile = (g: SVGGElement) => (): void => {
+    const box = g.getBoundingClientRect();
+    placeAt(box.right, box.bottom, box);
+  };
+  /** Show what the pointer and keyboard focus leave: the pointed state, at `at` (the pointer), else
+   *  the keyboard-focused one, at its tile; nothing when neither. */
+  const update = (at?: () => void): void => {
+    const s = pointed ?? keyFocus;
+    if (!s) {
+      hide();
+      return;
+    }
+    const g = groupOf.get(s.abbr)!;
+    // The pointed state keeps its card where the pointer put it unless the pointer moved it.
+    show(s, g, at ?? (s === pointed ? () => {} : atTile(g)));
+  };
+
+  // A press ends wherever the pointer is released, on the map or off it.
+  const released = (): void => { pressing = false; };
+  unlisteners.push(listen(doc, { pointerup: released, pointercancel: released }));
+
   for (const g of groups) {
     const s = byAbbr.get(g.getAttribute("data-state") ?? "");
     if (!s) continue;
     // The ring marks focus; the browser's own outline would draw around the group's bounding box.
     g.style.outline = "none";
-    const atPointer = (evt: PointerEvent) => (): void => placeAt(evt.clientX, evt.clientY);
-    const atTile = (): void => {
-      const box = g.getBoundingClientRect();
-      placeAt(box.right, box.bottom, box);
-    };
     unlisteners.push(listen(g, {
-      pointerenter: ((evt: PointerEvent) => show(s, g, atPointer(evt))) as EventListener,
-      pointermove: ((evt: PointerEvent) => { if (active === s.abbr) placeAt(evt.clientX, evt.clientY); }) as EventListener,
-      pointerleave: () => { if (doc.activeElement !== g) hide(); },
-      focus: () => show(s, g, atTile),
-      blur: hide,
+      pointerenter: ((evt: PointerEvent) => {
+        pointed = s;
+        update(() => placeAt(evt.clientX, evt.clientY));
+      }) as EventListener,
+      pointermove: ((evt: PointerEvent) => { if (pointed === s) placeAt(evt.clientX, evt.clientY); }) as EventListener,
+      pointerleave: () => {
+        if (pointed !== s) return;
+        pointed = null;
+        update();
+      },
+      pointerdown: () => { pressing = true; },
+      focus: () => {
+        keyFocus = pressing ? null : s;
+        pressing = false;
+        update();
+      },
+      blur: () => {
+        if (keyFocus === s) keyFocus = null;
+        update();
+      },
       keydown: ((evt: KeyboardEvent) => {
         const next = statemapNeighbour(opts.states, s, evt.key);
         if (!ARROWS[evt.key]) return;

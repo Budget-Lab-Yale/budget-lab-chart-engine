@@ -41,7 +41,7 @@ import { ownValue } from "./own-key";
 import { GROUP_KEY_PATTERN } from "./series-groups";
 import { filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "./title";
 import { validateColorScale } from "./color-scale-spec";
-import { validateStatemap, statemapDataErrors, statemapColumns } from "./statemap";
+import { validateStatemap, statemapDataErrors, statemapColumns, statemapGateErrors } from "./statemap";
 import { validateAnnotationToggles } from "./annotation-toggles";
 import { validateControls } from "./controls";
 import { tooltipTextColumnSpecErrors, tooltipTextColumnDataErrors } from "./hover-text";
@@ -1300,8 +1300,8 @@ const single =
  *  honour, and every rule below would only re-describe that same field with a less specific message
  *  (e.g. tooltip_x_format's axis check). The treemap gate goes before the timeline's so a treemap
  *  carrying a timeline-only column or the timeline block reports as unsupported on a treemap, not as
- *  "only valid on a timeline". */
-const SPEC_GATES: readonly SpecRule[] = [treemapSpecErrors, timelineSpecErrors];
+ *  "only valid on a timeline". The statemap gate goes first, so a statemap's errors are its own. */
+const SPEC_GATES: readonly SpecRule[] = [statemapGateErrors, treemapSpecErrors, timelineSpecErrors];
 
 /** The cross-field rules, run in this order and ALL reported: errors[0] is the first failing rule's
  *  first error, and tests and downstream CI read it, so the order is a contract — a new rule goes at

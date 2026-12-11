@@ -8,12 +8,13 @@
 import { TBL } from "../theme";
 import { tokens } from "../../theme/tokens";
 import { buildColorScale, type ColorScale } from "../color-scale";
-import type { ScaleFormatter } from "../scale-legend";
+import { NO_DATA_DASH, type ScaleFormatter } from "../scale-legend";
 import { US_STATES, matchState, type UsState } from "../us-states";
 import { STATE_TILES } from "../assets/us-states-tiles";
 import { formatValue, hoverValueFormat } from "../live/hover-options";
 import { resolveValueAffixes } from "../util";
 import { ownValue } from "../../spec/own-key";
+import { resolveTitleText } from "../../spec/title";
 import { statemapColorScaleSpec, statemapColumns, statemapValue } from "../../spec/statemap";
 import type { ChartSpec } from "../../spec/types";
 import type { RenderHooks } from "../../spec/hooks";
@@ -30,8 +31,8 @@ export const SM_GEOM = { tile: 40, gap: 2, cols: 12, rows: 8, fontSize: 13, font
 /** The grid's full-size extent. */
 export const SM_GRID_W = SM_GEOM.cols * SM_GEOM.tile + (SM_GEOM.cols - 1) * SM_GEOM.gap;
 export const SM_GRID_H = SM_GEOM.rows * SM_GEOM.tile + (SM_GEOM.rows - 1) * SM_GEOM.gap;
-/** The no-data tile's dashed outline. */
-export const NO_DATA_DASH = "3 2";
+/** The no-data tile's dashed outline: the legend's no-data swatch's dash. */
+export { NO_DATA_DASH };
 /** Baseline below a box's centre that centres Figtree's cap height (0.7 em) in it. */
 const CAP_CENTRE = 0.35;
 
@@ -67,6 +68,8 @@ export interface StatemapModel {
   hasNoData: boolean;
   /** The legend's formatter: the value affixes, grouped under `thousands_separator`. */
   legendFormat: ScaleFormatter;
+  /** The legend's base decimals (ScaleLegendOpts.decimals): `value_format.decimals`, else 0. */
+  legendDecimals: number;
 }
 
 /** The legend's no-data label. */
@@ -125,6 +128,7 @@ export function statemapModel(spec: ChartSpec, rows: TidyRow[]): StatemapModel {
     scale,
     hasNoData: states.some((s) => s.noData),
     legendFormat: (v, d) => formatValue(v, affixes, d, group),
+    legendDecimals: spec.value_format?.decimals ?? 0,
   };
 }
 
@@ -146,6 +150,9 @@ export interface RenderStatemapOptions {
   hooks?: RenderHooks;
   phase?: "live" | "export";
   document?: Document;
+  /** The title selectors' active options, for the map's aria-label (the title as the card shows
+   *  it). Absent: their defaults. */
+  selections?: Record<string, string>;
 }
 
 /** Draw the map at `width`: one `<g class="statemap-state" data-state="CA">` per state, in reading
@@ -178,7 +185,7 @@ export function drawStatemap(spec: ChartSpec, rows: TidyRow[], opts: RenderState
   const svg = el("svg", {
     class: STATEMAP_CLASS, width, height, viewBox: `0 0 ${width} ${height}`, "font-family": TBL.font,
     ...(opts.medium === "html" ? { role: "group" } : {}),
-    ...(spec.title ? { "aria-label": spec.title } : {}),
+    ...(spec.title ? { "aria-label": resolveTitleText(spec, opts.selections) } : {}),
   });
   for (const s of model.states) {
     const x = r2(left + s.col * pitch);
