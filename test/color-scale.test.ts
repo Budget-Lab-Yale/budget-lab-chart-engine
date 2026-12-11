@@ -37,7 +37,6 @@ describe("stepped sequential scale", () => {
   it("quantile over 51 values gives 5 classes of 10-11 values each", () => {
     const values = range(1, 51);
     const s = buildColorScale({}, values);
-    expect(s.continuous).toBe(false);
     expect(s.steps).toHaveLength(5);
     expect(s.breaks).toHaveLength(4);
     const counts = [0, 0, 0, 0, 0];
@@ -187,46 +186,23 @@ describe("diverging neutral class", () => {
   });
 });
 
-describe("continuous scale", () => {
-  it("blends through the ramp's tiers: distinct fills at 0, 0.5 and 1 of the domain", () => {
-    const s = buildColorScale({ classes: "continuous" }, [0, 40, 100]);
-    expect(s.continuous).toBe(true);
-    expect(s.breaks).toEqual([]);
-    expect(s.domain).toEqual([0, 100]);
-    const fills = [0, 50, 100].map((v) => s.color(v)!.fill);
-    expect(new Set(fills).size).toBe(3);
-    expect(fills[0]).toBe(tier("blue", 100));
-    expect(fills[1]).toBe(tier("blue", 400));
-    expect(fills[2]).toBe(tier("blue", 700));
-    // Between tiers: an engine-computed CIELAB shade, not a token.
-    const between = s.color(100 / 12)!.fill;
-    expect(between).toBe(d3.color(d3.interpolateLab(tier("blue", 100), tier("blue", 200))(0.5))!.formatHex().toUpperCase());
-    // Clamped outside the domain.
-    expect(s.color(-50)!.fill).toBe(fills[0]);
-    expect(s.color(500)!.fill).toBe(fills[2]);
-    expect(s.steps.map((st) => [st.fill, st.from, st.to])).toEqual([[fills[0], 0, 0], [fills[2], 100, 100]]);
-  });
-
-  it("diverging: three anchor stops, grey at the midpoint, the darkest tier at each end", () => {
-    const s = buildColorScale({ type: "diverging", classes: "continuous", hues: ["red", "blue"], midpoint: 10 }, [0, 12, 15]);
-    // Symmetric about the midpoint: the farthest value (0) is 10 away, so the domain is [0, 20].
-    expect(s.domain).toEqual([0, 20]);
-    expect(s.midpoint).toBe(10);
-    expect(s.steps.map((st) => [st.fill, st.from])).toEqual([[tier("red", 700), 0], [GREY_50, 10], [tier("blue", 700), 20]]);
-    expect(s.color(10)!.fill).toBe(GREY_50);
-    expect(s.color(0)!.fill).toBe(tier("red", 700));
-    const near = s.color(10.5)!.fill;
-    expect(near).not.toBe(GREY_50);
-    expect(rampScale("blue", 7)).not.toContain(near);
-  });
-
-  it("diverging: through each hue's tiers, equal distances either side equally deep", () => {
-    const s = buildColorScale({ type: "diverging", classes: "continuous", hues: ["red", "blue"], midpoint: 10 }, [3, 17]);
-    // Reach 7: one unit is one tier.
-    for (let d = 1; d <= 7; d++) {
-      expect(s.color(10 - d)!.fill).toBe(rampScale("red", 7)[d - 1]);
-      expect(s.color(10 + d)!.fill).toBe(rampScale("blue", 7)[d - 1]);
+describe("class index and counts (the legend's linked hover reads them)", () => {
+  it("classOf(v) is the index of the step whose fill v takes; -1 for a non-finite value", () => {
+    const values = [3, 8, 8, 13, 21, 34, 55, 89, 144, 233, -4, 0];
+    for (const cfg of [{}, { breaks: "equal" as const }, { breaks: [0, 50, 100] }, { type: "diverging" as const }, { type: "diverging" as const, classes: 4 as const }]) {
+      const s = buildColorScale(cfg, values);
+      for (const v of [...values, -1000, 1000]) expect(s.classOf(v)).toBe(classOf(s, v));
+      expect(s.classOf(Number.NaN)).toBe(-1);
+      expect(s.classOf(Infinity)).toBe(-1);
     }
+  });
+
+  it("each step counts the values that fall in it", () => {
+    const values = [1, 2, 2, 3, 40, 41, 99, Number.NaN];
+    const s = buildColorScale({ breaks: [10, 50] }, values);
+    expect(s.steps.map((st) => st.count)).toEqual([4, 2, 1]);
+    // An empty class counts 0.
+    expect(buildColorScale({ breaks: [0, 10, 20] }, [5, 6]).steps.map((st) => st.count)).toEqual([0, 2, 0, 0]);
   });
 });
 
@@ -238,26 +214,22 @@ describe("ink and no-data", () => {
     const scales: ColorScale[] = [];
     for (const hue of HUES) {
       for (const classes of [3, 4, 5, 6, 7]) scales.push(buildColorScale({ hue, classes }, vs));
-      scales.push(buildColorScale({ hue, classes: "continuous" }, vs));
     }
     for (const a of HUES.filter((h) => h !== "grey")) {
       for (const b of HUES.filter((h) => h !== "grey" && h !== a)) {
         for (const classes of [3, 4, 5, 6, 7]) scales.push(buildColorScale({ type: "diverging", hues: [a, b], classes }, range(-50, 50)));
-        scales.push(buildColorScale({ type: "diverging", hues: [a, b], classes: "continuous" }, range(-50, 50)));
       }
     }
     const pairs = new Map<string, string>();
-    for (const s of scales) {
-      const probes = s.continuous ? range(-200, 200).map((i) => i / 2) : [];
-      for (const { fill, ink } of [...s.steps, ...probes.map((v) => s.color(v)!)]) pairs.set(fill, ink);
-    }
+    for (const s of scales) for (const { fill, ink } of s.steps) pairs.set(fill, ink);
     const bad: string[] = [];
     for (const [fill, ink] of pairs) {
       const other = ink === "#000000" ? "#FFFFFF" : "#000000";
       if (!isHex(fill) || !["#000000", "#FFFFFF"].includes(ink) || contrast(fill, ink) < 4.5 || contrast(fill, ink) < contrast(fill, other)) bad.push(`${ink} on ${fill}`);
     }
     expect(bad).toEqual([]);
-    expect(pairs.size).toBeGreaterThan(1000);
+    // Every tier of the seven hues (and grey) that a scale draws, and the diverging neutral.
+    expect(pairs.size).toBeGreaterThanOrEqual(50);
   });
 
   it("no data: a pale fill, a dashed-outline grey #767676 at 3:1 on white, legible ink", () => {
@@ -281,8 +253,8 @@ describe("degenerate values (Review Focus 2)", () => {
     expect(s.domain.every(Number.isFinite)).toBe(true);
   };
   const cfgs: ColorScaleSpec[] = [
-    {}, { breaks: "equal" }, { classes: "continuous" },
-    { type: "diverging" }, { type: "diverging", breaks: "equal" }, { type: "diverging", classes: 4 }, { type: "diverging", classes: "continuous" },
+    {}, { breaks: "equal" },
+    { type: "diverging" }, { type: "diverging", breaks: "equal" }, { type: "diverging", classes: 4 },
   ];
 
   it("all values equal: one class used, no duplicate breaks, no NaN", () => {
@@ -292,7 +264,7 @@ describe("degenerate values (Review Focus 2)", () => {
         const s = buildColorScale(cfg, values);
         sane(s);
         expect(isHex(s.color(v)!.fill)).toBe(true);
-        if (!s.continuous) expect(new Set(values.map((x) => classOf(s, x))).size).toBe(1);
+        expect(new Set(values.map((x) => classOf(s, x))).size).toBe(1);
       }
     }
     const one = buildColorScale({}, Array(20).fill(7) as number[]);
@@ -367,7 +339,6 @@ describe("degenerate values (Review Focus 2)", () => {
     expect(s.color(Number.NaN)).toBeNull();
     expect(s.color(Infinity)).toBeNull();
     expect(s.color(-Infinity)).toBeNull();
-    expect(buildColorScale({ classes: "continuous" }, [1, 2]).color(Number.NaN)).toBeNull();
   });
 });
 
@@ -380,7 +351,7 @@ describe("validation", () => {
     expect(validateSpec(MAP).errors).toEqual([]);
     expect(top({})).toBe("");
     expect(top({ type: "sequential", hue: "green", classes: 7, breaks: "equal" })).toBe("");
-    expect(top({ type: "diverging", hues: ["red", "blue"], midpoint: 2, classes: "continuous" })).toBe("");
+    expect(top({ type: "diverging", hues: ["red", "blue"], midpoint: 2, classes: 6 })).toBe("");
     expect(top({ breaks: [0, 10, 20], classes: 4 })).toBe("");
     expect(errs({ map: { color_scale: { breaks: [1, 2] } } })).toBe("");
   });
@@ -398,9 +369,11 @@ describe("validation", () => {
     expect(top({ breaks: [1, 2, 3], classes: 5 })).toMatch(/color_scale\.classes is 5, but 3 breaks make 4 classes/);
   });
 
-  it("breaks on a continuous scale is rejected", () => {
-    expect(top({ classes: "continuous", breaks: "equal" })).toMatch(/color_scale\.breaks applies to a stepped scale/);
-    expect(top({ classes: "continuous", breaks: [0, 1] })).toMatch(/color_scale\.breaks applies to a stepped scale/);
+  it("classes: continuous is rejected: every scale is stepped", () => {
+    expect(top({ classes: "continuous" })).not.toBe("");
+    expect(errs({ map: { color_scale: { classes: "continuous" } } })).not.toBe("");
+    expect(top({ classes: "continuous", breaks: "equal" })).not.toBe("");
+    expect(CHART_SPEC_SCHEMA.properties.color_scale.properties.classes).toEqual({ type: "integer", minimum: 3, maximum: 7 });
   });
 
   it("each type's own fields only", () => {

@@ -1,46 +1,45 @@
-// The legend for a `color_scale` (CONFIG-SPEC "Colour scale"): one swatch per class with its range,
-// or a gradient bar for a continuous scale, and an optional dashed "no data" swatch.
+// The legend for a `color_scale` (CONFIG-SPEC "Colour scale"): one stepped bar, a segment per class
+// in its shade, labelled at the class boundaries beneath it, and an optional dashed "no data"
+// swatch on the bar's row after it.
 //
 // A PAIR, like `legendRowMarkup` / `legendRowMarkupSvg` in icon.ts: `scaleLegendHtml` for the live
 // page, `scaleLegendSvg` for the PNG export, which re-renders from the spec and cannot take HTML
 // (nodes injected into an SVG land in the XHTML namespace and do not rasterise). Both draw from one
-// `legendModel` (labels, their precision, and where a bar's labels sit), so they cannot list or
-// place different things.
+// `legendModel` (every segment's and label's place), so they cannot list or place different things.
+// The live twin's segments (and its no-data swatch) are focusable, each named by its class's range
+// and count, for the linked hover in statemap-hover.ts; `markScaleLegend` rings one of them.
 import type { ColorScale } from "./color-scale";
-import { ICON_BOX, iconSvgElement, iconSvgGroup, type IconSpec } from "./icon";
 import { TBL } from "./theme";
+import { tokens } from "../theme/tokens";
 import { timelineTextWidth } from "./timeline-text";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-/** The continuous bar. */
-const BAR_W = 200;
-const BAR_H = 10;
-/** Gradient stops sampled along the bar. The scale blends in CIELAB through every tonal tier, and
- *  the renderer blends between stops in sRGB, so the bar has to carry many stops to show the fills
- *  the map draws. 25 (24 steps) lands a stop on each of a sequential scale's seven tiers (every
- *  fourth) and on a diverging scale's midpoint (the twelfth). */
-const BAR_STOPS = 25;
+/** The bar: its top and height on the legend's first row. */
+const BAR_Y = 3;
+const BAR_H = 12;
+/** A segment's width: wide enough for its boundary labels to sit side by side (the widest pair of
+ *  neighbours plus LABEL_GAP), clamped to SEG_MIN..SEG_MAX, then narrowed to fit `maxWidth`, but
+ *  never below SEG_FLOOR. Whole pixels, so neighbouring segments meet without a seam. */
+const SEG_MIN = 40;
+const SEG_MAX = 120;
+const SEG_FLOOR = 12;
 /** The least space between two labels under the bar. */
-const BAR_LABEL_GAP = 8;
-
-/** The export legend's metrics (export-png.ts `drawLegend`): swatch-to-label gap, gap between
- *  items, row pitch, and its type. */
-const GAP = 6;
-const ITEM_GAP = 18;
-const ROW_H = 20;
+const LABEL_GAP = 8;
+/** The bar's labels' baseline, and the legend's height. */
 const FONT_PX = 13;
 const FONT_WEIGHT = 500;
-/** Icon top and label baseline within a row: the icon centred on the row, the baseline 4px below
- *  its centre, as the export legend draws them. */
-const ICON_Y = (ROW_H - ICON_BOX) / 2;
-const BASELINE = ICON_Y + ICON_BOX / 2 + 4;
-/** The continuous bar, centred on a row like an icon, and its labels' baseline under it. */
-const BAR_Y = (ROW_H - BAR_H) / 2;
-const BAR_LABEL_BASELINE = BAR_Y + BAR_H + FONT_PX;
-const BAR_BLOCK_H = BAR_LABEL_BASELINE + 4;
+const LABEL_BASELINE = BAR_Y + BAR_H + FONT_PX;
+const LEGEND_H = LABEL_BASELINE + 4;
+/** The no-data swatch: BAR_GAP right of the bar, the bar's height (square), its label GAP right of
+ *  it with its baseline centring the cap height on the bar. */
+const NO_DATA_GAP = 16;
+const GAP = 6;
+const NO_DATA_BASELINE = BAR_Y + BAR_H / 2 + 0.35 * FONT_PX;
+/** The ring a marked segment takes (the state map's hover ring). */
+const MARK_COLOR = tokens.structural.text_heading;
 
-/** The no-data dash: short enough to read as dashed on a 14px box. A state map's no-data tile takes
+/** The no-data dash: short enough to read as dashed on a 12px box. A state map's no-data tile takes
  *  the same (marks/statemap.ts), so the swatch keys the tile. */
 export const NO_DATA_DASH = "2 2";
 
@@ -51,29 +50,39 @@ const MAX_EXTRA_DECIMALS = 3;
 export type ScaleFormatter = (v: number, decimals: number) => string;
 
 export interface ScaleLegendOpts {
-  /** Label for a dashed no-data swatch, drawn last. Absent or empty: no such swatch. */
+  /** Label for a dashed no-data swatch, drawn on the bar's row after it. Absent or empty: none. */
   noData?: string;
+  /** How many shapes have no value: the live no-data swatch's accessible name counts them. */
+  noDataCount?: number;
   /** The base precision handed to the formatter. Default 0. */
   decimals?: number;
-  /** SVG twin only: wrap items onto a new row past this width. Absent: one row. */
+  /** The width the legend has: segments narrow (down to SEG_FLOOR) so bar and no-data swatch fit.
+   *  Absent: no limit. */
   maxWidth?: number;
+  /** The counted shape in a segment's accessible name. Default `state` / `states`. */
+  noun?: { one: string; other: string };
   /** The document to build in. Default: the global `document`. */
   doc?: Document;
 }
 
 type Anchor = "start" | "middle" | "end";
-/** A label under the bar: its text, anchored at `at` px from the bar's left end. */
+/** A label under the bar: its text, anchored at `x` px from the legend's left. */
 interface BarLabel {
   text: string;
   anchor: Anchor;
-  at: number;
+  x: number;
 }
 
 interface LegendModel {
-  /** Every label, lowest first, without the no-data label. */
-  labels: string[];
-  /** Continuous only: the bar's labels placed, and the width they and the bar span (>= BAR_W). */
-  bar: { labels: BarLabel[]; width: number } | null;
+  /** Each class's segment, lowest first: its left edge, its shade, and its accessible-name range. */
+  segments: Array<{ x: number; fill: string; range: string; count: number }>;
+  segW: number;
+  /** The labels drawn under the bar, left to right (some boundaries may go unlabelled). */
+  labels: BarLabel[];
+  /** The no-data swatch's left edge and its label's, when there is one. */
+  noData: { x: number; labelX: number; text: string } | null;
+  width: number;
+  height: number;
 }
 
 const textW = (s: string): number => timelineTextWidth(s, FONT_PX, FONT_WEIGHT);
@@ -88,91 +97,118 @@ function decimalsFor(values: number[], fmt: ScaleFormatter, base: number): numbe
   return base + MAX_EXTRA_DECIMALS;
 }
 
-/** Places a continuous bar's labels so none overlaps another: the ends flush with the bar's ends,
- *  the midpoint (always the centre: a diverging domain is symmetric about it) centred. The midpoint
- *  is dropped first when it would come within BAR_LABEL_GAP of an end label; end labels too wide to
- *  sit side by side under the bar put the high one just right of the low one, past the bar's end. */
-function placeBarLabels(texts: string[]): { labels: BarLabel[]; width: number } {
-  if (texts.length === 1) {
-    const w = textW(texts[0]!);
-    return w <= BAR_W
-      ? { labels: [{ text: texts[0]!, anchor: "middle", at: BAR_W / 2 }], width: BAR_W }
-      : { labels: [{ text: texts[0]!, anchor: "start", at: 0 }], width: w };
-  }
-  const lo = texts[0]!;
-  const hi = texts[texts.length - 1]!;
-  const wLo = textW(lo);
-  const wHi = textW(hi);
-  const ends: BarLabel[] = [{ text: lo, anchor: "start", at: 0 }];
-  let width = BAR_W;
-  let hiLeft = BAR_W - wHi;
-  if (wLo + BAR_LABEL_GAP > hiLeft) {
-    hiLeft = wLo + BAR_LABEL_GAP;
-    width = hiLeft + wHi;
-    ends.push({ text: hi, anchor: "start", at: hiLeft });
-  } else {
-    ends.push({ text: hi, anchor: "end", at: BAR_W });
-  }
-  if (texts.length === 3) {
-    const half = textW(texts[1]!) / 2;
-    if (BAR_W / 2 - half >= wLo + BAR_LABEL_GAP && BAR_W / 2 + half <= hiLeft - BAR_LABEL_GAP) {
-      return { labels: [ends[0]!, { text: texts[1]!, anchor: "middle", at: BAR_W / 2 }, ends[1]!], width };
-    }
-  }
-  return { labels: ends, width };
-}
-
-/** The legend's labels and, for a continuous scale, where they sit.
+/** Where everything sits.
  *
- *  Stepped: one label per class. Under computed breaks, a class whose values are all equal is
- *  labelled with that value; with an explicit list every class keeps its range. A class runs from its lower break (inclusive) to the next (exclusive), so the first is
- *  "Under <break>", the last "<break> and over", and each between "<a> – <b>" (an en dash with
- *  spaces, the wording of the histogram's bin ranges, histogram-label.ts). A scale with no breaks
- *  and a spread of values is labelled with its range.
+ *  Labels mark the class boundaries: computed breaks (`quantile`, `equal`) label every break and
+ *  both ends of the bar (the lowest and highest value; a diverging scale's ends sit as far either
+ *  side of the midpoint as the farthest value); an explicit list labels its breaks only, since its
+ *  outer classes are open ("Under 10", "20 and over"). The end labels sit flush with the bar's
+ *  ends and each break's label is centred on it. A break that would read the same as an end (a top
+ *  class holding one value) is labelled at the end only, and a one-class scale whose ends coincide
+ *  has one label, centred.
  *
- *  Continuous: the two ends, with the midpoint between them when diverging and there is room; one
- *  label when the ends coincide.
+ *  Labels never overlap: the ends are placed first, then a diverging scale's midpoint when it is a
+ *  break, then the other breaks left to right; one that would come within LABEL_GAP of a label
+ *  already placed is left out. End labels too wide to sit side by side put the high one just right
+ *  of the low one, past the bar's end. Anything left of the legend's edge shifts the whole legend
+ *  right.
  *
  *  Every number is written at one precision: the base, plus up to three decimals until no two
  *  different numbers shown read the same. */
-function legendModel(scale: ColorScale, fmt: ScaleFormatter, base: number): LegendModel {
-  if (scale.continuous) {
-    const [lo, hi] = scale.domain;
-    const values = lo === hi ? [lo] : scale.midpoint != null ? [lo, scale.midpoint, hi] : [lo, hi];
-    const d = decimalsFor(values, fmt, base);
-    const bar = placeBarLabels(values.map((v) => fmt(v, d)));
-    return { labels: bar.labels.map((l) => l.text), bar };
-  }
+function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOpts): LegendModel {
   const { breaks, steps } = scale;
-  // An explicit list's boundaries are the author's: every class keeps its range.
-  const single = (i: number): number | null => {
-    if (scale.explicitBreaks) return null;
-    const { min, max } = steps[i]!;
-    return min != null && min === max ? min : null;
-  };
-  const shown = [...breaks];
-  steps.forEach((st, i) => {
-    const v = single(i);
-    if (v != null) shown.push(v);
-    else if (!breaks.length) shown.push(st.from, st.to);
-  });
-  const d = decimalsFor(shown, fmt, base);
+  const n = steps.length;
+  const explicit = scale.explicitBreaks;
+  const lo = steps[0]!.from;
+  const hi = steps[n - 1]!.to;
+  const d = decimalsFor(explicit ? [...breaks] : [lo, ...breaks, hi], fmt, opts.decimals ?? 0);
   const f = (v: number): string => fmt(v, d);
-  const labels = steps.map((st, i) => {
-    const v = single(i);
-    if (v != null) return f(v);
-    if (!breaks.length) return st.from === st.to ? f(st.from) : `${f(st.from)} – ${f(st.to)}`;
-    if (i === 0) return `Under ${f(breaks[0]!)}`;
-    if (i === steps.length - 1) return `${f(breaks[i - 1]!)} and over`;
-    return `${f(breaks[i - 1]!)} – ${f(breaks[i]!)}`;
-  });
-  return { labels, bar: null };
+
+  // Candidate labels at boundary positions 0..n.
+  type Cand = { p: number; text: string; w: number; end?: "lo" | "hi" };
+  let cands: Cand[] = breaks.map((b, i) => ({ p: i + 1, text: f(b), w: textW(f(b)) }));
+  let single: Cand | null = null;
+  if (!explicit) {
+    if (n === 1 && f(lo) === f(hi)) single = { p: 0.5, text: f(lo), w: textW(f(lo)) };
+    else {
+      const ends: Cand[] = [{ p: 0, text: f(lo), w: textW(f(lo)), end: "lo" }, { p: n, text: f(hi), w: textW(f(hi)), end: "hi" }];
+      cands = [ends[0]!, ...cands.filter((c) => !ends.some((e) => e.text === c.text)), ends[1]!];
+    }
+  }
+
+  // Segment width: room for every pair of neighbouring labels.
+  const reachL = (c: Cand): number => (c.end === "lo" ? 0 : c.end === "hi" ? c.w : c.w / 2);
+  const reachR = (c: Cand): number => (c.end === "lo" ? c.w : c.end === "hi" ? 0 : c.w / 2);
+  let need = single ? single.w + LABEL_GAP : 0;
+  for (let i = 1; i < cands.length; i++) {
+    const a = cands[i - 1]!;
+    const b = cands[i]!;
+    need = Math.max(need, (reachR(a) + LABEL_GAP + reachL(b)) / (b.p - a.p));
+  }
+  let segW = Math.min(SEG_MAX, Math.max(SEG_MIN, Math.ceil(need)));
+  const noDataText = opts.noData ? opts.noData : "";
+  const noDataW = noDataText ? NO_DATA_GAP + BAR_H + GAP + textW(noDataText) : 0;
+  if (opts.maxWidth != null && segW * n + noDataW > opts.maxWidth) {
+    segW = Math.max(SEG_FLOOR, Math.floor((opts.maxWidth - noDataW) / n));
+  }
+  const barW = segW * n;
+
+  // Place the labels: ends, then the midpoint break, then the other breaks left to right.
+  const placed: Array<BarLabel & { l: number; r: number }> = [];
+  const span = (c: Cand, anchor: Anchor, x: number): BarLabel & { l: number; r: number } => {
+    const l = anchor === "start" ? x : anchor === "end" ? x - c.w : x - c.w / 2;
+    return { text: c.text, anchor, x, l, r: l + c.w };
+  };
+  const fits = (s: { l: number; r: number }): boolean => placed.every((q) => s.r + LABEL_GAP <= q.l || q.r + LABEL_GAP <= s.l);
+  if (single) placed.push(span(single, "middle", barW / 2));
+  const loC = cands.find((c) => c.end === "lo");
+  const hiC = cands.find((c) => c.end === "hi");
+  if (loC) placed.push(span(loC, "start", 0));
+  if (hiC) {
+    const flush = span(hiC, "end", barW);
+    placed.push(fits(flush) ? flush : span(hiC, "start", (loC ? loC.w : 0) + LABEL_GAP));
+  }
+  const inner = cands.filter((c) => !c.end);
+  const midIdx = scale.midpoint != null ? breaks.indexOf(scale.midpoint) : -1;
+  const order = midIdx >= 0 ? [...inner.filter((c) => c.p === midIdx + 1), ...inner.filter((c) => c.p !== midIdx + 1)] : inner;
+  for (const c of order) {
+    const s = span(c, "middle", c.p * segW);
+    if (fits(s)) placed.push(s);
+  }
+  placed.sort((a, b) => a.l - b.l);
+
+  // Nothing left of the legend's edge.
+  const pad = Math.ceil(Math.max(0, -Math.min(0, ...placed.map((q) => q.l))));
+
+  // Accessible names: the class's range, then its count.
+  const rangeOf = (i: number): string => {
+    const st = steps[i]!;
+    if (!explicit && st.min != null && st.min === st.max) return f(st.min);
+    if (explicit && i === 0) return `Under ${f(breaks[0]!)}`;
+    if (explicit && i === n - 1) return `${f(breaks[n - 2]!)} and over`;
+    return f(st.from) === f(st.to) ? f(st.from) : `${f(st.from)} to ${f(st.to)}`;
+  };
+  const segments = steps.map((st, i) => ({ x: pad + i * segW, fill: st.fill, range: rangeOf(i), count: st.count }));
+  const labels = placed.map(({ text, anchor, x }) => ({ text, anchor, x: pad + x }));
+  const noData = noDataText
+    ? { x: pad + barW + NO_DATA_GAP, labelX: pad + barW + NO_DATA_GAP + BAR_H + GAP, text: noDataText }
+    : null;
+  const width = Math.ceil(Math.max(pad + barW + noDataW, ...placed.map((q) => pad + q.r)));
+  return { segments, segW, labels, noData, width, height: LEGEND_H };
 }
 
-/** The labels the legend lists, lowest first, without the no-data label (see `legendModel`). */
-export function scaleLegendLabels(scale: ColorScale, fmt: ScaleFormatter, opts: { decimals?: number } = {}): string[] {
-  return legendModel(scale, fmt, opts.decimals ?? 0).labels;
+/** The labels the legend draws under its bar, left to right, without the no-data label (see
+ *  `legendModel`). `maxWidth` as the legend is given it, since a narrower bar may label fewer
+ *  boundaries. */
+export function scaleLegendLabels(
+  scale: ColorScale, fmt: ScaleFormatter, opts: { decimals?: number; maxWidth?: number } = {},
+): string[] {
+  return legendModel(scale, fmt, opts).labels.map((l) => l.text);
 }
+
+/** A segment's (or the no-data swatch's) accessible name: `701,400 to 1,703,400: 12 states`. */
+const nameOf = (range: string, count: number, noun: { one: string; other: string }): string =>
+  `${range}: ${count} ${count === 1 ? noun.one : noun.other}`;
 
 function svgEl(doc: Document, tag: string, attrs: Record<string, string | number>): SVGElement {
   const el = doc.createElementNS(SVG_NS, tag) as SVGElement;
@@ -180,17 +216,14 @@ function svgEl(doc: Document, tag: string, attrs: Record<string, string | number
   return el;
 }
 
-/** A class swatch: the house legend chip (icon.ts), the same drawing the series legend uses. */
-const swatchIcon = (fill: string): IconSpec => ({ shape: "rect", color: fill });
-
-/** The no-data swatch's one shape: a box in the no-data fill with a dashed outline, inset by half
- *  its stroke so the outline is not clipped. */
+/** The no-data swatch's one shape at the origin: a BAR_H box in the no-data fill with a dashed
+ *  outline, inset by half its stroke so the outline is not clipped. */
 function noDataRect(doc: Document, scale: ColorScale): SVGElement {
   return svgEl(doc, "rect", {
     x: 0.5,
     y: 0.5,
-    width: ICON_BOX - 1,
-    height: ICON_BOX - 1,
+    width: BAR_H - 1,
+    height: BAR_H - 1,
     rx: 1,
     fill: scale.noData.fill,
     stroke: scale.noData.stroke,
@@ -199,116 +232,91 @@ function noDataRect(doc: Document, scale: ColorScale): SVGElement {
   });
 }
 
-/** The bar's stops: [offset, colour] at BAR_STOPS even steps across the domain. */
-function barStops(scale: ColorScale): Array<[number, string]> {
-  const [lo, hi] = scale.domain;
-  return Array.from({ length: BAR_STOPS }, (_, k): [number, string] => {
-    const t = k / (BAR_STOPS - 1);
-    return [t, scale.color(lo + t * (hi - lo))!.fill];
-  });
-}
-
-/** A short, stable hash of the stops. In the export the id names the gradient's content, so two bars
- *  that share an id draw the same colours. */
-function gradientId(stops: Array<[number, string]>): string {
-  let h = 5381;
-  for (const ch of stops.map(([, c]) => c).join("")) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
-  return `tbl-scale-ramp-${h.toString(36)}`;
-}
-
-/** Live legends on one page each get their own gradient id, so removing one cannot strand another
- *  that pointed at its `<linearGradient>`. */
-let liveRampSeq = 0;
-
-/** The gradient bar's shapes at the origin: its `<defs>` and the 200 x 10 rect painted with it. */
-function barShapes(doc: Document, scale: ColorScale, live: boolean): SVGElement[] {
-  const stops = barStops(scale);
-  const id = live ? `${gradientId(stops)}-${++liveRampSeq}` : gradientId(stops);
-  const defs = svgEl(doc, "defs", {});
-  const grad = svgEl(doc, "linearGradient", { id, x1: 0, y1: 0, x2: 1, y2: 0 });
-  for (const [offset, color] of stops) grad.appendChild(svgEl(doc, "stop", { offset, "stop-color": color }));
-  defs.appendChild(grad);
-  return [defs, svgEl(doc, "rect", { x: 0, y: 0, width: BAR_W, height: BAR_H, fill: `url(#${id})` })];
-}
-
 // ---------------------------------------------------------------------------------------------
 // Live (HTML)
 // ---------------------------------------------------------------------------------------------
 
-/** The live legend: a `.tbl-legend` row in the series legend's classes, so it takes the same type,
- *  ink and swatch box. Not interactive: every item is `is-static`. */
+/** The live legend: a `.tbl-legend` row holding one block laid out as the SVG twin is (absolutely
+ *  placed, from the same model). Each segment is a focusable `role="img"` with `data-scale-swatch`
+ *  and its class index on `data-class`; the no-data swatch has `data-scale-nodata`. */
 export function scaleLegendHtml(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOpts = {}): HTMLElement {
   const doc = opts.doc ?? document;
+  const noun = opts.noun ?? { one: "state", other: "states" };
   const legend = doc.createElement("div");
   legend.className = "tbl-legend tbl-scale-legend";
-  const model = legendModel(scale, fmt, opts.decimals ?? 0);
+  const model = legendModel(scale, fmt, opts);
 
-  const item = (): HTMLElement => {
-    const el = doc.createElement("span");
-    el.className = "tbl-legend-item is-static";
-    return el;
-  };
-  const labelSpan = (text: string): HTMLElement => {
-    const el = doc.createElement("span");
-    el.dataset.scaleLabel = "";
-    el.textContent = text;
-    return el;
-  };
-
-  if (model.bar) {
-    // The bar above its labels; the item's class supplies the legend type.
-    const ramp = item();
-    ramp.classList.add("tbl-scale-legend-ramp");
-    ramp.style.flexDirection = "column";
-    ramp.style.alignItems = "flex-start";
-    ramp.style.gap = "3px";
-    const svg = svgEl(doc, "svg", { width: BAR_W, height: BAR_H, viewBox: `0 0 ${BAR_W} ${BAR_H}`, "aria-hidden": "true" });
-    svg.style.display = "block";
-    for (const s of barShapes(doc, scale, true)) svg.appendChild(s);
-    ramp.appendChild(svg);
-    const ticks = doc.createElement("span");
-    ticks.style.position = "relative";
-    ticks.style.display = "block";
-    ticks.style.width = `${model.bar.width}px`;
-    ticks.style.height = "1.2em";
-    for (const { text, anchor, at } of model.bar.labels) {
-      const t = labelSpan(text);
-      t.style.position = "absolute";
-      t.style.whiteSpace = "nowrap";
-      if (anchor === "end") t.style.right = `${model.bar.width - at}px`;
-      else t.style.left = `${at}px`;
-      if (anchor === "middle") t.style.transform = "translateX(-50%)";
-      ticks.appendChild(t);
-    }
-    ramp.appendChild(ticks);
-    legend.appendChild(ramp);
-  } else {
-    scale.steps.forEach((step, i) => {
-      const row = item();
-      const swatch = doc.createElement("span");
-      swatch.className = "tbl-legend-swatch";
-      swatch.dataset.scaleSwatch = "";
-      const drawing = iconSvgElement(doc, swatchIcon(step.fill));
-      if (drawing) swatch.appendChild(drawing);
-      row.appendChild(swatch);
-      row.appendChild(labelSpan(model.labels[i]!));
-      legend.appendChild(row);
+  const block = doc.createElement("div");
+  block.className = "tbl-scale-legend-bar";
+  Object.assign(block.style, {
+    position: "relative", width: `${model.width}px`, height: `${model.height}px`,
+    fontSize: "12px", lineHeight: "1", color: "var(--tbl-text-body)",
+  });
+  const box = (el: HTMLElement, x: number, w: number): void => {
+    Object.assign(el.style, {
+      position: "absolute", left: `${x}px`, top: `${BAR_Y}px`, width: `${w}px`, height: `${BAR_H}px`,
+      boxSizing: "border-box", outline: "none",
     });
-  }
+  };
+  const focusable = (el: HTMLElement, name: string): void => {
+    el.tabIndex = 0;
+    el.setAttribute("role", "img");
+    el.setAttribute("aria-label", name);
+  };
 
-  if (opts.noData) {
-    const row = item();
-    const swatch = doc.createElement("span");
-    swatch.className = "tbl-legend-swatch";
-    swatch.dataset.scaleNodata = "";
-    const svg = svgEl(doc, "svg", { width: ICON_BOX, height: ICON_BOX, viewBox: `0 0 ${ICON_BOX} ${ICON_BOX}`, "aria-hidden": "true" });
-    svg.appendChild(noDataRect(doc, scale));
-    swatch.appendChild(svg);
-    row.appendChild(swatch);
-    row.appendChild(labelSpan(opts.noData));
-    legend.appendChild(row);
+  model.segments.forEach((seg, i) => {
+    const el = doc.createElement("span");
+    el.dataset.scaleSwatch = "";
+    el.dataset.class = String(i);
+    box(el, seg.x, model.segW);
+    el.style.background = seg.fill;
+    focusable(el, nameOf(seg.range, seg.count, noun));
+    block.appendChild(el);
+  });
+  for (const { text, anchor, x } of model.labels) {
+    const t = doc.createElement("span");
+    t.dataset.scaleLabel = "";
+    t.textContent = text;
+    Object.assign(t.style, { position: "absolute", top: `${BAR_Y + BAR_H + 3}px`, whiteSpace: "nowrap" });
+    if (anchor === "end") t.style.right = `${model.width - x}px`;
+    else t.style.left = `${x}px`;
+    if (anchor === "middle") t.style.transform = "translateX(-50%)";
+    block.appendChild(t);
   }
+  if (model.noData) {
+    const sw = doc.createElement("span");
+    sw.dataset.scaleNodata = "";
+    box(sw, model.noData.x, BAR_H);
+    focusable(sw, nameOf(model.noData.text, opts.noDataCount ?? 0, noun));
+    const svg = svgEl(doc, "svg", { width: BAR_H, height: BAR_H, viewBox: `0 0 ${BAR_H} ${BAR_H}`, "aria-hidden": "true" });
+    svg.style.display = "block";
+    svg.appendChild(noDataRect(doc, scale));
+    sw.appendChild(svg);
+    block.appendChild(sw);
+    const t = doc.createElement("span");
+    t.dataset.scaleLabel = "";
+    t.textContent = model.noData.text;
+    Object.assign(t.style, {
+      position: "absolute", left: `${model.noData.labelX}px`, top: `${BAR_Y + BAR_H / 2}px`,
+      transform: "translateY(-50%)", whiteSpace: "nowrap",
+    });
+    block.appendChild(t);
+  }
+  legend.appendChild(block);
   return legend;
+}
+
+/** Ring one item of a live legend: class `cls`'s segment, the no-data swatch (`"nodata"`), or none
+ *  (`null`). The ringed item has `is-marked`; every other loses it. */
+export function markScaleLegend(legend: HTMLElement, cls: number | "nodata" | null): void {
+  const items = legend.querySelectorAll<HTMLElement>("[data-scale-swatch], [data-scale-nodata]");
+  for (const el of items) {
+    const on = cls === "nodata" ? el.dataset.scaleNodata != null : cls != null && el.dataset.class === String(cls);
+    el.classList.toggle("is-marked", on);
+    // A 2px ring outside the item, over its neighbours.
+    el.style.boxShadow = on ? `0 0 0 2px ${MARK_COLOR}` : "";
+    el.style.zIndex = on ? "1" : "";
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -321,7 +329,7 @@ export function scaleLegendHtml(scale: ColorScale, fmt: ScaleFormatter, opts: Sc
 export function scaleLegendSvg(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOpts = {}): SVGGElement {
   const doc = opts.doc ?? document;
   const root = svgEl(doc, "g", { class: "tbl-scale-legend" }) as SVGGElement;
-  const model = legendModel(scale, fmt, opts.decimals ?? 0);
+  const model = legendModel(scale, fmt, opts);
   const text = (x: number, y: number, str: string, anchor: Anchor = "start"): SVGElement => {
     const t = svgEl(doc, "text", {
       x,
@@ -336,53 +344,20 @@ export function scaleLegendSvg(scale: ColorScale, fmt: ScaleFormatter, opts: Sca
     return t;
   };
 
-  // Swatch-and-label items flow left to right from `x`, wrapping to a new row past maxWidth.
-  let x = 0;
-  let top = 0;
-  let rowH = 0;
-  let width = 0;
-  const place = (itemW: number, itemH: number): [number, number] => {
-    if (x > 0 && opts.maxWidth != null && x + itemW > opts.maxWidth) {
-      x = 0;
-      top += rowH;
-      rowH = 0;
-    }
-    const at: [number, number] = [x, top];
-    x += itemW + ITEM_GAP;
-    rowH = Math.max(rowH, itemH);
-    width = Math.max(width, at[0] + itemW);
-    return at;
-  };
-  const swatchItem = (swatch: SVGElement, label: string): void => {
-    const [ix, iy] = place(ICON_BOX + GAP + textW(label), ROW_H);
-    swatch.setAttribute("transform", `translate(${ix},${iy + ICON_Y})`);
-    root.appendChild(swatch);
-    root.appendChild(text(ix + ICON_BOX + GAP, iy + BASELINE, label));
-  };
-
-  if (model.bar) {
-    const [bx, by] = place(model.bar.width, BAR_BLOCK_H);
-    const bar = svgEl(doc, "g", { class: "tbl-scale-legend-ramp", transform: `translate(${bx},${by + BAR_Y})` });
-    for (const s of barShapes(doc, scale, false)) bar.appendChild(s);
-    root.appendChild(bar);
-    for (const { text: str, anchor, at } of model.bar.labels) {
-      root.appendChild(text(bx + at, by + BAR_LABEL_BASELINE, str, anchor));
-    }
-  } else {
-    scale.steps.forEach((step, i) => {
-      const g = iconSvgGroup(doc, swatchIcon(step.fill))!;
-      g.setAttribute("data-scale-swatch", "");
-      swatchItem(g, model.labels[i]!);
-    });
-  }
-
-  if (opts.noData) {
-    const g = svgEl(doc, "g", { class: "tbl-icon", "data-scale-nodata": "" });
+  model.segments.forEach((seg, i) => {
+    root.appendChild(svgEl(doc, "rect", {
+      "data-scale-swatch": "", "data-class": i, x: seg.x, y: BAR_Y, width: model.segW, height: BAR_H, fill: seg.fill,
+    }));
+  });
+  for (const { text: str, anchor, x } of model.labels) root.appendChild(text(x, LABEL_BASELINE, str, anchor));
+  if (model.noData) {
+    const g = svgEl(doc, "g", { "data-scale-nodata": "", transform: `translate(${model.noData.x},${BAR_Y})` });
     g.appendChild(noDataRect(doc, scale));
-    swatchItem(g, opts.noData);
+    root.appendChild(g);
+    root.appendChild(text(model.noData.labelX, Math.round(NO_DATA_BASELINE * 100) / 100, model.noData.text));
   }
 
-  root.setAttribute("data-width", String(Math.ceil(width)));
-  root.setAttribute("data-height", String(top + rowH));
+  root.setAttribute("data-width", String(model.width));
+  root.setAttribute("data-height", String(model.height));
   return root;
 }

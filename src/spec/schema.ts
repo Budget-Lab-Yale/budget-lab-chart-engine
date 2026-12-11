@@ -369,7 +369,7 @@ const COLOR_SCALE = {
     hue: RAMP_HUE,
     hues: { type: "array", items: RAMP_HUE, minItems: 2, maxItems: 2 },
     midpoint: { type: "number" },
-    classes: { anyOf: [{ type: "integer", minimum: 3, maximum: 7 }, { const: "continuous" }] },
+    classes: { type: "integer", minimum: 3, maximum: 7 },
     breaks: {
       anyOf: [
         { type: "string", enum: ["quantile", "equal"] },

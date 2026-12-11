@@ -323,24 +323,23 @@ describe("statemap live card", () => {
     expect(host.querySelectorAll(".figure-legend-slot [data-scale-swatch]")).toHaveLength(5);
     expect(host.querySelector(".figure-legend-slot [data-scale-nodata]")).toBeNull();
     const model = statemapModel(MAP, year("2023"));
-    expect(legendLabels(host)).toEqual(scaleLegendLabels(model.scale, model.legendFormat));
+    expect(legendLabels(host)).toEqual(scaleLegendLabels(model.scale, model.legendFormat, { maxWidth: 720 }));
   });
 
   it("legend numbers are whole, with the affixes, and grouped under thousands_separator", () => {
     const host = mount({ ...MAP, value_prefix: "$", thousands_separator: true } as ChartSpec, RETURNS);
     const labels = legendLabels(host);
-    expect(labels).toHaveLength(5);
-    for (const l of labels) expect(l).toMatch(/^(Under \$[\d,]+|\$[\d,]+ – \$[\d,]+|\$[\d,]+ and over)$/);
-    expect(labels.join(" ")).toContain(",");
+    expect(labels.length).toBeGreaterThanOrEqual(4);
+    for (const l of labels) expect(l).toMatch(/^\$\d{1,3}(,\d{3})+$/);
   });
 
   it("value_format.decimals sets the legend's places, live and in the export", () => {
     const spec = { ...MAP, value_format: { decimals: 1 } } as ChartSpec;
     const host = mount(spec, RETURNS);
     const labels = legendLabels(host);
-    for (const l of labels) expect(l).toMatch(/^(Under \d+\.\d|\d+\.\d – \d+\.\d|\d+\.\d and over)$/);
+    for (const l of labels) expect(l).toMatch(/^\d+\.\d$/);
     const model = statemapModel(spec, year("2023"));
-    expect(labels).toEqual(scaleLegendLabels(model.scale, model.legendFormat, { decimals: 1 }));
+    expect(labels).toEqual(scaleLegendLabels(model.scale, model.legendFormat, { decimals: 1, maxWidth: 720 }));
     expect([...buildExportSvg(spec, RETURNS).querySelectorAll("g.tbl-scale-legend > text")].map((t) => t.textContent)).toEqual(labels);
   });
 
@@ -371,7 +370,7 @@ describe("statemap live card", () => {
     const after = legendLabels(host);
     expect(after).not.toEqual(before);
     const model = statemapModel(MAP, year("2022"));
-    expect(after).toEqual([...scaleLegendLabels(model.scale, model.legendFormat), "No data"]);
+    expect(after).toEqual([...scaleLegendLabels(model.scale, model.legendFormat, { maxWidth: 720 }), "No data"]);
     expect(fills(liveSvg(host))).not.toEqual(fills2023);
     expect(tileOf(liveSvg(host), "DC").getAttribute("stroke-dasharray")).toBe(NO_DATA_DASH);
   });
@@ -561,9 +560,9 @@ describe("statemap PNG export", () => {
     expect(text).toContain("Returns filed by state, 2023");
     expect(text).toContain("Returns filed during the fiscal year.");
     expect(text).toContain("IRS Statistics of Income");
-    // The legend: one tbl-icon swatch per class, as live.
+    // The legend: one stepped bar, a segment per class, as live.
     const legend = out.querySelector("g.tbl-scale-legend")!;
-    expect(legend.querySelectorAll("g.tbl-icon[data-scale-swatch]")).toHaveLength(5);
+    expect(legend.querySelectorAll("rect[data-scale-swatch]")).toHaveLength(5);
     expect(legend.querySelector("[data-scale-nodata]")).toBeNull();
     const model = statemapModel(MAP, year("2023"));
     expect(swatchLabels(out)).toEqual(scaleLegendLabels(model.scale, model.legendFormat));

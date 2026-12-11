@@ -40,9 +40,7 @@ function scaleErrors(where: string, cs: ColorScaleSpec): string[] {
     else if (!Number.isFinite(cs.midpoint)) errors.push(`${where}.midpoint must be a finite number`);
   }
 
-  if (cs.breaks !== undefined && cs.classes === "continuous") {
-    errors.push(`${where}.breaks applies to a stepped scale; a continuous scale (classes: continuous) blends across the values' range`);
-  } else if (Array.isArray(cs.breaks)) {
+  if (Array.isArray(cs.breaks)) {
     const bs = cs.breaks;
     if (!bs.every(Number.isFinite)) errors.push(`${where}.breaks must be finite numbers`);
     else if (bs.some((b, i) => i > 0 && b <= bs[i - 1]!)) errors.push(`${where}.breaks must be in ascending order, each greater than the one before (got ${JSON.stringify(bs)})`);

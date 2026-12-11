@@ -456,7 +456,7 @@ export function drawStatemap(spec: ChartSpec, rows: TidyRow[], opts: RenderState
         }));
         if (s.noData) {
           noDataDashes.push(el("path", {
-            d: placePath(STATE_PATHS[s.abbr]!, k, left), fill: "none", stroke: model.scale.noData.stroke, "stroke-width": 1,
+            "data-state": s.abbr, d: placePath(STATE_PATHS[s.abbr]!, k, left), fill: "none", stroke: model.scale.noData.stroke, "stroke-width": 1,
             "stroke-dasharray": NO_DATA_DASH, "stroke-linejoin": "round", "aria-hidden": "true", "pointer-events": "none",
           }));
         }
@@ -469,9 +469,12 @@ export function drawStatemap(spec: ChartSpec, rows: TidyRow[], opts: RenderState
         const [lx, ly] = off;
         const w = abbrW(s.abbr);
         const line = leaderTo(lx - 3, ly, centroid[0], centroid[1], isDc ? SM_OUTLINE.dcRadius + 1 : 0);
-        if (line) overlay.push(line);
+        if (line) {
+          line.setAttribute("data-state", s.abbr);
+          overlay.push(line);
+        }
         overlay.push(text(lx, ly + CAP_CENTRE * fs, s.abbr, {
-          "font-size": fs, "font-weight": SM_OUTLINE.fontWeight, fill: TBL.color.heading, "aria-hidden": "true", "pointer-events": "none",
+          "data-state": s.abbr, "font-size": fs, "font-weight": SM_OUTLINE.fontWeight, fill: TBL.color.heading, "aria-hidden": "true", "pointer-events": "none",
         }));
         proxies.push(el("rect", {
           class: STATEMAP_PROXY_CLASS, "data-state": s.abbr, x: r2(lx - 2), y: r2(ly - fs / 2 - 1), width: r2(w + 4), height: fs + 2,
@@ -482,7 +485,7 @@ export function drawStatemap(spec: ChartSpec, rows: TidyRow[], opts: RenderState
         const nudge = OUTLINE_LABEL_NUDGE[s.abbr] ?? [0, 0];
         const [px, py] = [centroid[0] + nudge[0] * k, centroid[1] + nudge[1] * k];
         abbrs.push(text(px, py + CAP_CENTRE * fs, s.abbr, {
-          "text-anchor": "middle", "font-size": fs, "font-weight": SM_OUTLINE.fontWeight, fill: s.ink, "aria-hidden": "true",
+          "data-state": s.abbr, "text-anchor": "middle", "font-size": fs, "font-weight": SM_OUTLINE.fontWeight, fill: s.ink, "aria-hidden": "true",
           "pointer-events": "none",
         }));
         anchors.set(s.abbr, { cx: px, cy: py, hw: abbrW(s.abbr) / 2 + 5, hh: fs / 2 + 4, dot: true });
@@ -493,6 +496,7 @@ export function drawStatemap(spec: ChartSpec, rows: TidyRow[], opts: RenderState
     }
     // Over every state: the no-data dashes (a later neighbour's white border would cut them), DC's
     // circle and the offshore labels, the abbreviations, then the offshore labels' pointer boxes.
+    // Each names its state on `data-state`, so the legend's linked hover dims it with its state.
     for (const n of [...noDataDashes, ...overlay, ...abbrs, ...proxies]) svg.append(n);
   }
 

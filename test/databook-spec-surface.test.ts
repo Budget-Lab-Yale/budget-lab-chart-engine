@@ -72,7 +72,7 @@ const MAP_SPEC = {
     layout: "outline",
     columns: { state: "state", value: "value", note: "note" },
     labels: [{ pick: "highest" }, { pick: "lowest", text: "Lowest" }, { state: "DC", text: "DC" }],
-    color_scale: { type: "diverging", hues: ["red", "blue"], midpoint: 0, classes: "continuous" },
+    color_scale: { type: "diverging", hues: ["red", "blue"], midpoint: 0, classes: 4 },
   },
 } as Omit<ChartSpec, "xAxisType">;
 

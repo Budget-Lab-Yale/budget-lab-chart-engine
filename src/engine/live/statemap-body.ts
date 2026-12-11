@@ -1,7 +1,7 @@
 // The live body of a state map (`chartType: statemap`): the map re-drawn at the card's width, its
-// colour-scale legend in the shell's legend slot, and its hover and keyboard wiring
-// (statemap-hover.ts). The card shell (live/card-shell.ts) supplies the header, title selectors,
-// control row, footer and downloads, as for every chart. A map has no axes, plot scales or series
+// colour-scale legend in the shell's legend slot, and its hover and keyboard wiring, the legend's
+// linked hover included (statemap-hover.ts). The card shell (live/card-shell.ts) supplies the
+// header, title selectors, control row, footer and downloads, as for every chart. A map has no axes, plot scales or series
 // legend, so none of the single-chart body's machinery (live/chart-body.ts) applies.
 import { filterRowsBySelections } from "../../spec/title.js";
 import { drawStatemap, NO_DATA_LABEL } from "../marks/statemap.js";
@@ -48,15 +48,20 @@ export function createStatemapBody(shell: CardShell, opts: MountOptions): LiveBo
     canvas.replaceChildren(svg);
     life.setSvgs([svg]);
     shell.reporter.register(svg, { chartType: spec.chartType });
+    let legend: HTMLElement | undefined;
     if (spec.legend === false) legendSlot.replaceChildren();
     else {
-      legendSlot.replaceChildren(scaleLegendHtml(model.scale, model.legendFormat, {
-        doc, decimals: model.legendDecimals, ...(model.hasNoData ? { noData: NO_DATA_LABEL } : {}),
-      }));
+      legend = scaleLegendHtml(model.scale, model.legendFormat, {
+        doc, decimals: model.legendDecimals, maxWidth: width,
+        ...(model.hasNoData ? { noData: NO_DATA_LABEL, noDataCount: model.states.filter((s) => s.noData).length } : {}),
+      });
+      legendSlot.replaceChildren(legend);
     }
     life.addDetach(attachStatemapHover(svg, {
       states: model.states,
       layout: model.layout,
+      scale: model.scale,
+      legend,
       showTooltip: spec.chrome?.tooltip !== false,
       tooltipContainer,
       onHover: hoverNotifier,

@@ -468,8 +468,8 @@ type, `color_scale` and a menu option's `patch.color_scale` are validation error
 | `color_scale.hue` | string | Sequential only. A hue from the `series_ramp` list: `blue` (default), `amber`, `violet`, `green`, `red`, `rose`, `russet` or `grey`, or an alias (`purple`, `pink`, `yellow`, `brown`, `gray`). |
 | `color_scale.hues` | array | Diverging only. `[below, above]`: the hue for values below the midpoint, then the hue for values above it, from the same list. Default `[amber, blue]`. |
 | `color_scale.midpoint` | number | Diverging only. The value the two hues meet at. Default `0`. |
-| `color_scale.classes` | integer or string | A count from `3` to `7` (default `5`) for a stepped scale, or `continuous` for a smooth blend. |
-| `color_scale.breaks` | string or array | Stepped scales only. `quantile` (default), `equal`, or a list of 2 to 6 break values in ascending order. |
+| `color_scale.classes` | integer | The number of classes, from `3` to `7` (default `5`). Every scale is stepped: there is no smooth (continuous) scale. |
+| `color_scale.breaks` | string or array | `quantile` (default), `equal`, or a list of 2 to 6 break values in ascending order. |
 
 - **Classes.** A value falls in the class that runs from its lower break (inclusive) to the next
   break (exclusive). `quantile` aims at an equal share of the values in each class: 51 different
@@ -508,35 +508,32 @@ type, `color_scale` and a menu option's `patch.color_scale` are validation error
   middle class instead reaches half way to the nearest value off the midpoint, and an outer break
   that would not lie beyond it is dropped. `equal` gives every class the same width, across the
   range that reaches as far either side of the midpoint as the value farthest from it.
-- **Continuous.** `classes: continuous` blends from tier `100` at the lowest value to tier `700` at
-  the highest, through each tier in between. A diverging continuous scale runs from `hues[0]` tier
-  `700` through its lighter tiers to the neutral grey at the midpoint, and on through `hues[1]` to
-  its tier `700`. Both ends sit as far from the midpoint as the value farthest from it, so values
-  at equal distances either side take equally deep shades. A shade between two tiers is computed by
-  CIELAB interpolation and is not a palette token. `breaks` applies to stepped scales only.
 - **Text on a shade** is black or white, whichever contrasts more with it; either reaches at least
   4.5:1.
 - **No value.** A value that is not a finite number takes no shade and does not count toward the
   breaks. Such a shape is drawn in the no-data style: fill `#F6F7F9` with a dashed `#767676` outline
   (at least 3:1 on white).
-- **Legend.** A stepped scale's legend has one swatch per class in the class's shade, lowest
-  first, each labelled with its range: the lowest class `Under <b>`, the highest `<b> and over`,
-  and each between `<a> – <b>` (an en dash), where a value on a break belongs to the class above
-  it. Under `quantile` or `equal` breaks, a class whose values are all equal is labelled with that
-  value instead; with a list of breaks every class keeps its range. A class no value falls in
-  keeps its swatch and its range. A single class holding a spread of values is labelled
-  with its lowest and highest value. Where two different numbers in the legend would read the
-  same, it shows up to three more decimal places until they differ. A continuous scale's legend
-  is a bar 200px wide that runs through the same shades, labelled at its two ends (for a diverging
-  scale, the ends described under **Continuous**), with the midpoint labelled at its centre when
-  the scale is diverging. Labels never overlap: the midpoint label is left out when there is no
-  room for it, and end labels too long to sit side by side under the bar run on past its right
-  end. A no-data swatch, when the legend has one, comes last: the no-data style with a dashed
-  outline.
+- **Legend.** The legend is one stepped bar: a segment per class in the class's shade, lowest
+  first, all of one width and side by side, a class no value falls in included. Labels sit under
+  the bar at the class boundaries. Under `quantile` or `equal` breaks every break is labelled, and
+  so are the bar's two ends, with the lowest and highest value (on a diverging scale the ends sit
+  as far either side of the midpoint as the value farthest from it). A list of breaks labels its
+  break values only, since its lowest and highest classes are open. The end labels sit flush with
+  the bar's ends and each break's label is centred on its break. A break that would read the same
+  as an end (a top class holding one value) is labelled at the end only, and a single class whose
+  values are all equal has one label, its value. Labels never come within 8px of each other: a
+  segment is as wide as its labels need, from 40px to 120px, and narrower (down to 12px) where the
+  legend has less room. Where the labels still do not fit, the two ends are kept, then a diverging
+  scale's midpoint when it is a break, then as many other breaks as fit, left to right; end
+  labels too long to sit side by side under the bar run on past its right end. Where two
+  different numbers in the legend would read the same, it shows up to three more decimal places
+  until they differ. A no-data swatch, when the legend has one, sits on the bar's row after it, as
+  tall as the bar and top-aligned with it, in the no-data style with a dashed outline, its label
+  beside it.
 
-Each of these is a validation error: `classes` outside 3 to 7; a list of breaks that is not in
-strictly ascending order, has fewer than 2 or more than 6 values, or disagrees with `classes`;
-`breaks` with `classes: continuous`; `hue` on a diverging scale; `hues` or `midpoint` on a
+Each of these is a validation error: `classes` that is not a whole number from 3 to 7 (`continuous`
+included); a list of breaks that is not in strictly ascending order, has fewer than 2 or more than
+6 values, or disagrees with `classes`; `hue` on a diverging scale; `hues` or `midpoint` on a
 sequential one (the default type); `hues` naming the same hue twice (an alias counts as its hue) or
 naming `grey`/`gray`, since the midpoint is grey; and a hue off the list.
 
@@ -1581,9 +1578,10 @@ pointing there points at the state. The same on screen and in the PNG export.
 
 **Breaks and legend.** The scale's breaks come from the values drawn. With a filtering title
 selector (a `year` selector with `column: year`), those are the rows its active option keeps, so
-each year has its own breaks and its own legend. The legend sits above the map: one swatch per
-class, labelled as the [Colour scale](#colour-scale-color_scale) legend is, and a dashed `No data`
-swatch last when some state has no value; the swatch and the no-data tiles share one dash. Its numbers
+each year has its own breaks and its own legend. The legend sits above the map: the stepped bar
+of the [Colour scale](#colour-scale-color_scale) legend, no wider than the card (in the PNG export,
+the frame's inner width), with a dashed `No data` swatch on its row when some state has no value;
+the swatch and the no-data tiles share one dash. Its numbers
 take `value_prefix` and `value_suffix`, group thousands under `thousands_separator`, and show
 `value_format.decimals` places (default 0), with more only where two numbers would otherwise read
 the same.
@@ -1602,6 +1600,17 @@ the states' centres (Left from Kansas reaches Colorado). Each tile's screen-read
 name and the same value text (`California: $1.2 billion`), followed by its note; the map's own
 label is the title as the card shows it, its title-selector tokens filled in. `chrome.tooltip:
 false` drops the card. Live only.
+
+**Legend hover.** Pointing at a segment of the legend, or focusing it from the keyboard (each
+segment is a stop in the Tab order), highlights the states in that class and dims every other
+state, on either layout (on the outline, a state's abbreviation, offshore label and leader dim with
+it; `map.labels` callouts never dim); the `No data` swatch does the same for the states with no
+value. Pointing at or focusing a state rings its segment, or the `No data` swatch for a state with
+no value. Leaving restores the map and the legend. Each segment's screen-reader label is its range
+and how many states fall in it (`701,400 to 1,703,400: 12 states`; with a list of breaks, the
+outer classes read `Under 10` and `20 and over`; a class holding one value reads as that value),
+and the `No data` swatch's is `No data: 1 state`. After a title-selector or menu change the legend
+follows that view's breaks. Live only: the PNG export draws the legend without either.
 
 **Card and PNG.** The live card has the title, subtitle, note, source and the Data and Image buttons
 of every card. The PNG export draws the title, subtitle, the legend, the map at full size (centred)

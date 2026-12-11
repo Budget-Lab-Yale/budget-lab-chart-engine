@@ -7,16 +7,28 @@
 // state the static render is restored exactly, so a redraw (or the PNG export, which re-renders from
 // the spec) never sees hover state. The card lives outside the svg, so the returned detach hides it
 // on every redraw and on unmount.
+//
+// Linked to the colour-scale legend (scale-legend.ts), when the map has one: pointing at or focusing
+// a legend segment gives that class's states `statemap-class-hit` and dims every other state
+// (`tbl-dimmed`, the house hover-to-dim at 0.15 opacity), and the no-data swatch does the same for
+// the states with no value; the state the map shows rings its own segment (or the no-data swatch).
+// Leaving restores both.
 import { escapeHtml } from "./util";
 import { getSharedTooltip, tooltipOwnership, listen, type HoverDetach } from "./crosshair";
 import {
-  STATEMAP_DOT_CLASS, STATEMAP_PATH_CLASS, STATEMAP_PROXY_CLASS, STATEMAP_RING, STATEMAP_STATE_CLASS, STATEMAP_TILE_CLASS,
+  STATEMAP_CALLOUT_CLASS, STATEMAP_DOT_CLASS, STATEMAP_PATH_CLASS, STATEMAP_PROXY_CLASS, STATEMAP_RING, STATEMAP_STATE_CLASS, STATEMAP_TILE_CLASS,
   type StatemapLayout, type StatemapStateInfo,
 } from "./marks/statemap";
 import type { StatemapHoverCtx } from "../spec/hooks";
 import type { CardHooks } from "./crosshair/card";
+import type { ColorScale } from "./color-scale";
+import { markScaleLegend } from "./scale-legend";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+/** A state in the hovered legend class. */
+export const STATEMAP_CLASS_HIT = "statemap-class-hit";
+/** Every other state while a legend class is hovered (styles.ts: opacity 0.15). */
+export const STATEMAP_DIMMED = "tbl-dimmed";
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 
 /** A map has no panes, so no `facet`. */
@@ -88,6 +100,10 @@ export function attachStatemapHover(
     /** Fires with each state the map shows (see the pointer/focus rule below), and with `null` when
      *  it shows none any more or the detach ends it. Ahead of the `showTooltip` gate. */
     onHover?: (ctx: StatemapHoverCtx | null) => void;
+    /** The scale the map is filled by and its live legend (scaleLegendHtml), for the linked hover.
+     *  Either absent: no linking. */
+    scale?: ColorScale;
+    legend?: HTMLElement;
   } & StatemapCardHooks,
 ): HoverDetach {
   const doc = svg.ownerDocument;
@@ -108,12 +124,42 @@ export function attachStatemapHover(
   let keyFocus: StatemapStateInfo | null = null;
   let pressing = false;
 
+  // The linked legend: the class a legend item points at (pointer first, then keyboard focus), and
+  // the class of the state the map shows.
+  type Cls = number | "nodata";
+  const legend = opts.scale ? opts.legend : undefined;
+  const classOfState = (s: StatemapStateInfo): Cls => {
+    const i = s.value == null ? -1 : opts.scale!.classOf(s.value);
+    return i < 0 ? "nodata" : i;
+  };
+  let segPointed: Cls | null = null;
+  let segFocus: Cls | null = null;
+  let shownCls: Cls | null = null;
+  // Every drawn piece of a state (its group, and on the outline its abbreviation, offshore label,
+  // leader and no-data dash), not a `map.labels` callout.
+  const statePieces = Array.from(svg.querySelectorAll<SVGElement>(`[data-state]:not(.${STATEMAP_CALLOUT_CLASS})`));
+  const paintLegend = (): void => {
+    if (!legend) return;
+    const seg = segPointed ?? segFocus;
+    for (const el of statePieces) {
+      const s = byAbbr.get(el.getAttribute("data-state") ?? "");
+      const hit = seg != null && s != null && classOfState(s) === seg;
+      el.classList.toggle(STATEMAP_DIMMED, seg != null && !hit);
+      if (el.classList.contains(STATEMAP_STATE_CLASS)) el.classList.toggle(STATEMAP_CLASS_HIT, hit);
+    }
+    markScaleLegend(legend, seg ?? shownCls);
+  };
+
   const clear = (): void => {
     ring?.remove();
     ring = null;
   };
   const hide = (): void => {
     clear();
+    if (shownCls != null) {
+      shownCls = null;
+      paintLegend();
+    }
     card.release();
     if (active !== null) {
       active = null;
@@ -170,6 +216,10 @@ export function attachStatemapHover(
       o.setAttribute("aria-hidden", "true");
       svg.append(o);
       ring = o;
+    }
+    if (legend && shownCls !== classOfState(s)) {
+      shownCls = classOfState(s);
+      paintLegend();
     }
     if (active !== s.abbr) {
       active = s.abbr;
@@ -252,9 +302,30 @@ export function attachStatemapHover(
       }) as EventListener,
     }));
   }
+  if (legend) {
+    for (const el of legend.querySelectorAll<HTMLElement>("[data-scale-swatch], [data-scale-nodata]")) {
+      const cls: Cls = el.dataset.scaleNodata != null ? "nodata" : Number(el.dataset.class);
+      unlisteners.push(listen(el, {
+        pointerenter: () => { segPointed = cls; paintLegend(); },
+        pointerleave: () => { if (segPointed === cls) segPointed = null; paintLegend(); },
+        // As on a state: focus a click gives is not keyboard focus, so the class goes with the pointer.
+        pointerdown: () => { pressing = true; },
+        focus: () => {
+          segFocus = pressing ? null : cls;
+          pressing = false;
+          paintLegend();
+        },
+        blur: () => { if (segFocus === cls) segFocus = null; paintLegend(); },
+      }));
+    }
+  }
+
   return () => {
     detached = true;
     for (const off of unlisteners) off();
     hide();
+    segPointed = null;
+    segFocus = null;
+    paintLegend();
   };
 }

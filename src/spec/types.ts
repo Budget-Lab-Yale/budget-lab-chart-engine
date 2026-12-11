@@ -88,8 +88,8 @@ export interface ColorScaleSpec {
   hues?: [RampHue, RampHue];
   /** Diverging centre. Default 0. */
   midpoint?: number;
-  /** Class count, an integer 3-7, or `continuous`. Default 5. */
-  classes?: number | "continuous";
+  /** Class count, an integer 3-7. Default 5. Every scale is stepped. */
+  classes?: number;
   /** How class breaks are placed: `quantile` (default), `equal`, or explicit break values. */
   breaks?: "quantile" | "equal" | number[];
 }
