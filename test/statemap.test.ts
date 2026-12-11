@@ -302,6 +302,11 @@ describe("statemap tiles", () => {
   it("renderChart and renderFigure refuse a statemap with a pointed message", () => {
     expect(() => renderChart(PLAIN, year("2023"))).toThrow(STATEMAP_NOT_A_PANE);
     expect(() => renderFigure(PLAIN, year("2023"))).toThrow(STATEMAP_NOT_A_PANE);
+    // It names the exported entry points (CONFIG-SPEC: mount with mountChart, export with
+    // buildExportSvg), not the unexported renderStatemap.
+    expect(STATEMAP_NOT_A_PANE).toBe(
+      'chartType "statemap" is not drawn by renderChart or renderFigure: mount it with mountChart, and export it with buildExportSvg',
+    );
   });
 });
 

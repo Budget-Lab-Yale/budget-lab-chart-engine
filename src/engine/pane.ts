@@ -333,7 +333,7 @@ export function applyMinPlotHeight(height: number, marginTop: number, marginBott
  *  assemblePlot for unique-but-deterministic clip-path ids per pane (absent → "tblchart"). */
 /** renderPane's (and so renderChart's and renderFigure's) error for a `statemap` spec. */
 export const STATEMAP_NOT_A_PANE =
-  'chartType "statemap" is drawn by renderStatemap (or mountChart and buildExportSvg), not renderChart or renderFigure';
+  'chartType "statemap" is not drawn by renderChart or renderFigure: mount it with mountChart, and export it with buildExportSvg';
 
 export function renderPane(
   spec: ChartSpec,
