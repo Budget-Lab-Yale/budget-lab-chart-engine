@@ -327,6 +327,15 @@ describe("statemap labels", () => {
       .toEqual([`${fmt(valueOf(US_STATES.findIndex((s) => s.abbr === "CA")))} returns`]);
   });
 
+  it("tooltip_value_words reaches the callouts on screen and in the PNG export (CONFIG-SPEC tooltip_value_words)", () => {
+    const rows = [{ state: "California", value: "1200000000" }, { state: "Ohio", value: "12" }] as unknown as TidyRow[];
+    const spec = withLabels({ ...TILES, value_prefix: "$", tooltip_value_words: true, tooltip_decimals: undefined } as ChartSpec,
+      [{ pick: "highest" }]);
+    const want = ["Highest: California, $1.2 billion"];
+    expect(callouts(liveSvg(mount(spec, rows))).map(calloutText)).toEqual(want);
+    expect(callouts(buildExportSvg(spec, rows).querySelector("svg.tbl-statemap")!).map(calloutText)).toEqual(want);
+  });
+
   it("a state takes one callout, the first entry's; a blank text draws none; no values, no pick", () => {
     const model = statemapModel(OUTLINE, ROWS);
     const fmtv = (v: number) => String(v);

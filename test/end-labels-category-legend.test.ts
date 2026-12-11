@@ -326,6 +326,47 @@ describe("spreadLabels", () => {
   });
 });
 
+describe("end_labels under a series picker", () => {
+  // CONFIG-SPEC `end_labels`: under a series picker (or a menu) the right margin follows the series
+  // drawn, like the legend; it is not held to every series the picker offers.
+  const rows = asRows(
+    ["United States", "VT"].flatMap((series, k) => YEARS.map((time, i) => ({ time, series, value: String(10 * k + i) }))),
+  );
+  const picker = (pick: string) =>
+    spec({ ...LINE, controls: [{ kind: "series", id: "s", label: "Series", max: 2, default: [pick] }] });
+  const marginRight = (root: Element): number => {
+    const svg = [...root.querySelectorAll("svg")].find((s) => s.getAttribute("data-margin-right") != null)!;
+    return Number(svg.getAttribute("data-margin-right"));
+  };
+  const live = (s: ChartSpec): number => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    mountChart(host, { spec: s, rows, width: 720, height: 400 });
+    return marginRight(host);
+  };
+
+  it("widens the margin for the series drawn, live and in the PNG export", () => {
+    const us = live(picker("United States"));
+    const vt = live(picker("VT"));
+    expect(us).toBeGreaterThan(vt);
+    expect(marginRight(buildExportSvg(picker("United States"), rows))).toBe(us);
+    expect(marginRight(buildExportSvg(picker("VT"), rows))).toBe(vt);
+  });
+
+  it("follows the series a menu with `column` keeps, live and in the PNG export", () => {
+    const menu = (pick: string) =>
+      spec({
+        ...LINE,
+        controls: [{ kind: "menu", id: "m", label: "Area", column: "series", default: pick, options: [{ id: "United States" }, { id: "VT" }] }],
+      });
+    const us = live(menu("United States"));
+    const vt = live(menu("VT"));
+    expect(us).toBeGreaterThan(vt);
+    expect(marginRight(buildExportSvg(menu("United States"), rows))).toBe(us);
+    expect(marginRight(buildExportSvg(menu("VT"), rows))).toBe(vt);
+  });
+});
+
 describe("category_legend", () => {
   // Data Book shaped: returns filed by type, the total column coloured apart.
   const CAT_ROWS = asRows(
