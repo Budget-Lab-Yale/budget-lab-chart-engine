@@ -1509,14 +1509,17 @@ data: data.csv
 
 ### State map (`chartType: statemap`)
 
-`chartType: statemap` draws the 50 states and the District of Columbia as a grid of equal square
-tiles, 12 columns by 8 rows (the IRS Data Book's grid), each filled by its value through a colour
-scale and labelled with its two-letter abbreviation. It has no axes, so `xAxisType` may be omitted.
+`chartType: statemap` draws the 50 states and the District of Columbia, each filled by its value
+through a colour scale and labelled with its two-letter abbreviation: as a grid of equal square
+tiles, 12 columns by 8 rows (the IRS Data Book's grid), by default, or as the states' outlines
+(`map.layout: outline`). It has no axes, so `xAxisType` may be omitted.
 The `map:` block is a validation error on every other chart type.
 
 | field | type | notes |
 |---|---|---|
 | `map.columns` | object | `{ state?, value?, note? }`: the data columns holding each row's state (default `state`), its value (default `value`) and, optionally, a note the hover card shows. Each column named must exist in the data (a validation error names it otherwise). |
+| `map.layout` | enum | `tiles` (default) \| `outline`: the tile grid (see **Tiles**) or the states' outlines (see **Outline**). |
+| `map.labels` | array | Up to 3 callouts beside the map, each `{ pick, text? }` (`pick` is `highest` or `lowest`) or `{ state, text }`, on either layout (see **Labels**). A `state` must name one of the 50 states or DC, by its name, abbreviation or FIPS code (a validation error otherwise). |
 | `map.color_scale` | object | `{ type?, hue?, hues?, midpoint?, classes?, breaks? }`: the scale the tiles are filled by, as described under [Colour scale](#colour-scale-color_scale). It wins over a top-level `color_scale`; with neither, the scale's defaults apply (five `quantile` classes of blue). |
 
 A statemap reads only these other fields: `title` (with `title_selectors`), `subtitle`, `note`,
@@ -1542,6 +1545,34 @@ filled with its value's shade, and its abbreviation is black or white, whichever
 (see **Text on a shade**). A state with no row, a blank value or a value that is not a number (such
 as `(D)`) is drawn in the no-data style: the pale fill with a dashed outline.
 
+**Outline.** `map.layout: outline` draws the states' outlines, with Alaska and Hawaii inset at the
+lower left, in a 975 × 610 frame: at full size, centred, on a chart at least that wide, and scaled
+down to the width on a narrower one. States are filled as tiles are and meet along a thin white
+border; a state with no value takes the no-data fill with a dashed outline. The District of
+Columbia, under a pixel across at this scale, is a circle 6px across at its centre. Each state's
+abbreviation sits at its centre (moved a little for Michigan, Florida and Louisiana) at 10px in the
+fill's ink, except for the states too small to hold it: Vermont, New Hampshire, Massachusetts, Rhode
+Island, Connecticut, New Jersey, Delaware, Maryland and DC, labelled in the Atlantic, each with a
+thin leader to its state. Pointing at one of those labels points at its state. A map drawn at under
+45% of full size (narrower than about 439px) has no abbreviations; DC's circle is still drawn.
+
+**Labels.** `map.labels` draws up to three callouts beside the map, on either layout.
+`{ pick: highest }` labels the state with the highest value drawn and `{ pick: lowest }` the
+lowest, among the rows the title selectors keep (so each year labels its own), the first by name of
+a tie, and none when no state has a value. `{ state, text }` labels the state named. In `text`,
+`{state}` is the state's name and `{value}` its value as the hover card formats it
+(`value_prefix`, `value_suffix`, `thousands_separator`, `tooltip_decimals` and
+`tooltip_value_words`, but never the `tooltip_text_column` cell), or `No data`; any other text,
+braces included, prints as written. A `pick` with no `text` reads `Highest: {state}, {value}` (or
+`Lowest: {state}, {value}`). A state takes one callout, its first entry's, and an entry whose text
+is blank draws none. Callouts are in the house callout style (11px, weight 600, the heading colour,
+with a white halo), on the side of the map their state is on, each as near its state's height as
+it can be without overlapping another, with a 1px leader to a dot on the state. A callout's text
+wraps at 140px, or at a fifth of the chart's width where that is less. Where the callouts fit
+beside the map at full size they sit in its margins; otherwise the map is narrowed to make room,
+and drawn taller where the callouts need more height than it has. The same on screen and in the
+PNG export.
+
 **Breaks and legend.** The scale's breaks come from the values drawn. With a filtering title
 selector (a `year` selector with `column: year`), those are the rows its active option keeps, so
 each year has its own breaks and its own legend. The legend sits above the map: one swatch per
@@ -1553,13 +1584,15 @@ the same.
 `legend: false` draws no legend, on screen or in the PNG export.
 
 **Hover and keyboard.** Pointing at a state, or focusing it from the keyboard (Tab, or an arrow
-key), rings its tile and shows a card with the state's name, its value and, below a divider, its
+key), rings its tile (on the outline, its outline, or DC's circle) and shows a card with the state's name, its value and, below a divider, its
 `map.columns.note` cell when that is not blank. The state under the pointer is shown while the
 pointer is on one; when it leaves, the state with keyboard focus, if any, is shown again. Focus a
 click gives does not hold the card once the pointer leaves. The value is formatted as hover values are (`value_prefix`, `value_suffix`,
 `tooltip_decimals`, default 2, and `tooltip_value_words`), or replaced by the row's
 `tooltip_text_column` cell when that is not blank; a state with no value reads `No data`. The arrow
-keys move focus to the neighbouring tile in that direction. Each tile's screen-reader label is its
+keys move focus to the neighbouring tile in that direction; on the outline, Tab moves through the
+states in order of name, and an arrow key to the nearest state in that direction, measured between
+the states' centres (Left from Kansas reaches Colorado). Each tile's screen-reader label is its
 name and the same value text (`California: $1.2 billion`), followed by its note; the map's own
 label is the title as the card shows it, its title-selector tokens filled in. `chrome.tooltip:
 false` drops the card. Live only.

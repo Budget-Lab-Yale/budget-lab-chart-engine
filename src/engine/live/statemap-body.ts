@@ -56,6 +56,7 @@ export function createStatemapBody(shell: CardShell, opts: MountOptions): LiveBo
     }
     life.addDetach(attachStatemapHover(svg, {
       states: model.states,
+      layout: model.layout,
       showTooltip: spec.chrome?.tooltip !== false,
       tooltipContainer,
       onHover: hoverNotifier,

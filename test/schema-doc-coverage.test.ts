@@ -49,10 +49,7 @@ const UNDOCUMENTED = new Map<string, string>();
 /** v1.23 (IRS Data Book): fields the schemas accept ahead of their behaviour. Each is allowlisted
  *  with everything under it; the lane that implements one documents it in CONFIG-SPEC and deletes
  *  its root here. */
-const V123_PENDING_CHART = [
-  // map.layout (the outline layout) and map.labels: documented by Task 9b with their behaviour.
-  "map.layout", "map.labels",
-];
+const V123_PENDING_CHART: string[] = [];
 const V123_PENDING_TABLE: string[] = [];
 for (const [schema, roots] of [[CHART_SPEC_SCHEMA, V123_PENDING_CHART], [TABLE_SPEC_SCHEMA, V123_PENDING_TABLE]] as const) {
   for (const p of walkSchema(schema).fields.keys()) {

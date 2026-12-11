@@ -1,7 +1,7 @@
 // State map hover and keyboard, live only. Pointing at a state, or focusing it from the keyboard (Tab,
-// or an arrow key from a focused neighbour), draws a 2px navy ring around its tile and shows the
-// shared tooltip card. The pointer wins while it is on a state; when it leaves, the keyboard-focused
-// state (if any) shows again. The card holds the state's name, its value line ("No data", else the
+// or an arrow key from a focused neighbour), draws a 2px navy ring around its shape (a tile, an
+// outline, DC's circle) and shows the shared tooltip card. The pointer wins while it is on a state;
+// when it leaves, the keyboard-focused state (if any) shows again. The card holds the state's name, its value line ("No data", else the
 // `tooltip_text_column` cell, else the value with its affixes, in words under
 // `tooltip_value_words`), and its note below a divider. With neither pointer nor keyboard focus on a
 // state the static render is restored exactly, so a redraw (or the PNG export, which re-renders from
@@ -9,7 +9,10 @@
 // on every redraw and on unmount.
 import { escapeHtml } from "./util";
 import { getSharedTooltip, tooltipOwnership, listen, type HoverDetach } from "./crosshair";
-import { STATEMAP_RING, STATEMAP_STATE_CLASS, STATEMAP_TILE_CLASS, type StatemapStateInfo } from "./marks/statemap";
+import {
+  STATEMAP_DOT_CLASS, STATEMAP_PATH_CLASS, STATEMAP_RING, STATEMAP_STATE_CLASS, STATEMAP_TILE_CLASS,
+  type StatemapLayout, type StatemapStateInfo,
+} from "./marks/statemap";
 import type { StatemapHoverCtx } from "../spec/hooks";
 import type { CardHooks } from "./crosshair/card";
 
@@ -37,10 +40,19 @@ const ARROWS: Record<string, [number, number]> = {
   ArrowRight: [0, 1], ArrowLeft: [0, -1], ArrowDown: [1, 0], ArrowUp: [-1, 0],
 };
 
-/** The state an arrow key moves to from `from`: the nearest tile in that direction, preferring one
- *  in the same row (left/right) or column (up/down). A step to the side costs two steps ahead, so
- *  Down from Alaska reaches Washington rather than Hawaii. Null at the grid's edge. */
-export function statemapNeighbour(states: readonly StatemapStateInfo[], from: StatemapStateInfo, key: string): StatemapStateInfo | null {
+/** What a step to the side costs, in steps ahead, when an arrow key picks a neighbour: 2 between
+ *  tiles, so Down from Alaska reaches Washington rather than Hawaii; 3 between outline centroids,
+ *  so Left from Kansas reaches Colorado rather than Nebraska, whose centroid is nearer but well
+ *  to the north. */
+export const SIDE_STEP_COST: Readonly<Record<StatemapLayout, number>> = { tiles: 2, outline: 3 };
+
+/** The state an arrow key moves to from `from`: the nearest state in that direction, measured from
+ *  each state's `at` (its tile's column and row, or its outline centroid), preferring one in the
+ *  same row (left/right) or column (up/down) by `sideCost` (SIDE_STEP_COST). Null at the map's
+ *  edge. */
+export function statemapNeighbour(
+  states: readonly StatemapStateInfo[], from: StatemapStateInfo, key: string, sideCost: number = SIDE_STEP_COST.tiles,
+): StatemapStateInfo | null {
   const dir = ARROWS[key];
   if (!dir) return null;
   const [dr, dc] = dir;
@@ -48,10 +60,11 @@ export function statemapNeighbour(states: readonly StatemapStateInfo[], from: St
   let bestScore = Infinity;
   let bestAcross = Infinity;
   for (const s of states) {
-    const along = dr !== 0 ? (s.row - from.row) * dr : (s.col - from.col) * dc;
+    const [x, y] = s.at;
+    const along = dr !== 0 ? (y - from.at[1]) * dr : (x - from.at[0]) * dc;
     if (along <= 0) continue;
-    const across = Math.abs(dr !== 0 ? s.col - from.col : s.row - from.row);
-    const score = along + 2 * across;
+    const across = Math.abs(dr !== 0 ? x - from.at[0] : y - from.at[1]);
+    const score = along + sideCost * across;
     if (score < bestScore || (score === bestScore && across < bestAcross)) {
       best = s;
       bestScore = score;
@@ -68,6 +81,8 @@ export function attachStatemapHover(
   svg: SVGSVGElement,
   opts: {
     states: readonly StatemapStateInfo[];
+    /** The layout drawn (statemapModel's), for the arrow keys' side-step cost. Default `tiles`. */
+    layout?: StatemapLayout;
     showTooltip: boolean;
     tooltipContainer?: HTMLElement;
     /** Fires with each state the map shows (see the pointer/focus rule below), and with `null` when
@@ -83,7 +98,7 @@ export function attachStatemapHover(
   const tip = opts.showTooltip ? getSharedTooltip(doc, opts.tooltipContainer) : null;
   const card = tooltipOwnership(tip);
   const unlisteners: Array<() => void> = [];
-  let ring: SVGRectElement | null = null;
+  let ring: SVGElement | null = null;
   let active: string | null = null;
   let detached = false; // set by the detach; a host callback mid-show may run it
   // What the map shows: the state under the pointer, else the state with keyboard focus. Focus a
@@ -121,15 +136,32 @@ export function attachStatemapHover(
   const show = (s: StatemapStateInfo, g: SVGGElement, at: () => void): void => {
     clear();
     const tile = g.querySelector<SVGRectElement>(`rect.${STATEMAP_TILE_CLASS}`);
+    const path = tile ? null : g.querySelector<SVGPathElement>(`path.${STATEMAP_PATH_CLASS}`);
+    const dot = tile || path ? null : g.querySelector<SVGCircleElement>(`circle.${STATEMAP_DOT_CLASS}`);
+    // Appended last so no neighbour covers it.
+    let o: SVGElement | null = null;
     if (tile) {
-      // Appended last so no neighbour covers it; inset 1px so the whole 2px stroke sits on the tile.
+      // Inset 1px so the whole 2px stroke sits on the tile.
       const num = (a: string): number => Number(tile.getAttribute(a) ?? 0);
-      const o = doc.createElementNS(SVG_NS, "rect");
+      o = doc.createElementNS(SVG_NS, "rect");
       o.setAttribute("x", String(r2(num("x") + 1)));
       o.setAttribute("y", String(r2(num("y") + 1)));
       o.setAttribute("width", String(r2(Math.max(0, num("width") - 2))));
       o.setAttribute("height", String(r2(Math.max(0, num("height") - 2))));
       o.setAttribute("rx", tile.getAttribute("rx") ?? "0");
+    } else if (path) {
+      // On the state's own outline: the stroke straddles the border it shares with its neighbours.
+      o = doc.createElementNS(SVG_NS, "path");
+      o.setAttribute("d", path.getAttribute("d") ?? "");
+      o.setAttribute("stroke-linejoin", "round");
+    } else if (dot) {
+      // Just outside DC's circle, so the circle's fill still shows.
+      o = doc.createElementNS(SVG_NS, "circle");
+      o.setAttribute("cx", dot.getAttribute("cx") ?? "0");
+      o.setAttribute("cy", dot.getAttribute("cy") ?? "0");
+      o.setAttribute("r", String(r2(Number(dot.getAttribute("r") ?? 0) + 1)));
+    }
+    if (o) {
       o.setAttribute("class", "statemap-ring");
       o.setAttribute("fill", "none");
       o.setAttribute("stroke", STATEMAP_RING);
@@ -202,7 +234,7 @@ export function attachStatemapHover(
         update();
       },
       keydown: ((evt: KeyboardEvent) => {
-        const next = statemapNeighbour(opts.states, s, evt.key);
+        const next = statemapNeighbour(opts.states, s, evt.key, SIDE_STEP_COST[opts.layout ?? "tiles"]);
         if (!ARROWS[evt.key]) return;
         // An arrow never scrolls the page from a state, even at the grid's edge.
         evt.preventDefault();
