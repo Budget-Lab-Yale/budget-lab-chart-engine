@@ -589,12 +589,16 @@ export const CAP_EM = 0.71;
 export const DESCENDER_EM = 0.21;
 
 /** One category's bar: its px extent across, and the value range it covers (`lo` <= `hi`; a
- *  positive bar is [0, v], a stack is [negative sum, positive sum]). */
+ *  positive bar is [0, v], a stack is [negative sum, positive sum]). A label drawn past a bar's end
+ *  (a stack's net total) is a slot of its own: `lo` = `hi` = the end it labels, reaching `pad` px
+ *  past it in svg direction `padDir`. */
 export interface BarSlot {
   x0: number;
   x1: number;
   lo: number;
   hi: number;
+  pad?: number;
+  padDir?: 1 | -1;
 }
 
 /** A bar callout to place: `cx` is its bar's centre (px), `y` its point's value, `w`/`h` its
@@ -642,7 +646,7 @@ const pxOf = (v: number, f: BarFrame): number => {
  * placed moves past it, BAR_CALLOUT_STACK_GAP px beyond. Nothing here keeps a block inside the
  * frame's top and bottom: barCalloutDomain says how far the value axis must grow for that.
  */
-export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: BarFrame): BarCalloutSpot[] {
+export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: BarFrame, clamp = false): BarCalloutSpot[] {
   const ascending = f.domain[1] >= f.domain[0];
   type Placed = { x0: number; x1: number; y0: number; y1: number; spot: BarCalloutSpot; h: number };
   const start = callouts.map((c) => {
@@ -655,17 +659,20 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
     // inside the domain (the label draws at the anchor, and Plot does not clamp it).
     let anchor = inDomain(c.y, f);
     let edge = pxOf(c.y, f);
+    let pad = 0;
     for (const b of bars) {
       if (!(b.x0 < x1 && b.x1 > x0)) continue;
+      const extra = b.pad != null && b.padDir === dir ? b.pad : 0;
       for (const v of [b.lo, b.hi]) {
-        const p = pxOf(v, f);
+        const p = pxOf(v, f) + dir * extra;
         if (dir * p > dir * edge) {
           edge = p;
           anchor = inDomain(v, f);
+          pad = extra;
         }
       }
     }
-    return { x0, x1, dx: bx - c.cx, dir, anchor, near: edge + dir * BAR_CALLOUT_GAP };
+    return { x0, x1, dx: bx - c.cx, dir, anchor, pad, near: edge + dir * BAR_CALLOUT_GAP };
   });
   const order = start.map((_, i) => i).sort((a, b) => start[a]!.dir * start[a]!.near - start[b]!.dir * start[b]!.near || a - b);
   const placed: Placed[] = [];
@@ -674,7 +681,7 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
     const s = start[i]!;
     const h = callouts[i]!.h;
     let anchor = s.anchor;
-    let off = s.dir * BAR_CALLOUT_GAP;
+    let off = s.dir * (BAR_CALLOUT_GAP + s.pad);
     const box = (): [number, number] => {
       const near = pxOf(anchor, f) + off;
       return s.dir < 0 ? [near - h, near] : [near, near + h];
@@ -701,7 +708,71 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
     placed.push({ x0: s.x0, x1: s.x1, y0, y1, spot, h });
     spots[i] = spot;
   }
-  return spots;
+  return clamp ? clampBarCallouts(callouts, spots, start, f) : spots;
+}
+
+/**
+ * The last resort, for an axis that may grow no further: every block still past the frame's top or
+ * bottom edge is moved back inside it (a block taller than the frame keeps its edge nearest its
+ * bar's far side: its top at the frame top when it grows up). Then, nearest that edge first, a moved
+ * block that lands on another block moves inward past it, BAR_CALLOUT_STACK_GAP px clear, as long as
+ * it stays inside the frame; where it cannot, it is left overlapping. Blocks inside the frame stay put.
+ */
+function clampBarCallouts(
+  callouts: BarCalloutIn[],
+  spots: BarCalloutSpot[],
+  start: Array<{ x0: number; x1: number }>,
+  f: BarFrame,
+): BarCalloutSpot[] {
+  const out = spots.map((s) => ({ ...s }));
+  const yOf = (i: number): [number, number] => {
+    const s = out[i]!;
+    const near = pxOf(s.anchor, f) + s.off;
+    return s.dir < 0 ? [near - callouts[i]!.h, near] : [near, near + callouts[i]!.h];
+  };
+  // Moves block i so its top (svg) is at `top`.
+  const setTop = (i: number, top: number): void => {
+    const s = out[i]!;
+    const h = callouts[i]!.h;
+    s.off = (s.dir < 0 ? top + h : top) - pxOf(s.anchor, f);
+  };
+  const moved: number[] = [];
+  out.forEach((_, i) => {
+    const [y0, y1] = yOf(i);
+    const h = callouts[i]!.h;
+    if (out[i]!.dir < 0 && y0 < f.top) setTop(i, f.top);
+    else if (out[i]!.dir > 0 && y1 > f.bottom) setTop(i, Math.max(f.top, f.bottom - h));
+    else return;
+    moved.push(i);
+  });
+  if (!moved.length) return out;
+  const g = BAR_CALLOUT_STACK_GAP - 1e-6;
+  const hits = (i: number, j: number): boolean => {
+    const [a0, a1] = yOf(i);
+    const [b0, b1] = yOf(j);
+    return start[i]!.x0 < start[j]!.x1 + g && start[j]!.x0 < start[i]!.x1 + g && a0 < b1 + g && b0 < a1 + g;
+  };
+  const settled = out.map((_, i) => !moved.includes(i));
+  // Nearest the edge each was pushed back from first: the top edge's in order down the frame, the
+  // bottom edge's up it.
+  const order = [...moved].sort((a, b) => out[a]!.dir - out[b]!.dir || (out[a]!.dir < 0 ? yOf(a)[0] - yOf(b)[0] : yOf(b)[1] - yOf(a)[1]) || a - b);
+  for (const i of order) {
+    const home = yOf(i)[0];
+    for (let k = 0; k <= out.length; k++) {
+      const j = out.findIndex((_, j) => j !== i && settled[j] && hits(i, j));
+      if (j < 0) break;
+      const [b0, b1] = yOf(j);
+      const h = callouts[i]!.h;
+      const top = out[i]!.dir < 0 ? b1 + BAR_CALLOUT_STACK_GAP : b0 - BAR_CALLOUT_STACK_GAP - h;
+      if (top < f.top - 1e-6 || top + h > f.bottom + 1e-6) {
+        setTop(i, home); // no room: overlap, at the edge
+        break;
+      }
+      setTop(i, top);
+    }
+    settled[i] = true;
+  }
+  return out;
 }
 
 /**

@@ -55,7 +55,21 @@ beforeAll(async () => {
 });
 afterAll(() => closeBrowser(browser), CLOSE_HOOK_TIMEOUT_MS);
 
-async function measure(width: number): Promise<{ live: Measured; png: Measured }> {
+/** A default stacked chart (net totals printed above the stacks) with a callout on every stack. */
+const STACK_ROWS = ["FY2019", "FY2020", "FY2021", "FY2022"].flatMap((c, i) => [
+  { category: c, series: "Individual", value: String(20 + 6 * i) },
+  { category: c, series: "Corporate", value: String(8 + (i % 2) * 5) },
+]) as unknown as TidyRow[];
+const STACK_SPEC = {
+  chartType: "stacked",
+  xAxisType: "categorical",
+  title: "Collections by type",
+  data: "stack.csv",
+  columns: { x: "category", value: "value", series: "series" },
+  annotations: { points: ["FY2019", "FY2020", "FY2021", "FY2022"].map((c, i) => ({ x: c, y: 28 + 6 * i + (i % 2) * 5, label: `${c}: collections` })) },
+} as unknown as ChartSpec;
+
+async function measure(width: number, spec: ChartSpec = SPEC, rows: TidyRow[] = ROWS): Promise<{ live: Measured; png: Measured }> {
   const page = await browser.newPage();
   try {
     await page.setContent(
@@ -85,7 +99,7 @@ async function measure(width: number): Promise<{ live: Measured; png: Measured }
         // what it draws, not its viewport, so the export passes its x/y offset in.
         const read = (chart: SVGSVGElement, extra: R[], origin: { x: number; y: number }): Measured => {
           const n = (k: string) => Number(chart.getAttribute(k));
-          const callouts = Array.from(chart.querySelectorAll('g[aria-label="text"] text'))
+          const callouts = Array.from(chart.querySelectorAll('g[aria-label="text"][font-weight="600"] text'))
             .filter((t) => /^FY20\d\d:/.test(t.textContent ?? ""))
             .map((t) => {
               const fs = Number(t.parentElement!.getAttribute("font-size"));
@@ -98,9 +112,11 @@ async function measure(width: number): Promise<{ live: Measured; png: Measured }
           const cats = Array.from(chart.querySelectorAll("g.tbl-cat-label text"))
             .filter((t) => t.getAttribute("fill-opacity") !== "0")
             .map((t) => box(t, `category ${t.textContent}`));
+          // A stack's net total (bold value text above it).
+          const nets = Array.from(chart.querySelectorAll('g[aria-label="text"][font-weight="700"] text')).map((t) => box(t, `net ${t.textContent}`));
           return {
             callouts,
-            others: [...bars, ...cats, ...extra],
+            others: [...bars, ...cats, ...nets, ...extra],
             frame: {
               x0: origin.x + n("data-margin-left"),
               x1: origin.x + n("width") - n("data-margin-right"),
@@ -125,7 +141,7 @@ async function measure(width: number): Promise<{ live: Measured; png: Measured }
         const rr = root.getBoundingClientRect();
         return { live, png: read(inner, pngChrome, { x: rr.left + Number(inner.getAttribute("x")), y: rr.top + Number(inner.getAttribute("y")) }) };
       },
-      { spec: SPEC, rows: ROWS, width },
+      { spec, rows, width },
     );
   } finally {
     await page.close();
@@ -135,6 +151,18 @@ async function measure(width: number): Promise<{ live: Measured; png: Measured }
 const overlap = (a: R, b: R): boolean => a.x0 < b.x1 - 0.5 && b.x0 < a.x1 - 0.5 && a.y0 < b.y1 - 0.5 && b.y0 < a.y1 - 0.5;
 
 describe.skipIf(!HAS_BROWSER)("bar callouts clear everything around them, measured in Chromium (O31/D3)", () => {
+  it("on a default stacked chart, clear of the net totals, at 500px live and in the PNG export", async () => {
+    const { live, png } = await measure(500, STACK_SPEC, STACK_ROWS);
+    for (const [where, m] of [["live", live], ["png", png]] as const) {
+      expect(m.callouts, where).toHaveLength(4);
+      expect(m.others.filter((o) => o.name.startsWith("net ")), `${where} net totals`).toHaveLength(4);
+      for (const c of m.callouts) {
+        for (const o of m.others) expect(overlap(c, o), `${where} "${c.name}" overlaps ${o.name}`).toBe(false);
+        expect(c.y0, `${where} "${c.name}" top`).toBeGreaterThanOrEqual(m.frame.y0 - 0.5);
+      }
+    }
+  });
+
   for (const width of [430, 500, 770]) {
     it(`at ${width}px, live and in the PNG export`, async () => {
       const { live, png } = await measure(width);

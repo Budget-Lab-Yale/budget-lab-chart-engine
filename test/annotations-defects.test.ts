@@ -319,6 +319,80 @@ describe("O31/D3: a bar callout belongs to its bar", () => {
     expect(pinned).toEqual([-5, 20]);
   });
 
+  it("measures a {value} label as drawn, so the block still fits the frame", () => {
+    const s = {
+      ...base,
+      annotations: { points: [{ x: "FY2021", y: 19, label: "Collections grew {value} in FY2021", value_format: { decimals: 1, prefix: "+", suffix: " percent from the prior fiscal year" } }] },
+    };
+    for (const width of [430, 500, 770]) {
+      for (const svg of [render(s, rows, width, 260), buildExportSvg(s as unknown as ChartSpec, rows, { frame: { width, height: 420 } })]) {
+        const chart = chartOf(svg);
+        const frame = frameOf(chart);
+        const g = calloutOf(chart, /^Collections/);
+        expect(g.lines.join(" ")).toContain("+19.0 percent from the prior fiscal year");
+        expect(g.box.y0, `${width}`).toBeGreaterThanOrEqual(frame.top - 0.5);
+        expect(g.box.x0, `${width}`).toBeGreaterThanOrEqual(frame.left - 1);
+        expect(g.box.x1, `${width}`).toBeLessThanOrEqual(frame.right + 1);
+      }
+    }
+  });
+
+  it("an end pinned by yAxisPolicy stays exactly where it is while the other end grows", () => {
+    const yDomain = (svg: Element) => (svg as unknown as { scale: (n: string) => { domain: number[] } }).scale("y").domain;
+    const up = { ...base, yAxisPolicy: { min: -5 }, annotations: { points: [CALLOUTS[0]] } };
+    expect(yDomain(render({ ...up, annotations: undefined }, rows, 430, 260))).toEqual([-5, 20]);
+    const upDomain = yDomain(render(up, rows, 430, 260));
+    expect(upDomain[0]).toBe(-5);
+    expect(upDomain[1]).toBeGreaterThan(20);
+    const down = { ...base, yAxisPolicy: { max: 25 }, annotations: { points: [{ x: "FY2020", y: -3.6, label: "FY2020: -3.6%, a long label that wraps to lines" }] } };
+    expect(yDomain(render({ ...down, annotations: undefined }, rows, 430, 260))).toEqual([-5, 25]);
+    const downDomain = yDomain(render(down, rows, 430, 260));
+    expect(downDomain[1]).toBe(25);
+    expect(downDomain[0]).toBeLessThan(-5);
+  });
+
+  it("grows the axis to at most twice its span; callouts that still do not fit are held inside the frame", () => {
+    const yDomain = (svg: Element) => (svg as unknown as { scale: (n: string) => { domain: number[] } }).scale("y").domain;
+    const many = { ...base, annotations: { points: changes.map(([c, v]) => ({ x: c, y: v, label: `${c}: ${v}% change in collections` })) } };
+    const plain = yDomain(render(base, rows, 430, 300));
+    const tallestOf = (chart: Element) => Math.max(...barsOf(chart).map((b) => b.y1 - b.y0));
+    const pairs = [
+      [render(many, rows, 430, 300), render(base, rows, 430, 300)],
+      [buildExportSvg(many as unknown as ChartSpec, rows, { frame: { width: 430, height: 420 } }), buildExportSvg(base as unknown as ChartSpec, rows, { frame: { width: 430, height: 420 } })],
+    ] as const;
+    for (const [svg, without] of pairs) {
+      const chart = chartOf(svg);
+      const frame = frameOf(chart);
+      const ticks = [...chart.querySelectorAll("g.tbl-y-tick-label text")].map((x) => parseFloat(x.textContent ?? ""));
+      expect(Math.max(...ticks) - Math.min(...ticks)).toBeLessThanOrEqual(2 * (plain[1]! - plain[0]!));
+      // The tallest bar keeps at least half the height it has without callouts.
+      expect(tallestOf(chart)).toBeGreaterThanOrEqual(0.5 * tallestOf(chartOf(without)) - 1);
+      for (const [c] of changes) {
+        const g = calloutOf(chart, new RegExp(`^${c}:`));
+        expect(g.box.y0, c).toBeGreaterThanOrEqual(frame.top - 0.5);
+        expect(g.box.y1, c).toBeLessThanOrEqual(frame.bottom + 0.5);
+      }
+    }
+  });
+
+  it("on a stacked chart a callout clears the net total printed above its stack", () => {
+    const stacked = rowsOf(["A", "B", "C"].flatMap((c) => [{ c, s: "x", v: c === "B" ? 15 : 10 }, { c, s: "y", v: 5 }]));
+    const s = { chartType: "stacked", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v", series: "s" }, annotations: { points: [{ x: "B", y: 20, label: "Peak year" }] } };
+    for (const svg of [render(s, stacked), buildExportSvg(s as unknown as ChartSpec, stacked)]) {
+      const chart = chartOf(svg);
+      const net = textsMatching(chart, /^20$/).find((x) => x.parentElement?.getAttribute("font-weight") === "700")!;
+      expect(net).toBeDefined();
+      const fs = Number(net.parentElement!.getAttribute("font-size"));
+      const nb = lineBaselines(net)[0]!;
+      const [nx] = textPoint(net);
+      const nw = measuredLabelWidth("20", fs) * 1.08;
+      const netBox: Box = { x0: nx - nw / 2, x1: nx + nw / 2, y0: nb - 0.71 * fs, y1: nb + 0.21 * fs };
+      const g = calloutOf(chart, /^Peak year$/);
+      expect(hits(g.box, netBox)).toBe(false);
+      near(netBox.y0 - g.box.y1, 6, 1);
+    }
+  });
+
   it("clears a taller bar its block spans, and stacks beyond another callout instead of overlapping it", () => {
     const r = rowsOf(([["A", 10], ["B", 30], ["C", 12], ["D", 11], ["E", 5]] as const).map(([c, v]) => ({ category: c, value: v })));
     const s = {
@@ -340,7 +414,7 @@ describe("O31/D3: a bar callout belongs to its bar", () => {
 
   it("a stacked chart's callout clears the whole stack", () => {
     const stacked = rowsOf(["A", "B", "C"].flatMap((c) => [{ c, s: "x", v: c === "B" ? 15 : 10 }, { c, s: "y", v: 5 }]));
-    const s = { chartType: "stacked", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v", series: "s" }, annotations: { points: [{ x: "B", y: 15, label: "Inside the stack, wrapped" }] } };
+    const s = { chartType: "stacked", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v", series: "s" }, barStack: { netDisplay: "none" }, annotations: { points: [{ x: "B", y: 15, label: "Inside the stack, wrapped" }] } };
     const chart = render(s, stacked);
     const top = Math.min(...barsOf(chart).map((b) => b.y0));
     near(top - calloutOf(chart, /^Inside/).box.y1, 6, 1);

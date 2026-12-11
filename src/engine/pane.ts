@@ -26,11 +26,16 @@ import {
   areaStackKey,
   domainBounds,
   makeTickFormatter,
+  annotationValueGrouping,
 } from "./scales";
-import { bandLabelMode } from "./axes";
 import { barCalloutBlock } from "./annotation-paint";
 import { layoutBarCallouts, barCalloutDomain, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
-import { Plot } from "./vendor";
+import { Plot, d3 } from "./vendor";
+import { TBL_VALUE_LABEL } from "./theme";
+import { makeValueFormatter } from "./marks/stacked";
+import { resolveNetMode } from "../spec/bar-stack";
+import { formatAnnotationValue } from "../spec/annotations";
+import { bandLabelMode, measuredLabelWidth } from "./axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { BandLabelMode } from "./axes";
 import { makeXAdapter, numericAxisDomain, drawnDateDomain, type SidewaysLeader } from "./x-adapter";
@@ -1355,12 +1360,38 @@ function assemblePaneResult(
         const x0 = band.apply(c);
         if (Number.isFinite(x0)) bars.push({ x0, x1: x0 + bw, lo, hi });
       }
-      const callouts: BarCalloutIn[] = entries.map(({ i, x0 }) => {
-        const p = pointsForPlot[i]!;
-        const wrapPx = p.maxWidth ?? autoWrap;
-        const { w, h } = barCalloutBlock(substituteRowTokens(p.label, p.rowTokens ?? {}), wrapPx, fs);
-        return { cx: x0 + bw / 2, y: p.y as number, w, h };
-      });
+      // A stack's net total printed above it (stacked.ts, `netDisplay` resolving to text, outside a
+      // figure pane) is an obstacle too: 12px bold text centred `TBL_VALUE_LABEL.gap` px past the
+      // stack's end, or `gapBelow` px on a reversed axis.
+      const ascending = yDomain[1] >= yDomain[0];
+      if (chartType === "stacked" && !opts.pane && resolveNetMode(spec, dataInScope.some((r) => (r._y ?? 0) < 0)) === "text") {
+        const netByCat = new Map<string, number>();
+        for (const r of dataInScope) if (r._xc != null && Number.isFinite(r._y as number)) netByCat.set(r._xc, (netByCat.get(r._xc) ?? 0) + (r._y as number));
+        const netFmt = makeValueFormatter([...netByCat.values()], resolveValueAffixes(spec), true, spec.valueLabels?.decimals, spec.thousands_separator === true);
+        const nfs = TBL_VALUE_LABEL.fontSize;
+        // From the stack's end to the text's far edge: its cap height above, its descender below.
+        const pad = ascending ? TBL_VALUE_LABEL.gap + (0.71 - 0.32) * nfs : TBL_VALUE_LABEL.gapBelow + (0.32 + 0.21) * nfs;
+        for (const [c, net] of netByCat) {
+          const x0 = band.apply(c);
+          if (!Number.isFinite(x0)) continue;
+          const top = ext.get(c)?.[1] ?? 0;
+          const w = measuredLabelWidth(netFmt(net), nfs) * 1.08;
+          bars.push({ x0: x0 + bw / 2 - w / 2, x1: x0 + bw / 2 + w / 2, lo: top, hi: top, pad, padDir: ascending ? -1 : 1 });
+        }
+      }
+      // Each block is measured from the label as drawn, `{value}` included, which formats through
+      // the value-axis ticks when it has no `value_format`, so it is measured again when they change.
+      const groupY = annotationValueGrouping(spec, "y");
+      const affixes = resolveValueAffixes(spec);
+      const sizeCallouts = (ticks: number[]): BarCalloutIn[] => {
+        const tickFmt = withTickLabelHook(makeTickFormatter(ticks, affixes, spec.thousands_separator === true), opts.hooks, { axis: "y", ticks, affixes });
+        return entries.map(({ i, x0 }) => {
+          const p = pointsForPlot[i]!;
+          const value = p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, groupY) : undefined;
+          const { w, h } = barCalloutBlock(substituteRowTokens(p.label, { ...p.rowTokens, value }), p.maxWidth ?? autoWrap, fs);
+          return { cx: x0 + bw / 2, y: p.y as number, w, h };
+        });
+      };
       const frameAt = (domain: [number, number]): BarFrame => ({
         left: mLeft,
         right: opts.width! - mRight,
@@ -1368,14 +1399,45 @@ function assemblePaneResult(
         bottom: height - xOpts.marginBottom,
         domain,
       });
+      // The axis grows only at an end the engine chose, and to at most twice the span it had: past
+      // that the bars would flatten. Callouts that still do not fit are clamped inside the frame.
       const can = { raise: policy.max == null && opts.yDomain == null, lower: policy.min == null && opts.yDomain == null };
+      const [lo0, hi0] = yDomain;
+      const span0 = hi0 - lo0;
+      const step0 = d3.tickStep(lo0, hi0, tickCount);
+      const grown = (need: [number, number]): { domain: [number, number]; ticks: number[] } => {
+        let [lo, hi] = [can.lower ? Math.min(need[0], lo0) : lo0, can.raise ? Math.max(need[1], hi0) : hi0];
+        const extra = lo0 - lo + (hi - hi0);
+        if (extra > span0) {
+          // Shared out in proportion, each end's share rounded in to the axis' own tick step.
+          const k = span0 / extra;
+          lo = lo0 - Math.floor(((lo0 - lo) * k) / step0 + 1e-9) * step0;
+          hi = hi0 + Math.floor(((hi - hi0) * k) / step0 + 1e-9) * step0;
+        } else if (can.lower && can.raise) {
+          [lo, hi] = niceDomain([lo, hi], tickCount);
+        } else {
+          // One free end: nice it alone, so the pinned one stays exactly where it was.
+          const s = d3.tickStep(lo, hi, tickCount);
+          if (can.lower) lo = Math.floor(lo / s) * s;
+          else hi = Math.ceil(hi / s) * s;
+        }
+        if (hi - lo > 2 * span0 + 1e-9) [lo, hi] = [lo0 - (can.lower ? span0 / (can.raise ? 2 : 1) : 0), hi0 + (can.raise ? span0 / (can.lower ? 2 : 1) : 0)];
+        return { domain: [lo, hi], ticks: d3.scaleLinear().domain([lo, hi]).ticks(tickCount) };
+      };
+      let callouts = sizeCallouts(yTicks);
       let spots = layoutBarCallouts(callouts, bars, frameAt(yDomain));
-      for (let k = 0; k < 6; k++) {
-        const need = barCalloutDomain(callouts, spots, frameAt(yDomain), can);
-        if (need == null) break;
-        ({ domain: yDomain, ticks: yTicks } = computeYAxis([], { domain: need, tickCount }));
-        spots = layoutBarCallouts(callouts, bars, frameAt(yDomain));
+      if (ascending && span0 > 0 && (can.raise || can.lower)) {
+        for (let k = 0; k < 6; k++) {
+          const need = barCalloutDomain(callouts, spots, frameAt(yDomain), can);
+          if (need == null) break;
+          const next = grown(need);
+          if (next.domain[0] === yDomain[0] && next.domain[1] === yDomain[1]) break;
+          ({ domain: yDomain, ticks: yTicks } = next);
+          callouts = sizeCallouts(yTicks);
+          spots = layoutBarCallouts(callouts, bars, frameAt(yDomain));
+        }
       }
+      spots = layoutBarCallouts(callouts, bars, frameAt(yDomain), true);
       entries.forEach(({ i }, k) => {
         const p = pointsForPlot[i]!;
         barSpotFor.set(i, { ...spots[k]!, wrapPx: p.maxWidth ?? autoWrap });
