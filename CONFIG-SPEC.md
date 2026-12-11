@@ -1582,7 +1582,7 @@ pointing there points at the state. The same on screen and in the PNG export.
 selector (a `year` selector with `column: year`), those are the rows its active option keeps, so
 each year has its own breaks and its own legend. The legend sits above the map: the stepped bar
 of the [Colour scale](#colour-scale-color_scale) legend, no wider than the card (in the PNG export,
-the frame's inner width) unless the card is too narrow even for 12px segments, with a dashed `No data` swatch on its row when some state has no value;
+the frame's inner width) unless the card is too narrow even for 12px segments plus the `No data` swatch, with a dashed `No data` swatch on its row when some state has no value;
 the swatch and the no-data tiles share one dash. Its numbers
 take `value_prefix` and `value_suffix`, group thousands under `thousands_separator`, and show
 `value_format.decimals` places (default 0), with more only where two numbers would otherwise read
