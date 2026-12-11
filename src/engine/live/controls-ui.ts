@@ -3,7 +3,7 @@
 // look and behave as it does. The series picker is a button opening a panel of checkboxes.
 import type { MenuControl, RangeControl, SeriesControl } from "../../spec/types.js";
 import type { ViewState } from "../../spec/view-state.js";
-import { resolveRange, resolveSeriesPicker, seriesPickColors, seriesPicks } from "../../spec/controls.js";
+import { defaultSeriesColors, resolveRange, resolveSeriesPicker, seriesPickColors, seriesPicks } from "../../spec/controls.js";
 import { ownValue } from "../../spec/own-key.js";
 import type { ControlRowCtx } from "./control-row.js";
 import { buildInlineSelect } from "./title-select.js";
@@ -137,12 +137,15 @@ const FILTER_FROM = 12;
 let pickerSeq = 0;
 
 /** A series picker: a button reading "<label>: <drawn> of <offered>" that opens a panel holding the
- *  presets and a Reset button (to `default`), a filter box (more than FILTER_FROM series), and a
- *  checkbox per series offered (resolveSeriesPicker, the rule applyControls draws by). A box changes
- *  the picks and the colour map (seriesPickColors: a new pick takes the first free palette slot, and
- *  the others keep theirs). With `max` series drawn, the unchecked boxes are disabled; with one, its
- *  box is. A preset draws those of its series offered (at most `max`), and is disabled when it names
- *  none. Escape or a press outside closes the panel. */
+ *  presets and a Reset button, a filter box (more than FILTER_FROM series), and a checkbox per series
+ *  offered (resolveSeriesPicker, the rule applyControls draws by). A box changes the picks and the
+ *  colour map (seriesPickColors: a new pick takes the first free palette slot, and the others keep
+ *  theirs); picks a menu or the range hides stay in the state, with their colours, and are drawn
+ *  again when the rows offer them. With `max` series drawn, the unchecked boxes are disabled and a
+ *  polite live region says so; with one drawn, its box is. A preset draws exactly those of its series
+ *  offered (at most `max`), and is disabled when it names none. Reset restores `default` and its
+ *  colours (defaultSeriesColors), as the card first drew them. Escape, a press outside, or the focus
+ *  leaving the picker closes the panel. */
 function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement; redraw: () => void; destroy: () => void } {
   const { doc } = ctx;
   const g = doc.createElement("div");
@@ -155,7 +158,6 @@ function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement;
   const btn = doc.createElement("button");
   btn.type = "button";
   btn.className = "inline-select figure-series-button";
-  btn.setAttribute("aria-haspopup", "true");
   btn.setAttribute("aria-expanded", "false");
   btn.setAttribute("aria-controls", panelId);
   const btnText = doc.createElement("span");
@@ -172,19 +174,37 @@ function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement;
   panel.hidden = true;
   panel.setAttribute("role", "group");
   panel.setAttribute("aria-label", c.label);
+  // Focusable, so a press on its padding or a label keeps the focus inside (see the focusout below).
+  panel.tabIndex = -1;
   g.append(btn, panel);
 
   const label = (s: string): string => ownValue(ctx.spec.series_labels, s) ?? s;
   /** The picker as drawn now. */
   const now = () => resolveSeriesPicker(ctx.spec, ctx.rows, ctx.state);
-  /** Draw `picks` (as given; the state's rule trims them), with their colours. */
-  const pickSeries = (picks: string[]): void => {
+  /** Draw `picks` (as given; the state's rule trims them), with their colours. `how`: a box keeps
+   *  the picks the rows do not offer now (hidden by a menu or the range) after the ones drawn, with
+   *  their colours; a preset draws exactly its series; Reset restores `default` and its colours. */
+  const pickSeries = (picks: string[], how: "box" | "preset" | "reset"): void => {
     const cur = now();
     if (!cur) return;
     const next = seriesPicks(c, cur.series, picks);
+    const offered = new Set(cur.series);
+    const raw = ownValue(ctx.state.controls ?? {}, c.id);
+    const hidden =
+      how === "box" && Array.isArray(raw)
+        ? [...new Set(raw.filter((s): s is string => typeof s === "string" && !offered.has(s)))]
+        : [];
+    const prior = ctx.state.seriesColors ?? defaultSeriesColors(ctx.spec, c, cur.series);
+    const hiddenColors = hidden.flatMap((s): Array<[string, string]> => {
+      const v = ownValue(prior, s);
+      return typeof v === "string" ? [[s, v]] : [];
+    });
+    const colors =
+      how === "reset" ? defaultSeriesColors(ctx.spec, c, cur.series) : seriesPickColors(ctx.spec, cur.series, next, cur.colors);
     ctx.setState({
-      controls: { [c.id]: next },
-      seriesColors: seriesPickColors(ctx.spec, cur.series, next, cur.colors),
+      controls: { [c.id]: how === "reset" ? [...c.default] : [...next, ...hidden] },
+      // Entries, so a series named `__proto__` is an ordinary key.
+      seriesColors: Object.fromEntries([...hiddenColors, ...Object.entries(colors)]),
     });
     sync();
   };
@@ -209,7 +229,7 @@ function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement;
       const offered = new Set(series);
       const its = [...new Set(p.series.filter((s) => offered.has(s)))].slice(0, c.max ?? 8);
       b.addEventListener("click", () => {
-        if (its.length) pickSeries(its);
+        if (its.length) pickSeries(its, "preset");
       });
       actions.appendChild(b);
       return { b, series: its };
@@ -218,7 +238,7 @@ function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement;
     reset.type = "button";
     reset.className = "figure-series-reset";
     reset.textContent = "Reset";
-    reset.addEventListener("click", () => pickSeries([...c.default]));
+    reset.addEventListener("click", () => pickSeries([...c.default], "reset"));
     actions.appendChild(reset);
     panel.appendChild(actions);
 
@@ -232,10 +252,12 @@ function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement;
       filter.addEventListener("input", applyFilter);
       panel.appendChild(filter);
     }
+    // A polite live region: present throughout, its text set only while the picks are full, so a
+    // screen reader announces the cap when it is reached.
     cap = doc.createElement("p");
     cap.className = "figure-series-cap";
-    cap.textContent = `Up to ${c.max ?? 8} series`;
-    cap.hidden = true;
+    cap.setAttribute("role", "status");
+    cap.setAttribute("aria-live", "polite");
     panel.appendChild(cap);
 
     const list = doc.createElement("div");
@@ -261,7 +283,7 @@ function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement;
           return;
         }
         // The series kept in their order, then the new one.
-        pickSeries([...cur.picks.filter((p) => want.has(p)), ...(box.checked && !cur.picks.includes(s) ? [s] : [])]);
+        pickSeries([...cur.picks.filter((p) => want.has(p)), ...(box.checked && !cur.picks.includes(s) ? [s] : [])], "box");
       });
       list.appendChild(row);
       return { series: s, box, row };
@@ -290,7 +312,7 @@ function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement;
       box.checked = on.has(series);
       box.disabled = box.checked ? cur.picks.length === 1 : full;
     }
-    if (cap) cap.hidden = !full;
+    if (cap) cap.textContent = full ? `Up to ${cur.max} series` : "";
     const key = JSON.stringify([...cur.picks].sort());
     for (const { b, series } of presetBtns) {
       b.disabled = !series.length;
@@ -316,6 +338,10 @@ function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement;
     (filter ?? boxes.find((b) => !b.box.disabled)?.box)?.focus();
   };
   btn.addEventListener("click", () => (panel.hidden ? open() : close()));
+  g.addEventListener("focusout", (e) => {
+    const to = (e as FocusEvent).relatedTarget as Node | null;
+    if (!to || !g.contains(to)) close(false);
+  });
   g.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !panel.hidden) {
       e.preventDefault();

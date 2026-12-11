@@ -174,6 +174,32 @@ describe("series picker: rows and colours", () => {
     expect(g.Alaska).toBe(hex("grey"));
   });
 
+  it("an author colour of a series not picked is held: no pick takes it, and picking that series repaints none", () => {
+    const authored = { ...SPEC, series_colors: { Georgia: "amber" } } as ChartSpec;
+    const { host } = mount(authored);
+    const first = { Alabama: hex("blue"), Alaska: hex("violet"), Arizona: hex("green") };
+    expect(strokes(canvas(host))).toEqual(first);
+    expect(strokes(buildExportSvg(authored, ROWS))).toEqual(first);
+    toggle(host, "Georgia");
+    expect(strokes(canvas(host))).toEqual({ ...first, Georgia: hex("amber") });
+    toggle(host, "Colorado");
+    expect(strokes(canvas(host)).Colorado).toBe(hex("red"));
+    expect(new Set(Object.values(strokes(canvas(host)))).size).toBe(5);
+  });
+
+  it("a coloured series_groups group with a member offered holds its colour", () => {
+    const grouped = {
+      ...SPEC,
+      series_groups: [{ series: ["Georgia", "Florida"], label: "Southeast", color: "amber" }],
+    } as unknown as ChartSpec;
+    const { host } = mount(grouped);
+    const first = { Alabama: hex("blue"), Alaska: hex("violet"), Arizona: hex("green") };
+    expect(strokes(canvas(host))).toEqual(first);
+    toggle(host, "Georgia");
+    expect(strokes(canvas(host))).toEqual({ ...first, Georgia: hex("amber") });
+    expect(strokes(buildExportSvg(grouped, ROWS, { view: downloadedView(host) }))).toEqual(strokes(canvas(host)));
+  });
+
   it("the value axis refits to the picked series, live and in the export", () => {
     const { host } = mount(SPEC);
     const before = yDomain(plotSvgs(canvas(host))[0]!);
@@ -202,7 +228,9 @@ describe("series picker: limits", () => {
     expect(button(host).textContent).toContain("Series: 8 of 10");
     expect(box(host, "Florida").disabled).toBe(true);
     expect(box(host, "Georgia").disabled).toBe(true);
-    expect(host.querySelector<HTMLElement>(".figure-series-cap")!.hidden).toBe(false);
+    // The cap line is a polite live region, empty until the picks are full.
+    expect(host.querySelector<HTMLElement>(".figure-series-cap")!.getAttribute("role")).toBe("status");
+    expect(host.querySelector<HTMLElement>(".figure-series-cap")!.getAttribute("aria-live")).toBe("polite");
     expect(host.querySelector<HTMLElement>(".figure-series-cap")!.textContent).toBe("Up to 8 series");
     toggle(host, "Florida");
     expect(Object.keys(strokes(canvas(host)))).toHaveLength(8);
@@ -211,7 +239,7 @@ describe("series picker: limits", () => {
     expect(new Set(Object.values(strokes(canvas(host)))).size).toBe(8);
     toggle(host, "Delaware");
     expect(box(host, "Florida").disabled).toBe(false);
-    expect(host.querySelector<HTMLElement>(".figure-series-cap")!.hidden).toBe(true);
+    expect(host.querySelector<HTMLElement>(".figure-series-cap")!.textContent).toBe("");
     // More than max picked in a view draws the first max.
     const nine = applyControls(SPEC, ROWS, { controls: { states: STATES.slice(0, 9) } });
     expect(new Set(nine.rows.map((r) => r.series)).size).toBe(8);
@@ -254,13 +282,18 @@ describe("series picker: limits", () => {
     expect(preset(host, "South").getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("Reset returns to `default`", () => {
+  it("Reset returns to `default` and its colours, as first drawn and as the export draws with no view", () => {
     const { host } = mount(SPEC);
-    preset(host, "South").click();
+    const first = strokes(canvas(host));
+    toggle(host, "Alabama");
+    toggle(host, "Georgia");
+    toggle(host, "Alabama");
+    expect(strokes(canvas(host)).Alabama).toBe(hex("green"));
     host.querySelector<HTMLButtonElement>(".figure-series-reset")!.click();
-    expect(Object.keys(strokes(canvas(host))).sort()).toEqual(["Alabama", "Alaska", "Arizona"]);
+    expect(strokes(canvas(host))).toEqual(first);
     expect(button(host).textContent).toContain("Series: 3 of 10");
     expect(box(host, "Georgia").checked).toBe(false);
+    expect(strokes(buildExportSvg(SPEC, ROWS, { view: downloadedView(host) }))).toEqual(strokes(buildExportSvg(SPEC, ROWS)));
   });
 });
 
@@ -270,6 +303,7 @@ describe("series picker: the panel", () => {
     const { host } = mount(labelled);
     const b = button(host);
     expect(b.getAttribute("aria-controls")).toBe(panel(host).id);
+    expect(b.hasAttribute("aria-haspopup")).toBe(false);
     expect(panel(host).hidden).toBe(true);
     b.click();
     expect(panel(host).hidden).toBe(false);
@@ -283,6 +317,14 @@ describe("series picker: the panel", () => {
     box(host, "Georgia").dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(panel(host).hidden).toBe(false);
     document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(panel(host).hidden).toBe(true);
+    // The focus leaving the picker closes it; moving within it does not.
+    b.click();
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    box(host, "Alabama").dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: box(host, "Alaska") }));
+    expect(panel(host).hidden).toBe(false);
+    box(host, "Alabama").dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: outside }));
     expect(panel(host).hidden).toBe(true);
   });
 
@@ -351,6 +393,16 @@ describe("series picker with the other controls and state", () => {
     expect(Object.keys(strokes(canvas(host))).sort()).toEqual(["Alabama", "Arizona"]);
     // The colours stay with their series.
     expect(strokes(canvas(host))).toEqual({ Alabama: hex("blue"), Arizona: hex("violet") });
+    // A pick while Alaska is hidden keeps Alaska in the state; the menu's return draws it again,
+    // in the first free slot (Georgia took its amber while it was not drawn).
+    toggle(host, "Georgia");
+    expect(strokes(canvas(host))).toEqual({ Alabama: hex("blue"), Arizona: hex("violet"), Georgia: hex("amber") });
+    expect(downloadedView(host).controls!.states).toEqual(["Alabama", "Arizona", "Georgia", "Alaska"]);
+    menu.querySelector<HTMLButtonElement>(".inline-select")!.click();
+    menu.querySelector<HTMLElement>('li[data-id="returns"]')!.click();
+    expect(button(host).textContent).toContain("Series: 4 of 10");
+    expect(strokes(canvas(host))).toEqual({ Alabama: hex("blue"), Alaska: hex("green"), Arizona: hex("violet"), Georgia: hex("amber") });
+    expect(box(host, "Alaska").checked).toBe(true);
   });
 
   it("offers the series of the rows the range leaves", () => {
@@ -433,6 +485,15 @@ describe("series_notes", () => {
     expect(buildExportSvg(NOTED, ROWS).textContent).toContain("Alabama includes Puerto Rico filers.");
   });
 
+  it("a series that series_order leaves out is not drawn, so its sentence is not added", () => {
+    const spec = {
+      chartType: "line", title: "T", xAxisType: "temporal", data: "d.csv",
+      series_order: ["Alabama"], series_notes: { Alabama: "AL.", Alaska: "AK." },
+    } as unknown as ChartSpec;
+    expect(applyControls(spec, ROWS, {}).spec.note).toBe("AL.");
+    expect(buildExportSvg(spec, ROWS).textContent).not.toContain("AK.");
+  });
+
   it("without controls, the sentences of the series in the rows; with no note, they are the note", () => {
     const spec = { chartType: "line", title: "T", xAxisType: "temporal", data: "d.csv", series_notes: { Alaska: "A.", Guam: "G." } } as unknown as ChartSpec;
     expect(applyControls(spec, ROWS, {}).spec.note).toBe("A.");
@@ -490,6 +551,13 @@ describe("series picker validation", () => {
     expect(valid(ctl({ max: 8 })).valid).toBe(true);
     const { default: _omit, ...noDefault } = SPEC.controls![0] as unknown as Record<string, unknown>;
     expect(valid({ ...SPEC, controls: [noDefault] }).valid).toBe(false);
+  });
+
+  it("a series picker with series_ramp is refused", () => {
+    expect(validateControls({ ...SPEC, series_ramp: "blue" } as ChartSpec)).toEqual([
+      "controls[0]: a series picker colours its picks from the palette, which series_ramp would replace; remove series_ramp",
+    ]);
+    expect(valid({ ...SPEC, series_ramp: "blue" }).valid).toBe(false);
   });
 
   it("an empty default, a default or preset past max, an empty preset, two series controls", () => {

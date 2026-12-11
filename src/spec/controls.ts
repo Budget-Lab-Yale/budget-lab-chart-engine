@@ -47,7 +47,7 @@ export function validateControls(spec: ChartSpec): string[] {
     }
     if (c.kind === "range") errors.push(...rangeErrors(spec, c, at));
     else if (c.kind === "menu") errors.push(...menuErrors(c, at));
-    else if (c.kind === "series") errors.push(...seriesErrors(c, at));
+    else if (c.kind === "series") errors.push(...seriesErrors(spec, c, at));
   });
   return errors;
 }
@@ -56,8 +56,11 @@ export function validateControls(spec: ChartSpec): string[] {
 const DEFAULT_SERIES_MAX = 8;
 const seriesMax = (c: SeriesControl): number => c.max ?? DEFAULT_SERIES_MAX;
 
-function seriesErrors(c: SeriesControl, at: string): string[] {
+function seriesErrors(spec: ChartSpec, c: SeriesControl, at: string): string[] {
   const errors: string[] = [];
+  if (spec.series_ramp != null) {
+    errors.push(`${at}: a series picker colours its picks from the palette, which series_ramp would replace; remove series_ramp`);
+  }
   const max = seriesMax(c);
   const distinct = (list: string[]): number => new Set(list).size;
   if (!c.default.length) errors.push(`${at}.default names no series: a series picker draws at least one`);
@@ -146,13 +149,16 @@ function seriesCell(row: TidyRow, col: string): string {
   return v == null ? "" : String(v);
 }
 
-/** `spec` with the `series_notes` sentence of each series in `rows` added to `note`, in the order
- *  `series_notes` lists them, after the note's own text. Without a series column the chart's one
- *  series is keyed "" (SINGLE_SERIES_KEY). `spec` itself when no sentence is added. */
+/** `spec` with the `series_notes` sentence of each series drawn added to `note`, in the order
+ *  `series_notes` lists them, after the note's own text. A series is drawn when `rows` include it and
+ *  `series_order`, when set, lists it (series_order is a filter). Without a series column the
+ *  chart's one series is keyed "" (SINGLE_SERIES_KEY). `spec` itself when no sentence is added. */
 function withSeriesNotes(spec: ChartSpec, rows: TidyRow[], seriesCol: string | null): ChartSpec {
   const notes = spec.series_notes;
   if (!notes) return spec;
-  const drawn = new Set(seriesCol == null ? (rows.length ? [SINGLE_SERIES_KEY] : []) : rows.map((row) => seriesCell(row, seriesCol)));
+  const inRows = new Set(seriesCol == null ? (rows.length ? [SINGLE_SERIES_KEY] : []) : rows.map((row) => seriesCell(row, seriesCol)));
+  const order = spec.series_order?.length && seriesCol != null ? new Set(spec.series_order) : null;
+  const drawn = order ? new Set([...inRows].filter((s) => order.has(s))) : inRows;
   const sentences = Object.entries(notes)
     .filter(([series, text]) => drawn.has(series) && typeof text === "string")
     .map(([, text]) => text.trim())
@@ -210,10 +216,10 @@ function pickerOver(spec: ChartSpec, seriesCol: string | null, rows: TidyRow[], 
   return { id: c.id, series, picks, max, colors: seriesPickColors(spec, series, picks, prior) };
 }
 
-/** The colour map before any pick: `default`'s series in palette slot order, whichever of them the
- *  rows offer, so a menu or range that hides one default series repaints no other, and an export
- *  with no view draws what the live card first draws. */
-function defaultSeriesColors(spec: ChartSpec, c: SeriesControl, series: readonly string[]): Record<string, string> {
+/** The colour map before any pick, and after Reset: `default`'s series in palette slot order,
+ *  whichever of them the rows offer (`series`), so a menu or range that hides one default series
+ *  repaints no other, and an export with no view draws what the live card first draws. */
+export function defaultSeriesColors(spec: ChartSpec, c: SeriesControl, series: readonly string[]): Record<string, string> {
   const listed = [...new Set(c.default)].slice(0, seriesMax(c));
   return seriesPickColors(spec, [...new Set([...series, ...listed])], listed, undefined);
 }
@@ -243,14 +249,14 @@ export function seriesPicks(c: SeriesControl, series: readonly string[], pick: u
 /** A colour as a comparable key: a palette name's hex, else the colour as written, lower case. */
 const colorKey = (c: string): string => (isPaletteName(c) ? TBL_COLORS[c]! : c).toLowerCase();
 
-/** Each picked series' colour, as `picks` are drawn (`series`: every series offered, for
- *  `series_groups` membership). A series with its own `series_colors` entry, or in a `series_groups`
- *  group, keeps that colour and gets none here. Each other pick keeps its colour in `prior` (the
- *  view's `seriesColors`) when that is a palette name that no earlier pick or author colour already
- *  holds, and the rest
- *  take, in `picks` order, the first slot of SERIES_PICK_SLOTS that no drawn series holds. So with no
- *  prior map the picks take slots 1, 2, 3, ... in order, and a series keeps its colour for as long as
- *  it is drawn. */
+/** Each picked series' colour, as `picks` are drawn from `series` (every series offered). A series
+ *  with its own `series_colors` entry, or in a `series_groups` group, keeps that colour and gets none
+ *  here. Every colour the author gave a series offered (its `series_colors` entry, the `color` of a
+ *  group with a member offered) is held, picked or not, so no two drawn series share a colour and
+ *  picking an author-coloured series repaints no other. Each other pick keeps its colour in `prior`
+ *  (the view's `seriesColors`) when that is a palette name not yet held, and the rest take, in
+ *  `picks` order, the first slot of SERIES_PICK_SLOTS not held. So with no prior map the picks take
+ *  the free slots in order, and a series keeps its colour for as long as it is drawn. */
 export function seriesPickColors(
   spec: ChartSpec,
   series: readonly string[],
@@ -260,7 +266,11 @@ export function seriesPickColors(
   const grouped = resolveSeriesGroups(spec, series);
   const own = (s: string): string | undefined => ownValue(spec.series_colors, s);
   const free = picks.filter((s) => own(s) === undefined && !grouped.has(s));
-  const taken = new Set(picks.map(own).filter((v): v is string => typeof v === "string").map(colorKey));
+  const authored = [
+    ...series.map(own),
+    ...[...new Set(grouped.values())].map((i) => spec.series_groups?.[i]?.color),
+  ];
+  const taken = new Set(authored.filter((v): v is string => typeof v === "string" && v !== "").map(colorKey));
   const out = new Map<string, string>();
   for (const s of free) {
     const c = ownValue(prior, s);

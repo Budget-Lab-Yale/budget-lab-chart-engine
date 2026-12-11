@@ -292,6 +292,10 @@ body {
 .figure-series-panel[hidden] {
   display: none;
 }
+/* Focusable only so that a press inside keeps the focus in the picker; no ring of its own. */
+.figure-series-panel:focus {
+  outline: none;
+}
 .figure-series-actions {
   display: flex;
   flex-wrap: wrap;
@@ -341,6 +345,10 @@ body {
   margin: 0 10px 4px;
   font-size: 12px;
   color: var(--tbl-text-muted);
+}
+/* An empty live region stays in the layout tree (so it is announced when filled) but takes no room. */
+.figure-series-cap:empty {
+  margin: 0;
 }
 .figure-series-list {
   max-height: 280px;

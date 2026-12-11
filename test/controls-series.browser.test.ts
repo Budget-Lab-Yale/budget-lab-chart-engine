@@ -84,6 +84,23 @@ describe.skipIf(!HAS_BROWSER)("series picker in Chromium", () => {
     expect(await focused()).toContain("Series: 3 of 5");
   });
 
+  it("a click on a label or the panel keeps it open; Tab out of the picker closes it", async () => {
+    await page.click(".figure-series-button");
+    expect(await panelHidden()).toBe(false);
+    await page.click('.figure-series-option:has(input[value="Arkansas"]) span');
+    expect(await panelHidden()).toBe(false);
+    expect(Object.keys(await strokes())).toContain("Arkansas");
+    await page.click(".figure-series-panel", { position: { x: 4, y: 4 } });
+    expect(await panelHidden()).toBe(false);
+    await page.focus('.figure-series-option input[value="California"]');
+    await page.keyboard.press("Tab");
+    expect(await panelHidden()).toBe(true);
+    // Back to the three picks the next test starts from.
+    await page.click(".figure-series-button");
+    await page.click('.figure-series-option:has(input[value="Arkansas"]) span');
+    await page.keyboard.press("Escape");
+  });
+
   it("a resize keeps the picks and their colours", async () => {
     const before = await strokes();
     expect(Object.keys(before).sort()).toEqual(["Alabama", "Alaska", "Arizona"]);
