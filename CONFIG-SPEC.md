@@ -1079,7 +1079,7 @@ between them.
 |---|---|---|
 | `waterfall.colors.increase` | color | Fill of a `delta` or `branch` step whose value is zero or more. Default `blue`. |
 | `waterfall.colors.decrease` | color | Fill of a `delta` or `branch` step whose value is below zero. Default `red`. |
-| `waterfall.colors.total` | color | Fill of a `total` step. Default `navy`. |
+| `waterfall.colors.total` | color | Fill of a `total` step (the start, end and any subtotal levels). Default `grey`, on screen and in the PNG export; its value label and its hover pill's text take the same colour. |
 | `waterfall.connectors` | boolean | Dotted lines joining each bar to the next. Default `true`; `false` draws none. |
 | `waterfall.connectorColor` | color | The connectors' color. Default the dim annotation neutral. |
 

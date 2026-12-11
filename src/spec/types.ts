@@ -985,7 +985,7 @@ export interface ChartSpec {
    *  whose bars float on a running cumulative (see `columns.kind`). Ignored by other chart types. */
   waterfall?: {
     /** Semantic bar colors, resolved through the palette. Any subset overrides the defaults
-     *  (increase = blue, decrease = red, total = navy). `category_colors` still wins per bar. */
+     *  (increase = blue, decrease = red, total = grey). `category_colors` still wins per bar. */
     colors?: { increase?: ColorRef; decrease?: ColorRef; total?: ColorRef };
     /** Draw dotted connector lines linking each bar's end level to the next bar's start level.
      *  Default true. */

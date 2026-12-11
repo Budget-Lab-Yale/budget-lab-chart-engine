@@ -5,7 +5,7 @@
 // axis and bars agree. Small-multiples faceting comes for free through the per-pane orchestrator
 // (figure.ts) — this builder only ever sees one pane's rows.
 //
-// Coloring is semantic by default (increase = blue, decrease = red, total = navy); overridable
+// Coloring is semantic by default (increase = blue, decrease = red, total = grey); overridable
 // globally via spec.waterfall.colors and per bar via category_colors. Connectors are dotted rules
 // pushed BEFORE the bars so the opaque bars over-paint the overlapping halves, leaving the connector
 // visible only in the inter-bar gap (matching the house waterfall style) — no pixel math needed.
@@ -28,7 +28,10 @@ export const BRANCH_BOX_CLASS = "tbl-branch-box";
 
 const DEFAULT_INCREASE = "blue";
 const DEFAULT_DECREASE = "red";
-const DEFAULT_TOTAL = "navy";
+// The palette token `grey` (tokens.structural.text_muted, #6D6D6D): the totals are the start and end
+// stocks, so they read as neutral levels beside the coloured changes. A value label and hover pill take
+// the bar's fill, and #6D6D6D keeps that text legible on white where the lighter grey ramp would not.
+const DEFAULT_TOTAL = "grey";
 
 /** Fixed-precision value-label formatter carrying the chart's value affixes. `decimals` is the
  *  shared waterfall precision (see waterfallValueDecimals), so labels and the hover delta agree;

@@ -1098,10 +1098,10 @@ describe("CONFIG-SPEC Waterfall options", () => {
     [...svg.querySelectorAll('g[aria-label="bar"] rect')].map((r) => r.getAttribute("fill") ?? "");
   const links = (svg: SVGSVGElement) => [...svg.querySelectorAll('g[aria-label="link"] path')];
 
-  it("defaults: increase blue, decrease red, total navy; a zero delta counts as an increase", () => {
+  it("defaults: increase blue, decrease red, total grey; a zero delta counts as an increase", () => {
     expect(validateSpec(WF).valid).toBe(true);
     expect(fills(render(WF))).toEqual(
-      ["blue", "red", "blue", "blue", "red", "navy"].map((c) => resolveColor(c)),
+      ["blue", "red", "blue", "blue", "red", "grey"].map((c) => resolveColor(c)),
     );
   });
 
