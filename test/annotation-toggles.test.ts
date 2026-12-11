@@ -182,6 +182,25 @@ describe("validateAnnotationToggles", () => {
     expect(validateSpec(spec).errors.join("\n")).toMatch(/annotations\/yAxis\/0.*toggle/);
   });
 
+  it("ignores xAxisPolicy entries an annotations list overrides (they are never drawn)", () => {
+    const shadowed = { ...SPEC, xAxisPolicy: { bands: [{ start: "1", end: "2", toggle: "nope" }], markers: [{ x: "1", toggle: "nope" }] } };
+    expect(validateAnnotationToggles(shadowed as ChartSpec)).toEqual([]);
+    // A group named only by an overridden legacy entry names nothing drawn.
+    const onlyShadowed = {
+      ...SPEC,
+      annotations: { xAxis: [{ x: "2001", label: "EGTRRA", toggle: "laws" }], bands: [] },
+      xAxisPolicy: { bands: [{ start: "2007", end: "2009", toggle: "rec" }] },
+    };
+    expect(validateAnnotationToggles(onlyShadowed as ChartSpec))
+      .toEqual(['annotation_toggles[1] "rec" is named by no bands, xAxis or points entry — tag one with toggle: rec, or remove the group']);
+    // With no annotations list for it, the legacy list is the drawn one and is checked.
+    const legacyOnly = { ...SPEC, annotations: { xAxis: SPEC.annotations!.xAxis }, xAxisPolicy: { bands: [{ start: "1", end: "2", toggle: "nope" }] } };
+    expect(validateAnnotationToggles(legacyOnly as ChartSpec)).toEqual([
+      'xAxisPolicy.bands[0].toggle "nope" names no annotation_toggles group (have: "laws", "rec")',
+      'annotation_toggles[1] "rec" is named by no bands, xAxis or points entry — tag one with toggle: rec, or remove the group',
+    ]);
+  });
+
   it("reaches validateSpec", () => {
     expect(validateSpec({ ...SPEC, annotation_toggles: [{ id: "laws", label: "L" }] }).errors.join("\n"))
       .toMatch(/toggle "rec" names no annotation_toggles group/);
@@ -272,6 +291,14 @@ describe("the live checkboxes", () => {
     box(c, "Changes in law").click();
     expect(plot(c)).not.toContain("EGTRRA");
     expect(plot(c)).toContain("Census year");
+    // The legacy xAxisPolicy.bands entry: rec starts unchecked, so the band is absent until checked.
+    expect(plot(c)).not.toContain("Great Recession");
+    box(c, "Recessions").click();
+    expect(plot(c)).toContain("Great Recession");
+    expect(buildExportSvg(LEGACY, ROWS, { view: { toggles: { rec: true } } }).textContent).toContain("Great Recession");
+    box(c, "Recessions").click();
+    expect(plot(c)).not.toContain("Great Recession");
+    expect(buildExportSvg(LEGACY, ROWS, { view: { toggles: { rec: false } } }).textContent).not.toContain("Great Recession");
   });
 
   it("after teardown a click changes nothing", () => {
@@ -349,5 +376,107 @@ describe("toggling survives a redraw", () => {
     expect(box(c, "Changes in law").getAttribute("aria-checked")).toBe("false");
     expect(box(c, "Recessions").getAttribute("aria-checked")).toBe("true");
     expect(note(c)).toBe("Fiscal years. Shading marks recessions.");
+  });
+});
+
+describe("an id that is an Object.prototype member", () => {
+  // Built as a YAML or JSON loader builds it: "__proto__" an own key, not a prototype set.
+  const PROTO = JSON.parse(JSON.stringify({
+    ...SPEC,
+    annotations: {
+      bands: [{ start: "2007", end: "2009", label: "Great Recession", toggle: "__proto__" }],
+      xAxis: [{ x: "2001", label: "EGTRRA", toggle: "constructor" }],
+    },
+    annotation_toggles: [
+      { id: "__proto__", label: "Recessions", default: false },
+      { id: "constructor", label: "Changes in law" },
+    ],
+  })) as ChartSpec;
+
+  it("defaultViewState holds own keys, and applyToggles reads only own keys", () => {
+    const d = defaultViewState(PROTO);
+    expect(Object.hasOwn(d.toggles!, "__proto__")).toBe(true);
+    expect(Object.keys(d.toggles!)).toEqual(["__proto__", "constructor"]);
+    expect(validateAnnotationToggles(PROTO)).toEqual([]);
+    const drawn = applyToggles(PROTO, d);
+    expect(drawn.annotations!.bands).toEqual([]);
+    expect(drawn.annotations!.xAxis).toHaveLength(1);
+    // A state without the keys takes the defaults, not the inherited members.
+    expect(applyToggles(PROTO, { toggles: {} }).annotations!.bands).toEqual([]);
+    expect(applyToggles(PROTO, {}).annotations!.xAxis).toHaveLength(1);
+    expect(applyToggles(PROTO, { toggles: { constructor: false } }).annotations!.xAxis).toEqual([]);
+  });
+
+  it("the live checkboxes and the export follow them", () => {
+    const c = mount(PROTO);
+    expect(box(c, "Recessions").getAttribute("aria-checked")).toBe("false");
+    expect(box(c, "Changes in law").getAttribute("aria-checked")).toBe("true");
+    expect(plot(c)).not.toContain("Great Recession");
+    expect(plot(c)).toContain("EGTRRA");
+    box(c, "Recessions").click();
+    expect(box(c, "Recessions").getAttribute("aria-checked")).toBe("true");
+    expect(plot(c)).toContain("Great Recession");
+    box(c, "Recessions").click();
+    expect(box(c, "Recessions").getAttribute("aria-checked")).toBe("false");
+    expect(plot(c)).not.toContain("Great Recession");
+    box(c, "Changes in law").click();
+    expect(plot(c)).not.toContain("EGTRRA");
+    expect(buildExportSvg(PROTO, ROWS).textContent).not.toContain("Great Recession");
+    expect(buildExportSvg(PROTO, ROWS).textContent).toContain("EGTRRA");
+  });
+});
+
+describe("unchecking refits the axes to what is left drawn", () => {
+  // A callout above the data widens the value axis; on a date axis, a line before the data and a
+  // band after it widen the x axis.
+  const WIDE = {
+    ...SPEC,
+    xAxisType: "temporal",
+    annotations: {
+      xAxis: [{ x: "1990", label: "TRA 1986 phase-in", toggle: "laws" }],
+      points: [{ x: "2006", y: 5000, label: "Projected", toggle: "laws" }],
+      bands: [{ start: "2014", end: "2016", label: "Projection", toggle: "rec" }],
+    },
+  } as unknown as ChartSpec;
+  const year = (d: unknown): number => (d as Date).getUTCFullYear();
+  const domains = (svg: SVGSVGElement) => {
+    const s = svg as unknown as { scale(n: string): { domain: unknown[] } };
+    const x = s.scale("x").domain;
+    return { x: [year(x[0]), year(x[x.length - 1])], y: s.scale("y").domain as number[] };
+  };
+
+  it("live", () => {
+    const c = mount(WIDE);
+    const svg = () => c.querySelector<SVGSVGElement>(".figure-canvas svg")!;
+    // rec starts unchecked: the band past the data does not widen x.
+    let d = domains(svg());
+    expect(d.x[0]).toBeLessThanOrEqual(1990);
+    expect(d.x[1]).toBe(2012);
+    expect(d.y[1]).toBeGreaterThanOrEqual(5000);
+    box(c, "Recessions").click();
+    d = domains(svg());
+    expect(d.x[1]).toBeGreaterThanOrEqual(2016);
+    box(c, "Changes in law").click();
+    d = domains(svg());
+    expect(d.x[0]).toBeGreaterThanOrEqual(2000);
+    expect(d.y[1]).toBeLessThan(2000);
+    box(c, "Recessions").click();
+    expect(domains(svg()).x).toEqual([2000, 2012]);
+    box(c, "Changes in law").click();
+    d = domains(svg());
+    expect(d.x[0]).toBeLessThanOrEqual(1990);
+    expect(d.y[1]).toBeGreaterThanOrEqual(5000);
+  });
+
+  it("PNG", () => {
+    const exported = (toggles: Record<string, boolean>) =>
+      domains(buildExportSvg(WIDE, ROWS, { view: { toggles } }).querySelector<SVGSVGElement>("svg.tblchart")!);
+    const on = exported({ laws: true, rec: true });
+    expect(on.x[0]).toBeLessThanOrEqual(1990);
+    expect(on.x[1]).toBeGreaterThanOrEqual(2016);
+    expect(on.y[1]).toBeGreaterThanOrEqual(5000);
+    const off = exported({ laws: false, rec: false });
+    expect(off.x).toEqual([2000, 2012]);
+    expect(off.y[1]).toBeLessThan(2000);
   });
 });

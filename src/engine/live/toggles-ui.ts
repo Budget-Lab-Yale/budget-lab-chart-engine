@@ -3,6 +3,7 @@
 // whose text is the group's `label`. Screen only: the PNG export draws no checkboxes, only the
 // annotations and note sentences they leave (applyToggles, under the state handed to it).
 import type { ControlRowCtx } from "./control-row.js";
+import { ownValue } from "../../spec/own-key.js";
 
 /** Draw the spec's `annotation_toggles` into `row`; a change calls `ctx.setState`. */
 export function mountTogglesUi(row: HTMLElement, ctx: ControlRowCtx): void {
@@ -12,7 +13,7 @@ export function mountTogglesUi(row: HTMLElement, ctx: ControlRowCtx): void {
   const wrap = doc.createElement("div");
   wrap.className = "tbl-toggles";
   const isChecked = (id: string, fallback: boolean | undefined): boolean =>
-    ctx.state.toggles?.[id] ?? fallback ?? true;
+    ownValue(ctx.state.toggles, id) ?? fallback ?? true;
   for (const g of groups) {
     const btn = doc.createElement("button");
     btn.type = "button";

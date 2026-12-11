@@ -3,15 +3,17 @@
 // (module-graph rule).
 import type { ChartSpec } from "./types";
 import type { ViewState } from "./view-state";
+import { ownValue } from "./own-key";
 
-/** Every list an entry's `toggle` may sit in, with the path an error names it by. */
-function taggableLists(spec: ChartSpec): Array<{ path: string; list: ReadonlyArray<{ toggle?: string }> | undefined }> {
+/** The lists whose entries the chart draws, with the path an error names each by: as
+ *  resolveAnnotations (spec/annotations.ts) picks them, so a legacy `xAxisPolicy` list that an
+ *  `annotations` list overrides is not among them. */
+function drawnLists(spec: ChartSpec): Array<{ path: string; list: ReadonlyArray<{ toggle?: string }> | undefined }> {
+  const a = spec.annotations;
   return [
-    { path: "annotations.xAxis", list: spec.annotations?.xAxis },
-    { path: "annotations.bands", list: spec.annotations?.bands },
-    { path: "annotations.points", list: spec.annotations?.points },
-    { path: "xAxisPolicy.markers", list: spec.xAxisPolicy?.markers },
-    { path: "xAxisPolicy.bands", list: spec.xAxisPolicy?.bands },
+    a?.xAxis ? { path: "annotations.xAxis", list: a.xAxis } : { path: "xAxisPolicy.markers", list: spec.xAxisPolicy?.markers },
+    a?.bands ? { path: "annotations.bands", list: a.bands } : { path: "xAxisPolicy.bands", list: spec.xAxisPolicy?.bands },
+    { path: "annotations.points", list: a?.points },
   ];
 }
 
@@ -20,7 +22,7 @@ function taggableLists(spec: ChartSpec): Array<{ path: string; list: ReadonlyArr
 export function validateAnnotationToggles(spec: ChartSpec): string[] {
   const errors: string[] = [];
   const groups = spec.annotation_toggles;
-  const lists = taggableLists(spec);
+  const lists = drawnLists(spec);
   const ids = (groups ?? []).map((g) => g.id);
 
   if (groups) {
@@ -70,7 +72,8 @@ export function validateAnnotationToggles(spec: ChartSpec): string[] {
 export function applyToggles(spec: ChartSpec, state: ViewState): ChartSpec {
   const groups = spec.annotation_toggles;
   if (!groups?.length) return spec;
-  const checked = new Map(groups.map((g) => [g.id, state.toggles?.[g.id] ?? g.default ?? true]));
+  // ownValue: an id such as "constructor" or "__proto__" must not read an Object.prototype member.
+  const checked = new Map(groups.map((g) => [g.id, ownValue(state.toggles, g.id) ?? g.default ?? true]));
   const hidden = (e: { toggle?: string }): boolean => e.toggle != null && checked.get(e.toggle) === false;
   /** `list` less its hidden entries, or `list` itself when none is hidden. */
   const keep = <T extends { toggle?: string }>(list: T[] | undefined): T[] | undefined =>

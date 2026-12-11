@@ -35,8 +35,10 @@ export function defaultViewState(spec: ChartSpec): ViewState {
       controls[c.id] = c.default != null && ids.includes(c.default) ? c.default : (ids[0] ?? "");
     }
   }
-  const toggles: Record<string, boolean> = {};
-  for (const t of spec.annotation_toggles ?? []) toggles[t.id] = t.default ?? true;
+  // fromEntries defines own keys, so a toggle id "__proto__" is a key rather than a prototype set.
+  const toggles: Record<string, boolean> = Object.fromEntries(
+    (spec.annotation_toggles ?? []).map((t) => [t.id, t.default ?? true]),
+  );
   return { selections: resolveSelections(spec), controls, toggles };
 }
 

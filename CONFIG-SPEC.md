@@ -585,8 +585,15 @@ Space or Enter checks or unchecks it and redraws the chart (`onRender` phase `"r
 state holds across a resize and a title-selector change. The PNG download draws the annotations and
 note sentences the checkboxes leave, but not the checkboxes.
 
+Unchecking a group refits the axes to the annotations left drawn: a hidden `points` callout no
+longer widens the value axis, and on a `temporal` or `quarterly` x axis a hidden `xAxis` line or
+band past the data no longer widens the x axis. Checking it again widens them as before.
+
 Validation rejects two groups with one `id`, a `toggle` that names no group, a group that no entry
-names, and `annotation_toggles` on a chart with no `xAxis`, `bands` or `points` entries.
+names, and `annotation_toggles` on a chart with no `xAxis`, `bands` or `points` entries. These rules
+read only the entries the chart draws: an `xAxisPolicy.markers` or `xAxisPolicy.bands` list that an
+`annotations.xAxis` or `annotations.bands` list overrides is not drawn, so its `toggle`s neither
+count for a group nor need one.
 
 ```yaml
 annotations:
@@ -2078,6 +2085,7 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false` (on a chart, also when `data` and `image` are both `false`), except on a table with `collapsible.control: footer`, where it stays and holds only the Collapse-all button |
 | `figure-download-btn` | each download `<button>`, and the footer Collapse-all `<button>` of a table with `collapsible.control: footer` | wherever `figure-downloads` is |
 | `figure-controls` | the control row `<div>`, after the subtitle and before the legend and plot; screen only, the PNG export draws no control row | chart with `controls` or `annotation_toggles`; absent otherwise |
+| `tbl-toggles`, `tbl-toggle`, `tbl-toggle-box`, `tbl-toggle-label` | the `annotation_toggles` checkboxes: a `<div>` in `figure-controls` holding one `<button role="checkbox">` per group, each holding the drawn box and the label `<span>`s; the button's `aria-checked` is `"true"` or `"false"` | chart with `annotation_toggles` |
 | `figure-legend-slot` | `<div>` above the plot that holds the legend; with `legendPosition: "right"` it stays but is empty, and the legend is in `figure-legend-slot--right` | standalone chart |
 | `figure-canvas-scroll` | the scroll-wrapper `<div>` around the plot (chart) or the table | standalone chart and table |
 | `figure-canvas` | the `<div>` holding the re-rendered `<svg>`, inside `figure-canvas-scroll` | standalone chart |
