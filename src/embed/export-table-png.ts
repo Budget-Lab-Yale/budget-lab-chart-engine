@@ -7,12 +7,13 @@ import type { TableSpec } from "../spec/table-types.js";
 import type { TidyRow } from "../data/index.js";
 import type { TableModel } from "../table/model.js";
 import { buildTableModel, applyCollapse } from "../table/model.js";
-import { layoutTable, layoutOptionsFromSpec, footnoteListLines, wrapRichLines, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT } from "../table/layout.js";
+import { layoutTable, layoutOptionsFromSpec, footnoteListLines, keyListLines, wrapRichLines, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT } from "../table/layout.js";
 import type { TableLayout } from "../table/layout.js";
-import { renderTableSvg, renderFootnoteLinesSvg } from "../table/render-svg.js";
+import { renderTableSvg, renderFootnoteLinesSvg, renderKeyLinesSvg } from "../table/render-svg.js";
 import { makeMeasureText } from "../table/measure.js";
 import { layoutPanes } from "../table/panes.js";
 import { paneFootnoteLists, type FootnoteEntry } from "../table/pane-footnotes.js";
+import { keyEntriesDrawn, modelCells } from "../table/notes-key.js";
 import { noteBreakLines, richWidth, hasMath, renderRichSvgText } from "../table/richtext.js";
 import {
   W,
@@ -179,12 +180,15 @@ function exportLayout(
   spec: TableSpec,
   measureText: (s: string, fontPx: number, weight: number) => number,
 ): { layout: TableLayout; stretched: boolean } {
-  const natural = layoutTable(model, { measureText, ...layoutOptionsFromSpec(spec) });
+  // The notes key the drawn rows carry, listed above the footnotes (absent: no key height).
+  const keyEntries = keyEntriesDrawn(spec, modelCells(model));
+  const opts = { ...layoutOptionsFromSpec(spec), ...(keyEntries.length ? { keyEntries } : {}) };
+  const natural = layoutTable(model, { measureText, ...opts });
   if (natural.totalWidth >= MIN_TABLE_CONTENT) return { layout: natural, stretched: false };
   const f = MIN_TABLE_CONTENT / natural.totalWidth;
   const layout = layoutTable(model, {
     measureText,
-    ...layoutOptionsFromSpec(spec),
+    ...opts,
     stubWidth: natural.stubWidth * f,
     fillWidth: MIN_TABLE_CONTENT,
   });
@@ -249,6 +253,21 @@ function buildMultiPaneExportSvg(
     cursor += FN_TOP_GAP + lines.length * FN_LINE;
   };
 
+  // A pane's notes key at the cursor, above its footnotes and laid out as they are (keyEntriesDrawn
+  // over the pane's drawn rows).
+  const drawKey = (model: TableModel): void => {
+    const entries = keyEntriesDrawn(spec, modelCells(model));
+    if (entries.length === 0) return;
+    const key = keyListLines(entries, (s) => richWidth(s, FN_FONT, FOOTNOTE_LIST_WEIGHT, measureText), width - MARGIN * 2);
+    const g = document.createElementNS(SVG_NS, "g");
+    g.setAttribute("class", "tbl-table-key");
+    for (const t of renderKeyLinesSvg(document, key, {
+      x: MARGIN, firstBaselineY: cursor + FN_TOP_GAP + FN_LINE, lineHeight: FN_LINE, measure: measureText,
+    })) g.appendChild(t);
+    root.appendChild(g);
+    cursor += FN_TOP_GAP + key.lines.length * FN_LINE;
+  };
+
   // A pane's subtitle under its title (or in the title's place when the title is ""), each wrapped
   // line a <text> at the cursor; math renders through the rich SVG emitter.
   const drawSubtitle = (subtitle: string, underTitle: boolean): void => {
@@ -284,6 +303,7 @@ function buildMultiPaneExportSvg(
     bodySvg.setAttribute("height", String(layout.totalHeight));
     root.appendChild(bodySvg);
     cursor += layout.totalHeight;
+    drawKey(model);
     const own = fnLists.perPane.get(value);
     if (own) drawFootnotes(own, "tbl-pane-footnotes");
   });

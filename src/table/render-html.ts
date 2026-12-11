@@ -8,8 +8,9 @@ import { INDENT_STEP, columnAlignOf, isTreeTopParent, normalizeMaxLines, wrapWit
 // Base left padding on stub cells, matching the CSS `.tbl-table tbody th` padding and the SVG
 // renderer's PAD_X — so the corner, group headers, and row labels share one left edge.
 const STUB_BASE_PAD = 8;
-import type { TableSpec } from "../spec/table-types";
+import type { KeyEntry, TableSpec } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
+import { KEY_SAMPLE_TEXT, keyFillOf, keySampleLabel } from "./notes-key";
 import { appendRichHtml, richToPlain, richWidth } from "./richtext";
 
 // The model row each rendered data <tr> was built from. `data-row` is the display label, which
@@ -75,6 +76,46 @@ export function fillFootnoteListHtml(
     appendRichHtml(line, ` ${fn.text}`, doc);
     block.appendChild(line);
   }
+}
+
+/** Put the notes key first in a footnote block (after fillFootnoteListHtml, which empties it): a
+ *  `div.tbl-table-key` holding, per entry, its sample (`span.tbl-table-key-sample`: a mark, a style's
+ *  "123" with the cell's style class, or a fill's swatch) then its text (`span.tbl-table-key-text`).
+ *  A style or fill sample is read as its name ("Italic", "Light red fill"). Nothing for no entries.
+ *  The PNG draws the same lines with renderKeyLinesSvg. */
+export function fillNotesKeyHtml(block: HTMLElement, entries: readonly KeyEntry[], doc: Document): void {
+  if (entries.length === 0) return;
+  const key = doc.createElement("div");
+  key.className = "tbl-table-key";
+  for (const e of entries) {
+    const sample = doc.createElement("span");
+    sample.className = "tbl-table-key-sample";
+    if ("mark" in e) {
+      sample.classList.add("is-mark");
+      appendRichHtml(sample, e.mark, doc);
+    } else {
+      sample.classList.add(`is-cell-${e.style}`);
+      sample.setAttribute("role", "img");
+      sample.setAttribute("aria-label", keySampleLabel(e)!);
+      if (keyFillOf(e) != null) {
+        const swatch = doc.createElement("span");
+        swatch.className = "tbl-table-key-swatch";
+        sample.appendChild(swatch);
+      } else if (e.style === "underline") {
+        const span = doc.createElement("span");
+        span.className = "tbl-table-cell-underline";
+        span.textContent = KEY_SAMPLE_TEXT;
+        sample.appendChild(span);
+      } else {
+        sample.textContent = KEY_SAMPLE_TEXT;
+      }
+    }
+    const text = doc.createElement("span");
+    text.className = "tbl-table-key-text";
+    appendRichHtml(text, e.text, doc);
+    key.append(sample, text);
+  }
+  block.insertBefore(key, block.firstChild);
 }
 
 /** The id of a footnote list line: `<prefix>-note-<marker>`. */

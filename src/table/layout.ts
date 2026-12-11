@@ -8,10 +8,11 @@
 // otherwise mismatch the reserved height and overlap neighboring rows).
 import type { TableModel, HeaderCell, BodyRow, RowGroup, LeafColumn, Cell } from "./model";
 import { isBoldStyle } from "./model";
-import type { TableSpec, ColumnAlign } from "../spec/table-types";
+import type { TableSpec, ColumnAlign, KeyEntry } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
 import { richWidth, hasBreak, hasMath, splitBreaks, splitRichWords } from "./richtext";
+import { KEY_GAP, keySampleWidth } from "./notes-key";
 
 export interface LayoutOptions {
   measureText: (s: string, fontPx: number, weight: number) => number;
@@ -43,6 +44,9 @@ export interface LayoutOptions {
   rowMarkers?: Readonly<Record<string, string>>;
   /** Footnote markers after the corner label (`corner_footnote`). */
   cornerMarker?: string;
+  /** The notes key entries to list above the footnotes (keyEntriesDrawn), wrapped to the table's
+   *  width. The single-pane PNG passes them; nothing else reserves the key's height. */
+  keyEntries?: KeyEntry[];
 }
 
 /** A leaf's identity across panes: its full header path. Not `leaf.key`, whose `~n` suffix for a
@@ -75,6 +79,9 @@ export interface TableLayout {
   sublabelLines?: number;
   /** The footnote list as drawn, one entry per line (absent when there are no footnotes). */
   footnoteLines?: FootnoteLine[];
+  /** The notes key, between the body and the footnote list, and the height reserved for it (a top
+   *  gap and its lines). Absent without `keyEntries`. */
+  key?: KeyList & { height: number };
   header: HeaderEntry[][];
   rows: RowEntry[];
 }
@@ -225,6 +232,26 @@ export function footnoteListLines(
     const drawn = hasBreak(fn.text) ? lines.map((l) => l.trim()) : lines;
     return drawn.map((text, i): FootnoteLine => (i === 0 ? { marker: fn.marker, text: text && ` ${text}` } : { text }));
   });
+}
+
+/** One drawn line of the notes key. An entry's first line carries the `entry`, whose sample is drawn
+ *  in the key column; every line's `text` starts after that column. */
+export interface KeyLine { entry?: KeyEntry; text: string }
+/** The notes key as drawn: the key column's width (the widest sample) and the lines. */
+export interface KeyList { sampleWidth: number; lines: KeyLine[] }
+
+/** The notes key as drawn, one entry per line. A `\\` in an entry's text starts a new line, and with
+ *  `maxWidth` a line also soft-wraps to the room right of the key column (`measure` measures at the
+ *  list's type, as the footnote list's). */
+export function keyListLines(entries: KeyEntry[], measure: (s: string) => number, maxWidth?: number): KeyList {
+  const sampleWidth = Math.max(0, ...entries.map((e) => keySampleWidth(e, measure)));
+  const room = maxWidth == null ? undefined : Math.max(1, maxWidth - sampleWidth - KEY_GAP);
+  const lines = entries.flatMap((entry) => {
+    const segs = splitBreaks(entry.text).map((s) => (hasBreak(entry.text) ? s.trim() : s));
+    const drawn = room == null ? segs : segs.flatMap((s) => wrapSegment(s, room, UNLIMITED_LINES, measure));
+    return drawn.map((text, i): KeyLine => (i === 0 ? { entry, text } : { text }));
+  });
+  return { sampleWidth, lines };
 }
 
 /** A rich string as drawn lines: split at hard breaks (`\\`), each segment trimmed and word-wrapped
@@ -690,8 +717,13 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // Footnote list height: a top gap plus one line per drawn footnote line (0 if there are none).
   const footnoteLines = model.footnotes.length > 0 ? footnoteListLines(model.footnotes) : undefined;
   const footnotesHeight = footnoteLines ? FOOTNOTE_TOP_GAP + footnoteLines.length * FOOTNOTE_LINE_HEIGHT : 0;
+  // The notes key, wrapped to the table less the list's inset on either side (render-svg PAD_X).
+  const keyList = opts.keyEntries?.length
+    ? keyListLines(opts.keyEntries, (s) => richWidth(s, noteFontPx, FOOTNOTE_LIST_WEIGHT, measureText), totalWidth - NOTE_WRAP_PAD)
+    : undefined;
+  const key = keyList ? { ...keyList, height: FOOTNOTE_TOP_GAP + keyList.lines.length * FOOTNOTE_LINE_HEIGHT } : undefined;
 
-  const totalHeight = y + footnotesHeight;
+  const totalHeight = y + (key?.height ?? 0) + footnotesHeight;
 
   return {
     totalWidth, totalHeight,
@@ -701,6 +733,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     footnotesHeight,
     ...(maxSublabelLines > 1 ? { sublabelLines: maxSublabelLines } : {}),
     ...(footnoteLines ? { footnoteLines } : {}),
+    ...(key ? { key } : {}),
     header, rows,
   };
 }

@@ -54,7 +54,7 @@ const V123_PENDING_CHART = [
   "end_labels", "category_legend",
 ];
 const V123_PENDING_TABLE = [
-  "key", "chrome",
+  "chrome",
 ];
 for (const [schema, roots] of [[CHART_SPEC_SCHEMA, V123_PENDING_CHART], [TABLE_SPEC_SCHEMA, V123_PENDING_TABLE]] as const) {
   for (const p of walkSchema(schema).fields.keys()) {

@@ -9,7 +9,7 @@
 // `document` via opts so it works under jsdom (tests) and in the browser (export).
 import type { TableModel } from "./model";
 import { isBoldStyle, isItalicStyle } from "./model";
-import type { TableLayout, CellRect, FootnoteLine } from "./layout";
+import type { TableLayout, CellRect, FootnoteLine, KeyList } from "./layout";
 import { columnAlignOf } from "./layout";
 import type { ColumnAlign } from "../spec/table-types";
 import {
@@ -34,6 +34,7 @@ import { TBL } from "../engine/theme";
 import { tokens } from "../theme/tokens";
 import { hasMath, hasBreak, renderRichSvgText, richToPlain, richWidth, splitBreaks } from "./richtext";
 import { CELL_UNDERLINE, cellFillOf, cellSignOnFill } from "./cell-styles";
+import { KEY_GAP, KEY_SAMPLE_TEXT, KEY_SWATCH, KEY_SWATCH_DROP, keyFillOf } from "./notes-key";
 import { ownValue } from "../spec/own-key";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -197,6 +198,50 @@ export function renderFootnoteLinesSvg(
       t.appendChild(rest);
     }
     return t;
+  });
+}
+
+/** The notes key as SVG, at the footnote list's type: per line, an entry's sample in the key column
+ *  (a mark in body ink, a style's "123" in that style, a fill's swatch), then the text in the list's
+ *  ink at `x` plus the key column and KEY_GAP; the first baseline at `firstBaselineY`, `lineHeight`
+ *  apart. Shared by the single-pane table body and the multi-pane export, as the live list
+ *  (fillNotesKeyHtml) draws it. */
+export function renderKeyLinesSvg(
+  doc: Document,
+  key: KeyList,
+  opts: { x: number; firstBaselineY: number; lineHeight: number; measure: Measure },
+): SVGElement[] {
+  const { el, drawText } = svgTextKit(doc, opts.measure);
+  const o: TextOpts = { anchor: "start", weight: FOOTNOTE_LIST_WEIGHT, fill: TBL.color.muted, size: NOTE_FONT };
+  const textX = opts.x + key.sampleWidth + KEY_GAP;
+  return key.lines.flatMap((ln, i) => {
+    const y = opts.firstBaselineY + i * opts.lineHeight;
+    const out: SVGElement[] = [];
+    const e = ln.entry;
+    if (e != null) {
+      const fill = keyFillOf(e);
+      if (fill != null) {
+        out.push(el("rect", {
+          class: "tbl-table-key-swatch", x: opts.x, y: y + KEY_SWATCH_DROP - KEY_SWATCH, width: KEY_SWATCH, height: KEY_SWATCH, fill,
+        }));
+      } else if ("mark" in e) {
+        out.push(drawText(opts.x, y, e.mark, { ...o, fill: TBL.color.text, cls: "tbl-table-key-mark" }));
+      } else {
+        out.push(drawText(opts.x, y, KEY_SAMPLE_TEXT, {
+          ...o, fill: TBL.color.text, cls: "tbl-table-key-style", ...(e.style === "italic" ? { italic: true } : {}),
+        }));
+        if (e.style === "underline") {
+          const ly = y + CELL_UNDERLINE.offset + CELL_UNDERLINE.thickness / 2;
+          const w = opts.measure(KEY_SAMPLE_TEXT, NOTE_FONT, o.weight);
+          out.push(el("line", {
+            class: "tbl-table-key-underline", x1: opts.x, y1: ly, x2: opts.x + w, y2: ly,
+            stroke: TBL.color.text, "stroke-width": CELL_UNDERLINE.thickness,
+          }));
+        }
+      }
+    }
+    if (ln.text) out.push(drawText(textX, y, ln.text, { ...o, cls: "tbl-table-key-text" }));
+    return out;
   });
 }
 
@@ -659,6 +704,16 @@ export function renderTableSvg(
     bodyG.appendChild(rg);
   });
   svg.appendChild(bodyG);
+
+  // ---- Notes key (above the footnotes; reserved by the layout only when it has entries) ----
+  if (layout.key) {
+    const keyTop = layout.totalHeight - layout.footnotesHeight - layout.key.height;
+    const kg = el("g", { class: "tbl-table-key" });
+    for (const t of renderKeyLinesSvg(doc, layout.key, {
+      x: PAD_X, firstBaselineY: keyTop + FOOTNOTE_TOP_GAP + NOTE_FONT, lineHeight: FOOTNOTE_LINE_HEIGHT, measure,
+    })) kg.appendChild(t);
+    svg.appendChild(kg);
+  }
 
   // ---- Footnotes (listed below the table body, per spec §8) ----
   if (model.footnotes.length > 0) {

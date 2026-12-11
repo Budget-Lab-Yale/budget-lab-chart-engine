@@ -10,6 +10,8 @@ import { layoutTable, layoutOptionsFromSpec, normalizeMaxLines } from "./layout.
 import { renderTableHtml, bodyRowOf, fillFootnoteListHtml, linkFootnoteMarkers, captionTable, noteId, fitMarkedHeaders } from "./render-html.js";
 import { splitPanes, layoutPanes } from "./panes.js";
 import { paneFootnoteLists } from "./pane-footnotes.js";
+import { fillNotesKeyHtml } from "./render-html.js";
+import { keyEntriesDrawn, modelCells } from "./notes-key.js";
 import { buildFigureHeader } from "../engine/live/title-select.js";
 import { renderSourceLine, type ScreenChrome } from "../engine/source-line.js";
 import { rowsToCsv } from "../data/csv-browser.js";
@@ -714,10 +716,13 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
       }
     }
     // Footnote definition list (spec §8) — rebuilt each draw into the card-level block, which is
-    // attached only when there are footnotes (so an empty block never appears in the DOM). It is
+    // attached only when there are footnotes or a notes key (so an empty block never appears in the DOM). It is
     // inserted right after the scroll wrapper so it sits above the source line.
     fillFootnoteListHtml(fnBlock, model.footnotes, doc, prefix);
-    if (model.footnotes.length > 0) {
+    // The notes key, first in the block.
+    const key = keyEntriesDrawn(spec, modelCells(model));
+    fillNotesKeyHtml(fnBlock, key, doc);
+    if (model.footnotes.length > 0 || key.length > 0) {
       if (fnBlock.parentNode == null) canvasScroll.insertAdjacentElement("afterend", fnBlock);
     } else if (fnBlock.parentNode != null) {
       fnBlock.remove();
@@ -861,12 +866,15 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     const scroll = doc.createElement("div");
     scroll.className = "figure-canvas-scroll";
     paneEl.appendChild(scroll);
-    // The pane's own footnote list, under its table and outside its horizontal scroll.
+    // The pane's own footnote list, under its table and outside its horizontal scroll, after the
+    // notes key its own cells carry.
     const own = fnLists.perPane.get(pane.value);
-    if (own) {
+    const key = spec.key?.length ? keyEntriesDrawn(spec, modelCells(buildTableModel(spec, pane.rows))) : [];
+    if (own || key.length > 0) {
       const block = doc.createElement("div");
       block.className = "tbl-table-footnotes tbl-pane-footnotes";
-      fillFootnoteListHtml(block, own, doc, panePrefix(i));
+      fillFootnoteListHtml(block, own ?? [], doc, panePrefix(i));
+      fillNotesKeyHtml(block, key, doc);
       paneEl.appendChild(block);
     }
     card.appendChild(paneEl);
