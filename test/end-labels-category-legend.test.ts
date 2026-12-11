@@ -10,7 +10,8 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { mountChart } from "../src/engine/render-live";
-import { END_LABEL_CLASS, END_LABEL_MIN_GAP, spreadLabels } from "../src/engine/marks/line";
+import { END_LABEL_CLASS, END_LABEL_GAP, END_LABEL_MIN_GAP, spreadLabels } from "../src/engine/marks/line";
+import { FRAME_LABEL_EDGE_PAD } from "../src/engine/annotation-paint";
 import { resolveColor } from "../src/engine/palette";
 import { TBL_MARGIN_RIGHT } from "../src/engine/theme";
 import { edgeLabelWidth } from "../src/engine/annotation-paint";
@@ -311,6 +312,90 @@ describe("end_labels", () => {
   });
 });
 
+describe("end_labels: the plot's frame ends at the last x and the names sit in a gutter past it", () => {
+  // Lines ending at the zero baseline and on a gridline, so both rules have a name beside them.
+  const rows = asRows(
+    Object.entries({ "Individual income taxes": [48, 49, 50, 50, 51, 60], "Estate and gift taxes": [3, 3, 3, 3, 2, 0] }).flatMap(
+      ([series, vs]) => YEARS.map((time, i) => ({ time, series, value: String(vs[i]) })),
+    ),
+  );
+  const S = spec({ ...LINE, annotations: { yAxis: [{ y: 20, label: "Mark" }] } });
+  /** Every `<line>` of every Plot rule group: gridlines, the zero baseline and the y marker. */
+  const ruleXs = (svg: Element) =>
+    [...svg.querySelectorAll('g[aria-label="rule"] line')].map((l) => [Number(l.getAttribute("x1")), Number(l.getAttribute("x2"))] as const);
+  const frameRight = (svg: SVGSVGElement, width: number) => width - Number(svg.dataset.marginRight);
+
+  it("on a temporal or numeric x the last point sits on the frame's right edge; the gutter is the longest name plus the gap", () => {
+    const numeric = renderChart(spec({ ...S, xAxisType: "numeric" }), rows, W);
+    // (+ Plot's 0.5 px group offset.)
+    expect(lastPointPx(numeric.svg, "Estate and gift taxes")[0]).toBeCloseTo(frameRight(numeric.svg, 720) + 0.5, 6);
+    const r = renderChart(S, rows, W);
+    const right = frameRight(r.svg, 720);
+    expect(lastPointPx(r.svg, "Individual income taxes")[0]).toBeCloseTo(right + 0.5, 6);
+    expect(Number(r.svg.dataset.marginRight)).toBe(
+      Math.ceil(END_LABEL_GAP + edgeLabelWidth("Individual income taxes") + FRAME_LABEL_EDGE_PAD),
+    );
+  });
+
+  it("gridlines, the zero baseline and a y marker stop at the frame; every name starts the gap past it", () => {
+    const r = renderChart(S, rows, W);
+    const right = frameRight(r.svg, 720);
+    const rules = ruleXs(r.svg);
+    // Gridlines (several), the baseline and the marker.
+    expect(rules.length).toBeGreaterThan(3);
+    for (const [, x2] of rules) expect(x2).toBeLessThanOrEqual(right + 0.5);
+    const labels = labelInfo(r.svg);
+    expect(labels.length).toBe(2);
+    for (const l of labels) {
+      expect(l.xy[0]).toBeGreaterThan(right);
+      // The gap past the last point (+ Plot's 0.5 px group offset).
+      expect(l.xy[0] - right).toBeCloseTo(END_LABEL_GAP + 0.5, 6);
+    }
+    // Without end_labels the rules still run to the svg's edge (published output unchanged).
+    const off = renderChart(spec({ ...S, end_labels: undefined }), rows, W);
+    expect(ruleXs(off.svg).every(([, x2]) => x2 === 720)).toBe(true);
+  });
+
+  it("the crosshair stops at the frame: a pointer in the gutter shows no guide", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    mountChart(host, { spec: S, rows, width: 720, height: 400 });
+    const svg = host.querySelector<SVGSVGElement>(".figure-canvas svg")!;
+    const [, , vw, vh] = (svg.getAttribute("viewBox") ?? "").split(" ").map(Number) as [number, number, number, number];
+    expect(vw).toBeGreaterThan(0);
+    Object.defineProperty(svg, "getBoundingClientRect", {
+      value: () => ({ width: vw, height: vh, top: 0, left: 0, right: vw, bottom: vh, x: 0, y: 0 }),
+      configurable: true,
+    });
+    const right = frameRight(svg, vw);
+    const hit = svg.querySelector(".tbl-crosshair-hit")!;
+    const guide = svg.querySelector(".tbl-crosshair")!;
+    const move = (x: number) => hit.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: 100, bubbles: true }));
+    move(right - 1);
+    expect(guide.getAttribute("opacity")).toBe("1");
+    expect(Number(guide.getAttribute("x1"))).toBeCloseTo(right, 6);
+    for (const x of [right + 1, right + END_LABEL_GAP, vw - 1]) {
+      move(x);
+      expect(guide.getAttribute("opacity")).toBe("0");
+    }
+  });
+
+  it("the PNG export draws the same frame, rules and names as the live chart at its width", () => {
+    const png = buildExportSvg(S, rows);
+    const inner = [...png.querySelectorAll("svg")].find((s) => s.getAttribute("data-margin-right") != null) as SVGSVGElement;
+    const [, , vw, vh] = (inner.getAttribute("viewBox") ?? "").split(" ").map(Number) as [number, number, number, number];
+    expect(vw).toBeGreaterThan(0);
+    const live = renderChart(S, rows, { document, width: vw, height: vh });
+    expect(inner.dataset.marginRight).toBe(live.svg.dataset.marginRight);
+    expect(ruleXs(inner)).toEqual(ruleXs(live.svg));
+    const xs = (svg: Element) => labelInfo(svg).map((l) => [l.text, l.xy[0]]);
+    expect(xs(inner)).toEqual(xs(live.svg));
+    const right = frameRight(inner, vw);
+    for (const [, x2] of ruleXs(inner)) expect(x2).toBeLessThanOrEqual(right + 0.5);
+    for (const [, x] of xs(inner)) expect(x as number).toBeGreaterThan(right);
+  });
+});
+
 describe("spreadLabels", () => {
   it("leaves labels that do not crowd each other where they are", () => {
     expect(spreadLabels([10, 50, 100], END_LABEL_MIN_GAP, 0, 200)).toEqual([10, 50, 100]);
@@ -386,7 +471,7 @@ describe("category_legend", () => {
     const rows = r.legendItems!;
     expect(rows.map((i) => i.label)).toEqual(["Estate", "Total"]);
     expect(rows.map((i) => i.color)).toEqual([resolveColor("violet"), resolveColor("amber")]);
-    expect(rows.every((i) => i.markerShape === "rect" && i.nonInteractive)).toBe(true);
+    expect(rows.every((i) => i.markerShape === "rect" && !i.nonInteractive && i.annotation && i.category)).toBe(true);
     // The rows' colours are the bars' own fills.
     const fills = [...r.svg.querySelectorAll('g[aria-label="bar"] rect')].map((el) => el.getAttribute("fill"));
     expect(fills).toContain(rows[0]!.color);
@@ -455,8 +540,9 @@ describe("category_legend", () => {
     mountChart(c, { spec: BAR, rows: CAT_ROWS, width: 800, height: 400 });
     const items = [...c.querySelectorAll(".tbl-legend-item")];
     expect(items.map((b) => b.textContent)).toEqual(["Estate", "Total"]);
-    // Plain rows: no button, nothing to hover or pin.
-    expect(items.every((b) => b.tagName === "SPAN" && !b.hasAttribute("data-series"))).toBe(true);
+    // Buttons that hover and pin, keyed on data-annotation as the bars they name are.
+    expect(items.every((b) => b.tagName === "BUTTON" && !b.hasAttribute("data-series"))).toBe(true);
+    expect(items.map((b) => b.getAttribute("data-annotation"))).toEqual(["category:Estate", "category:Total"]);
     const png = buildExportSvg(BAR, CAT_ROWS);
     const texts = [...png.querySelectorAll("text")].map((t) => t.textContent);
     // Each name once on the axis and once in the legend.
@@ -471,7 +557,11 @@ describe("category_legend", () => {
     const no = renderChart(spec({ ...BAR, category_legend: false }), CAT_ROWS, W);
     expect(off.legendItems).toBeNull();
     expect(no.legendItems).toBeNull();
-    expect(renderChart(BAR, CAT_ROWS, W).svg.outerHTML).toBe(off.svg.outerHTML);
+    expect(no.svg.outerHTML).toBe(off.svg.outerHTML);
+    // On, the plot differs only by the keys its coloured bars carry for the legend's hover.
+    const on = renderChart(BAR, CAT_ROWS, W).svg.outerHTML;
+    expect(on).not.toBe(off.svg.outerHTML);
+    expect(on.replace(/ data-annotation="category:[^"]*"/g, "")).toBe(off.svg.outerHTML);
   });
 
   it("draws no rows where category_colors paints nothing (a grouped bar)", () => {
@@ -481,6 +571,125 @@ describe("category_legend", () => {
     const s = spec({ ...BAR, columns: { x: "category", series: "series", value: "value" } });
     const r = renderChart(s, grouped, W);
     expect(r.legendItems!.map((i) => i.label)).toEqual(["A", "B"]);
+  });
+});
+
+describe("category_legend rows hover and pin the bars of their category (live)", () => {
+  const ROWS = asRows(
+    [["Individual", "160"], ["Corporate", "7"], ["Estate", "3"], ["Partnership", "5"], ["Total", "175"]].map(([category, value]) => ({ category: category!, value: value! })),
+  );
+  const COLOURS = { Total: "amber", Estate: "violet" };
+  const BAR2 = spec({
+    chartType: "bar",
+    xAxisType: "categorical",
+    columns: { x: "category", value: "value" },
+    category_colors: COLOURS,
+    category_legend: true,
+  });
+  const mount = (s: ChartSpec, rows: TidyRow[] = ROWS) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    mountChart(host, { spec: s, rows, width: 800, height: 400 });
+    const svg = host.querySelector<SVGSVGElement>(".figure-canvas svg")!;
+    const row = (label: string) => [...host.querySelectorAll<HTMLElement>(".tbl-legend-item")].find((b) => b.textContent === label)!;
+    const bars = () => [...svg.querySelectorAll<SVGRectElement>('g[aria-label="bar"] rect')];
+    /** Fill of each bar left lit (not dimmed). */
+    const lit = () => bars().filter((b) => !b.classList.contains("tbl-dimmed")).map((b) => b.getAttribute("fill"));
+    const dimmedCount = () => bars().filter((b) => b.classList.contains("tbl-dimmed")).length;
+    return { host, svg, row, bars, lit, dimmedCount };
+  };
+  /** Every bar carrying a category key is painted that category's colour, and every bar painted a
+   *  keyed colour carries its key: the tags sit on the right rects whatever the emission order. */
+  const expectTagsMatchFills = (svg: Element, colours: Record<string, string>) => {
+    const keyOf = new Map(Object.entries(colours).map(([c, tok]) => [resolveColor(tok)!, `category:${c}`]));
+    const rects = [...svg.querySelectorAll('g[aria-label="bar"] rect')].filter((r) => r.getAttribute("fill") !== "none");
+    let keyed = 0;
+    for (const r of rects) {
+      const want = keyOf.get(r.getAttribute("fill")!);
+      expect(r.getAttribute("data-annotation") ?? undefined).toBe(want);
+      if (want) keyed++;
+    }
+    expect(keyed).toBeGreaterThan(0);
+  };
+
+  it("hovering a row lights exactly that category's bars and dims the rest; leaving clears", () => {
+    const m = mount(BAR2);
+    m.row("Total").dispatchEvent(new PointerEvent("pointerenter"));
+    expect(m.lit()).toEqual([resolveColor("amber")]);
+    expect(m.dimmedCount()).toBe(4);
+    m.row("Total").dispatchEvent(new PointerEvent("pointerleave"));
+    expect(m.dimmedCount()).toBe(0);
+    m.row("Estate").dispatchEvent(new PointerEvent("pointerenter"));
+    expect(m.lit()).toEqual([resolveColor("violet")]);
+  });
+
+  it("a legend of one row (only Total coloured) still dims the other bars", () => {
+    const m = mount(spec({ ...BAR2, category_colors: { Total: "amber" } }));
+    expect([...m.host.querySelectorAll(".tbl-legend-item")].length).toBe(1);
+    m.row("Total").dispatchEvent(new PointerEvent("pointerenter"));
+    expect(m.lit()).toEqual([resolveColor("amber")]);
+    expect(m.dimmedCount()).toBe(4);
+  });
+
+  it("click pins (held after the pointer leaves), a second click unpins; pins combine", () => {
+    const m = mount(BAR2);
+    const total = m.row("Total");
+    total.dispatchEvent(new PointerEvent("pointerenter"));
+    total.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    total.dispatchEvent(new PointerEvent("pointerleave"));
+    expect(total.classList.contains("is-pinned")).toBe(true);
+    expect(total.getAttribute("aria-pressed")).toBe("true");
+    expect(m.lit()).toEqual([resolveColor("amber")]);
+    m.row("Estate").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(m.lit().sort()).toEqual([resolveColor("amber"), resolveColor("violet")].sort());
+    m.row("Estate").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    total.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(total.getAttribute("aria-pressed")).toBe("false");
+    expect(m.dimmedCount()).toBe(0);
+  });
+
+  it("keyboard: focus highlights as hover does, blur clears, and the row is a focusable button", () => {
+    const m = mount(BAR2);
+    const total = m.row("Total");
+    expect(total.tagName).toBe("BUTTON");
+    total.dispatchEvent(new FocusEvent("focus"));
+    expect(m.lit()).toEqual([resolveColor("amber")]);
+    total.dispatchEvent(new FocusEvent("blur"));
+    expect(m.dimmedCount()).toBe(0);
+  });
+
+  it("the keys land on the right bars: x_order, a blank bar, horizontal, sectioned, waterfall", () => {
+    expectTagsMatchFills(mount(spec({ ...BAR2, x_order: ["Total", "Estate", "Individual", "Corporate", "Partnership"] })).svg, COLOURS);
+    const blank = asRows(ROWS.map((r) => {
+      const o = r as unknown as Record<string, string>;
+      return o.category === "Corporate" ? { ...o, value: "" } : o;
+    }));
+    expectTagsMatchFills(mount(BAR2, blank).svg, COLOURS);
+    expectTagsMatchFills(mount(spec({ ...BAR2, orientation: "horizontal" })).svg, COLOURS);
+    const sectioned = asRows(ROWS.map((r, i) => ({ ...(r as unknown as Record<string, string>), sec: i < 2 ? "A" : "B" })));
+    const sec = mount(spec({ ...BAR2, orientation: "horizontal", columns: { x: "category", value: "value", section: "sec" } }), sectioned);
+    expectTagsMatchFills(sec.svg, COLOURS);
+    sec.row("Estate").dispatchEvent(new PointerEvent("pointerenter"));
+    expect(sec.lit()).toEqual([resolveColor("violet")]);
+    const wfRows = asRows([
+      { category: "Start", value: "100", kind: "total" },
+      { category: "Gap", value: "", kind: "skip" },
+      { category: "Estate", value: "-5", kind: "" },
+      { category: "Corporate", value: "7", kind: "" },
+      { category: "Total", value: "", kind: "total" },
+    ]);
+    const wf = mount(
+      spec({ chartType: "waterfall", xAxisType: "categorical", columns: { x: "category", value: "value", kind: "kind" }, category_colors: COLOURS, category_legend: true }),
+      wfRows,
+    );
+    expectTagsMatchFills(wf.svg, COLOURS);
+    wf.row("Total").dispatchEvent(new PointerEvent("pointerenter"));
+    expect(wf.lit()).toEqual([resolveColor("amber")]);
+  });
+
+  it("no keys without category_legend (the bars carry no data-annotation)", () => {
+    const r = renderChart(spec({ ...BAR2, category_legend: undefined }), ROWS, W);
+    expect(r.svg.querySelectorAll("[data-annotation]").length).toBe(0);
   });
 });
 

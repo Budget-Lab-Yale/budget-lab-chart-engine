@@ -41,6 +41,7 @@ import { resolveRugTracks, rugHeight } from "../spec/rug";
 import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutPlacement, textBox, type MarkerLabelFit } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
+import { drawsEndLabels } from "../spec/end-labels";
 import type { ChartSpec, PointCallout, ValueAffixes, XAxisMarker } from "../spec/types";
 import type { RenderHooks, TickLabelHookCtx } from "../spec/hooks";
 import type { XOpts } from "./x-adapter";
@@ -395,6 +396,10 @@ export function assemblePlot({
   hooks,
 }: AssembleOptions): AssembleResult {
   const effMarginRight = marginRight ?? TBL_MARGIN_RIGHT;
+  // How far the full-width rules (gridlines, the zero baseline, y markers) run past the frame's right
+  // edge. Normally through the margin to the svg's edge; under `end_labels` the margin is the names'
+  // gutter, so they stop at the frame and the names sit in white space.
+  const ruleMarginRight = drawsEndLabels(spec) ? 0 : effMarginRight;
   // Shared-mode small multiples override the left margin; absent → default TBL_MARGIN_LEFT.
   // Used for the plot defaults, the gridline insetLeft / y-label dx, and the zero-baseline.
   const effMarginLeft = marginLeft ?? TBL_MARGIN_LEFT;
@@ -784,7 +789,7 @@ export function assemblePlot({
         affixes: valueAffixes,
       }),
       marginLeft: effMarginLeft,
-      marginRight: effMarginRight,
+      marginRight: ruleMarginRight,
       ...(faceted ? { gridlineClassName: GRIDLINE_CLASS } : {}),
       // Shared-mode small multiples, non-leftmost panes: keep gridlines, drop the y-tick
       // label text so only the left column shows values (left margin stays for alignment).
@@ -810,7 +815,7 @@ export function assemblePlot({
           stroke: TBL.color.axisStroke,
           strokeWidth: 1,
           insetLeft: -effMarginLeft,
-          insetRight: -effMarginRight,
+          insetRight: -ruleMarginRight,
           clip: false,
           // className tags the wrapping <g> so the facet-chrome collapse pass can find the
           // per-facet zero-baseline copies — faceted charts only, so non-faceted output is
@@ -1018,7 +1023,7 @@ export function assemblePlot({
         strokeDasharray: (m.style || "dashed") === "dashed" ? "4 3" : null,
         strokeWidth: m.strokeWidth || 1.25,
         insetLeft: -effMarginLeft,
-        insetRight: -effMarginRight,
+        insetRight: -ruleMarginRight,
         clip: false,
         // Findable per-marker class so the fx-facet collapse can stretch the line to the full
         // plot width (otherwise a grouped/faceted bar repeats it per facet, stopping at each

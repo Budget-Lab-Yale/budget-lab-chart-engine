@@ -28,6 +28,7 @@ import {
 } from "../axes";
 import { categoryBand, encounterCategories, fyCategoryBandLayer, bandGutter, HBAND_PADDING_INNER, HBAND_PADDING_OUTER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./category-band";
 import { rowEmissionOrder } from "./emission-order";
+import { categoryLegendTagging } from "../category-legend";
 import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
@@ -198,6 +199,14 @@ export function buildBarMarks(
     // the (single) series name repeated once per category.
     const onlySeries = (seriesNames[0] as string) ?? (data[0]?.series ?? "");
     const seriesOrder: string[] = categories.map(() => onlySeries);
+    // `category_legend`: each rect's category key, by the order Plot emits the rects (facet by facet
+    // on the sectioned fy path, data-row order otherwise). Spreads nothing when the field is off.
+    const catOf = (r: PreparedRow) => (r as unknown as Record<string, string | undefined>)[catField];
+    const fyRects = horizontal && sectioned;
+    const categoryTags = categoryLegendTagging(
+      spec,
+      rowEmissionOrder(data, catOf, fyRects ? band.drawnOrder : categories, fyRects).map(catOf),
+    );
 
     if (horizontal) {
       // Categories on the band `y`; value on `x` (assemblePlot moves the value domain to
@@ -215,7 +224,7 @@ export function buildBarMarks(
         return {
           underlay: [],
           overlay,
-          tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true }, ...catLabelTagging],
+          tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags }, ...catLabelTagging],
           dashedNames: new Set<string>(),
           yScaleOpts: { type: "band", domain: [onlySeries], padding: 0, axis: null },
           ...fyCategoryBandLayer(band, fyBandOpts(gutter)),
@@ -225,7 +234,7 @@ export function buildBarMarks(
       return {
         underlay: [],
         overlay,
-        tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true }, ...catLabelTagging],
+        tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags }, ...catLabelTagging],
         dashedNames: new Set<string>(),
         yScaleOpts: { type: "band", domain: bandDomain, paddingInner: HBAND_PADDING_INNER, paddingOuter: HBAND_PADDING_OUTER, align: 0, axis: null },
         // This is the NON-sectioned single-series horizontal path (sectioned routes to fy above),
@@ -241,7 +250,7 @@ export function buildBarMarks(
       underlay: [],
       overlay,
       tagging: [
-        { selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true },
+        { selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags },
         // Vertical single-series: the adapter (x-adapter.ts) supplies the category label marks
         // (xAxisMarks left undefined below), tagged with CAT_LABEL_CLASS there — encounter order
         // (non-faceted single band), matching `categories`.

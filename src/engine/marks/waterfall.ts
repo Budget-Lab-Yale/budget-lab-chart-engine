@@ -20,6 +20,7 @@ import type { ValueAffixes } from "../../spec/types";
 import { computeWaterfallSteps, groupThousands, waterfallValueDecimals, isReversedDomain } from "../scales";
 import type { WaterfallStep } from "../scales";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
+import { categoryLegendTagging } from "../category-legend";
 import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
@@ -187,7 +188,13 @@ export function buildWaterfallMarks(
       // One rect per non-skip step, in barRows (= declaration) order; tag them the single-series
       // key so the live layer treats the whole chart as one series (per-bar fill is read off the
       // rendered rect). Category labels (adapter-drawn on `x`) tagged in full band-domain order.
-      { selector: 'g[aria-label="bar"] rect', seriesOrder: barRows.map(() => SINGLE_SERIES_KEY), fill: true },
+      // `category_legend`: a drawn step's rect also carries its category's key (a skip's does not).
+      {
+        selector: 'g[aria-label="bar"] rect',
+        seriesOrder: barRows.map(() => SINGLE_SERIES_KEY),
+        fill: true,
+        ...categoryLegendTagging(spec, barRows.map((r) => (r._fill === "none" ? undefined : r._xc))),
+      },
       { selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [], categoryOrder: categories },
     ],
     dashedNames: new Set<string>(),

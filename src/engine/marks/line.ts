@@ -19,6 +19,7 @@ import { ownValue } from "../../spec/own-key";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
 import { LABEL_HALO } from "../assemble-plot";
 import { pinnedXBounds } from "../../spec/x-bounds";
+import { drawsEndLabels } from "../../spec/end-labels";
 
 /** Stamped on every `shading` fill group so tagging (and any future styling) can address the fills
  *  without catching confidence bands, which render as `g[aria-label="area"]` too. Plot puts `class`
@@ -55,14 +56,11 @@ export const END_LABEL_CLASS = "tbl-end-label";
 /** Least centre-to-centre distance (px) between two end labels. The names draw at the annotation
  *  size (11px), so 13px leaves a hair between their glyphs. */
 export const END_LABEL_MIN_GAP = 13;
-/** Space (px) between a line's last point and the start of its name. */
-const END_LABEL_DX = 6;
+/** Space (px) between a line's last point (on a numeric or temporal x, the frame's right edge) and
+ *  the start of its name, so the names sit in white space clear of the last x tick and the crosshair. */
+export const END_LABEL_GAP = 8;
 
-/** `end_labels: true` on a line chart: its lines are named at their ends instead of in the legend.
- *  The field is accepted on other chart types and does nothing there. */
-export function drawsEndLabels(spec: ChartSpec): boolean {
-  return spec.end_labels === true && spec.chartType === "line";
-}
+export { drawsEndLabels };
 
 /** The name an end label draws for `series`: its `series_labels` entry, else the key. */
 function endLabelText(spec: ChartSpec, series: string): string {
@@ -84,7 +82,7 @@ function endLabelledSeries(spec: ChartSpec, series: readonly string[]): string[]
 export function endLabelsMarginRight(spec: ChartSpec, series: readonly string[], base: number): number | undefined {
   if (!drawsEndLabels(spec)) return undefined;
   const widest = Math.max(0, ...endLabelledSeries(spec, series).map((s) => edgeLabelWidth(endLabelText(spec, s))));
-  return widest ? Math.max(base, Math.ceil(END_LABEL_DX + widest + FRAME_LABEL_EDGE_PAD)) : base;
+  return widest ? Math.max(base, Math.ceil(END_LABEL_GAP + widest + FRAME_LABEL_EDGE_PAD)) : base;
 }
 
 /** Positions (px) for labels that want to sit at `desired`, at least `gap` apart, returned in input
@@ -209,7 +207,7 @@ function endLabelMarks(data: PreparedRow[], spec: ChartSpec, ctx: MarkContext): 
       y: "_y",
       text: "_endLabel",
       textAnchor: "start",
-      dx: END_LABEL_DX,
+      dx: END_LABEL_GAP,
       dy: (placed[i] as number) - (at[i] as number),
       fill: "series",
       fontSize: TBL.size.annotation,

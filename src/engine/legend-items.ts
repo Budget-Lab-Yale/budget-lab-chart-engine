@@ -9,6 +9,7 @@ import { resolveColor } from "./palette";
 import { categoryText } from "../spec/section-key";
 import { markerSymbolForSeries } from "./theme";
 import { buildAnnotationLegendItems } from "./annotation-legend";
+import { categoryLegendKey } from "./category-legend";
 import { type SeriesHatch } from "./hatch";
 import { groupKey, resolveSeriesGroups } from "../spec/series-groups";
 
@@ -49,6 +50,10 @@ export interface LegendItem {
    *  from the series dimension because an element can only carry one `data-series` — a keyed
    *  `shading` fill needs to dim with its line AND light up with its annotation row. */
   annotation?: boolean;
+  /** A `category_legend` row: an `annotation` row (its key, `category:<name>`, sits on
+   *  `data-annotation`) whose key the bars of its category carry. Unlike a band or a rule it names
+   *  only some of the bars, so selecting it dims the others even when every row is selected. */
+  category?: boolean;
   /** True for appended pseudo-series rows (e.g. the diverging Total) that are interactive
    *  but should sort AFTER the real series in the right-legend column. */
   isExtra?: boolean;
@@ -328,9 +333,10 @@ function waterfallDrawsBar(r: PreparedRow): boolean {
   return kind === "total" || Number.isFinite(r._y);
 }
 
-/** `category_legend: true`: one non-interactive chip per `category_colors` entry whose category the
- *  chart draws a bar for, in drawn (category) order, labelled with the category and filled with its
- *  colour. Only where `category_colors` paints: a single-series `bar` and a `waterfall` (a grouped
+/** `category_legend: true`: one chip per `category_colors` entry whose category the chart draws a
+ *  bar for, in drawn (category) order, labelled with the category and filled with its colour. Live,
+ *  it hovers and pins the bars of its category (see `category`; the bar builders tag them through
+ *  category-legend.ts). Only where `category_colors` paints: a single-series `bar` and a `waterfall` (a grouped
  *  bar ignores it). A bar with no value, a waterfall `skip` step and a waterfall step with a blank
  *  delta draw no bar (or one of no height), so they key nothing. A sectioned axis keys each category name once, as the bars colour it in every section. */
 function buildCategoryLegendItems(spec: ChartSpec, seriesNames: string[], drawnRows: readonly PreparedRow[]): LegendItem[] {
@@ -347,7 +353,7 @@ function buildCategoryLegendItems(spec: ChartSpec, seriesNames: string[], drawnR
     const color = resolveColor(ownValue(spec.category_colors, cat));
     if (color == null) continue;
     seen.add(cat);
-    rows.push({ series: `category:${cat}`, label: cat, color, dashed: false, markerShape: "rect", nonInteractive: true });
+    rows.push({ series: categoryLegendKey(cat), label: cat, color, dashed: false, markerShape: "rect", annotation: true, category: true });
   }
   return rows;
 }
