@@ -10,7 +10,7 @@
 import { escapeHtml } from "./util";
 import { getSharedTooltip, tooltipOwnership, listen, type HoverDetach } from "./crosshair";
 import {
-  STATEMAP_DOT_CLASS, STATEMAP_PATH_CLASS, STATEMAP_RING, STATEMAP_STATE_CLASS, STATEMAP_TILE_CLASS,
+  STATEMAP_DOT_CLASS, STATEMAP_PATH_CLASS, STATEMAP_PROXY_CLASS, STATEMAP_RING, STATEMAP_STATE_CLASS, STATEMAP_TILE_CLASS,
   type StatemapLayout, type StatemapStateInfo,
 } from "./marks/statemap";
 import type { StatemapHoverCtx } from "../spec/hooks";
@@ -207,23 +207,33 @@ export function attachStatemapHover(
   const released = (): void => { pressing = false; };
   unlisteners.push(listen(doc, { pointerup: released, pointercancel: released }));
 
+  /** The pointer handlers of state `s`, on its group and on each of its proxies. */
+  const pointerHandlers = (s: StatemapStateInfo): Record<string, EventListener> => ({
+    pointerenter: ((evt: PointerEvent) => {
+      pointed = s;
+      update(() => placeAt(evt.clientX, evt.clientY));
+    }) as EventListener,
+    pointermove: ((evt: PointerEvent) => { if (pointed === s) placeAt(evt.clientX, evt.clientY); }) as EventListener,
+    pointerleave: () => {
+      if (pointed !== s) return;
+      pointed = null;
+      update();
+    },
+    pointerdown: () => { pressing = true; },
+  });
+  // A proxy (DC's circle as painted on top, an offshore label's box) points at its state.
+  for (const p of svg.querySelectorAll<SVGElement>(`.${STATEMAP_PROXY_CLASS}[data-state]`)) {
+    const s = byAbbr.get(p.getAttribute("data-state") ?? "");
+    if (s && groupOf.has(s.abbr)) unlisteners.push(listen(p, pointerHandlers(s)));
+  }
+
   for (const g of groups) {
     const s = byAbbr.get(g.getAttribute("data-state") ?? "");
     if (!s) continue;
     // The ring marks focus; the browser's own outline would draw around the group's bounding box.
     g.style.outline = "none";
     unlisteners.push(listen(g, {
-      pointerenter: ((evt: PointerEvent) => {
-        pointed = s;
-        update(() => placeAt(evt.clientX, evt.clientY));
-      }) as EventListener,
-      pointermove: ((evt: PointerEvent) => { if (pointed === s) placeAt(evt.clientX, evt.clientY); }) as EventListener,
-      pointerleave: () => {
-        if (pointed !== s) return;
-        pointed = null;
-        update();
-      },
-      pointerdown: () => { pressing = true; },
+      ...pointerHandlers(s),
       focus: () => {
         keyFocus = pressing ? null : s;
         pressing = false;

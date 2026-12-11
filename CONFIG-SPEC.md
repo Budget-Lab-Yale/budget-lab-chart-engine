@@ -1549,14 +1549,15 @@ as `(D)`) is drawn in the no-data style: the pale fill with a dashed outline.
 lower left, in a 975 × 610 frame: at full size, centred, on a chart at least that wide, and scaled
 down to the width on a narrower one. States are filled as tiles are and meet along a thin white
 border; a state with no value takes the no-data fill with a dashed outline. The District of
-Columbia, under a pixel across at this scale, is a circle 6px across at its centre. Each state's
+Columbia, a few pixels across at full size, is a circle 6px across at its centre, drawn over its
+neighbours; pointing at the circle points at DC. Each state's
 abbreviation sits at its centre (moved a little for Michigan, Florida and Louisiana) at 10px in the
 fill's ink, except for the states too small to hold it: Vermont, New Hampshire, Massachusetts, Rhode
 Island, Connecticut, New Jersey, Delaware, Maryland and DC, labelled in the Atlantic, each with a
 thin leader to its state. Pointing at one of those labels points at its state. A map drawn at under
 45% of full size (narrower than about 439px) has no abbreviations; DC's circle is still drawn.
 
-**Labels.** `map.labels` draws up to three callouts beside the map, on either layout.
+**Labels.** `map.labels` draws up to three callouts beside or below the map, on either layout.
 `{ pick: highest }` labels the state with the highest value drawn and `{ pick: lowest }` the
 lowest, among the rows the title selectors keep (so each year labels its own), the first by name of
 a tie, and none when no state has a value. `{ state, text }` labels the state named. In `text`,
@@ -1567,11 +1568,16 @@ braces included, prints as written. A `pick` with no `text` reads `Highest: {sta
 `Lowest: {state}, {value}`). A state takes one callout, its first entry's, and an entry whose text
 is blank draws none. Callouts are in the house callout style (11px, weight 600, the heading colour,
 with a white halo), on the side of the map their state is on, each as near its state's height as
-it can be without overlapping another, with a 1px leader to a dot on the state. A callout's text
-wraps at 140px, or at a fifth of the chart's width where that is less. Where the callouts fit
-beside the map at full size they sit in its margins; otherwise the map is narrowed to make room,
-and drawn taller where the callouts need more height than it has. The same on screen and in the
-PNG export.
+it can be without overlapping another, with a 1px leader ending in a dot on the state (for DC on
+the outline, at DC's own circle, with no dot). A callout's text wraps at 140px, or at a fifth of
+the chart's width where that is less. Where the callouts fit beside the map at full size they sit
+in its margins; otherwise the map is narrowed to make room, and drawn taller where the callouts
+need more height than it has. Where making room would shrink the map below its readable size
+(tiles under 28px, or an outline under the 45% at which it drops its abbreviations), the callouts
+go in a row below the map instead, which keeps the chart's full width: left to right in the order
+of their states, each centred in an equal share of the width and wrapped to it, with its leader up
+to its state. A callout is never a pointer target: where its leader or dot crosses a state,
+pointing there points at the state. The same on screen and in the PNG export.
 
 **Breaks and legend.** The scale's breaks come from the values drawn. With a filtering title
 selector (a `year` selector with `column: year`), those are the rows its active option keeps, so
