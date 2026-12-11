@@ -319,7 +319,7 @@ describe("statemap labels", () => {
     expect(labels({ ...TILES, thousands_separator: false, value_prefix: "$", tooltip_decimals: undefined } as ChartSpec, [{ state: "CA", text: "{value}" }]))
       .toEqual([`$${valueOf(US_STATES.findIndex((s) => s.abbr === "CA")).toFixed(2)}`]);
     const big = [{ state: "Texas", value: "641732000000" }, { state: "Ohio", value: "12" }] as unknown as TidyRow[];
-    expect(statemapModel(withLabels({ ...TILES, value_prefix: "$", tooltip_value_words: true, tooltip_decimals: undefined } as ChartSpec,
+    expect(statemapModel(withLabels({ ...TILES, value_prefix: "$", tooltip_units: "auto", tooltip_decimals: undefined } as ChartSpec,
       [{ pick: "highest", text: "{value}" }, { pick: "lowest", text: "{value}" }]), big).labels.map((l) => l.text))
       .toEqual(["$641.7 billion", "$12.00"]);
     expect(labels(TILES, [{ state: "Wyoming", text: "{state}: {value}" }])).toEqual(["Wyoming: No data"]);
@@ -327,9 +327,9 @@ describe("statemap labels", () => {
       .toEqual([`${fmt(valueOf(US_STATES.findIndex((s) => s.abbr === "CA")))} returns`]);
   });
 
-  it("tooltip_value_words reaches the callouts on screen and in the PNG export (CONFIG-SPEC tooltip_value_words)", () => {
+  it("tooltip_units reaches the callouts on screen and in the PNG export (CONFIG-SPEC tooltip_units)", () => {
     const rows = [{ state: "California", value: "1200000000" }, { state: "Ohio", value: "12" }] as unknown as TidyRow[];
-    const spec = withLabels({ ...TILES, value_prefix: "$", tooltip_value_words: true, tooltip_decimals: undefined } as ChartSpec,
+    const spec = withLabels({ ...TILES, value_prefix: "$", tooltip_units: "auto", tooltip_decimals: undefined } as ChartSpec,
       [{ pick: "highest" }]);
     const want = ["Highest: California, $1.2 billion"];
     expect(callouts(liveSvg(mount(spec, rows))).map(calloutText)).toEqual(want);
@@ -517,13 +517,6 @@ describe("statemap labels", () => {
     // The callouts are the live ones at the export's width.
     const live = renderStatemap(spec, ROWS, { width: Number(map.getAttribute("width")), medium: "svg" });
     expect(callouts(map as SVGSVGElement).map((g) => g.outerHTML)).toEqual(callouts(live).map((g) => g.outerHTML));
-  });
-
-  it("{value} is the value, not the tooltip_text_column cell", () => {
-    const rows = ROWS.map((r) => ({ ...r, cell: "see note" })) as unknown as TidyRow[];
-    const m = statemapModel(withLabels({ ...TILES, tooltip_text_column: "cell" } as ChartSpec, [{ state: "CA", text: "{value}" }]), rows);
-    expect(m.labels[0]!.text).toBe(fmt(valueOf(US_STATES.findIndex((s) => s.abbr === "CA"))));
-    expect(m.states.find((s) => s.abbr === "CA")!.valueText).toBe("see note");
   });
 
   it("text wider than 140px, or a fifth of the width, wraps; the map grows taller for callouts that need it", () => {

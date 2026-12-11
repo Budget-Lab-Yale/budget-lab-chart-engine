@@ -13,7 +13,6 @@ import { buildColorScale } from "../src/engine/color-scale";
 import { scaleLegendLabels } from "../src/engine/scale-legend";
 import { US_STATES } from "../src/engine/us-states";
 import { STATEMAP_NOT_A_PANE } from "../src/engine/pane";
-import { formatValue } from "../src/engine/live/hover-options";
 import type { ChartSpec } from "../src/spec/types";
 import type { HoverCtx, TooltipHookCtx } from "../src/spec/hooks";
 import { NO_DATA_DASH as LEGEND_DASH } from "../src/engine/scale-legend";
@@ -97,7 +96,7 @@ describe("statemap validation", () => {
       ]));
     const read = {
       ...PLAIN, xAxisType: "categorical", tags: ["x"], legend: false, color_scale: {}, value_prefix: "$", value_suffix: "",
-      thousands_separator: true, tooltip_decimals: 0, tooltip_value_words: true, tooltip_text_column: "c", chrome: { tooltip: true, logo: true },
+      thousands_separator: true, tooltip_decimals: 0, tooltip_units: "auto", chrome: { tooltip: true, logo: true },
     } as ChartSpec;
     expect(validateSpec(read).errors).toEqual([]);
   });
@@ -154,9 +153,11 @@ describe("statemap validation", () => {
     expect(validateChart({ ...PLAIN, map: { columns: { value: "amount" } } } as ChartSpec, rows).errors).toEqual([]);
   });
 
-  it("tooltip_text_column must exist on a statemap too", () => {
-    expect(validateChart({ ...MAP, tooltip_text_column: "cell" } as ChartSpec, RETURNS).errors).toEqual([
-      `config/data mismatch: tooltip_text_column is "cell" but no such column exists (columns: ["note","state","value","year"])`,
+  it("reads tooltip_significant_digits, and rejects the pill and empty-card hover fields", () => {
+    expect(validateSpec({ ...PLAIN, tooltip_significant_digits: 3 } as ChartSpec).errors).toEqual([]);
+    expect(validateSpec({ ...PLAIN, tooltip_pill_names: true, tooltip_hide_empty: true } as ChartSpec).errors).toEqual([
+      `tooltip_pill_names is not supported on chartType "statemap"`,
+      `tooltip_hide_empty is not supported on chartType "statemap"`,
     ]);
   });
 
@@ -218,7 +219,7 @@ describe("statemap tiles", () => {
   });
 
   it("each state is a focusable img with its aria-label live, and plain in the export's medium", () => {
-    const live = renderStatemap({ ...PLAIN, value_prefix: "$", tooltip_value_words: true } as ChartSpec,
+    const live = renderStatemap({ ...PLAIN, value_prefix: "$", tooltip_units: "auto" } as ChartSpec,
       [{ state: "California", value: "1200000000" }] as unknown as TidyRow[], { width: 720, medium: "html" });
     const ca = live.querySelector('g[data-state="CA"]')!;
     expect(ca.getAttribute("tabindex")).toBe("0");
@@ -375,8 +376,8 @@ describe("statemap live card", () => {
     expect(tileOf(liveSvg(host), "DC").getAttribute("stroke-dasharray")).toBe(NO_DATA_DASH);
   });
 
-  it("hover card: the state's name, its value with affixes in words, its note; leaving hides it", () => {
-    const spec = { ...MAP, value_prefix: "$", tooltip_value_words: true } as ChartSpec;
+  it("hover card: the state's name, its value with affixes under tooltip_units, its note; leaving hides it", () => {
+    const spec = { ...MAP, value_prefix: "$", tooltip_units: "auto" } as ChartSpec;
     const rows = RETURNS.map((r) => (r.state === "California" && r.year === "2023" ? { ...r, value: "641732000000", note: "Largest state." } : r)) as TidyRow[];
     const host = mount(spec, rows);
     const ca = liveSvg(host).querySelector('g[data-state="CA"]')!;
@@ -418,21 +419,13 @@ describe("statemap live card", () => {
     expect(tip()!.querySelector(".tbl-tooltip-note")!.textContent).toBe("Combined with Maryland in 2022.");
   });
 
-  it("tooltip_text_column's cell replaces the value line; a blank cell keeps the value", () => {
-    const rows = RETURNS.map((r) => ({ ...r, cell: r.state === "Texas" ? "15.1 million returns" : "" })) as unknown as TidyRow[];
-    const host = mount({ ...MAP, tooltip_text_column: "cell", tooltip_decimals: 0 } as ChartSpec, rows);
-    enter(liveSvg(host).querySelector('g[data-state="TX"]')!);
-    expect(tip()!.querySelector(".tbl-tooltip-value")!.textContent).toBe("15.1 million returns");
-    expect(liveSvg(host).querySelector('g[data-state="TX"]')!.getAttribute("aria-label")).toBe("Texas: 15.1 million returns");
-    enter(liveSvg(host).querySelector('g[data-state="OH"]')!);
-    const oh = US_STATES.findIndex((s) => s.abbr === "OH");
-    expect(tip()!.querySelector(".tbl-tooltip-value")!.textContent).toBe(formatValue(value2023(oh), { prefix: "", suffix: "" }, 0));
-  });
-
-  it("a state with no value shows No data, whatever its tooltip_text_column cell", () => {
-    const rows = [{ state: "Ohio", value: "", cell: "Withheld" }] as unknown as TidyRow[];
-    const svg = renderStatemap({ ...PLAIN, tooltip_text_column: "cell" } as ChartSpec, rows, { width: 720, medium: "html" });
-    expect(svg.querySelector('g[data-state="OH"]')!.getAttribute("aria-label")).toBe("Ohio: No data");
+  it("tooltip_significant_digits rounds the hover value and the tile's label", () => {
+    const rows = [{ state: "Texas", value: "15123456" }] as unknown as TidyRow[];
+    const host = mount({ ...PLAIN, tooltip_units: "million", tooltip_significant_digits: 2 } as ChartSpec, rows);
+    const tx = liveSvg(host).querySelector('g[data-state="TX"]')!;
+    expect(tx.getAttribute("aria-label")).toBe("Texas: 15 million");
+    enter(tx);
+    expect(tip()!.querySelector(".tbl-tooltip-value")!.textContent).toBe("15 million");
   });
 
   it("chrome.tooltip: false draws no card, and onHover still reports", () => {

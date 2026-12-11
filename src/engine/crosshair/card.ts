@@ -144,45 +144,6 @@ export function overlayTooltipRows(
   return html;
 }
 
-/** `tooltip_text_column` (CONFIG-SPEC): key → series → a row's own hover text, which replaces that
- *  row's formatted value in a card or a pill. Rows carry `_hoverText` only where the spec names the
- *  column and the cell is non-blank (pane.ts prepareRows), so without the field this stays empty
- *  and every label is the formatted value, as before.
- *
- *  Filled in the SAME loop, under the same skip rule, as the value map it shadows (`note` on every
- *  row that sets a value, with or without text), so where two rows share a key and a series the
- *  row whose value a hover shows is the row whose text it shows. */
-export class HoverTexts<K> {
-  private readonly byKey = new Map<K, Map<string, string>>();
-  /** The row that just set `(key, series)`'s value carries `text` (undefined: none). */
-  note(key: K, series: string, text: string | undefined): void {
-    if (text == null) {
-      this.byKey.get(key)?.delete(series);
-      return;
-    }
-    let inner = this.byKey.get(key);
-    if (!inner) this.byKey.set(key, (inner = new Map()));
-    inner.set(series, text);
-  }
-  /** The label for `(key, series)`'s value `v`: its row's text, else `format(v)`. */
-  label(key: K, series: string, v: number, format: (v: number) => string): string {
-    return this.byKey.get(key)?.get(series) ?? format(v);
-  }
-}
-
-/** The hover texts of a categorical chart's rows, keyed by category, under the skip rule every
- *  category value map here uses (a category and a finite value). `seriesKeyOf` as the value map's. */
-export function categoryHoverTexts(
-  rows: ReadonlyArray<{ _xc?: string; series: string; _y: number | null; _hoverText?: string }>,
-  seriesKeyOf: (r: { series: string }) => string = (r) => r.series,
-): HoverTexts<string> {
-  const texts = new HoverTexts<string>();
-  for (const r of rows) {
-    if (r._xc && r._y != null && Number.isFinite(r._y)) texts.note(r._xc, seriesKeyOf(r), r._hoverText);
-  }
-  return texts;
-}
-
 /** The icon a tooltip row should draw for `series`. `icons` (see icon.ts resolveTooltipIcons) is
  *  the ONLY source, and that is the whole point of this function existing.
  *
@@ -350,7 +311,7 @@ export function resolveBinSeriesValues(
 
 export function buildBandTooltipHtml(
   category: string,
-  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string; _hoverText?: string }>,
+  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string }>,
   opts: {
     isStacked?: boolean;
     totalRow?: TotalRow;
@@ -433,11 +394,10 @@ export function buildBandTooltipHtml(
   });
   let html = `<div class="tbl-tooltip-head">${hookedHead ?? head}</div>`;
   let seriesRows = "";
-  const texts = categoryHoverTexts(rows);
   for (const series of orderedSeries) {
     const v = ownValue(valuesBySeries, series);
     if (v == null) continue;
-    seriesRows += tooltipSeriesRowHtml(series, texts.label(category, series, v, fmt), {
+    seriesRows += tooltipSeriesRowHtml(series, fmt(v), {
       ...(seriesLabels ? { seriesLabels } : {}),
       ...(opts.icons ? { icons: opts.icons } : {}),
     });
@@ -562,8 +522,6 @@ export function buildLineTooltipHtml(
     overlays?: OverlayTooltipLine[];
     /** The hovered x as the hooks report it (`CrosshairHoverCtx.x`); `snap` when absent. */
     hoverX?: number | string;
-    /** `tooltip_text_column`: the rows' own hover texts, keyed by parsed x. */
-    texts?: HoverTexts<number>;
     /** `no_hover_series`: every DRAWN series' values (series → x → value), where `bySeries` leaves
      *  the listed series out. The Total row (and the hook's `total`) sums these. Absent: `bySeries`. */
     totalBySeries?: Map<string, Map<number, number>>;
@@ -577,7 +535,7 @@ export function buildLineTooltipHtml(
   const { series: shown, values } = resolveLineSeriesValues(snap, bySeries, seriesOrder);
   for (const series of shown) {
     const v = bySeries.get(series)!.get(snap)!;
-    html += tooltipSeriesRowHtml(series, opts.texts ? opts.texts.label(snap, series, v, yFormat) : yFormat(v), {
+    html += tooltipSeriesRowHtml(series, yFormat(v), {
       ...(seriesLabels ? { seriesLabels } : {}),
       ...(opts.icons ? { icons: opts.icons } : {}),
     });
@@ -618,7 +576,7 @@ export function buildLineTooltipHtml(
 /** PURE — the scatter card for ONE point: its marker and "series · shape · label" header, the x and
  *  y rows, then the overlay rows that apply to the point's series. */
 export function buildPointTooltipHtml(
-  p: { series: string; shape?: string; x: number; y: number | null; pointLabel?: string; hoverText?: string },
+  p: { series: string; shape?: string; x: number; y: number | null; pointLabel?: string },
   opts: {
     icons?: Map<string, IconSpec>;
     colors?: Map<string, string>;
@@ -669,7 +627,7 @@ export function buildPointTooltipHtml(
   let html = `<div class="tbl-tooltip-head">${swatch}${hookedHead ?? headText}</div>`;
   html += `<div class="tbl-tooltip-row"><span><span class="tbl-tooltip-label">${escapeHtml(opts.xLabel ?? "x")}:</span>${LABEL_VALUE_GAP}<span class="tbl-tooltip-value">${escapeHtml(xFormat(p.x))}</span></span></div>`;
   if (p.y != null && Number.isFinite(p.y)) {
-    html += `<div class="tbl-tooltip-row"><span><span class="tbl-tooltip-label">${escapeHtml(opts.yLabel ?? "y")}:</span>${LABEL_VALUE_GAP}<span class="tbl-tooltip-value">${escapeHtml(p.hoverText ?? yFormat(p.y))}</span></span></div>`;
+    html += `<div class="tbl-tooltip-row"><span><span class="tbl-tooltip-label">${escapeHtml(opts.yLabel ?? "y")}:</span>${LABEL_VALUE_GAP}<span class="tbl-tooltip-value">${escapeHtml(yFormat(p.y))}</span></span></div>`;
   }
   // Scoped to the hovered point: a pooled fit / `fun` / abline applies to every point, a
   // per-series fit only to its own series. The header already names that series, so the rows

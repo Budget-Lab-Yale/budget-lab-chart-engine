@@ -114,8 +114,8 @@ export interface StatemapStateInfo {
   at: readonly [number, number];
   value: number | null;
   /** The value line of the hover card and the aria-label: "No data" for a state with no value, else
-   *  the row's `tooltip_text_column` cell when not blank, else the value formatted as hover values
-   *  are (affixes, `tooltip_decimals`, `tooltip_value_words`). */
+   *  the value formatted as hover values are (affixes, `tooltip_decimals`, `tooltip_units`,
+   *  `tooltip_significant_digits`). */
   valueText: string;
   /** The row's `map.columns.note` cell, "" when blank or absent. */
   note: string;
@@ -220,13 +220,11 @@ export function statemapModel(spec: ChartSpec, rows: TidyRow[]): StatemapModel {
   const affixes = resolveValueAffixes(spec);
   const hoverFmt = hoverValueFormat(spec, affixes);
   const group = spec.thousands_separator === true;
-  const text = spec.tooltip_text_column;
 
   const states = US_STATES.map((s): StatemapStateInfo => {
     const datum = byState.get(s.abbr) ?? null;
     const value = valueOf(s);
     const paint = value != null ? scale.color(value) : null;
-    const own = cell(datum, text);
     const tile = STATE_TILES[s.abbr]!;
     return {
       abbr: s.abbr,
@@ -235,7 +233,7 @@ export function statemapModel(spec: ChartSpec, rows: TidyRow[]): StatemapModel {
       col: tile.col,
       at: layout === "outline" ? STATE_CENTROIDS[s.abbr]! : [tile.col, tile.row],
       value,
-      valueText: value == null ? NO_DATA_LABEL : own.trim() !== "" ? own : hoverFmt(value),
+      valueText: value == null ? NO_DATA_LABEL : hoverFmt(value),
       note: cell(datum, cols.note).trim(),
       datum,
       fill: paint?.fill ?? scale.noData.fill,

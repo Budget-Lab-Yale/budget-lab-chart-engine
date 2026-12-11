@@ -6,7 +6,7 @@ import { resolveHatch } from "../hatch";
 import { recolourIcons, type IconSpec } from "../icon";
 import type { TooltipHookCtx, CatlineHoverCtx } from "../../spec/hooks";
 import { categoryText } from "../../spec/section-key";
-import { type CardHooks, getSharedTooltip, tooltipOwnership, buildBandTooltipHtml, resolveCategorySeriesValues, categoryHoverTexts } from "./card";
+import { type CardHooks, getSharedTooltip, tooltipOwnership, buildBandTooltipHtml, resolveCategorySeriesValues } from "./card";
 import {
   rowStripX,
   spreadLabelYs,
@@ -56,9 +56,8 @@ import {
 // helpers. The hovered x is keyed by the category string, exactly like the band path.
 
 export interface CategoricalLineOptions {
-  /** `_section` on a sectioned dumbbell, for `tooltipSection`; `_hoverText` (`tooltip_text_column`)
-   *  replaces the row's value in the card and the pill. */
-  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string; _hoverText?: string }>;
+  /** `_section` on a sectioned dumbbell, for `tooltipSection`. */
+  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string }>;
   colors?: Map<string, string>;
   seriesLabels?: Record<string, string>;
   seriesOrder?: string[];
@@ -114,6 +113,9 @@ export interface CategoricalLineOptions {
   /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, so the card's
    *  Total row is the drawn stack's. */
   totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
+  /** `tooltip_hide_empty`: a category whose every value is blank shows no card (the guide and
+   *  highlight still draw). Unset: its card shows the header alone. Read by the primary only. */
+  hideEmptyCard?: boolean;
   /** `spec.section_labels` — raw section value → its header text, for `tooltipSection`. */
   sectionLabels?: Record<string, string>;
   /** Series → resolved swatch fill (e.g. ink→ink token) so the tooltip marker matches the legend.
@@ -291,8 +293,8 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     }
 
     if (!tip) return; // chrome.tooltip: false — guide/highlight shown, no card.
-    // A card with no rows (every value at the category blank) is a bare header: not shown.
-    if (!withCard || !resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder).series.length) {
+    // `hideEmptyCard`: a card with no rows (every value at the category blank) is a bare header.
+    if (!withCard || (opts.hideEmptyCard && !resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder).series.length)) {
       card.release();
       return;
     }
@@ -397,7 +399,6 @@ export function attachSecondaryCategoricalLineCursor(
     if (!valByCat.has(r._xc)) valByCat.set(r._xc, new Map());
     valByCat.get(r._xc)!.set(r.series, r._y);
   }
-  const texts = categoryHoverTexts(opts.rows);
   const orderFor = (cat: string): string[] => {
     const vals = valByCat.get(cat);
     if (!vals) return [];
@@ -472,10 +473,9 @@ export function attachSecondaryCategoricalLineCursor(
         // above and the per-series dots just above are untouched, matching
         // SecondaryBandOptions'/HistogramHoverOptions' identical split.
         if (opts.showPills !== false) {
-          const label = (p: { s: string; v: number }): string => texts.label(category, p.s, p.v, yFormat);
-          const centersX = spreadPillCentersX(pts.map((p) => ({ x: p.x, w: coordPillWidth(label(p)) })), ml, ml + plotW);
+          const centersX = spreadPillCentersX(pts.map((p) => ({ x: p.x, w: coordPillWidth(yFormat(p.v)) })), ml, ml + plotW);
           const pillY = Math.max(mt + 9, b.min - 2); // just above the row strip
-          pts.forEach((p, i) => addCoordPill(g, doc, centersX[i]!, pillY, "middle", label(p), colorFor(p.s), weight));
+          pts.forEach((p, i) => addCoordPill(g, doc, centersX[i]!, pillY, "middle", yFormat(p.v), colorFor(p.s), weight));
         }
       }
       g.setAttribute("opacity", "1");
@@ -526,13 +526,13 @@ export function attachSecondaryCategoricalLineCursor(
               p.dx < 0 ? (["pill-end", cx - PILL_GAP] as const)
               : p.dx > 0 ? (["pill-start", cx + PILL_GAP] as const)
               : (["middle", cx] as const);
-            addCoordPill(g, doc, ax, pillY, anchor, texts.label(category, p.s, p.v, yFormat), colorFor(p.s), weight);
+            addCoordPill(g, doc, ax, pillY, anchor, yFormat(p.v), colorFor(p.s), weight);
           }
         } else {
           const flip = cx > ml + (W - ml - mr) * 0.72;
           const labelYs = spreadLabelYs(pts.map((p) => p.y), COORD_PILL_H, mt, mt + plotH);
           pts.forEach((p, i) => {
-            addCoordPill(g, doc, flip ? cx - 10 : cx + 10, labelYs[i]!, flip ? "end" : "start", texts.label(category, p.s, p.v, yFormat), colorFor(p.s), weight);
+            addCoordPill(g, doc, flip ? cx - 10 : cx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colorFor(p.s), weight);
           });
         }
       }

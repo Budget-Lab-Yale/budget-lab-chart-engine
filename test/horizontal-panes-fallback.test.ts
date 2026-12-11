@@ -155,19 +155,12 @@ const legendTexts = (host: HTMLElement): string[] =>
   [...host.querySelectorAll<HTMLElement>(".tbl-legend-item")].map((b) => b.textContent?.trim() ?? "");
 
 const coordShown = (svg: SVGSVGElement): boolean => svg.querySelector("g.tbl-coord")?.getAttribute("opacity") === "1";
-/** Each value pill: its printed value, the name before it ("<row>: " or "<row>, <series>: "), and
- *  its rect's absolute centre y. */
-function pillsOf(svg: SVGSVGElement): Array<{ text: string; name: string; y: number }> {
+function pillsOf(svg: SVGSVGElement): Array<{ text: string; y: number }> {
   if (!coordShown(svg)) return [];
-  return [...svg.querySelectorAll("g.tbl-coord rect.tbl-coord-pill")].map((r) => {
-    const printed = r.nextElementSibling?.textContent ?? "";
-    const at = printed.lastIndexOf(": ");
-    return {
-      text: printed.slice(at + 2),
-      name: at < 0 ? "" : printed.slice(0, at),
-      y: translateOf(r)[1] + Number(r.getAttribute("y")) + Number(r.getAttribute("height")) / 2,
-    };
-  });
+  return [...svg.querySelectorAll("g.tbl-coord rect.tbl-coord-pill")].map((r) => ({
+    text: r.nextElementSibling?.textContent ?? "",
+    y: translateOf(r)[1] + Number(r.getAttribute("y")) + Number(r.getAttribute("height")) / 2,
+  }));
 }
 
 describe("horizontal panes: the width the panes need", () => {
@@ -517,7 +510,6 @@ describe("CONFIG-SPEC Horizontal panes: the narrow fallback keeps the card acros
     m.teardown.setHover("Food");
     const pills = pillsOf(svg);
     expect(pills.map((p) => p.text).sort()).toEqual(["1.10", "1.60"]);
-    expect(pills.map((p) => p.name).sort()).toEqual(["Food, Post-substitution", "Food, Pre-substitution"]);
     for (const p of pills) expect(Math.abs(p.y - ys.get("Food")!)).toBeLessThanOrEqual(12);
     m.teardown.clearHover();
     expect(coordShown(svg)).toBe(false);

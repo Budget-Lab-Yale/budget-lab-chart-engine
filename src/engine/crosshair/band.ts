@@ -15,7 +15,6 @@ import {
   tooltipOwnership,
   resolveCategorySeriesValues,
   buildBandTooltipHtml,
-  categoryHoverTexts,
 } from "./card";
 import {
   type CategoryBand,
@@ -37,6 +36,7 @@ import {
   addCoordRegion,
   addCoordCategoryHighlight,
   coordPillWidth,
+  COORD_PILL_PAD_X,
 } from "./coord-draw";
 import {
   type CatRect,
@@ -75,9 +75,8 @@ export type { BandHoverCtx };
 
 export interface BandCrosshairOptions {
   /** All rows in scope (dataInScope from renderChart). Each must have `_xc` (the category
-   *  key), `series`, and `_y`; `_section` on a sectioned chart, for onHover's `section`;
-   *  `_hoverText` (`tooltip_text_column`) where the row's text replaces its value in the card. */
-  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string; _hoverText?: string }>;
+   *  key), `series`, and `_y`; `_section` on a sectioned chart, for onHover's `section`. */
+  rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string }>;
   /** True for stacked charts — enables the Total row logic in the tooltip. */
   isStacked?: boolean;
   /** The tooltip's Total row style for stacked charts — see spec/bar-stack.ts's `TotalRow`.
@@ -175,10 +174,10 @@ export interface BandCrosshairOptions {
    *  rects) shows nothing here, no highlight, label accent or card, from the pointer or a drive. It
    *  still resolves, so `onResolve` and `onHover` fire for it and the other panes show the row. */
   emptyRowsInert?: boolean;
+  /** `tooltip_hide_empty`: a category whose every value is blank shows no card (the highlight still
+   *  draws). Unset: its card shows the header alone. */
+  hideEmptyCard?: boolean;
 }
-
-/** addCoordPill's text inset from a "start" / "end" pill's anchored edge. */
-const PILL_PAD_X = 4;
 
 /** Where a horizontal bar's value pill goes, as addCoordPill's anchor x and anchor: just past the
  *  bar's tip (right of a positive bar, left of a negative one). A pill that would leave the svg's
@@ -194,7 +193,7 @@ export function tipPillPlacement(
 ): { x: number; anchor: "start" | "end" } {
   // The rect each anchor draws: "start" at x spans [x - pad, x - pad + width]; "end" mirrors it.
   const fits = (x: number, anchor: "start" | "end"): boolean => {
-    const left = anchor === "start" ? x - PILL_PAD_X : x + PILL_PAD_X - width;
+    const left = anchor === "start" ? x - COORD_PILL_PAD_X : x + COORD_PILL_PAD_X - width;
     return left >= 0 && left + width <= W;
   };
   const right = { x: tipX + gap, anchor: "start" as const };
@@ -202,8 +201,8 @@ export function tipPillPlacement(
   const [outside, inside] = positive ? [right, left] : [left, right];
   if (fits(outside.x, outside.anchor)) return outside;
   if (fits(inside.x, inside.anchor)) return inside;
-  const outsideLeft = outside.anchor === "start" ? outside.x - PILL_PAD_X : outside.x + PILL_PAD_X - width;
-  return { x: Math.max(0, Math.min(W - width, outsideLeft)) + PILL_PAD_X, anchor: "start" };
+  const outsideLeft = outside.anchor === "start" ? outside.x - COORD_PILL_PAD_X : outside.x + COORD_PILL_PAD_X - width;
+  return { x: Math.max(0, Math.min(W - width, outsideLeft)) + COORD_PILL_PAD_X, anchor: "start" };
 }
 
 /** The categories that have a finite value in `rows`: the rows a frame draws something for. */
@@ -411,8 +410,8 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     accenter?.accent(category);
 
     if (!tip) return; // chrome.tooltip: false — highlight shown, no card.
-    // A card with no rows (every value at the category blank) is a bare header: not shown.
-    if (!withCard || !resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder).series.length) {
+    // `hideEmptyCard`: a card with no rows (every value at the category blank) is a bare header.
+    if (!withCard || (opts.hideEmptyCard && !resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder).series.length)) {
       card.release();
       return;
     }
@@ -518,8 +517,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
 }
 
 export interface SecondaryBandOptions {
-  /** `_hoverText` (`tooltip_text_column`): the row's text replaces its value in the pill. */
-  rows: Array<{ _xc?: string; series: string; _y: number | null; _hoverText?: string }>;
+  rows: Array<{ _xc?: string; series: string; _y: number | null }>;
   isStacked?: boolean;
   isFaceted?: boolean;
   categories?: string[];
@@ -549,7 +547,7 @@ export interface SecondaryBandOptions {
   /** Prefix each value pill with what it is: `category` names the hovered category (a horizontal
    *  bar or stack, whose pill sits at the bar's tip away from its row label), `series` the pill's
    *  series through `seriesLabels` (a bar or stack of more than one series). Both: "<category>,
-   *  <series>: <value>". Unset: the value alone. */
+   *  <series>: <value>". Unset: the value alone (`tooltip_pill_names` sets it). */
   pillNames?: { category?: boolean; series?: boolean };
   /** `chrome.valuePills: false` — suppress only the per-series value pills; the shaded band region
    *  and the accented category label still render. Default true. */
@@ -600,12 +598,11 @@ export function attachSecondaryBandCursor(
     if (!valByCat.has(r._xc)) valByCat.set(r._xc, new Map());
     valByCat.get(r._xc)!.set(seriesKeyOf(r), r._y);
   }
-  const hoverTexts = categoryHoverTexts(opts.rows, seriesKeyOf);
-  /** The pill text for `(category, series)`'s value: the row's own text or the formatted value,
-   *  behind the names `pillNames` asks for. */
+  /** The pill text for `(category, series)`'s value: the formatted value, behind the names
+   *  `pillNames` asks for. */
   const texts = {
     label(category: string, series: string, v: number, format: (v: number) => string): string {
-      const text = hoverTexts.label(category, series, v, format);
+      const text = format(v);
       const who: string[] = [];
       if (opts.pillNames?.category) who.push(categoryText(category));
       if (opts.pillNames?.series) who.push(ownValue(opts.seriesLabels, series) ?? series);
@@ -764,7 +761,6 @@ export function attachSecondaryBandCursor(
         if (opts.waterfall.deltaCats.has(category)) {
           for (const x of valid) {
             const cy = x.rect.y + x.rect.h / 2;
-            // A row's own text is shown as written: it carries its own sign, or none.
             const text = texts.label(category, x.rect.series, x.v, (v) => `${v >= 0 ? "+" : ""}${yFormat(v)}`);
             addCoordPill(g, doc, x.rect.cx, cy, "middle", text, pillColor(x.rect), weight);
           }

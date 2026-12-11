@@ -14,9 +14,8 @@ export interface PointHoverOptions extends CardHooks {
   icons?: Map<string, IconSpec>;
   /** One entry per RENDERED marker, in the SAME DOM order as `selector` matches. Rows that render
    *  nothing (a blank value, a shape outside the symbol domain) must already be excluded — pairing
-   *  is positional, so a stale entry shifts every later marker onto the wrong row.
-   *  `hoverText` (`tooltip_text_column`) replaces the point's y value in its card. */
-  points: Array<{ series: string; shape?: string; x: number; y: number | null; pointLabel?: string; hoverText?: string }>;
+   *  is positional, so a stale entry shifts every later marker onto the wrong row. */
+  points: Array<{ series: string; shape?: string; x: number; y: number | null; pointLabel?: string }>;
   /** CSS selector for the marker elements (e.g. 'g[aria-label="dot"] path'). */
   selector: string;
   /** `no_hover_series`: a marker of one of these series stays drawn but takes no hover (no card,

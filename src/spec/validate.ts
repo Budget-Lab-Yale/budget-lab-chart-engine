@@ -44,7 +44,7 @@ import { validateColorScale } from "./color-scale-spec";
 import { validateStatemap, statemapDataErrors, statemapColumns, statemapGateErrors } from "./statemap";
 import { validateAnnotationToggles } from "./annotation-toggles";
 import { validateControls } from "./controls";
-import { tooltipTextColumnSpecErrors, tooltipTextColumnDataErrors } from "./hover-text";
+import { hoverRoundingErrors } from "./hover-rounding";
 
 export interface ValidationResult {
   valid: boolean;
@@ -1204,8 +1204,9 @@ export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   // Drawn only as a heading in the shape-legend layout, and a timeline has no shape legend.
   "color_legend_title",
   // v1.23 (IRS Data Book) fields: no timeline behaviour.
-  "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_value_words",
-  "tooltip_text_column", "no_hover_series", "end_labels", "category_legend",
+  "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_units",
+  "tooltip_significant_digits", "tooltip_pill_names", "tooltip_hide_empty", "no_hover_series", "end_labels",
+  "category_legend",
 ];
 
 /** A `chrome` whose only key is `logo` (the one chrome switch every chart type honours). An empty
@@ -1279,8 +1280,9 @@ export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
   // adjacent ramp tiers would share shades.
   "series_ramp",
   // v1.23 (IRS Data Book) fields: no treemap behaviour.
-  "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_value_words",
-  "tooltip_text_column", "no_hover_series", "end_labels", "category_legend",
+  "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_units",
+  "tooltip_significant_digits", "tooltip_pill_names", "tooltip_hide_empty", "no_hover_series", "end_labels",
+  "category_legend",
 ];
 
 const TREEMAP_ALLOWED_COLUMNS: readonly string[] = ["x", "value", "series"];
@@ -1377,7 +1379,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   validateStatemap,
   validateAnnotationToggles,
   validateControls,
-  tooltipTextColumnSpecErrors,
+  hoverRoundingErrors,
   single(endLabelsChartTypeError),
   single(categoryLegendSpecError),
 ];
@@ -1644,7 +1646,6 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
     const mapCols = resolveColumns({ ...spec, columns: { value: statemapColumns(spec).value } }, rows);
     const smErrors = [
       ...statemapDataErrors(spec, rows, columns),
-      ...tooltipTextColumnDataErrors(spec, columns),
       ...titleSelectorDataErrors(spec, rows, mapCols, columns),
     ];
     return { valid: smErrors.length === 0, errors: smErrors };
@@ -1682,7 +1683,6 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
     }
   }
   errors.push(...missingColumnErrors(requiredRoles, columns));
-  errors.push(...tooltipTextColumnDataErrors(spec, columns));
   errors.push(...titleSelectorDataErrors(spec, rows, cols, columns));
   errors.push(...categoryLegendDataErrors(spec, rows, cols.series && columns.has(cols.series) ? cols.series : undefined));
 

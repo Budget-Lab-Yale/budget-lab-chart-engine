@@ -18,16 +18,14 @@ import {
   readFrame,
 } from "./dom-geometry";
 import { defaultYFormat } from "./attach";
-import { categoryHoverTexts } from "./card";
 
 // ---------------------------------------------------------------------------
 // Legend-highlight value pills — categorical bar / stacked / dot-plot charts
 // ---------------------------------------------------------------------------
 
 export interface HighlightPillsOptions {
-  /** dataInScope rows (each with `_xc` category, `series`, `_y`; `_hoverText`, from
-   *  `tooltip_text_column`, replaces the row's value in its pill). */
-  rows: Array<{ _xc?: string; series: string; _y: number | null; _hoverText?: string }>;
+  /** dataInScope rows (each with `_xc` category, `series`, `_y`). */
+  rows: Array<{ _xc?: string; series: string; _y: number | null }>;
   /** "stacked" → segment-center pills; "bar" → above-bar pills; "dotplot" → beside-dot pills. */
   chartType: "bar" | "stacked" | "dotplot";
   isStacked?: boolean;
@@ -97,7 +95,6 @@ export function attachHighlightPills(
   const valByCat = valuesByCategory(opts.rows);
   // The Total pill's net: the drawn stack's (see `totalRows`).
   const netValByCat = opts.totalRows ? valuesByCategory(opts.totalRows) : valByCat;
-  const texts = categoryHoverTexts(opts.rows);
   const colorFor = (s: string): string => opts.colors?.get(s) || COORD_LABEL_DARK;
   // Value pills color-match the bar's ACTUAL rendered fill (category_colors/bar_color/mono/dim),
   // falling back to the series' legend color; dot-plot pills have no rect and stay series-keyed.
@@ -162,13 +159,13 @@ export function attachHighlightPills(
               p.dx < 0 ? (["pill-end", c.cx - PILL_GAP] as const)
               : p.dx > 0 ? (["pill-start", c.cx + PILL_GAP] as const)
               : (["middle", c.cx] as const);
-            addCoordPill(g, doc, ax, pillY, anchor, texts.label(c.category, p.s, p.v, yFormat), colorFor(p.s), weight);
+            addCoordPill(g, doc, ax, pillY, anchor, yFormat(p.v), colorFor(p.s), weight);
           }
         } else {
           const flip = c.cx > ml + (W - ml - mr) * 0.72;
           const labelYs = spreadLabelYs(pts.map((p) => p.y), COORD_PILL_H, mt, mt + plotH);
           pts.forEach((p, i) => {
-            addCoordPill(g, doc, flip ? c.cx - 10 : c.cx + 10, labelYs[i]!, flip ? "end" : "start", texts.label(c.category, p.s, p.v, yFormat), colorFor(p.s), weight);
+            addCoordPill(g, doc, flip ? c.cx - 10 : c.cx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colorFor(p.s), weight);
           });
         }
       }
@@ -198,28 +195,28 @@ export function attachHighlightPills(
         for (const x of valid) {
           const yc = x.rect.y + x.rect.h / 2;
           if (opts.isStacked) {
-            addCoordPill(g, doc, x.rect.cx, yc, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight);
+            addCoordPill(g, doc, x.rect.cx, yc, "middle", yFormat(x.v), pillColor(x.rect), weight);
           } else {
             const tip = x.v >= 0 ? x.rect.x + x.rect.w : x.rect.x;
             const [anchor, ax] = x.v >= 0 ? (["start", tip + 6] as const) : (["end", tip - 6] as const);
-            addCoordPill(g, doc, ax, yc, anchor, texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight);
+            addCoordPill(g, doc, ax, yc, anchor, yFormat(x.v), pillColor(x.rect), weight);
           }
         }
       } else if (opts.isStacked) {
         const cys = spreadLabelYs(valid.map((x) => x.rect.y + x.rect.h / 2), COORD_PILL_H, mt, mt + plotH);
         segPillYByCat.set(category, cys);
-        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, cys[i]!, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight));
+        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, cys[i]!, "middle", yFormat(x.v), pillColor(x.rect), weight));
       } else {
         const ys = staggerBarLabels(
           valid.map((x) => ({
             cx: x.rect.cx,
-            w: coordPillWidth(texts.label(category, x.rect.series, x.v, yFormat)),
+            w: coordPillWidth(yFormat(x.v)),
             value: x.v,
             y: x.v >= 0 ? x.rect.y - 9 : x.rect.y + x.rect.h + 9,
           })),
           COORD_PILL_H,
         );
-        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, ys[i]!, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight));
+        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), pillColor(x.rect), weight));
       }
     }
 

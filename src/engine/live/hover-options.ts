@@ -18,7 +18,8 @@
 //      standalone chart never coordinates, with one exception: a band chart in pills hover mode
 //      drives its own coordinated cursor, a bus of one (`emitOnly` + the full secondary).
 //   2. Orientation. A standalone band or dumbbell reads `orientation` (and, horizontal, the row strip
-//      from the left edge + the label accent, and the category name on a band's value pill). A pane
+//      from the left edge + the label accent, and under `tooltip_pill_names` the category name on a
+//      band's value pill). A pane
 //      is vertical, except a band pane of horizontal panes (spec/facet-groups.ts horizontalPanes: a
 //      horizontal bar or stack with `columns.facet`), which reads it as a standalone chart does; its
 //      tooltip-mode echo strips the row too. Such a
@@ -49,7 +50,7 @@ import type { TreemapTileInfo } from "../marks/treemap.js";
 import { attachTreemapHover } from "../treemap-hover.js";
 import { computeWaterfallSteps, groupThousands, waterfallValueDecimals } from "../scales.js";
 import { applyValueAffixes, formatNumericX, resolveXValueAffixes } from "../util.js";
-import { valueWords } from "../number-words.js";
+import { formatHoverAmount } from "../number-words.js";
 import { FACETED_CAT_LABEL_PX } from "../axes.js";
 import type { IconSpec } from "../icon.js";
 import type { BlockOf } from "../crosshair/card.js";
@@ -93,20 +94,24 @@ export function formatValue(v: number, affixes: ValueAffixes, decimals = 2, grou
 }
 
 /** The formatter of every hover value in a plan: the card, the pills, the coordinated cursor.
- *  `formatValue` at `decimals`, grouped under `thousands_separator`. `tooltip_value_words` changes
- *  only a value of a million or more (by its raw size, before rounding): that one reads in words
- *  (number-words.ts) at `tooltip_decimals`, which group their own digits and take no waterfall
- *  precision. Anything smaller prints exactly as it would without the field. */
+ *  `formatValue` at `decimals`, grouped under `thousands_separator`. `tooltip_units` and
+ *  `tooltip_significant_digits` round through number-words.ts instead: a value printed with a unit
+ *  word takes `tooltip_decimals` (else 1) and no waterfall precision; one printed without a word
+ *  keeps `decimals`; significant digits replace both. Without either field, `formatValue` alone. */
 export function hoverValueFormat(spec: ChartSpec, affixes: ValueAffixes, decimals = spec.tooltip_decimals): (v: number) => string {
   const group = spec.thousands_separator === true;
-  const plain = (v: number): string => formatValue(v, affixes, decimals, group);
-  if (spec.tooltip_value_words !== true) return plain;
-  return (v) => (Math.abs(v) < 1e6 ? plain(v) : valueWords(v, affixes, spec.tooltip_decimals));
+  const units = spec.tooltip_units;
+  const significant = spec.tooltip_significant_digits;
+  if (units == null && significant == null) return (v) => formatValue(v, affixes, decimals, group);
+  const rounding = {
+    ...(units != null ? { units } : {}),
+    ...(significant != null ? { significant } : {}),
+    unitDecimals: spec.tooltip_decimals ?? 1,
+    plainDecimals: decimals ?? 2,
+    group,
+  };
+  return (v) => formatHoverAmount(v, affixes, rounding);
 }
-
-/** `tooltip_text_column`: a row's own hover text, on the rows a hover reads — only where it has
- *  one, so without the field every hover row is as it was. */
-const hoverText = (r: PreparedRow): { _hoverText?: string } => (r._hoverText != null ? { _hoverText: r._hoverText } : {});
 
 /** `no_hover_series`: the series that draw but take no hover, or null when the spec lists none. */
 function noHoverSeriesOf(spec: ChartSpec): ReadonlySet<string> | null {
@@ -152,7 +157,6 @@ function scatterPointHoverOptions(a: {
       x: r._xn ?? 0,
       y: r._y,
       ...(r._pointLabel ? { pointLabel: r._pointLabel } : {}),
-      ...(r._hoverText != null ? { hoverText: r._hoverText } : {}),
     })),
     selector: hasShape ? 'g[aria-label="dot"] path' : 'g[aria-label="dot"] circle',
     ...(noHover ? { noHoverSeries: noHover } : {}),
@@ -401,6 +405,9 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
     ...facet,
     onHover: i.onHover,
   };
+  // `tooltip_hide_empty`: the cards that can come up with no row (line, area, band, categorical
+  // line) are released instead. Absent: they show the bare header, as they always have.
+  const hideEmpty = spec.tooltip_hide_empty === true ? { hideEmptyCard: true } : {};
   // Standalone (PANE DIFFERENCES 6): line strokes are thin, so fat hit-paths on a continuous-x
   // chart and on a categorical line or area; bars resolve directly off the rect geometry.
   const standaloneClick = {
@@ -476,7 +483,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // the categorical-line crosshair — no bars required. A coordinated pane shades the hovered
       // band and shows per-series value pills on EVERY pane. No click-to-pin.
       const coordinated = pane && i.onResolve != null;
-      const rows = hoverRows.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...hoverText(r) }));
+      const rows = hoverRows.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y }));
       // Multi-series dot plots dodge horizontally; the pills and coordinated dots must use the same
       // offsets so they land over the actual points (panes dodge at the pane gap).
       const dodge = i.seriesOrder.length > 1 ? pointDodgeOffsets(i.seriesOrder, pane) : undefined;
@@ -511,6 +518,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             bandHighlight: true,
             centersFromMarks: true,
             showTooltip: chromeTooltip,
+            ...hideEmpty,
             ...cardHooks,
             ...(coordinated ? { emitOnly: true, onResolve: i.onResolve } : {}),
           },
@@ -548,7 +556,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // pane drives the band echo on the others.
       const coordinated = pane && i.onResolve != null;
       const horizontal = !pane && isHorizontalDumbbell(spec);
-      const rows = hoverRows.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...(r._section != null ? { _section: r._section } : {}), ...hoverText(r) }));
+      const rows = hoverRows.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...(r._section != null ? { _section: r._section } : {}) }));
       const dbMarkers = new Map(i.seriesOrder.map((s) => [s, ownValue(spec.series_marker, s) ?? "filled"] as const));
       const dbFills = new Map(i.seriesOrder.map((s) => [s, dbMarkers.get(s) === "ink" ? TBL.color.heading : (i.colors.get(s) || TBL.color.blue)] as const));
       return plan({
@@ -569,6 +577,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             orientation: horizontal ? "horizontal" : "vertical",
             renderedFills: dbFills,
             showTooltip: chromeTooltip,
+            ...hideEmpty,
             ...cardHooks,
             // Horizontal: the row strip runs under the label, which accents — as on a horizontal bar.
             ...(horizontal ? { regionFromLeftEdge: true, accentLabel: true } : {}),
@@ -604,7 +613,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // resolves the category from bar rects an area chart does not draw. Coordinated panes
       // hit-test + emit only; the secondary draws guide + per-series dot + value pill.
       const coordinated = pane && i.onResolve != null;
-      const rows = hoverRows.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y, ...hoverText(r) }));
+      const rows = hoverRows.map((r) => ({ _xc: r._xc, series: r.series, _y: r._y }));
       return plan({
         primary: {
           kind: "catline",
@@ -619,6 +628,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             categoryLabels: spec.x_labels,
             showTooltip: chromeTooltip,
             ...(drawsEndLabels(spec) ? { stopAtFrameRight: true } : {}),
+            ...hideEmpty,
             ...cardHooks,
             // Stacked area: a Total row, as the temporal crosshair's. Reaches only a frame that
             // hovers with a card (emitOnly builds none).
@@ -667,7 +677,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
         (r._xc != null ? i.rowSectionOf?.get(r._xc) : undefined) ?? r._section;
       const rows = hoverRows.map((r) => {
         const section = sectionOf(r);
-        return { _xc: r._xc, series: r.series, _y: r._y, ...(section != null ? { _section: section } : {}), ...hoverText(r) };
+        return { _xc: r._xc, series: r.series, _y: r._y, ...(section != null ? { _section: section } : {}) };
       });
       // PANE DIFFERENCES 2: a pane of horizontal panes is horizontal; any other pane is vertical.
       const horizontal = spec.orientation === "horizontal" && (!pane || horizontalPanes(spec));
@@ -727,12 +737,15 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // siblings to echo on.
       const coord = !useTooltip && (!pane || i.onResolve != null);
       const echoWithCard = useTooltip && pane && i.onResolve != null;
-      // A pill says what it is: a horizontal bar's names its row (the pill sits at the bar's tip,
-      // away from the row label), and a bar or stack of several series names its series.
-      const pillNames = {
-        ...(horizontal ? { category: true } : {}),
-        ...(!waterfall && i.seriesOrder.length > 1 ? { series: true } : {}),
-      };
+      // `tooltip_pill_names`: a pill says what it is. A horizontal bar's names its row (the pill
+      // sits at the bar's tip, away from the row label), and a bar or stack of several series names
+      // its series. Absent: the value alone.
+      const pillNames = spec.tooltip_pill_names === true
+        ? {
+            ...(horizontal ? { category: true } : {}),
+            ...(!waterfall && i.seriesOrder.length > 1 ? { series: true } : {}),
+          }
+        : {};
       return plan({
         primary: {
           kind: "band",
@@ -757,6 +770,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             ...(horizontal ? { regionFromLeftEdge: true, accentLabel: true } : {}),
             ...inertEmpty,
             showTooltip: chromeTooltip,
+            ...hideEmpty,
             ...cardHooks,
             ...(i.blockOf ? { blockOf: i.blockOf } : {}),
             ...(isStacked ? bandTotalRows : {}),
@@ -891,7 +905,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
       // without a pinned bound.
       const rows = hoverRows
         .filter((r) => !xPastPinnedBound(spec, r._xn))
-        .map((r) => ({ time: r.time, series: r.series, value: r._y, ...hoverText(r) }));
+        .map((r) => ({ time: r.time, series: r.series, value: r._y }));
       // A stacked area's Total is the drawn stack's (`no_hover_series`).
       const lineTotalRows =
         noHover && spec.chartType === "area"
@@ -925,6 +939,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
             ...lineTotalRows,
             ...(i.overlayTooltips ? { overlays: i.overlayTooltips } : {}),
             showTooltip: chromeTooltip,
+            ...hideEmpty,
             // onHover's `x`: the data's own x string unless the axis is numeric.
             xAxisType: spec.xAxisType,
             ...cardHooks,

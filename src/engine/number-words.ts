@@ -1,43 +1,76 @@
-// `tooltip_value_words`: a hover value as a readable amount ("$641.7 billion", "22.9 million",
-// "95,226"). Hover text is DOM, never rasterised, but it is pinned to one grouping anyway
-// (groupThousands, not the host locale) so a card reads the same on every machine.
-import type { ValueAffixes } from "../spec/types";
+// `tooltip_units` and `tooltip_significant_digits`: a hover value rounded to a unit word or to a
+// number of significant digits ("$641.7 billion", "$1,717,857.0 million", "$642 billion"). Grouped
+// by groupThousands, not the host locale, so a statemap's `{value}` callout, which this also prints,
+// reads the same in the PNG export as on screen.
+import type { TooltipUnit, ValueAffixes } from "../spec/types";
 import { groupThousands } from "./scales";
 
-/** Largest first. No "thousand": a value under a million prints its grouped digits. */
-const SCALE_WORDS: ReadonlyArray<{ size: number; word: string }> = [
-  { size: 1e12, word: "trillion" },
-  { size: 1e9, word: "billion" },
-  { size: 1e6, word: "million" },
-];
+/** The unit words, smallest first. `auto` picks among million, billion and trillion only. */
+const UNIT_SIZE: Readonly<Record<Exclude<TooltipUnit, "auto">, number>> = {
+  thousand: 1e3,
+  million: 1e6,
+  billion: 1e9,
+  trillion: 1e12,
+};
+const AUTO_UNITS: ReadonlyArray<Exclude<TooltipUnit, "auto">> = ["million", "billion", "trillion"];
 
-/** `|v|` at a readable scale: at least a million, the scaled amount and its word at `decimals`
- *  (default 1); under a million, the grouped digits at `decimals` (default 0). An amount that
- *  ROUNDS up to the next scale reads at that scale ("1.0 billion", never "1,000.0 million"). */
-function magnitudeWords(a: number, decimals: number | undefined): string {
-  let i = SCALE_WORDS.findIndex((s) => a >= s.size);
-  if (i < 0) {
-    const whole = a.toFixed(decimals ?? 0);
-    if (Number(whole) < 1e6) return groupThousands(whole);
-    i = SCALE_WORDS.length - 1;
-  }
-  const at = (k: number): string => (a / SCALE_WORDS[k]!.size).toFixed(decimals ?? 1);
-  let s = at(i);
-  if (Number(s) >= 1000 && i > 0) s = at(--i);
-  return `${groupThousands(s)} ${SCALE_WORDS[i]!.word}`;
+/** `a` (not negative) at `sig` significant digits, with no exponent and no decimal zeros past the
+ *  last significant digit: 641.7 → "642" at 3, 1.5 → "1.50", 0.012345 → "0.0123", 999.7 → "1000".
+ *  Integer digits past the significant ones are zeros (1717857 → "1720000"). 0 → "0". */
+export function significantFixed(a: number, sig: number): string {
+  if (a === 0) return "0";
+  const r = Number(a.toPrecision(sig));
+  const exp = Math.floor(Math.log10(r));
+  return r.toFixed(Math.max(0, sig - 1 - exp));
 }
 
-/** A hover value in words: `"$641.7 billion"`, `"22.9 million"`, `"95,226"`, `"-$1.2 trillion"`.
- *  The minus sign sits before the prefix (as `applyValueAffixes` places it), and an amount that
- *  rounds to zero carries none. `decimals` applies at every scale; absent, 1 from a million up and
- *  0 below. Not finite: "—", as `formatValue`.
- *
- *  The hover path (live/hover-options.ts hoverValueFormat) calls this only for a value of a million
- *  or more; a smaller one prints as it would without `tooltip_value_words`. The sub-million branch
- *  here is the function's own contract, not what a hover shows. */
-export function valueWords(v: number, affixes: ValueAffixes, decimals?: number): string {
+export interface HoverRounding {
+  /** `tooltip_units`; absent: no unit word (the value as a number). */
+  units?: TooltipUnit;
+  /** Decimals of a value printed with a unit word: `tooltip_decimals`, else 1. */
+  unitDecimals: number;
+  /** Decimals of a value printed without one: the hover's own (`tooltip_decimals`, else 2, or a
+   *  waterfall pill's running-total precision). */
+  plainDecimals: number;
+  /** `tooltip_significant_digits`: replaces both decimals when set. */
+  significant?: number;
+  /** `thousands_separator`: groups a value printed with no unit and no `tooltip_units` set. Under
+   *  `tooltip_units` the digits are always grouped. */
+  group: boolean;
+}
+
+/** A hover value under the rounding options. `units: "auto"`: from a million up, in the largest of
+ *  million, billion and trillion it reaches, an amount that ROUNDS up to the next word reading in
+ *  it ("1.0 billion", never "1,000.0 million"); below a million, its grouped digits. A fixed unit
+ *  divides by it at any size and appends the word, grouping the integer part. No `units`: the
+ *  number at `significant` digits, grouped under `group`. The minus sign sits before the prefix (as
+ *  `applyValueAffixes` places it), and a value that rounds to zero carries none. Not finite: "—", as
+ *  `formatValue`. */
+export function formatHoverAmount(v: number, affixes: ValueAffixes, o: HoverRounding): string {
   if (!Number.isFinite(v)) return "—";
-  const body = magnitudeWords(Math.abs(v), decimals);
+  const a = Math.abs(v);
+  const round = (x: number, decimals: number): string =>
+    o.significant != null ? significantFixed(x, o.significant) : x.toFixed(decimals);
+  const withUnit = (unit: Exclude<TooltipUnit, "auto">): string =>
+    `${groupThousands(round(a / UNIT_SIZE[unit], o.unitDecimals))} ${unit}`;
+  let body: string;
+  if (o.units == null) {
+    const s = round(a, o.plainDecimals);
+    body = o.group ? groupThousands(s) : s;
+  } else if (o.units !== "auto") {
+    body = withUnit(o.units);
+  } else {
+    let i = AUTO_UNITS.length - 1;
+    while (i >= 0 && a < UNIT_SIZE[AUTO_UNITS[i]!]) i--;
+    const digits = i < 0 ? round(a, o.plainDecimals) : null;
+    if (digits != null && Number(digits) < 1e6) {
+      body = groupThousands(digits);
+    } else {
+      i = Math.max(i, 0);
+      if (i < AUTO_UNITS.length - 1 && Number(round(a / UNIT_SIZE[AUTO_UNITS[i]!], o.unitDecimals)) >= 1000) i++;
+      body = withUnit(AUTO_UNITS[i]!);
+    }
+  }
   const sign = v < 0 && /[1-9]/.test(body) ? "-" : "";
   return `${sign}${affixes.prefix}${body}${affixes.suffix}`;
 }

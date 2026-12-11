@@ -192,10 +192,7 @@ describe("sectioned stack: hover reads the row under the pointer, under its disp
     hoverAt(svg, ys[3]!);
     expect(last()?.category).toBe("Top 1%");
     expect(last()?.values).toEqual({ Cash: 27.3, Accrual: 13.2 });
-    // Each pill names its row and series (a horizontal stack of two series), then its value.
-    const texts = coordTexts(svg);
-    expect(texts.filter((t) => t.includes(": ")).every((t) => /^Top 1%, (Cash|Accrual): /.test(t))).toBe(true);
-    const pills = texts.map((t) => Number(t.slice(t.lastIndexOf(": ") + 2)));
+    const pills = coordTexts(svg).map(Number);
     expect(pills).toContain(27.3);
     expect(pills).toContain(13.2);
     expect(pills).not.toContain(25.8);

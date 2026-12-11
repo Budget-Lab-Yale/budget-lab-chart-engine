@@ -355,11 +355,9 @@ describe("sectioned horizontal stack: hover resolves the row under the pointer",
       const ctx = seen[seen.length - 1]!;
       expect(ctx?.category).toBe(cat);
       for (const s of SERIES) expect(ctx.values[s]).toBe(Number(NEG_POS_NET.find((r) => r.bar === cat && r.tax === s)!.v));
-      // One pill per segment, this row's, naming its row and series (a horizontal multi-series stack).
+      // One pill per segment, this row's.
       const own = SERIES.map((s) => Number(NEG_POS_NET.find((r) => r.bar === cat && r.tax === s)!.v));
-      const texts = coordTexts(svg);
-      expect(texts.map((t) => t.slice(0, t.lastIndexOf(": ")))).toEqual(SERIES.map((s) => `${cat}, ${s}`));
-      expect(texts.map((t) => Number(t.slice(t.lastIndexOf(": ") + 2)))).toEqual(own);
+      expect(coordTexts(svg).map(Number)).toEqual(own);
     });
   });
 });

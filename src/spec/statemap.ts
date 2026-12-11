@@ -42,7 +42,7 @@ export const STATEMAP_FIELDS: ReadonlySet<string> = new Set([
   "chartType", "title", "title_selectors", "subtitle", "note", "source", "data", "tags", "xAxisType",
   "map", "color_scale", "legend", "chrome", "controls",
   "value_prefix", "value_suffix", "value_format", "thousands_separator",
-  "tooltip_decimals", "tooltip_value_words", "tooltip_text_column",
+  "tooltip_decimals", "tooltip_units", "tooltip_significant_digits",
 ]);
 const STATEMAP_CHROME: ReadonlySet<string> = new Set(["tooltip", "logo"]);
 

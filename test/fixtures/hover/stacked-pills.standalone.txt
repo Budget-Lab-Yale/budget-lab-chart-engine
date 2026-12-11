@@ -9,13 +9,13 @@
   <text class="tbl-coord-axis-label-text" x="224.5" y="390.5" dy="0.32em" text-anchor="middle" fill="#1A1A2E" font-size="10.5" font-weight="700">
     "A"
   </text>
-  <rect class="tbl-coord-pill" x="193.96" y="280.25" width="60.08" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-pill" x="208.849" y="280.25" width="30.302" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-pill-text" x="224" y="288" dy="0.32em" text-anchor="middle" fill="#0072B2" font-size="10.5" font-weight="700">
-    "Up: 6.00"
+    "6.00"
   </text>
-  <rect class="tbl-coord-pill" x="187.45" y="130.25" width="73.1" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-pill" x="208.57075" y="130.25" width="30.8585" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-pill-text" x="224" y="138" dy="0.32em" text-anchor="middle" fill="#E69F00" font-size="10.5" font-weight="700">
-    "Down: 4.00"
+    "4.00"
   </text>
 </g>
 # onHover (last payload)

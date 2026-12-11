@@ -61,9 +61,6 @@ export interface PreparedRow {
    *  fields, and an overlay column is author-named, so it cannot have one. Absent ⇒ no `column`
    *  overlay on this chart, and the row is byte-identical to before. */
   _overlayCols?: Record<string, number>;
-  /** `tooltip_text_column`: the row's cell in that column, which replaces its value in hover cards
-   *  and pills. Set only when the spec names the column and the cell is not blank. */
-  _hoverText?: string;
 }
 
 export interface MarkContext {

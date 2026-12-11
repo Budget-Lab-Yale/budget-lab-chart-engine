@@ -2,8 +2,8 @@
 // or an arrow key from a focused neighbour), draws a 2px navy ring around its shape (a tile, an
 // outline, DC's circle) and shows the shared tooltip card. The pointer wins while it is on a state;
 // when it leaves, the keyboard-focused state (if any) shows again. The card holds the state's name, its value line ("No data", else the
-// `tooltip_text_column` cell, else the value with its affixes, in words under
-// `tooltip_value_words`), and its note below a divider. With neither pointer nor keyboard focus on a
+// value with its affixes, rounded as every hover value is: `tooltip_decimals`, `tooltip_units`,
+// `tooltip_significant_digits`), and its note below a divider. With neither pointer nor keyboard focus on a
 // state the static render is restored exactly, so a redraw (or the PNG export, which re-renders from
 // the spec) never sees hover state. The card lives outside the svg, so the returned detach hides it
 // on every redraw and on unmount.

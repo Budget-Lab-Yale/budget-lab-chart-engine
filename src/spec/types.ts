@@ -205,6 +205,9 @@ export interface ValueAffixes {
   suffix: string;
 }
 
+/** `tooltip_units`: the unit word hover values print in; `auto` picks million, billion or trillion. */
+export type TooltipUnit = "auto" | "thousand" | "million" | "billion" | "trillion";
+
 export interface XAxisMarker {
   /** A number is accepted as well as a string (YAML writes `x: 5` as a number); it reads as
    *  `String(x)`. */
@@ -1108,10 +1111,14 @@ export interface ChartSpec {
   controls?: Control[];
   /** `{ <series>: sentence }`: added to the note while that series is drawn. */
   series_notes?: Record<string, string>;
-  /** Hover values in words ("$641.7 billion"). */
-  tooltip_value_words?: boolean;
-  /** A data column whose text replaces that row's value line in hover cards and pills. */
-  tooltip_text_column?: string;
+  /** Hover values with a unit word ("$641.7 billion"): `auto` picks million/billion/trillion. */
+  tooltip_units?: TooltipUnit;
+  /** Hover values rounded to this many significant digits (1-6). Not with `tooltip_decimals`. */
+  tooltip_significant_digits?: number;
+  /** Hover value pills name their category (horizontal bar/stack) or series (several series). */
+  tooltip_pill_names?: boolean;
+  /** A hover card with no rows is not shown (the guide or highlight still is). */
+  tooltip_hide_empty?: boolean;
   /** Series drawn but never hovered. */
   no_hover_series?: string[];
   /** Series named at their line ends instead of in a legend. */

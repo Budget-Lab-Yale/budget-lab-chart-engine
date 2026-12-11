@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 //
-// Hover pills say what they are (a horizontal bar's names its row, a multi-series bar's or stack's
-// its series, a waterfall total gets one with its level); `no_hover_series` (listed series draw but
-// are never hovered); and a hover card with no rows is not shown (a blank break row under a dashed
-// marker drew a card holding only its x header).
+// `tooltip_pill_names`: hover pills say what they are (a horizontal bar's names its row, a
+// multi-series bar's or stack's its series); a waterfall total gets a pill with its level;
+// `no_hover_series` (listed series draw but are never hovered); and `tooltip_hide_empty`: a hover
+// card with no rows is not shown (a blank break row under a dashed marker draws a card holding only
+// its x header without it).
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from "vitest";
 import { mountHover, cardShown, cardText, cardHtml, coordShown, coordTexts, hoverPlotAt, BAR_MARK } from "./helpers/hover-harness";
 import { TOTAL_SERIES_KEY } from "../src/engine/series-keys";
@@ -65,8 +66,8 @@ const pillTexts = (svg: SVGSVGElement): string[] =>
   Array.from(svg.querySelectorAll("g.tbl-coord text.tbl-coord-pill-text")).map((t) => t.textContent ?? "");
 
 const oneSeries = rows([
-  { time: "Alpha", series: "S", value: "10", cell: "$10 million" },
-  { time: "Beta", series: "S", value: "20", cell: "" },
+  { time: "Alpha", series: "S", value: "10" },
+  { time: "Beta", series: "S", value: "20" },
 ]);
 const twoSeries = rows([
   { time: "Alpha", series: "A", value: "10" },
@@ -75,16 +76,40 @@ const twoSeries = rows([
   { time: "Beta", series: "B", value: "22" },
 ]);
 const LABELS = { series_labels: { A: "Apples" } };
+const NAMES = { tooltip_pill_names: true };
 
-describe("value pills name what they are", () => {
-  it("a single-series vertical bar's pill is the value alone, as before", () => {
-    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical" }), oneSeries);
+describe("without tooltip_pill_names a value pill is the value alone", () => {
+  it("a horizontal bar's pill", () => {
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal" }), oneSeries);
+    hoverBar(m.svgs[0]!, 1);
+    expect(pillTexts(m.svgs[0]!)).toEqual(["20.00"]);
+  });
+
+  it("a multi-series bar's and stack's pills, standalone and on a horizontal chart", () => {
+    for (const extra of [{ chartType: "bar" }, { chartType: "stacked" }, { chartType: "bar", orientation: "horizontal" }]) {
+      document.body.innerHTML = "";
+      const m = mountHover(spec({ xAxisType: "categorical", ...LABELS, ...extra }), twoSeries);
+      hoverBar(m.svgs[0]!, 0);
+      expect(pillTexts(m.svgs[0]!).sort(), JSON.stringify(extra)).toEqual(["10.00", "12.00"]);
+    }
+  });
+
+  it("tooltip_pill_names: false is the default", () => {
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", tooltip_pill_names: false, ...LABELS }), twoSeries);
+    hoverBar(m.svgs[0]!, 0);
+    expect(pillTexts(m.svgs[0]!).sort()).toEqual(["10.00", "12.00"]);
+  });
+});
+
+describe("tooltip_pill_names: value pills name what they are", () => {
+  it("a single-series vertical bar's pill is the value alone", () => {
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", ...NAMES }), oneSeries);
     hoverBar(m.svgs[0]!, 0);
     expect(pillTexts(m.svgs[0]!)).toEqual(["10.00"]);
   });
 
   it("a horizontal bar's pill names its category", () => {
-    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal" }), oneSeries);
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", ...NAMES }), oneSeries);
     hoverBar(m.svgs[0]!, 1);
     expect(pillTexts(m.svgs[0]!)).toEqual(["Beta: 20.00"]);
   });
@@ -101,7 +126,7 @@ describe("value pills name what they are", () => {
     });
 
     it("past a near-full bar's tip it flips inside the bar", () => {
-      const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal" }),
+      const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", ...NAMES }),
         rows([{ time: LONG, series: "S", value: "100" }, { time: "Short", series: "S", value: "40" }]));
       hoverBar(m.svgs[0]!, 0);
       expect(pillTexts(m.svgs[0]!)).toEqual([`${LONG}: 100.00`]);
@@ -114,7 +139,7 @@ describe("value pills name what they are", () => {
     });
 
     it("left of a negative bar near the frame's left it flips inside the bar", () => {
-      const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal" }),
+      const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", ...NAMES }),
         rows([{ time: LONG, series: "S", value: "-100" }, { time: "Short", series: "S", value: "5" }]));
       hoverBar(m.svgs[0]!, 0);
       const { boxes, W } = pillBoxes(m.svgs[0]!);
@@ -135,26 +160,27 @@ describe("value pills name what they are", () => {
     });
   });
 
-  it("the name wraps a row's tooltip_text_column text", () => {
-    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", tooltip_text_column: "cell" }), oneSeries);
+  it("the name leads a value rounded by tooltip_units", () => {
+    const big = rows([{ time: "Alpha", series: "S", value: "641732000000" }, { time: "Beta", series: "S", value: "1" }]);
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", value_prefix: "$", tooltip_units: "auto", ...NAMES }), big);
     hoverBar(m.svgs[0]!, 0);
-    expect(pillTexts(m.svgs[0]!)).toEqual(["Alpha: $10 million"]);
+    expect(pillTexts(m.svgs[0]!)).toEqual(["Alpha: $641.7 billion"]);
   });
 
   it("a multi-series bar's pills name their series, through series_labels", () => {
-    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", ...LABELS }), twoSeries);
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", ...LABELS, ...NAMES }), twoSeries);
     hoverBar(m.svgs[0]!, 0);
     expect(pillTexts(m.svgs[0]!).sort()).toEqual(["Apples: 10.00", "B: 12.00"]);
   });
 
   it("a horizontal multi-series bar's pills name the category, then the series", () => {
-    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", ...LABELS }), twoSeries);
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", ...LABELS, ...NAMES }), twoSeries);
     hoverBar(m.svgs[0]!, 0);
     expect(pillTexts(m.svgs[0]!).sort()).toEqual(["Alpha, Apples: 10.00", "Alpha, B: 12.00"]);
   });
 
   it("a multi-series stack's segment pills name their series", () => {
-    const m = mountHover(spec({ chartType: "stacked", xAxisType: "categorical", ...LABELS }), twoSeries);
+    const m = mountHover(spec({ chartType: "stacked", xAxisType: "categorical", ...LABELS, ...NAMES }), twoSeries);
     hoverBar(m.svgs[0]!, 0);
     expect(pillTexts(m.svgs[0]!).sort()).toEqual(["Apples: 10.00", "B: 12.00"]);
   });
@@ -162,15 +188,39 @@ describe("value pills name what they are", () => {
   it("a coordinated small-multiples pane names the series too", () => {
     const paned = rows(["P1", "P2"].flatMap((pane) => twoSeries.map((r) => ({ ...(r as unknown as Record<string, string>), pane }))));
     const m = mountHover(spec({
-      chartType: "bar", xAxisType: "categorical", data: "d.csv", ...LABELS,
+      chartType: "bar", xAxisType: "categorical", data: "d.csv", ...LABELS, ...NAMES,
       columns: { x: "time", value: "value", series: "series", facet: "pane" }, small_multiples: { columns: 2 },
     }), paned, true);
     hoverBar(m.svgs[0]!, 0);
     expect(pillTexts(m.svgs[1]!).sort()).toEqual(["Apples: 10.00", "B: 12.00"]);
   });
 
+  it("a waterfall's pills stay the value alone", () => {
+    const wf = rows([{ time: "Start", value: "100", kind: "total" }, { time: "Up", value: "20", kind: "delta" }]);
+    const m = mountHover(spec({ chartType: "waterfall", xAxisType: "categorical", columns: { x: "time", value: "value", kind: "kind" }, ...NAMES }), wf);
+    hoverBar(m.svgs[0]!, 0);
+    expect(pillTexts(m.svgs[0]!)).toEqual(["100"]);
+    hoverBar(m.svgs[0]!, 1);
+    expect(pillTexts(m.svgs[0]!)).toEqual(["+20"]);
+  });
+
+  it("does nothing on a line chart's pane pills", () => {
+    const paned = rows(["P1", "P2"].flatMap((pane) => ["A", "B"].flatMap((s, k) => ["2020-01-01", "2021-01-01"].map((t, i) => ({
+      pane, time: t, series: s, value: String(10 * (k + 1) + i),
+    })))));
+    const S = { chartType: "line", xAxisType: "temporal", data: "d.csv", columns: { x: "time", value: "value", series: "series", facet: "pane" }, small_multiples: { columns: 2 } };
+    const off = mountHover(spec(S), paned, true);
+    hoverPlotAt(off.svgs[0]!, 0);
+    const want = pillTexts(off.svgs[1]!);
+    expect(want.sort()).toEqual(["10.00", "20.00"]);
+    document.body.innerHTML = "";
+    const on = mountHover(spec({ ...S, ...NAMES }), paned, true);
+    hoverPlotAt(on.svgs[0]!, 0);
+    expect(pillTexts(on.svgs[1]!).sort()).toEqual(want);
+  });
+
   it("the legend-gesture pills stay the value alone", () => {
-    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", ...LABELS }), twoSeries);
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", orientation: "horizontal", ...LABELS, ...NAMES }), twoSeries);
     m.container.querySelector<HTMLElement>('.tbl-legend-item[data-series="A"]')!.dispatchEvent(new Event("pointerenter"));
     const hl = Array.from(m.svgs[0]!.querySelectorAll("g.tbl-hl-pills text")).map((t) => t.textContent);
     expect(hl.sort()).toEqual(["10.00", "20.00"]);
@@ -193,25 +243,12 @@ describe("value pills name what they are", () => {
       expect(pillTexts(m.svgs[0]!)).toEqual(["120"]);
     });
 
-    it("a total's pill shows its row's tooltip_text_column text; a blank-valued total's, the running total", () => {
-      const withText = rows([
-        { time: "Start", value: "100", kind: "total", cell: "$100 thousand" },
-        { time: "Up", value: "20", kind: "delta", cell: "" },
-        { time: "End", value: "", kind: "total", cell: "ignored" },
-      ]);
-      const m = mountHover(spec({ ...WF, tooltip_text_column: "cell" }), withText);
-      hoverBar(m.svgs[0]!, 0);
-      expect(pillTexts(m.svgs[0]!)).toEqual(["$100 thousand"]);
-      hoverBar(m.svgs[0]!, 2);
-      expect(pillTexts(m.svgs[0]!)).toEqual(["120"]);
-    });
-
-    it("a total's pill reads in words under tooltip_value_words, and groups under thousands_separator", () => {
+    it("a total's pill takes tooltip_units, and groups under thousands_separator", () => {
       const big = rows([
         { time: "Start", value: "1500000000", kind: "total" },
         { time: "Up", value: "20", kind: "delta" },
       ]);
-      const words = mountHover(spec({ ...WF, tooltip_value_words: true }), big);
+      const words = mountHover(spec({ ...WF, tooltip_units: "auto" }), big);
       hoverBar(words.svgs[0]!, 0);
       expect(pillTexts(words.svgs[0]!)).toEqual(["1.5 billion"]);
       document.body.innerHTML = "";
@@ -275,7 +312,7 @@ describe("no_hover_series", () => {
   });
 
   it("a listed bar series gets no pill", () => {
-    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", no_hover_series: ["B"], ...LABELS }), twoSeries);
+    const m = mountHover(spec({ chartType: "bar", xAxisType: "categorical", no_hover_series: ["B"], ...LABELS, ...NAMES }), twoSeries);
     hoverBar(m.svgs[0]!, 0);
     expect(pillTexts(m.svgs[0]!)).toEqual(["Apples: 10.00"]);
   });
@@ -344,12 +381,18 @@ describe("no_hover_series", () => {
     expect(Array.from(m.svgs[0]!.querySelectorAll("g.tbl-hl-pills text")).map((t) => t.textContent)).toEqual(["4.00"]);
   });
 
-  it("a category whose values are all in listed series shows no card, and no shade or pill on a pills hover", () => {
+  it("a category whose values are all in listed series shows a header-only card (none under tooltip_hide_empty), and no shade or pill on a pills hover", () => {
     const onlyC = rows([
       { time: "Alpha", series: "A", value: "1" }, { time: "Alpha", series: "C", value: "2" },
       { time: "Beta", series: "A", value: "" }, { time: "Beta", series: "C", value: "4" },
     ]);
-    const card = mountHover(spec({ chartType: "stacked", xAxisType: "categorical", barStack: { hover: "tooltip" }, no_hover_series: ["C"] }), onlyC);
+    const STACK = { chartType: "stacked", xAxisType: "categorical", barStack: { hover: "tooltip" }, no_hover_series: ["C"] };
+    const shown = mountHover(spec(STACK), onlyC);
+    hoverAtFrac(shown.svgs[0]!, 0.75);
+    expect(cardShown()).toBe(true);
+    expect(cardHtml()).not.toContain("tbl-tooltip-row");
+    document.body.innerHTML = "";
+    const card = mountHover(spec({ ...STACK, tooltip_hide_empty: true }), onlyC);
     hoverAtFrac(card.svgs[0]!, 0.25);
     expect(cardShown()).toBe(true);
     hoverAtFrac(card.svgs[0]!, 0.75);
@@ -400,7 +443,7 @@ describe("no_hover_series", () => {
   });
 });
 
-describe("a hover card with no rows is not shown", () => {
+describe("tooltip_hide_empty: a hover card with no rows", () => {
   // The Data Book's break: a blank row on every series at 2008-07-01, under a dashed marker there.
   const broken = rows(["A", "B"].flatMap((s) => [
     { time: "2007-01-01", series: s, value: "1" },
@@ -413,10 +456,24 @@ describe("a hover card with no rows is not shown", () => {
     chartType: "line", xAxisType: "temporal",
     annotations: { xAxis: [{ x: "2008-07-01", label: "Break", style: "dashed" }] },
   };
+  const HIDE = { tooltip_hide_empty: true };
   const at = (d: number): number => (d - Date.UTC(2007, 0, 1)) / (Date.UTC(2010, 0, 1) - Date.UTC(2007, 0, 1));
+  const HEADER_ONLY = /^<div class="tbl-tooltip-head">[^<]*<\/div>$/;
 
-  it("line: hovering the dashed marker over a blank break row shows the guide and no card", () => {
+  /** Hover a categorical chart's hit rect at fraction `frac` of the plot width. */
+  const hoverCat = (svg: SVGSVGElement, frac: number): void => hoverAtFrac(svg, frac);
+
+  it("line, by default: the dashed marker over a blank break row shows the guide and a card with the x header alone", () => {
     const m = mountHover(spec(BROKEN), broken);
+    hoverPlotAt(m.svgs[0]!, at(Date.UTC(2008, 6, 1)));
+    expect(cardShown()).toBe(true);
+    expect(cardHtml()).toMatch(HEADER_ONLY);
+    expect(cardText()).toBe("Jul 2008");
+    expect(m.svgs[0]!.querySelector(".tbl-crosshair")!.getAttribute("opacity")).toBe("1");
+  });
+
+  it("line: with the flag, the guide and no card", () => {
+    const m = mountHover(spec({ ...BROKEN, ...HIDE }), broken);
     hoverPlotAt(m.svgs[0]!, at(Date.UTC(2008, 6, 1)));
     expect(cardShown()).toBe(false);
     expect(m.svgs[0]!.querySelector(".tbl-crosshair")!.getAttribute("opacity")).toBe("1");
@@ -425,69 +482,68 @@ describe("a hover card with no rows is not shown", () => {
     expect(cardText()).toContain("3.00");
   });
 
-  it("line: moving from a card onto the break row takes the card down", () => {
-    const m = mountHover(spec(BROKEN), broken);
+  it("line: with the flag, moving from a card onto the break row takes the card down", () => {
+    const m = mountHover(spec({ ...BROKEN, ...HIDE }), broken);
     hoverPlotAt(m.svgs[0]!, at(Date.UTC(2008, 0, 1)));
     expect(cardShown()).toBe(true);
     hoverPlotAt(m.svgs[0]!, at(Date.UTC(2008, 6, 1)));
     expect(cardShown()).toBe(false);
   });
 
-  it("categorical line: a category every series leaves blank shows no card", () => {
+  it("categorical line: a category every series leaves blank shows a header-only card, none with the flag", () => {
     const cat = rows([
       { time: "Alpha", series: "A", value: "1" },
       { time: "Beta", series: "A", value: "" },
       { time: "Gamma", series: "A", value: "3" },
     ]);
-    const m = mountHover(spec({ chartType: "line", xAxisType: "categorical" }), cat);
+    const off = mountHover(spec({ chartType: "line", xAxisType: "categorical" }), cat);
+    hoverCat(off.svgs[0]!, 0.5);
+    expect(cardShown()).toBe(true);
+    expect(cardHtml()).toMatch(HEADER_ONLY);
+    document.body.innerHTML = "";
+    const m = mountHover(spec({ chartType: "line", xAxisType: "categorical", ...HIDE }), cat);
     const svg = m.svgs[0]!;
-    const vb = svg.viewBox.baseVal;
-    const ml = +(svg.dataset.marginLeft ?? "") || 0;
-    const mr = +(svg.dataset.marginRight ?? "") || 0;
-    const hover = (frac: number): void => {
-      svg.querySelector(CROSSHAIR_HIT_SELECTOR)!.dispatchEvent(
-        new PointerEvent("pointermove", { clientX: ml + frac * (vb.width - ml - mr), clientY: vb.height / 2, bubbles: true }),
-      );
-    };
-    hover(0.5);
+    hoverCat(svg, 0.5);
     expect(cardShown()).toBe(false);
     expect(svg.querySelector(".tbl-catline-guide")!.getAttribute("opacity")).toBe("1");
     expect(m.calls()).toBe(0);
-    hover(0.02);
+    hoverCat(svg, 0.02);
     expect(cardText()).toContain("1.00");
   });
 
-  it("band: a stack's category with every value blank shows no card", () => {
+  it("band: a stack's category with every value blank shows a header-only card, none with the flag", () => {
     const stack = rows([
       { time: "Alpha", series: "A", value: "1" },
       { time: "Alpha", series: "B", value: "-2" },
       { time: "Beta", series: "A", value: "" },
       { time: "Beta", series: "B", value: "" },
     ]);
-    const m = mountHover(spec({ chartType: "stacked", xAxisType: "categorical", barStack: { hover: "tooltip" } }), stack);
+    const STACK = { chartType: "stacked", xAxisType: "categorical", barStack: { hover: "tooltip" } };
+    const off = mountHover(spec(STACK), stack);
+    hoverCat(off.svgs[0]!, 0.75);
+    expect(cardShown()).toBe(true);
+    expect(cardHtml()).toMatch(HEADER_ONLY);
+    document.body.innerHTML = "";
+    const m = mountHover(spec({ ...STACK, ...HIDE }), stack);
     // Alpha resolves on the left half, Beta on the right.
     const svg = m.svgs[0]!;
-    const vb = svg.viewBox.baseVal;
-    const ml = +(svg.dataset.marginLeft ?? "") || 0;
-    const mr = +(svg.dataset.marginRight ?? "") || 0;
-    const hover = (frac: number): void => {
-      svg.querySelector(CROSSHAIR_HIT_SELECTOR)!.dispatchEvent(
-        new PointerEvent("pointermove", { clientX: ml + frac * (vb.width - ml - mr), clientY: vb.height / 2, bubbles: true }),
-      );
-    };
-    hover(0.25);
+    hoverCat(svg, 0.25);
     expect(cardText()).toContain("Alpha");
     const before = m.calls();
-    hover(0.75);
+    hoverCat(svg, 0.75);
     expect(cardShown()).toBe(false);
     expect(svg.querySelector(".tbl-band-crosshair-hl")!.getAttribute("opacity")).toBe("0.12");
     expect(m.calls()).toBe(before);
   });
 
-  it("line: an overlays[].tooltip row with a value at the break keeps the card", () => {
+  it("line: with the flag, an overlays[].tooltip row with a value at the break keeps the card", () => {
     const fitted = rows((broken as unknown as Array<Record<string, string>>).map((r) => ({ ...r, fit: "2" })));
-    const m = mountHover(spec({ ...BROKEN, overlays: [{ column: "fit", label: "Trend", tooltip: true }] }), fitted);
+    const m = mountHover(spec({ ...BROKEN, ...HIDE, overlays: [{ column: "fit", label: "Trend", tooltip: true }] }), fitted);
     hoverPlotAt(m.svgs[0]!, at(Date.UTC(2008, 6, 1)));
     expect(cardText()).toContain("Trend");
+  });
+
+  it("is a static no-op: the PNG export is unchanged", () => {
+    expect(buildExportSvg(spec({ ...BROKEN, ...HIDE }), broken).outerHTML).toBe(buildExportSvg(spec(BROKEN), broken).outerHTML);
   });
 });
