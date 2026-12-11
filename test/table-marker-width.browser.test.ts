@@ -150,9 +150,16 @@ describe.skipIf(!HAS_BROWSER)("a number cell's footnote marker, live and in the 
     expect(p.runRight).toBeGreaterThan(p.right);
   });
 
-  it("column_wrap still wraps a number cell", async () => {
+  it("under column_wrap a spaced marker stays whole beside its figure, inside the column", async () => {
+    // Before 1.23.0 the floor left the marker out and the marker broke at its spaces; it is now glued
+    // to the cell's last word (layout.ts columnFloor) and does not break inside itself (styles.ts).
+    // The wrapping of a figure with a space is checked in table-wrap-final.browser.test.ts.
     const rows = [{ row: "D", year: "FY1976", value: "9", note: "1, 2, 3, 4, 5, 6, 7, 8" }] as unknown as TidyRow[];
-    const d = (await open({ ...SPEC, column_width: 30, column_wrap: true }, rows)).live.D!;
-    expect(d.lines).toBeGreaterThan(1);
+    const { live, png } = await open({ ...SPEC, column_width: 30, column_wrap: true, stub_width: 500 }, rows);
+    const d = live.D!;
+    expect(d.lines).toBe(1);
+    expect(d.runRight).toBeLessThanOrEqual(d.right);
+    expect(png.D!.texts).toBe(1);
+    expect(png.D!.runRight).toBeLessThanOrEqual(png.D!.colRight - 8 + 0.5);
   });
 });

@@ -11,7 +11,7 @@ import { isBoldStyle } from "./model";
 import type { TableSpec, ColumnAlign, KeyEntry } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
-import { richWidth, hasBreak, hasMath, splitBreaks, splitRichWords } from "./richtext";
+import { richWidth, hasBreak, hasMath, splitBreaks, splitRichWords, splitRichAtoms } from "./richtext";
 import { KEY_GAP, keySampleWidth } from "./notes-key";
 
 export interface LayoutOptions {
@@ -215,18 +215,19 @@ function wrapCorner(
 }
 
 /** A line wider than `maxWidth` (an over-long word) split by characters into lines that fit, the
- *  last leaving `tailW` px for a marker. A line with math stays whole: a character cut could split
- *  a math delimiter. */
+ *  last leaving `tailW` px for a marker. In a line with math only the text outside the math breaks:
+ *  each math region stays whole (splitRichAtoms), since a cut inside one would split a delimiter. */
 function breakLongWord(line: string, maxWidth: number, tailW: number, measure: (s: string) => number): string[] {
-  if (measure(line) + tailW <= maxWidth || hasMath(line)) return [line];
+  if (measure(line) + tailW <= maxWidth) return [line];
+  const pieces = (s: string): string[] => (hasMath(s) ? splitRichAtoms(s) : Array.from(s));
   const out: string[] = [];
   let cur = "";
-  for (const ch of Array.from(line)) {
+  for (const ch of pieces(line)) {
     if (cur && measure(cur + ch) > maxWidth) { out.push(cur); cur = ch; } else cur += ch;
   }
   if (tailW > 0 && measure(cur) + tailW > maxWidth) {
     // The marker follows the last piece: keep the longest tail that fits beside it.
-    const cs = Array.from(cur);
+    const cs = pieces(cur);
     let k = cs.length - 1;
     while (k > 0 && measure(cs.slice(k - 1).join("")) + tailW <= maxWidth) k--;
     if (k > 0) { out.push(cs.slice(0, k).join("")); cur = cs.slice(k).join(""); }
@@ -374,8 +375,9 @@ function measureTabular(
 
 /** The narrowest leaf `i` can be under a column_width cap, less padding. A cell that soft-wraps
  *  (text, or any cell under column_wrap) needs its widest unbreakable word, so no word is split
- *  (live, overflow-wrap: break-word) or overflows (export). A number cell never wraps (td.is-num),
- *  so it needs its whole drawn run, footnote marker included. */
+ *  (live, overflow-wrap: break-word) or overflows (export); its footnote marker is glued to its last
+ *  word (the live <sup> follows the word with no space, and the layout wraps the two together). A
+ *  number cell never wraps (td.is-num), so it needs its whole drawn run, footnote marker included. */
 function columnFloor(
   bodyRows: BodyRow[], i: number, wrapsAll: boolean, measure: (s: string, fontPx: number, weight: number) => number,
 ): number {
@@ -389,8 +391,17 @@ function columnFloor(
       widest = Math.max(widest, cellRunWidth(cell, weight, measureTabular(measure)));
       continue;
     }
+    // A number cell under column_wrap draws its figures (and its marker's) tabular live (td.is-num).
+    const m = cell.isText ? measure : measureTabular(measure);
+    let last = "";
     for (const seg of splitBreaks(cell.text)) {
-      for (const w of splitRichWords(seg)) widest = Math.max(widest, richWidth(w, bodyFontPx, weight, measure));
+      for (const w of splitRichWords(seg)) {
+        widest = Math.max(widest, richWidth(w, bodyFontPx, weight, m));
+        last = w;
+      }
+    }
+    if (cell.footnote != null) {
+      widest = Math.max(widest, richWidth(last, bodyFontPx, weight, m) + m(cell.footnote, CELL_MARKER_SIZE, weight));
     }
   }
   return widest;
@@ -741,7 +752,11 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       if (cell.text === "") return;
       const softWrap = cell.isText || colWrapEnabled(leaves[i]!.lastValue);
       if (!softWrap && !hasBreak(cell.text)) return;
-      const lines = wrapToLines(cell.text, Math.max(1, colW[i]! - padX), softWrap ? 99 : 1, measureRow);
+      const avail = Math.max(1, colW[i]! - padX);
+      // A soft-wrapping cell's footnote marker moves to a new line with its last word, as live.
+      const lines = softWrap && cell.footnote != null
+        ? wrapWithMarker(cell.text, measureText(cell.footnote, CELL_MARKER_SIZE, rowWeight), avail, UNLIMITED_LINES, measureRow)
+        : wrapToLines(cell.text, avail, softWrap ? 99 : 1, measureRow);
       if (lines.length > 1) {
         if (!cellLines) cellLines = leaves.map(() => undefined);
         cellLines[i] = lines;

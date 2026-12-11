@@ -686,6 +686,29 @@ export function renderTableSvg(
         return;
       }
       const num = align ? alignedX(cr, align) : { x: cr.x + cr.w / 2, anchor: "middle" as const };
+      if (cellLines && cellLines.length > 1) {
+        // column_wrap wrapped the figure (it has a space, as `$ 12,345` does): one line a line, as
+        // live, and the marker after the last.
+        const blockH = (cellLines.length - 1) * STUB_LINE_HEIGHT;
+        const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
+        const drawn = drawLines(cellLines, num.x, firstBaseline, STUB_LINE_HEIGHT, {
+          anchor: num.anchor, weight, fill, size: BODY_FONT, ...cellItalic,
+        });
+        if (cell.footnote != null) {
+          appendFootnoteMarker(drawn[drawn.length - 1]!, cell.footnote, {
+            drawn: cellLines[cellLines.length - 1]!, x: num.x, anchor: num.anchor, weight, baseline: midY + blockH / 2 + BODY_FONT / 3,
+          });
+        }
+        for (const d of drawn) cg.appendChild(d);
+        if (underline) {
+          cellLines.forEach((ln, li) => {
+            for (const u of underlineText(ln, num.x, num.anchor, firstBaseline + li * STUB_LINE_HEIGHT, weight, fill,
+              li === cellLines.length - 1 ? cell.footnote : undefined)) cg.appendChild(u);
+          });
+        }
+        rg.appendChild(cg);
+        return;
+      }
       const t = drawText(num.x, baseY, cell.text, {
         anchor: num.anchor,
         weight,

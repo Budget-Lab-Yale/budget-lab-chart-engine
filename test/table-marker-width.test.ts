@@ -128,8 +128,10 @@ describe("a column_width cap is floored at its widest number cell, marker includ
     expect(png).toBe(40 + 600 + FLOOR + 40);
   });
 
-  it("under column_wrap the number cell wraps, so the floor stays its widest word", () => {
+  it("under column_wrap the number cell wraps, so the floor is its widest word, the marker glued to the last", () => {
     const spec: TableSpec = { ...SPEC, column_width: 40, column_wrap: true };
-    expect(liveCols(spec, rowsWith(SPACED))[1]).toBe(Math.ceil(fallback("19,892", 13)) + 16);
+    expect(liveCols(spec, rowsWith(SPACED))[1]).toBe(FLOOR);
+    const words: TidyRow[] = [{ row: "A", year: "FY1976", value: "19892", note: "" }] as unknown as TidyRow[];
+    expect(liveCols(spec, words)[1]).toBe(Math.ceil(fallback("19,892", 13)) + 16);
   });
 });

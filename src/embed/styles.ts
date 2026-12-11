@@ -1473,6 +1473,9 @@ ${(Object.keys(CELL_FILLS) as Array<keyof typeof CELL_FILLS>).map((k) =>
   text-decoration: none;
 }
 .tbl-table sup > a:hover { text-decoration: underline; }
+/* A body cell's footnote marker never breaks inside itself ("15, 18"): it moves to a new line whole
+   with the cell's last word, as the layout wraps the PNG's lines and floors the column (layout.ts). */
+.tbl-table tbody td > sup:not(.tbl-math) { white-space: nowrap; }
 
 /* The <caption> naming each table, for assistive technology only: the title above prints it. It
    stays in flow, 1px tall with a -1px margin, so it takes no room: taken out of flow (absolute or
