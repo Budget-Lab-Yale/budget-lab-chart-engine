@@ -12,7 +12,7 @@ import type { TableSpec, ColumnAlign, KeyEntry } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
 import { richWidth, hasBreak, hasMath, splitBreaks, splitRichWords, splitRichAtoms } from "./richtext";
-import { KEY_GAP, keySampleWidth } from "./notes-key";
+import { KEY_GAP, keyColumnWidth, keyListHeight } from "./notes-key";
 
 export interface LayoutOptions {
   measureText: (s: string, fontPx: number, weight: number) => number;
@@ -287,21 +287,21 @@ export function footnoteListLines(
 /** One drawn line of the notes key. An entry's first line carries the `entry`, whose sample is drawn
  *  in the key column; every line's `text` starts after that column. */
 export interface KeyLine { entry?: KeyEntry; text: string }
-/** The notes key as drawn: the key column's width (the widest sample) and the lines. */
-export interface KeyList { sampleWidth: number; lines: KeyLine[] }
+/** The notes key as drawn: the key column's width (keyColumnWidth) and the lines. */
+export interface KeyList { columnWidth: number; lines: KeyLine[] }
 
 /** The notes key as drawn, one entry per line. A `\\` in an entry's text starts a new line, and with
  *  `maxWidth` a line also soft-wraps to the room right of the key column (`measure` measures at the
  *  list's type, as the footnote list's). */
 export function keyListLines(entries: KeyEntry[], measure: (s: string) => number, maxWidth?: number): KeyList {
-  const sampleWidth = Math.max(0, ...entries.map((e) => keySampleWidth(e, measure)));
-  const room = maxWidth == null ? undefined : Math.max(1, maxWidth - sampleWidth - KEY_GAP);
+  const columnWidth = keyColumnWidth(entries, measure);
+  const room = maxWidth == null ? undefined : Math.max(1, maxWidth - columnWidth - KEY_GAP);
   const lines = entries.flatMap((entry) => {
     const segs = splitBreaks(entry.text).map((s) => (hasBreak(entry.text) ? s.trim() : s));
     const drawn = room == null ? segs : segs.flatMap((s) => wrapSegment(s, room, UNLIMITED_LINES, measure));
     return drawn.map((text, i): KeyLine => (i === 0 ? { entry, text } : { text }));
   });
-  return { sampleWidth, lines };
+  return { columnWidth, lines };
 }
 
 /** A rich string as drawn lines: split at hard breaks (`\\`), each segment trimmed and word-wrapped
@@ -787,7 +787,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   const keyList = opts.keyEntries?.length
     ? keyListLines(opts.keyEntries, (s) => richWidth(s, noteFontPx, FOOTNOTE_LIST_WEIGHT, measureText), totalWidth - NOTE_WRAP_PAD)
     : undefined;
-  const key = keyList ? { ...keyList, height: FOOTNOTE_TOP_GAP + keyList.lines.length * FOOTNOTE_LINE_HEIGHT } : undefined;
+  const key = keyList ? { ...keyList, height: FOOTNOTE_TOP_GAP + keyListHeight(keyList.lines) } : undefined;
 
   const totalHeight = y + (key?.height ?? 0) + footnotesHeight;
 

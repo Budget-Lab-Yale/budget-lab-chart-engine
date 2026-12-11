@@ -1,5 +1,6 @@
 // The notes key (`key`) in one real Chromium page with Figtree loaded: the live key mounted, and the
-// PNG export's SVG laid out inline below it (the layout Chromium rasterises). jsdom does not resolve
+// PNG export's SVG laid out inline below it (the layout Chromium rasterises), for a single table
+// (#t, svg#t-png) and a two-pane one (#m, svg#m-png). jsdom does not resolve
 // the cascade, so this is the live evidence for the samples' look that test/table-key.test.ts
 // asserts of the classes and the export.
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -36,6 +37,10 @@ const rows: TidyRow[] = [
   L("Nontaxable", "FY2022", "600", "underline"), L("Nontaxable", "FY2023", "550"),
 ];
 
+// Two panes: s shows the mark, italic and the fill; j the underline. The table's one key lists all four.
+const mspec: TableSpec = { ...spec, pane: "pane", footnotes: { s: { a: "Revised." } } };
+const mrows: TidyRow[] = rows.map((r) => ({ ...r, pane: (r as unknown as { row: string }).row === "Nontaxable" ? "j" : "s" }) as TidyRow);
+
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 
 let browser: Browser;
@@ -46,20 +51,25 @@ beforeAll(async () => {
   page = await browser.newPage({ viewport: { width: 760, height: 900 } });
   await page.setContent(
     `<!doctype html><html><head><style>${FIGTREE_FONT_FACE}\n${CHART_CSS}</style></head>` +
-      `<body style="margin:0;padding:20px"><div id="t" style="width:600px"></div>` +
+      `<body style="margin:0;padding:20px"><div id="t" style="width:600px"></div><div id="m" style="width:600px"></div>` +
       `<script>${readFileSync(EXPORT_BUNDLE_PATH, "utf8")}</script></body></html>`,
     { waitUntil: "load" },
   );
-  await page.evaluate(async ({ spec, rows }) => {
+  await page.evaluate(async ({ spec, rows, mspec, mrows }) => {
     await document.fonts.load("500 11px Figtree");
     const w = window as unknown as { BudgetLabExport: {
       mountTable: (el: Element, opts: unknown) => void;
       buildTableExportSvg: (spec: unknown, rows: unknown) => SVGSVGElement;
     } };
     w.BudgetLabExport.mountTable(document.getElementById("t")!, { spec, rows, width: 600 });
-    document.body.appendChild(w.BudgetLabExport.buildTableExportSvg(spec, rows));
+    w.BudgetLabExport.mountTable(document.getElementById("m")!, { spec: mspec, rows: mrows, width: 600 });
+    for (const [id, s, r] of [["t-png", spec, rows], ["m-png", mspec, mrows]] as const) {
+      const svg = w.BudgetLabExport.buildTableExportSvg(s, r);
+      svg.id = id;
+      document.body.appendChild(svg);
+    }
     await document.fonts.ready;
-  }, { spec, rows });
+  }, { spec, rows, mspec, mrows });
 }, 60_000);
 afterAll(() => closeBrowser(browser), CLOSE_HOOK_TIMEOUT_MS);
 
@@ -111,15 +121,93 @@ describe.skipIf(!HAS_BROWSER)("live notes key in Chromium", () => {
     expect(r.lastBottom).toBeLessThanOrEqual(r.noteTop);
   });
 
-  it("the PNG sets the text the same distance right of the key column as live", async () => {
-    const r = await page.evaluate(() => {
-      const card = document.querySelector("#t .tbl-table-key")!.getBoundingClientRect();
-      const liveX = document.querySelector("#t .tbl-table-key-text")!.getBoundingClientRect().left - card.left;
-      const g = document.querySelector("body > svg g.tbl-table-key")!;
-      const first = g.firstElementChild!.getBoundingClientRect().left;
-      const pngX = g.querySelector("text.tbl-table-key-text")!.getBoundingClientRect().left - first;
-      return { liveX, pngX };
+  /** Per key in `root` (live `.tbl-table-key` or PNG `g.tbl-table-key`): each sample's centre x,
+   *  each text's left x, and each sample's and its text's vertical centre. */
+  const geometry = (root: string) => page.evaluate((root) => {
+    const key = document.querySelector(root.endsWith("-png") ? `${root} g.tbl-table-key` : `${root} .tbl-table-key`)!;
+    const isSvg = key instanceof SVGElement;
+    const anchorX = (e: SVGTextElement) => new DOMPoint(Number(e.getAttribute("x")), 0).matrixTransform(e.getScreenCTM()!).x;
+    const samples = Array.from(key.querySelectorAll(isSvg
+      ? ".tbl-table-key-mark, .tbl-table-key-style, rect.tbl-table-key-swatch" : ".tbl-table-key-sample"));
+    // A live sample's box is its content's (a swatch sample: the swatch).
+    const box = (e: Element) => (e.querySelector(".tbl-table-key-swatch") ?? e).getBoundingClientRect();
+    const texts = Array.from(key.querySelectorAll(isSvg ? "text.tbl-table-key-text" : ".tbl-table-key-text"));
+    return {
+      count: document.querySelectorAll(`${root} .tbl-table-key`).length,
+      // A PNG text's position is its anchor point (x), in page px: its box is the glyphs' ink, which
+      // takes in an italic's overhang or a letter's side bearing, where a live box is the advance.
+      centres: samples.map((e) => {
+        if (e instanceof SVGTextElement) return anchorX(e);
+        const r = box(e);
+        return r.left + r.width / 2;
+      }),
+      textXs: texts.map((e) => (e instanceof SVGTextElement ? anchorX(e) : e.getBoundingClientRect().left)),
+      sampleMids: samples.map((e) => { const r = box(e); return r.top + r.height / 2; }),
+      textTops: texts.map((e) => e.getBoundingClientRect().top),
+      textBottoms: texts.map((e) => e.getBoundingClientRect().bottom),
+    };
+  }, root);
+
+  for (const root of ["#t", "#m", "#t-png", "#m-png"]) {
+    it(`${root}: one key; every sample on one centre line, every text at one left edge`, async () => {
+      const g = await geometry(root);
+      expect(g.count).toBe(1);
+      expect(g.centres.length).toBe(4);
+      for (const c of g.centres) expect(Math.abs(c - g.centres[0]!)).toBeLessThanOrEqual(0.5);
+      for (const x of g.textXs) expect(Math.abs(x - g.textXs[0]!)).toBeLessThanOrEqual(0.5);
+      // A visible gap between the key column and the texts: KEY_GAP past the column's half-width.
+      expect(g.textXs[0]! - g.centres[0]!).toBeGreaterThanOrEqual(12 + 10 - 0.5);
     });
-    expect(Math.abs(r.liveX - r.pngX)).toBeLessThan(1);
+  }
+
+  it("live, the two-pane key lists every entry in key order, under the last pane", async () => {
+    const r = await page.evaluate(() => {
+      const key = document.querySelector("#m .tbl-table-key")!;
+      const panes = document.querySelectorAll("#m .tbl-pane");
+      return {
+        texts: Array.from(key.querySelectorAll(".tbl-table-key-text")).map((e) => e.textContent),
+        below: key.getBoundingClientRect().top >= panes[panes.length - 1]!.getBoundingClientRect().bottom,
+      };
+    });
+    expect(r.texts).toEqual(spec.key!.map((e) => e.text));
+    expect(r.below).toBe(true);
+  });
+
+  it("the PNG sets the text the same distance right of the samples' centre line as live", async () => {
+    for (const id of ["t", "m"]) {
+      const live = await geometry(`#${id}`);
+      const png = await geometry(`#${id}-png`);
+      expect(Math.abs((live.textXs[0]! - live.centres[0]!) - (png.textXs[0]! - png.centres[0]!))).toBeLessThan(1);
+    }
+  });
+
+  it("rows are evenly spaced, live and in the PNG, the same pitch", async () => {
+    const pitch = async (root: string) => {
+      const g = await geometry(root);
+      // The first three entries are one line each; the fourth wraps.
+      return [g.textTops[1]! - g.textTops[0]!, g.textTops[2]! - g.textTops[1]!];
+    };
+    const live = await pitch("#t");
+    const png = await pitch("#t-png");
+    expect(Math.abs(live[0]! - live[1]!)).toBeLessThan(0.5);
+    expect(Math.abs(png[0]! - png[1]!)).toBeLessThan(0.5);
+    expect(Math.abs(live[0]! - png[0]!)).toBeLessThan(0.5);
+  });
+
+  it("each sample sits on its entry's lines as live, a wrapped entry's on their middle", async () => {
+    for (const id of ["t", "m"]) {
+      const live = await geometry(`#${id}`);
+      const png = await geometry(`#${id}-png`);
+      // Live, one text box per entry; in the PNG one <text> per line, the fourth entry's wrapping.
+      expect(live.textTops.length).toBe(4);
+      expect(png.textTops.length).toBeGreaterThan(4);
+      const liveMid = (i: number) => (live.textTops[i]! + live.textBottoms[i]!) / 2;
+      const pngMid = (i: number) => (i < 3
+        ? (png.textTops[i]! + png.textBottoms[i]!) / 2
+        : (png.textTops[3]! + png.textBottoms[png.textBottoms.length - 1]!) / 2);
+      for (let i = 0; i < 4; i++) {
+        expect(Math.abs((live.sampleMids[i]! - liveMid(i)) - (png.sampleMids[i]! - pngMid(i)))).toBeLessThan(1);
+      }
+    }
   });
 });

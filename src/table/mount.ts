@@ -981,26 +981,28 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     const scroll = doc.createElement("div");
     scroll.className = "figure-canvas-scroll";
     paneEl.appendChild(scroll);
-    // The pane's own footnote list, under its table and outside its horizontal scroll, after the
-    // notes key its own cells carry.
+    // The pane's own footnote list, under its table and outside its horizontal scroll.
     const own = fnLists.perPane.get(pane.value);
-    const key = spec.key?.length ? keyEntriesDrawn(spec, modelCells(buildTableModel(spec, pane.rows))) : [];
-    if (own || key.length > 0) {
+    if (own) {
       const block = doc.createElement("div");
       block.className = "tbl-table-footnotes tbl-pane-footnotes";
-      fillFootnoteListHtml(block, own ?? [], doc, panePrefix(i));
-      fillNotesKeyHtml(block, key, doc);
+      fillFootnoteListHtml(block, own, doc, panePrefix(i));
       paneEl.appendChild(block);
     }
     card.appendChild(paneEl);
     return scroll;
   });
 
-  // Figure-level footnote list (the flat entries), placed after the panes, before the source line.
-  if (fnLists.figure.length > 0) {
+  // Figure-level footnote list (the flat entries), placed after the panes, before the source line,
+  // after the table's one notes key: the entries any pane's cells carry (before any collapse).
+  const key = spec.key?.length
+    ? keyEntriesDrawn(spec, panes.flatMap((p) => modelCells(buildTableModel(spec, p.rows))))
+    : [];
+  if (fnLists.figure.length > 0 || key.length > 0) {
     const fnBlock = doc.createElement("div");
     fnBlock.className = "tbl-table-footnotes";
     fillFootnoteListHtml(fnBlock, fnLists.figure, doc, prefix);
+    fillNotesKeyHtml(fnBlock, key, doc);
     card.appendChild(fnBlock);
   }
 

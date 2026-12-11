@@ -8,11 +8,18 @@ import { CELL_FILLS } from "./cell-styles";
 /** The figure a style entry's sample sets in its style. */
 export const KEY_SAMPLE_TEXT = "123";
 /** A fill entry's swatch: a square this many px a side, its bottom edge `KEY_SWATCH_DROP` px below
- *  the line's baseline (live: `vertical-align: -2px`). */
+ *  the line's baseline (live: `vertical-align: -2px`), which centres it on the figures' height. */
 export const KEY_SWATCH = 12;
 export const KEY_SWATCH_DROP = 2;
-/** Gap (px) between the key column (the widest sample) and the entries' text. */
-export const KEY_GAP = 6;
+/** The key is a two-column grid. The key column is as wide as the widest sample, and never narrower
+ *  than KEY_COLUMN_MIN px; every sample is centred in it. */
+export const KEY_COLUMN_MIN = 24;
+/** Gap (px) between the key column and the entries' text, which share one left edge. */
+export const KEY_GAP = 10;
+/** Line height (px) of the key's text, live and in the PNG (the PNG's footnote line). */
+export const KEY_LINE = 16;
+/** Extra space (px) between one entry and the next. */
+export const KEY_ROW_GAP = 4;
 
 type CellFill = keyof typeof CELL_FILLS;
 const isFill = (s: CellStyle): s is CellFill => s.startsWith("fill-");
@@ -38,6 +45,18 @@ export function keySampleWidth(entry: KeyEntry, measure: (s: string) => number):
   return isFill(entry.style) ? KEY_SWATCH : measure(KEY_SAMPLE_TEXT);
 }
 
+/** The key column's width: the widest sample (keySampleWidth), at least KEY_COLUMN_MIN. */
+export function keyColumnWidth(entries: readonly KeyEntry[], measure: (s: string) => number): number {
+  return Math.max(KEY_COLUMN_MIN, ...entries.map((e) => keySampleWidth(e, measure)));
+}
+
+/** The key's height (px) from its first line's top to its last line's bottom: KEY_LINE per drawn
+ *  line, plus KEY_ROW_GAP between entries (a line carrying `entry` starts one). */
+export function keyListHeight(lines: ReadonlyArray<{ entry?: KeyEntry }>): number {
+  const entries = lines.filter((l) => l.entry != null).length;
+  return lines.length * KEY_LINE + Math.max(0, entries - 1) * KEY_ROW_GAP;
+}
+
 /** Every value cell of a model's body rows, in draw order. */
 export function modelCells(model: TableModel): Cell[] {
   return model.body.flatMap((b) => (b.kind === "row" ? b.row.cells : []));
@@ -45,7 +64,8 @@ export function modelCells(model: TableModel): Cell[] {
 
 /** The `key` entries a table draws, in spec order: a mark entry when one of `cells` displays exactly
  *  that mark (its text after figure_marks handling, without its footnote marker), a style entry when
- *  one of `cells` carries that style. Empty without `key`. Called per pane on a multi-pane table. */
+ *  one of `cells` carries that style. Empty without `key`. A multi-pane table passes every pane's
+ *  cells (each pane's model before any collapse) and draws one key, under the last pane. */
 export function keyEntriesDrawn(spec: TableSpec, cells: Cell[]): KeyEntry[] {
   const key = spec.key;
   if (key == null || key.length === 0) return [];

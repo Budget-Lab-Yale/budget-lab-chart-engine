@@ -18,7 +18,7 @@ import { TOKENS_CSS } from "../theme/tokens";
 import { ICON_BOX } from "../engine/icon";
 import { CROSSHAIR_HIT_CLASSES } from "../engine/hover-classes";
 import { CELL_FILLS, CELL_SIGN_ON_FILL, CELL_UNDERLINE } from "../table/cell-styles";
-import { KEY_GAP, KEY_SWATCH, KEY_SWATCH_DROP } from "../table/notes-key";
+import { KEY_COLUMN_MIN, KEY_GAP, KEY_LINE, KEY_ROW_GAP, KEY_SWATCH, KEY_SWATCH_DROP } from "../table/notes-key";
 
 /** The click-to-select cursor rule's targets: the marks plus every hover overlay, from the one
  *  list crosshair.ts appends (a hand-kept list here had dropped two of the four). */
@@ -1432,18 +1432,22 @@ td.is-neg {
 }
 
 /* ---- Notes key (key) ---- */
-/* First in a footnote block (render-html.ts fillNotesKeyHtml): per entry its sample, in a column as
-   wide as the widest, then its text in the list's type and ink. The PNG draws the same lines
+/* First in a footnote block (render-html.ts fillNotesKeyHtml), one per table: a two-column grid,
+   per entry its sample centred in a key column as wide as the widest sample (at least
+   KEY_COLUMN_MIN), then its text in the list's type and ink, every text at one left edge. Rows are
+   KEY_ROW_GAP apart and each sample is centred on its row. The PNG draws the same geometry
    (render-svg.ts renderKeyLinesSvg): a mark in body ink, a style's "123" in that style, a fill's
    swatch. */
 .tbl-table-key {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(${KEY_COLUMN_MIN}px, max-content) minmax(0, 1fr);
   column-gap: ${KEY_GAP}px;
-  align-items: baseline;
+  row-gap: ${KEY_ROW_GAP}px;
+  align-items: center;
+  line-height: ${KEY_LINE}px;
 }
 .tbl-table-key:not(:last-child) { margin-bottom: 8px; }
-.tbl-table-key-sample { color: var(--tbl-text-body); }
+.tbl-table-key-sample { justify-self: center; color: var(--tbl-text-body); }
 .tbl-table-key-sample.is-cell-italic { font-style: italic; }
 .tbl-table-key-sample.is-cell-underline > .tbl-table-cell-underline {
   text-decoration-line: underline;

@@ -34,7 +34,7 @@ import { TBL } from "../engine/theme";
 import { tokens } from "../theme/tokens";
 import { hasMath, hasBreak, renderRichSvgText, richToPlain, richWidth, splitBreaks } from "./richtext";
 import { CELL_UNDERLINE, cellFillOf, cellSignOnFill } from "./cell-styles";
-import { KEY_GAP, KEY_SAMPLE_TEXT, KEY_SWATCH, KEY_SWATCH_DROP, keyFillOf } from "./notes-key";
+import { KEY_GAP, KEY_LINE, KEY_ROW_GAP, KEY_SAMPLE_TEXT, KEY_SWATCH, KEY_SWATCH_DROP, keyFillOf } from "./notes-key";
 import { ownValue } from "../spec/own-key";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -201,46 +201,58 @@ export function renderFootnoteLinesSvg(
   });
 }
 
-/** The notes key as SVG, at the footnote list's type: per line, an entry's sample in the key column
- *  (a mark in body ink, a style's "123" in that style, a fill's swatch), then the text in the list's
- *  ink at `x` plus the key column and KEY_GAP; the first baseline at `firstBaselineY`, `lineHeight`
- *  apart. Shared by the single-pane table body and the multi-pane export, as the live list
- *  (fillNotesKeyHtml) draws it. */
+/** The notes key as SVG, at the footnote list's type, as the live grid (fillNotesKeyHtml) draws
+ *  it: a key column `key.columnWidth` wide at `x` holding each entry's sample centred in it (a mark
+ *  in body ink, a style's "123" in that style, a fill's swatch), then the text in the list's ink at
+ *  one left edge KEY_GAP right of the column. The first baseline at `firstBaselineY`, lines KEY_LINE
+ *  apart and entries KEY_ROW_GAP further apart; a wrapped entry's sample is centred on its lines.
+ *  Shared by the single-pane table body and the multi-pane export. */
 export function renderKeyLinesSvg(
   doc: Document,
   key: KeyList,
-  opts: { x: number; firstBaselineY: number; lineHeight: number; measure: Measure },
+  opts: { x: number; firstBaselineY: number; measure: Measure },
 ): SVGElement[] {
   const { el, drawText } = svgTextKit(doc, opts.measure);
   const o: TextOpts = { anchor: "start", weight: FOOTNOTE_LIST_WEIGHT, fill: TBL.color.muted, size: NOTE_FONT };
-  const textX = opts.x + key.sampleWidth + KEY_GAP;
+  const cx = opts.x + key.columnWidth / 2;
+  const textX = opts.x + key.columnWidth + KEY_GAP;
+  // Each line's baseline: KEY_LINE per line before it, KEY_ROW_GAP per entry started before it.
+  const ys: number[] = [];
+  let y = opts.firstBaselineY - KEY_LINE;
+  key.lines.forEach((ln, i) => {
+    y += KEY_LINE + (ln.entry != null && i > 0 ? KEY_ROW_GAP : 0);
+    ys.push(y);
+  });
   return key.lines.flatMap((ln, i) => {
-    const y = opts.firstBaselineY + i * opts.lineHeight;
     const out: SVGElement[] = [];
     const e = ln.entry;
     if (e != null) {
+      // The entry's lines run to the next entry's first line; its sample sits on their middle.
+      let n = 1;
+      while (i + n < key.lines.length && key.lines[i + n]!.entry == null) n++;
+      const sy = ys[i]! + ((n - 1) * KEY_LINE) / 2;
       const fill = keyFillOf(e);
       if (fill != null) {
         out.push(el("rect", {
-          class: "tbl-table-key-swatch", x: opts.x, y: y + KEY_SWATCH_DROP - KEY_SWATCH, width: KEY_SWATCH, height: KEY_SWATCH, fill,
+          class: "tbl-table-key-swatch", x: cx - KEY_SWATCH / 2, y: sy + KEY_SWATCH_DROP - KEY_SWATCH, width: KEY_SWATCH, height: KEY_SWATCH, fill,
         }));
       } else if ("mark" in e) {
-        out.push(drawText(opts.x, y, e.mark, { ...o, fill: TBL.color.text, cls: "tbl-table-key-mark" }));
+        out.push(drawText(cx, sy, e.mark, { ...o, anchor: "middle", fill: TBL.color.text, cls: "tbl-table-key-mark" }));
       } else {
-        out.push(drawText(opts.x, y, KEY_SAMPLE_TEXT, {
-          ...o, fill: TBL.color.text, cls: "tbl-table-key-style", ...(e.style === "italic" ? { italic: true } : {}),
+        out.push(drawText(cx, sy, KEY_SAMPLE_TEXT, {
+          ...o, anchor: "middle", fill: TBL.color.text, cls: "tbl-table-key-style", ...(e.style === "italic" ? { italic: true } : {}),
         }));
         if (e.style === "underline") {
-          const ly = y + CELL_UNDERLINE.offset + CELL_UNDERLINE.thickness / 2;
+          const ly = sy + CELL_UNDERLINE.offset + CELL_UNDERLINE.thickness / 2;
           const w = opts.measure(KEY_SAMPLE_TEXT, NOTE_FONT, o.weight);
           out.push(el("line", {
-            class: "tbl-table-key-underline", x1: opts.x, y1: ly, x2: opts.x + w, y2: ly,
+            class: "tbl-table-key-underline", x1: cx - w / 2, y1: ly, x2: cx + w / 2, y2: ly,
             stroke: TBL.color.text, "stroke-width": CELL_UNDERLINE.thickness,
           }));
         }
       }
     }
-    if (ln.text) out.push(drawText(textX, y, ln.text, { ...o, cls: "tbl-table-key-text" }));
+    if (ln.text) out.push(drawText(textX, ys[i]!, ln.text, { ...o, cls: "tbl-table-key-text" }));
     return out;
   });
 }
@@ -745,7 +757,7 @@ export function renderTableSvg(
     const keyTop = layout.totalHeight - layout.footnotesHeight - layout.key.height;
     const kg = el("g", { class: "tbl-table-key" });
     for (const t of renderKeyLinesSvg(doc, layout.key, {
-      x: PAD_X, firstBaselineY: keyTop + FOOTNOTE_TOP_GAP + NOTE_FONT, lineHeight: FOOTNOTE_LINE_HEIGHT, measure,
+      x: PAD_X, firstBaselineY: keyTop + FOOTNOTE_TOP_GAP + NOTE_FONT, measure,
     })) kg.appendChild(t);
     svg.appendChild(kg);
   }

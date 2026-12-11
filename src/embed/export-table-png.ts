@@ -13,7 +13,7 @@ import { renderTableSvg, renderFootnoteLinesSvg, renderKeyLinesSvg } from "../ta
 import { makeMeasureText } from "../table/measure.js";
 import { layoutPanes, splitPanes } from "../table/panes.js";
 import { paneFootnoteLists, type FootnoteEntry } from "../table/pane-footnotes.js";
-import { keyEntriesDrawn, modelCells } from "../table/notes-key.js";
+import { keyEntriesDrawn, keyListHeight, modelCells } from "../table/notes-key.js";
 import { noteBreakLines, richWidth, hasMath, renderRichSvgText } from "../table/richtext.js";
 import {
   W,
@@ -204,8 +204,8 @@ function exportLayout(
 /**
  * Multi-pane export: one sub-table per pane, stacked vertically, each under its subheading. All
  * panes are stretched to a shared width, at least the frame's content width, so their left/right
- * edges align. Each pane lists its own footnotes under it, and the flat ones list once below the
- * panes, above the source line (paneFootnoteLists, as the live figure).
+ * edges align. Each pane lists its own footnotes under it; the table's one notes key, then the flat
+ * footnotes, list once below the panes, above the source line (paneFootnoteLists, as the live figure).
  */
 function buildMultiPaneExportSvg(
   spec: TableSpec,
@@ -259,22 +259,22 @@ function buildMultiPaneExportSvg(
     cursor += FN_TOP_GAP + lines.length * FN_LINE;
   };
 
-  // A pane's notes key at the cursor, above its footnotes and laid out as they are: keyEntriesDrawn
-  // over the pane's rows before any collapse, as the live pane's key.
-  const paneKeyCells = new Map(spec.key?.length
-    ? splitPanes(spec, rows).map((p) => [p.value, modelCells(buildTableModel(spec, p.rows))] as const)
-    : []);
-  const drawKey = (value: string): void => {
-    const entries = keyEntriesDrawn(spec, paneKeyCells.get(value) ?? []);
+  // The table's one notes key at the cursor, under the last pane and above the figure-level
+  // footnotes, laid out as they are: keyEntriesDrawn over every pane's rows before any collapse, as
+  // the live key.
+  const drawKey = (): void => {
+    const entries = spec.key?.length
+      ? keyEntriesDrawn(spec, splitPanes(spec, rows).flatMap((p) => modelCells(buildTableModel(spec, p.rows))))
+      : [];
     if (entries.length === 0) return;
     const key = keyListLines(entries, (s) => richWidth(s, FN_FONT, FOOTNOTE_LIST_WEIGHT, measureText), width - MARGIN * 2);
     const g = document.createElementNS(SVG_NS, "g");
     g.setAttribute("class", "tbl-table-key");
     for (const t of renderKeyLinesSvg(document, key, {
-      x: MARGIN, firstBaselineY: cursor + FN_TOP_GAP + FN_LINE, lineHeight: FN_LINE, measure: measureText,
+      x: MARGIN, firstBaselineY: cursor + FN_TOP_GAP + FN_LINE, measure: measureText,
     })) g.appendChild(t);
     root.appendChild(g);
-    cursor += FN_TOP_GAP + key.lines.length * FN_LINE;
+    cursor += FN_TOP_GAP + keyListHeight(key.lines);
   };
 
   // A pane's subtitle under its title (or in the title's place when the title is ""), each wrapped
@@ -312,11 +312,11 @@ function buildMultiPaneExportSvg(
     bodySvg.setAttribute("height", String(layout.totalHeight));
     root.appendChild(bodySvg);
     cursor += layout.totalHeight;
-    drawKey(value);
     const own = fnLists.perPane.get(value);
     if (own) drawFootnotes(own, "tbl-pane-footnotes");
   });
 
+  drawKey();
   if (fnLists.figure.length) drawFootnotes(fnLists.figure, "tbl-figure-footnotes");
 
   const by = cursor;

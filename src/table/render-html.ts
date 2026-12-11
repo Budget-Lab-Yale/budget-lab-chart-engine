@@ -79,8 +79,10 @@ export function fillFootnoteListHtml(
 }
 
 /** Put the notes key first in a footnote block (after fillFootnoteListHtml, which empties it): a
- *  `div.tbl-table-key` holding, per entry, its sample (`span.tbl-table-key-sample`: a mark, a style's
- *  "123" with the cell's style class, or a fill's swatch) then its text (`span.tbl-table-key-text`).
+ *  `div.tbl-table-key`, a two-column grid (styles.ts), holding per entry its sample
+ *  (`span.tbl-table-key-sample`, centred in the key column: a mark, a style's "123" with the cell's
+ *  style class, or a fill's swatch) then its text (`span.tbl-table-key-text`). One per table: a
+ *  multi-pane table's goes in the figure-level block, under the last pane.
  *  A style or fill sample is read as its name ("Italic", "Light red fill"). Nothing for no entries.
  *  The PNG draws the same lines with renderKeyLinesSvg. */
 export function fillNotesKeyHtml(block: HTMLElement, entries: readonly KeyEntry[], doc: Document): void {
