@@ -329,6 +329,10 @@ export function applyMinPlotHeight(height: number, marginTop: number, marginBott
  *  bar y-extent pre-pass) → x-adapter/xOpts → markBuilder → assemblePlot. No legend or
  *  RenderResult assembly — that stays in renderChart. `classNameSuffix` is threaded into
  *  assemblePlot for unique-but-deterministic clip-path ids per pane (absent → "tblchart"). */
+/** renderPane's (and so renderChart's and renderFigure's) error for a `statemap` spec. */
+export const STATEMAP_NOT_A_PANE =
+  'chartType "statemap" is drawn by renderStatemap (or mountChart and buildExportSvg), not renderChart or renderFigure';
+
 export function renderPane(
   spec: ChartSpec,
   rows: TidyRow[],
@@ -336,6 +340,9 @@ export function renderPane(
   classNameSuffix?: string,
 ): PaneResult {
   spec = normalizeSpec(spec);
+  // A state map is no pane: it has no axes, and draws through renderStatemap (marks/statemap.ts),
+  // which mountChart and buildExportSvg call for it.
+  if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const xType = spec.xAxisType;
   if (!xType) throw new Error("No xAxisType.");
   const cols = resolveColumns(spec, rows);

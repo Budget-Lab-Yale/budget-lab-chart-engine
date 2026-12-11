@@ -96,7 +96,7 @@ export function formatValue(v: number, affixes: ValueAffixes, decimals = 2, grou
  *  only a value of a million or more (by its raw size, before rounding): that one reads in words
  *  (number-words.ts) at `tooltip_decimals`, which group their own digits and take no waterfall
  *  precision. Anything smaller prints exactly as it would without the field. */
-function hoverValueFormat(spec: ChartSpec, affixes: ValueAffixes, decimals = spec.tooltip_decimals): (v: number) => string {
+export function hoverValueFormat(spec: ChartSpec, affixes: ValueAffixes, decimals = spec.tooltip_decimals): (v: number) => string {
   const group = spec.thousands_separator === true;
   const plain = (v: number): string => formatValue(v, affixes, decimals, group);
   if (spec.tooltip_value_words !== true) return plain;

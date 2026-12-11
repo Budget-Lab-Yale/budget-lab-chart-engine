@@ -662,7 +662,7 @@ describe("the onHover kind the hovered pane reports, at defaults", () => {
         const last = seen.filter((c): c is HoverCtx => c != null).at(-1);
         expect(last?.kind ?? null, key).toBe(ON_HOVER_KIND[key]);
         // A pane reports its own facet; a standalone chart has none to report.
-        if (last && last.kind !== "treemap") expect(last.facet, key).toBe(faceted ? "P1" : undefined);
+        if (last && last.kind !== "treemap" && last.kind !== "statemap") expect(last.facet, key).toBe(faceted ? "P1" : undefined);
       });
     }
   }

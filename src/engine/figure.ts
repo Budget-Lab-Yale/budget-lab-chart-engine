@@ -23,7 +23,7 @@ import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
-import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight } from "./pane";
+import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
 import { figureSeriesColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
@@ -871,6 +871,8 @@ export function renderFigure(
 ): FigureRenderResult {
   // Throws for a horizontal dumbbell's columns.facet (spec/facet-groups.ts).
   spec = normalizeSpec(spec);
+  // A state map has no panes (pane.ts renderPane refuses it too).
+  if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
   const mode = sm.mode ?? "shared";

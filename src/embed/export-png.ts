@@ -14,6 +14,8 @@ import type { FigureRenderResult, LegendItem } from "../engine/index.js";
 import { horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../engine/figure.js";
 import { timelineHeight, timelineExportFrame } from "../engine/marks/timeline.js";
 import { treemapHeight } from "../engine/marks/treemap.js";
+import { drawStatemap, NO_DATA_LABEL } from "../engine/marks/statemap.js";
+import { scaleLegendSvg } from "../engine/scale-legend.js";
 import { resolveAccentColor } from "../engine/palette.js";
 import { SHAPE_LEGEND_COLOR } from "../engine/theme.js";
 import type { SeriesHatch } from "../engine/hatch.js";
@@ -646,6 +648,8 @@ export function buildExportSvg(
   const FW = frame?.width ?? W;
   const FH = frame?.height ?? H;
   const FIW = FW - MARGIN * 2;
+  // A state map has no x axis (no `xAxisType`), legend rows or plot: its own layout.
+  if (spec.chartType === "statemap") return buildStatemapExportSvg(spec, rows, exportSelections(opts), opts.hooks, FW, frame);
   // After normalizeSpec, so horizontal panes, whose `small_multiples` may be omitted, are a figure.
   const isFigure = spec.small_multiples != null;
   const hpanes = horizontalPanes(spec);
@@ -1119,6 +1123,54 @@ export function buildExportSvg(
   }
   composeBottomChrome(document, root, by, { note, source, width: frameW });
 
+  return root;
+}
+
+/** A state map's export: the title, logo and subtitle, the colour-scale legend where a chart's top
+ *  legend sits, the map at the frame's inner width (its tiles at most 40px, centred), then the note
+ *  and source. The frame's height is the content's, as a treemap's is. The map and legend are drawn
+ *  from the rows the selections keep, as the live card draws them. */
+function buildStatemapExportSvg(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  selections: Record<string, string> | undefined,
+  hooks: RenderHooks | undefined,
+  FW: number,
+  frame: ExportFrame | undefined,
+): SVGSVGElement {
+  const innerW = FW - MARGIN * 2;
+  const title = spec.title ? resolveTitleText(spec, selections) : "";
+  const note = spec.note ?? "";
+  const source = spec.source ?? "";
+  const { root, bgRect } = createExportRoot(document, FW, H);
+  const logoRow = frame != null && !titleFitsBesideLogo(title, FW);
+  let cursor = composeTopChrome(document, root, { title, subtitle: spec.subtitle ?? "", width: FW, logoRow, topPad: frame?.logoTop });
+
+  const drawnRows = filterRowsBySelections(spec, rows, selections ?? {});
+  const { svg, model } = drawStatemap(spec, drawnRows, { width: innerW, medium: "svg", hooks, phase: "export" });
+  // Its first row's baseline where a chart's top legend puts its first (drawLegend), and the map
+  // the same distance below its last row as a chart's plot sits below its legend.
+  if (spec.legend !== false) {
+    const legend = scaleLegendSvg(model.scale, model.legendFormat, {
+      maxWidth: innerW, ...(model.hasNoData ? { noData: NO_DATA_LABEL } : {}),
+    });
+    const LEGEND_BASELINE = 14;
+    const legendTop = cursor + 26 - LEGEND_BASELINE;
+    legend.setAttribute("transform", `translate(${MARGIN},${legendTop})`);
+    root.appendChild(legend);
+    cursor = legendTop + Number(legend.getAttribute("data-height")) - 6;
+  }
+
+  const chartTop = cursor + 14;
+  const mapH = Number(svg.getAttribute("height"));
+  svg.setAttribute("x", String(MARGIN));
+  svg.setAttribute("y", String(chartTop));
+  root.appendChild(svg);
+
+  const height = Math.round(chartTop + mapH + bottomChromeHeight({ note, source, width: FW }));
+  root.setAttribute("height", String(height));
+  bgRect.setAttribute("height", String(height));
+  composeBottomChrome(document, root, chartTop + mapH, { note, source, width: FW });
   return root;
 }
 

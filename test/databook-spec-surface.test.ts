@@ -49,7 +49,7 @@ const LINE: ChartSpec = {
       default: "real",
       column: "units",
       options: [
-        { id: "nominal", label: "Nominal dollars", patch: { subtitle: "Nominal", value_prefix: "$", value_suffix: "B", note: "Nominal.", value_format: { decimals: 1 }, color_scale: { type: "diverging", hues: ["red", "blue"] } } },
+        { id: "nominal", label: "Nominal dollars", patch: { subtitle: "Nominal", value_prefix: "$", value_suffix: "B", note: "Nominal.", value_format: { decimals: 1 } } },
         { id: "real", label: "Real dollars", column_value: "real" },
       ],
     },

@@ -15,6 +15,7 @@ import { changesRows, createCardShell } from "./live/card-shell.js";
 import { createChartBody } from "./live/chart-body.js";
 import { createGridBody } from "./live/grid-body.js";
 import { mountHorizontalPanes } from "./live/hpanes-controller.js";
+import { createStatemapBody } from "./live/statemap-body.js";
 import { horizontalPanes } from "../spec/facet-groups.js";
 
 // Moved to live/hover-options.ts with the rest of the hover option building; re-exported so
@@ -37,7 +38,7 @@ export { computeChartHeight } from "./live/chart-body.js";
  *  returns the centre of its band, the first section's row where a category repeats across
  *  sections. Coordinates are those of the finished svg, section gaps included. A value outside the
  *  axis domain (past a pinned `xAxisPolicy` bound included), a category not drawn or a string that
- *  does not parse returns null. A timeline or treemap has no plot scales: all three are null.
+ *  does not parse returns null. A timeline, treemap or state map has no plot scales: all three are null.
  *  Read once, from the svg this context reports: the converters keep returning that svg's
  *  coordinates after a redraw replaces it or the teardown runs.
  *
@@ -137,8 +138,8 @@ export interface MountOptions {
    *  figure: every pane alike), so a title that wraps takes its space from the plot. The plot area
    *  is never drawn shorter than CARD_HEIGHT_MIN_PLOT: past that the card exceeds the target.
    *  Beside a right legend taller than the chart, the chart is drawn no shorter than the legend.
-   *  Wins over the spec's `min_plot_height`. Ignored by `timeline` and `treemap`, which size to their
-   *  content. Must be a finite number above 0, and throws at mount alongside `height`. The PNG export
+   *  Wins over the spec's `min_plot_height`. Ignored by `timeline`, `treemap` and `statemap`, which size
+   *  to their content. Must be a finite number above 0, and throws at mount alongside `height`. The PNG export
    *  keeps its own frame. */
   cardHeight?: number;
 }
@@ -165,7 +166,7 @@ export interface SetHoverOptions {
  *  and shows no card unless `opts.card`. A target that resolves nothing (outside the axis domain,
  *  past a pinned x bound, a category not drawn, a value that does not parse) clears any earlier one
  *  and draws nothing. `null` is `clearHover()`. On a chart with no crosshair or band hover (timeline,
- *  scatter, treemap) both are no-ops, as they are once the teardown has run. A redraw (a resize, a
+ *  scatter, treemap, statemap) both are no-ops, as they are once the teardown has run. A redraw (a resize, a
  *  reselect, a restack) clears it without `onHover`, as it ends a pointer hover; the next `setHover`
  *  drives the new svg. The pointer still hovers as before, and takes over from it.
  *
@@ -194,6 +195,8 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
   const unique = normalizeSpec(opts.spec);
   if (unique !== opts.spec) opts = { ...opts, spec: unique };
   const cardHeight = resolveCardHeight(opts);
+  // A state map has no x axis (no `xAxisType`) and draws its own body (live/statemap-body.ts).
+  if (opts.spec.chartType === "statemap") return mountStatemap(container, opts);
   // Horizontal panes draw their pane grid while the card is wide enough for it, and one chart in its
   // place below that (live/hpanes-controller.ts).
   if (horizontalPanes(opts.spec)) return mountHorizontalPanes(container, opts, cardHeight);
@@ -294,6 +297,48 @@ export function mountChart(container: HTMLElement, opts: MountOptions): ChartHan
     setHover: (target: number | string | null, o?: SetHoverOptions) => { body.setHover(target, o); },
     clearHover: () => { body.clearHover(); },
   });
+}
+
+/** Mount a state map: the card shell around the map's body (live/statemap-body.ts). A selector or
+ *  control change redraws it at the same width (phase "reselect"), with a new body when the view
+ *  state moves the spec or rows drawn. `cardHeight` does not apply: the map's height follows its
+ *  width. */
+function mountStatemap(container: HTMLElement, opts: MountOptions): ChartHandle {
+  const shell = createCardShell(container, opts, "figure-card chart-statemap");
+  const { card, life } = shell;
+  let drawnOpts = shell.viewOpts();
+  let body = createStatemapBody(shell, drawnOpts);
+  body.attach();
+  let lastWidth = card.clientWidth || opts.width || 720;
+  body.draw(lastWidth, "mount");
+
+  const redraw = (): void => {
+    if (life.disposed) return;
+    life.invalidate();
+    const next = shell.viewOpts();
+    if (next.spec !== drawnOpts.spec || next.rows !== drawnOpts.rows) {
+      body.detach();
+      body.teardown();
+      drawnOpts = next;
+      body = createStatemapBody(shell, next);
+      body.attach();
+    }
+    body.draw(card.clientWidth || lastWidth, "reselect");
+  };
+  shell.onSelectorChange = redraw;
+  shell.onViewChange = redraw;
+  shell.observeWidth((w) => {
+    lastWidth = w;
+    body.draw(w, "resize");
+  });
+
+  const teardown = (): void => {
+    life.dispose();
+    shell.stopObserving();
+    body.teardown();
+    shell.closeTitleSelectors();
+  };
+  return Object.assign(teardown, { setHover: () => {}, clearHover: () => {} });
 }
 
 /** Mount a small-multiples figure: the card shell around a pane grid (live/grid-body.ts). */

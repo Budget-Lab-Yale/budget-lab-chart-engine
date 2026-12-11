@@ -49,8 +49,10 @@ const MINIMAL: Record<string, Record<string, unknown>> = {
 const minimal = (chartType: string, extra: object = {}): Record<string, unknown> => ({
   chartType, title: "T", data: "d.csv", ...MINIMAL[chartType], ...extra,
 });
-/** Timeline and treemap reject shape_order outright; every other chart type accepts it. */
-const SHAPE_TYPES = Object.keys(MINIMAL).filter((t) => t !== "timeline" && t !== "treemap");
+/** Timeline, treemap and statemap reject shape_order outright; every other chart type accepts it. */
+const SHAPE_TYPES = Object.keys(MINIMAL).filter((t) => t !== "timeline" && t !== "treemap" && t !== "statemap");
+/** A statemap rejects series_order outright (it has no series); every other chart type accepts it. */
+const SERIES_TYPES = Object.keys(MINIMAL).filter((t) => t !== "statemap");
 
 describe("validation rejects a repeated series_order or shape_order entry", () => {
   it("covers every chart type the schema knows", () => {
@@ -58,7 +60,7 @@ describe("validation rejects a repeated series_order or shape_order entry", () =
     expect(Object.keys(MINIMAL).sort()).toEqual([...types].sort());
   });
 
-  for (const chartType of Object.keys(MINIMAL)) {
+  for (const chartType of SERIES_TYPES) {
     it(`${chartType}: series_order`, () => {
       // Control: the same list without the repeat validates.
       expect(validateSpec(minimal(chartType, { series_order: ["M", "N"] }))).toEqual({ valid: true, errors: [] });

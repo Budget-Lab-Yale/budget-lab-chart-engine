@@ -31,7 +31,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { feature } from "topojson-client";
 import { geoPath } from "../src/engine/vendor/d3-7.9.0.esm.min.js";
-import { US_STATES } from "../src/engine/us-states.ts";
+import { US_STATES } from "../src/spec/us-states.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_PATH = resolve(ROOT, "src/engine/assets/us-states-outline.ts");

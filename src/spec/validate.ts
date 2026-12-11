@@ -41,7 +41,7 @@ import { ownValue } from "./own-key";
 import { GROUP_KEY_PATTERN } from "./series-groups";
 import { filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "./title";
 import { validateColorScale } from "./color-scale-spec";
-import { validateStatemap } from "./statemap";
+import { validateStatemap, statemapDataErrors, statemapColumns } from "./statemap";
 import { validateAnnotationToggles } from "./annotation-toggles";
 import { validateControls } from "./controls";
 import { tooltipTextColumnSpecErrors, tooltipTextColumnDataErrors } from "./hover-text";
@@ -1603,6 +1603,18 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
     const tlErrors = timelineDataErrors(spec, rows);
     if (tlErrors.length) return { valid: false, errors: tlErrors };
     return validateTimelineKeys(spec, rows);
+  }
+
+  // State map: one row per state (`map.columns`), and no x axis to parse. A filtering title
+  // selector's rules read the map's value column as the value a row draws.
+  if (spec.chartType === "statemap") {
+    const mapCols = resolveColumns({ ...spec, columns: { value: statemapColumns(spec).value } }, rows);
+    const smErrors = [
+      ...statemapDataErrors(spec, rows, columns),
+      ...tooltipTextColumnDataErrors(spec, columns),
+      ...titleSelectorDataErrors(spec, rows, mapCols, columns),
+    ];
+    return { valid: smErrors.length === 0, errors: smErrors };
   }
 
   // Treemap: one row per tile (name / value / optional group); its own row contract.
