@@ -1576,23 +1576,33 @@ braces included, prints as written. A `pick` with no `text` reads `Highest: {sta
 is blank draws none. Callouts are in the house callout style (11px, weight 600, the heading colour,
 with a white halo), each outside the map in one of its margins: left or right of it, or a row above
 or below it. A 1px leader runs from the callout's text to a dot on the state (for DC on an outline
-too small for abbreviations, to the edge of DC's own circle, with no dot). On the outline, a state labelled in the Atlantic is
-reached through that label: the leader ends just past it, with no dot, and the label's own leader
-runs on to the state. Each callout takes the margin from which its leader runs over the least of the
-map (on the tile grid, the fewest tiles, so a leader may run through the grid's empty cells): the
-one nearest its state, a side rather than the top or bottom where the two are as near. Placement
-first avoids leaders that meet, a leader through another callout's text, and on the outline a leader
-through an offshore label or its leader, and chooses another margin where that avoids one. Callouts
+too small for abbreviations, to the edge of DC's own circle, with no dot). On the outline, a state
+labelled in the Atlantic is reached through that label: the leader ends just past it, with no dot,
+and the label's own leader runs on to the state. From a row above or below the map that holds only
+where the straight line from the label to the row crosses no other Atlantic label or leader;
+otherwise the leader runs to the state itself and ends in a dot (for DC, at its circle) where that
+line is clear, and failing that ends, with no dot, just right of the column of Atlantic labels,
+level with the state's label. A callout in a row goes in the row nearer its state: above the map
+where the state's centre (its tile's centre on the tile grid) is in the map's upper half, below it
+otherwise; it takes the farther row only where that avoids a collision (below) the nearer cannot.
+Between the side margins and the rows, the callouts take the arrangement that first avoids leaders that meet or pass within a pixel
+of another callout's dot, a leader through another callout's text, and on the outline a leader
+through an Atlantic label or its leader, and then runs their leaders over the least of the map (on
+the tile grid only its tiles count, so a leader may run through the grid's empty cells). Callouts
 in a side margin stack in the order of their states' heights, each as near its state's height as it
 can be without overlapping another; a row's run left to right in the order of their states, each as
-near its state as it can be. A callout beside the map wraps at 140px, or at a fifth of the chart's
-width where that is less; one in a row wraps to an equal share of the width. Side margins narrow the
-map, which stays centred where the width allows and otherwise moves only as far as its callouts
-need; the chart is drawn taller where a side's callouts need more height than the map has, and by
-the height of a row above or below. Where a side margin would shrink the map below its readable size
-(tiles under 28px, or an outline under the 45% at which it drops its abbreviations), no callout
-takes it: the map keeps the chart's full width and each callout goes in the row above or below,
-whichever is nearer its state. A callout is never a pointer target: where its leader or dot crosses
+near its state as it can be; either order changes only where it would cross two of their leaders. A
+callout beside the map wraps at 140px, or at a fifth of the chart's width where that is less; one in
+a row wraps to an equal share of the width. Side margins narrow the map, which stays centred where
+the width allows and otherwise moves only as far as its callouts need; the chart is drawn taller
+where a side's callouts need more height than the map has, and by the height of a row above or
+below. A side margin that would shrink the map below its readable size (tiles under 28px, or an
+outline under the 45% at which it drops its abbreviations) is not used, and its callouts go in rows
+instead: so at one width some callouts can sit beside the map and others above or below it, and
+where none sits beside it the map keeps the chart's full width, except that it narrows by the few
+pixels a leader ending just right of the Atlantic labels needs to stay inside the chart. Where the
+Atlantic labels leave no arrangement on the outline free of those collisions, the outline is drawn
+just under 45% of full size, without its abbreviations, and its callouts go in rows. A callout is never a pointer target: where its leader or dot crosses
 a state, pointing there points at the state. The same on screen and in the PNG export.
 
 **Breaks and legend.** The scale's breaks come from the values drawn. With a filtering title

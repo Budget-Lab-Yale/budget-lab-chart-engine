@@ -408,6 +408,8 @@ describe("statemap labels", () => {
         expect(b.x2).toBeGreaterThan(m.L);
         expect(b.x2).toBeLessThan(m.R);
       }
+      // Callouts stacked in one side margin stay SM_CALLOUT.gap apart; any two others do not overlap.
+      for (const side of ["end", "start"]) apart(m.boxes.filter((b) => b.anchor === side), SM_CALLOUT.gap);
       apart(m.boxes, 0);
     }
   });

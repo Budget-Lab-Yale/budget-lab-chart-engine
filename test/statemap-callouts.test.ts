@@ -7,6 +7,9 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mountChart } from "../src/engine/render-live";
 import { buildExportSvg } from "../src/embed/export-png";
 import { renderStatemap, SM_CALLOUT, SM_OUTLINE } from "../src/engine/marks/statemap";
+import { STATE_TILES } from "../src/engine/assets/us-states-tiles";
+import { STATE_CENTROIDS, OUTLINE_VIEWBOX } from "../src/engine/assets/us-states-outline";
+import { SM_GRID_H, layoutCallouts, type StatemapLabel } from "../src/engine/marks/statemap";
 import { measuredLabelWidth } from "../src/engine/axes";
 import { MARGIN } from "../src/embed/figure-chrome";
 import type { ChartSpec } from "../src/spec/types";
@@ -313,6 +316,165 @@ describe("statemap callouts around the map (the gallery's tiles-labels and outli
       expect(html(exp)).toEqual(html(live));
       expect(exp.getAttribute("height")).toBe(live.getAttribute("height"));
       host.remove();
+    }
+  });
+});
+
+describe("statemap callouts: rows, offshore labels and dots (fix round 1)", () => {
+  const one = (spec: ChartSpec, abbr: string, text: string) => withLabels(spec, [{ state: abbr, text }]);
+  /** The map's offshore labels' boxes and leaders, as drawn. */
+  const offshore = (svg: SVGSVGElement) => ({
+    boxes: [...svg.querySelectorAll("rect.statemap-proxy")].map((r) => {
+      const x = Number(r.getAttribute("x"));
+      const y = Number(r.getAttribute("y"));
+      return { abbr: r.getAttribute("data-state")!, box: { x0: x, y0: y, x1: x + Number(r.getAttribute("width")), y1: y + Number(r.getAttribute("height")) } };
+    }),
+    leaders: [...svg.querySelectorAll(":scope > line")].map((l) => {
+      const n = (a: string) => Number(l.getAttribute(a));
+      return [[n("x1"), n("y1")], [n("x2"), n("y2")]] as [Pt, Pt];
+    }),
+  });
+  /** No callout leader through an offshore label or across an offshore leader (its own state's
+   *  leader aside, which it may meet at the state). */
+  const clearOfOffshore = (svg: SVGSVGElement, at: string) => {
+    const m = measure(svg);
+    const off = offshore(svg);
+    for (const c of m.callouts) {
+      for (const b of off.boxes) expect(through(c.from, c.to, b.box), `${at}: ${c.abbr} through ${b.abbr}`).toBe(false);
+      for (const [p, q] of off.leaders) {
+        // An offshore leader ending at this callout's own end point is its own state's.
+        if (Math.hypot(q[0] - c.to[0], q[1] - c.to[1]) < 0.5) continue;
+        expect(meet(c.from, c.to, p, q), `${at}: ${c.abbr} meets an offshore leader`).toBe(false);
+      }
+    }
+    return m;
+  };
+  const dist = (c: Pt, p: Pt, q: Pt) => {
+    const dx = q[0] - p[0];
+    const dy = q[1] - p[1];
+    const t = Math.max(0, Math.min(1, ((c[0] - p[0]) * dx + (c[1] - p[1]) * dy) / (dx * dx + dy * dy)));
+    return Math.hypot(c[0] - p[0] - t * dx, c[1] - p[1] - t * dy);
+  };
+  /** The row nearer a state: above where its tile's centre (or centroid) is in the map's upper half. */
+  const nearer = (layout: "tiles" | "outline", abbr: string) =>
+    (layout === "outline" ? STATE_CENTROIDS[abbr]![1] / OUTLINE_VIEWBOX.height : (STATE_TILES[abbr]!.row * 42 + 20) / SM_GRID_H) < 0.5 ? "above" : "below";
+
+  it("a callout in a row is in the row nearer its state: Massachusetts above the tiles at 430px", () => {
+    const m = measure(svgAt(withLabels(TILES, [{ state: "AK", text: "Alaska" }, { state: "MA", text: "Massachusetts" }]), 430));
+    const ma = m.callouts.find((c) => c.abbr === "MA")!;
+    expect(ma.box.y1).toBeLessThanOrEqual(m.map.y0);
+    // Its leader is short: down from the row to the tile in the grid's third row.
+    expect(ma.to[1] - ma.from[1]).toBeLessThan(130);
+  });
+
+  it("a lone callout placed in a row, at any width, is in the row nearer its state (with nothing to collide with)", () => {
+    // layoutCallouts is the placement the screen and the PNG both draw (see the export test above).
+    // The Atlantic states, whose leaders can meet the offshore labels, are covered below.
+    const atlantic = ["VT", "NH", "MA", "RI", "CT", "NJ", "DE", "MD", "DC"];
+    let rows = 0;
+    for (const layout of ["tiles", "outline"] as const) {
+      for (const width of [360, 430, 520, 620, 770]) {
+        for (const abbr of Object.keys(STATE_TILES).filter((a) => layout === "tiles" || !atlantic.includes(a))) {
+          const labels = [{ state: { abbr }, text: "Most: California, 19,539,000 returns" }] as unknown as StatemapLabel[];
+          for (const c of layoutCallouts(labels, layout, width).callouts) {
+            if (c.side === "top" || c.side === "bottom") {
+              rows++;
+              expect(c.side === "top" ? "above" : "below", `${layout} ${width} ${c.label.state.abbr}`).toBe(nearer(layout, c.label.state.abbr));
+            }
+          }
+        }
+      }
+    }
+    expect(rows).toBeGreaterThan(100);
+  });
+
+  it("in rows on a labelled outline, a state mid-column in the Atlantic is reached without crossing the labels around it", () => {
+    for (const width of [460, 480, 520]) {
+      for (const abbr of ["RI", "DE", "MA", "MD", "CT", "NJ", "DC", "NH", "VT"]) {
+        const svg = svgAt(one(OUTLINE, abbr, "A small state"), width);
+        expect(svg.querySelectorAll("rect.statemap-proxy").length, `${width}px is labelled`).toBe(9);
+        const m = clearOfOffshore(svg, `${width} ${abbr}`);
+        expect(m.callouts).toHaveLength(1);
+      }
+    }
+    // Rhode Island at 480px sits under VT, NH and MA and over CT, and the leaders of those labels
+    // close off its state from above and below: its leader runs straight down from the row above
+    // to a point just right of the column of labels, level with its own label, with no dot.
+    const svg = svgAt(one(OUTLINE, "RI", "Rhode Island"), 480);
+    const ri = measure(svg).callouts[0]!;
+    const off = offshore(svg).boxes;
+    const riBox = off.find((b) => b.abbr === "RI")!.box;
+    expect(ri.anchor).toBe("middle");
+    expect(ri.box.y1).toBeLessThanOrEqual(measure(svg).map.y0);
+    expect(ri.from[0]).toBeCloseTo(ri.to[0], 1);
+    expect(ri.to[1]).toBeCloseTo((riBox.y0 + riBox.y1) / 2, 1);
+    for (const b of off) expect(ri.to[0]).toBeGreaterThan(b.box.x1);
+    expect(ri.to[0]).toBeLessThan(480);
+    expect(svg.querySelector('g.statemap-callout[data-state="RI"] circle')).toBeNull();
+    // The map narrows only by the few px that point needs inside the chart.
+    const plain = measure(svgAt({ ...OUTLINE, map: { ...OUTLINE.map, labels: [] } } as ChartSpec, 480)).map;
+    const w = (b: Box) => b.x1 - b.x0;
+    expect(w(measure(svg).map)).toBeLessThan(w(plain));
+    expect(w(measure(svg).map)).toBeGreaterThan(w(plain) * 0.95);
+    // Delaware, under New Jersey and over MD and DC, is reached at the state itself, with a dot.
+    const de = svgAt(one(OUTLINE, "DE", "Delaware"), 480);
+    expect(de.querySelector('g.statemap-callout[data-state="DE"] circle')).not.toBeNull();
+  });
+
+  it("where the Atlantic labels leave no arrangement free of collisions, the outline drops them and its callouts go in rows", () => {
+    const spec = withLabels(OUTLINE, [
+      { state: "MA", text: "Texas" }, { state: "RI", text: "Most: California, 19,539,000 returns" }, { state: "CT", text: "Fewest: Vermont, 315,250" },
+    ]);
+    const svg = svgAt(spec, 520);
+    expect(svg.querySelectorAll("rect.statemap-proxy")).toHaveLength(0);
+    expect(svg.querySelectorAll(":scope > text")).toHaveLength(0);
+    const m = measure(svg);
+    // Just under 45% of the 975px frame.
+    expect(m.map.x1 - m.map.x0).toBeLessThan(0.45 * 975);
+    expect(m.map.x1 - m.map.x0).toBeGreaterThan(0.4 * 975);
+    for (const c of m.callouts) expect(c.anchor).toBe("middle");
+    for (const [i, a] of m.callouts.entries()) {
+      for (const [j, b] of m.callouts.entries()) {
+        if (j > i) expect(meet(a.from, a.to, b.from, b.to), `${a.abbr}/${b.abbr}`).toBe(false);
+        expect(through(a.from, a.to, b.box)).toBe(false);
+      }
+    }
+  });
+
+  it("several Atlantic states at once: no leader crosses another, an offshore label, or an offshore leader", () => {
+    const sets = [["CT", "MD"], ["CT", "DC"], ["MD", "DC"], ["DC", "MD", "VA"], ["NJ", "DE", "MD"], ["MA", "RI", "CT"], ["VT", "NH", "ME"]];
+    for (const width of [480, 520, 620]) {
+      for (const set of sets) {
+        const svg = svgAt(withLabels(OUTLINE, set.map((state) => ({ state, text: `${state} state` }))), width);
+        const at = `${width} ${set.join(",")}`;
+        const m = clearOfOffshore(svg, at);
+        for (const [i, a] of m.callouts.entries()) {
+          for (const [j, b] of m.callouts.entries()) {
+            if (j > i) expect(meet(a.from, a.to, b.from, b.to), `${at} ${a.abbr}/${b.abbr}`).toBe(false);
+            expect(through(a.from, a.to, b.box), `${at} ${a.abbr} through ${b.abbr}`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it("no leader passes within a pixel of another callout's end dot", () => {
+    const cases: Array<[ChartSpec, number, string[]]> = [
+      [OUTLINE, 360, ["NH", "MA"]], [OUTLINE, 360, ["RI", "MA"]], [OUTLINE, 360, ["DC", "FL", "MD"]], [OUTLINE, 360, ["NY", "DC", "MN"]],
+      [TILES, 520, ["MI", "OH", "WI"]], [TILES, 520, ["AL", "SC", "WV"]], [TILES, 430, ["NC", "AL", "NV"]], [TILES, 360, ["UT", "GA", "SC"]],
+    ];
+    for (const [spec, width, set] of cases) {
+      const svg = svgAt(withLabels(spec, set.map((state, i) => ({ state, text: ["Texas", "Most: California, 19,539,000 returns", "Fewest: Vermont, 315,250"][i]! }))), width);
+      const dots = [...svg.querySelectorAll("g.statemap-callout")].flatMap((g) => {
+        const c = g.querySelector("circle");
+        return c ? [{ abbr: g.getAttribute("data-state")!, at: [Number(c.getAttribute("cx")), Number(c.getAttribute("cy"))] as Pt }] : [];
+      });
+      for (const c of measure(svg).callouts) {
+        for (const d of dots) {
+          if (d.abbr === c.abbr) continue;
+          expect(dist(d.at, c.from, c.to), `${spec.map!.layout ?? "tiles"} ${width} ${c.abbr} by ${d.abbr}'s dot`).toBeGreaterThanOrEqual(SM_CALLOUT.dotRadius + 1 - 0.01);
+        }
+      }
     }
   });
 });
