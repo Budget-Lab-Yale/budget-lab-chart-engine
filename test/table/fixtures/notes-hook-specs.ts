@@ -1,7 +1,11 @@
 // Existing-shape table specs (no v1.23 fields) for test/table-notes-hook.test.ts: their live DOM was
 // captured before the render hook, marker links and captions existed
 // (test/table/fixtures/notes-hook-baseline.json), so the test can show that DOM differs only by the
-// links, the note ids and the captions.
+// links, the note ids and the captions. The baseline is that pre-1.23 engine (c103aae) with only the
+// v1.23 D7 column-width change applied (a cell's footnote marker counts in its column's width:
+// src/table/layout.ts, src/embed/styles.ts from 04a3a52 and be81969). D7 moves these fixtures' column
+// widths and x positions and nothing else; the engine without it reproduces the earlier baseline byte
+// for byte.
 import type { TableSpec } from "../../../src/spec/table-types";
 import type { TidyRow } from "../../../src/data/index";
 
