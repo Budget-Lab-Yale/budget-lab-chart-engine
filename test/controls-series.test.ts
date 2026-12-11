@@ -831,6 +831,26 @@ describe("series picker: Select all, Clear, presets menu, no cap (round 2)", () 
     expect(picked).toBe(rowsToCsv(ROWS.filter((r) => r.series === "Georgia")));
   });
 
+  it("the header line after Clear quotes a column name holding a line break, a comma or a quote", async () => {
+    const rows = ROWS.map((r) => ({ ...r, "long\nname": "x", 'a,"b': "y" })) as unknown as TidyRow[];
+    const { host } = mount(SPEC, rows);
+    clearPicks(host);
+    const blobs: Blob[] = [];
+    const orig = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = ((b: Blob) => { blobs.push(b); return "blob:x"; }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = () => {};
+    try {
+      host.querySelector<HTMLButtonElement>('.figure-download-btn[aria-label="Download data (CSV)"]')!.click();
+    } finally {
+      URL.createObjectURL = orig.create;
+      URL.revokeObjectURL = orig.revoke;
+    }
+    const cleared = await blobs[0]!.text();
+    expect(cleared).toBe('time,series,value,"long\nname","a,""b"\n');
+    // The same header rowsToCsv writes above the data lines.
+    expect(rowsToCsv(rows).startsWith(cleared)).toBe(true);
+  });
+
   it("Clear on a small-multiples figure: every pane draws its message and no line, and the legend keys no series", () => {
     const rows = ROWS.flatMap((r) => ["North", "South"].map((panel) => ({ ...r, panel }))) as unknown as TidyRow[];
     const sm = { ...SPEC, columns: { facet: "panel" }, small_multiples: { facet: "panel" } } as unknown as ChartSpec;

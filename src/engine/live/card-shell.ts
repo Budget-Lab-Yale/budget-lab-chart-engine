@@ -18,16 +18,10 @@ import { buildDownloadActions } from "./downloads.js";
 import { buildControlRow, type ControlRow } from "./control-row.js";
 import { titleMenuWiring } from "./controls-ui.js";
 import { emptyPickerMessage } from "../../spec/controls.js";
-import { rowsToCsv } from "../../data/csv-browser.js";
+import { csvHeaderLine } from "../../data/csv-browser.js";
 import { appendAxisTitleEl } from "./axis-chrome.js";
 import { readPlotGeometry } from "./plot-geometry.js";
 import type { MountOptions, RenderCtx } from "../render-live.js";
-
-/** The CSV header line `rows` would have (their columns), with no data line. */
-function csvHeader(rows: MountOptions["rows"]): string {
-  const csv = rowsToCsv(rows);
-  return csv ? `${csv.slice(0, csv.indexOf("\n"))}\n` : "";
-}
 
 /** Reports `onRender` (and `tbl-render`) for a mount's committed draws. */
 export interface RenderReporter {
@@ -288,7 +282,7 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // the Data button then serves the header line alone.
   const actions = buildCardActions(doc, opts, view, () => {
     const drawn = shell.viewOpts();
-    return emptyPickerMessage(drawn.spec) ? csvHeader(drawn.rows) : drawn.rows;
+    return emptyPickerMessage(drawn.spec) ? csvHeaderLine(drawn.rows) : drawn.rows;
   });
   let footer: HTMLElement | null = null;
 

@@ -216,8 +216,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   Figtree's glyph advances, plus 4px each side; they were sized at 0.62em a character, which left
   most pills wider than their text. While a pane is hovered, the tick labels hidden under the echo
   pill follow its new width. Hover only.
-- A horizontal `bar`'s hover value pill that would leave the svg past its bar's tip draws inside the
-  bar instead; one that fits neither way is held inside the svg. Hover only.
+- A horizontal `bar`'s hover value pill that would leave the svg past its bar's tip draws on the
+  bar's side of the tip instead, over the bar; one that fits neither way is held inside the svg.
+  Hover only.
 - A table's corner label (`stub_header`) under `stub_width` that would run into the next column
   wraps inside the row-label column, and the header grows to hold it; a word wider than the column
   breaks inside it, never inside inline math. Live and in the PNG export.

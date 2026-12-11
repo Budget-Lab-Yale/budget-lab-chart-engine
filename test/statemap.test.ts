@@ -378,8 +378,15 @@ describe("statemap live card", () => {
 
   it("hover card: the state's name, its value with affixes under tooltip_units, its note; leaving hides it", () => {
     const spec = { ...MAP, value_prefix: "$", tooltip_units: "auto" } as ChartSpec;
-    const rows = RETURNS.map((r) => (r.state === "California" && r.year === "2023" ? { ...r, value: "641732000000", note: "Largest state." } : r)) as TidyRow[];
+    const rows = RETURNS.map((r) => (r.state === "California" && r.year === "2023" ? { ...r, value: "641732000000", note: "Largest state." }
+      : r.state === "Ohio" && r.year === "2023" ? { ...r, value: "95226.4" } : r)) as TidyRow[];
     const host = mount(spec, rows);
+    // Below a million, printed without a unit word: no tooltip_decimals, no decimals (CONFIG-SPEC
+    // statemap Hover). Over a million, with a word: one.
+    const oh = liveSvg(host).querySelector('g[data-state="OH"]')!;
+    enter(oh);
+    expect(tip()!.querySelector(".tbl-tooltip-value")!.textContent).toBe("$95,226");
+    leave(oh);
     const ca = liveSvg(host).querySelector('g[data-state="CA"]')!;
     enter(ca);
     expect(cardShown()).toBe(true);

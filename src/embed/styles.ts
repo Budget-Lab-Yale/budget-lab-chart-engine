@@ -348,9 +348,18 @@ body {
   margin-left: auto;
   font-size: 13px;
 }
+/* The panel sits inside .figure-controls, so the row's menu box (28px, 6px radius, 13px/1 type)
+   reaches this button too: undo it here so Presets sizes like Select all and Clear beside it. */
+.figure-controls .figure-series-presets > .inline-select,
 .figure-series-presets > .inline-select {
+  height: auto;
   margin: 0;
   padding: 2px 6px 2px 8px;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.15;
+  gap: 4px;
 }
 .figure-series-presets .inline-select-popover {
   left: auto;

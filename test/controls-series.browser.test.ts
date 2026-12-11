@@ -223,3 +223,44 @@ describe.skipIf(!HAS_BROWSER)("series picker cleared: no hover on a bar or a sta
     });
   }
 });
+
+describe.skipIf(!HAS_BROWSER)("series picker toolbar sizes", () => {
+  it("the Presets menu button is as tall as Select all and Clear; the row's own menu keeps its size", async () => {
+    const rows = ROWS.flatMap((r) => ["a", "b"].map((m) => ({ ...r, measure: m }))) as unknown as TidyRow[];
+    const spec = {
+      ...SPEC,
+      controls: [
+        { kind: "menu", id: "measure", label: "Measure", column: "measure", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] },
+        { ...SPEC.controls![0]!, presets: [{ label: "South", series: ["Alabama", "Arkansas"] }] },
+      ],
+    };
+    await page.evaluate(({ spec, rows }) => {
+      document.getElementById("chart")!.style.display = "none";
+      const el = document.createElement("div");
+      el.id = "toolbar";
+      el.style.width = "800px";
+      document.body.appendChild(el);
+      const w = window as unknown as { BudgetLabExport: { mountChart: (el: Element, opts: unknown) => void } };
+      w.BudgetLabExport.mountChart(el, { spec, rows, width: 800, height: 400 });
+    }, { spec, rows });
+    await page.click("#toolbar .figure-series-button");
+    const box = (sel: string) => page.$eval(sel, (b) => {
+      const s = getComputedStyle(b);
+      return { h: b.getBoundingClientRect().height, radius: s.borderTopLeftRadius, border: s.borderTopWidth + " " + s.borderTopColor, lh: s.lineHeight };
+    });
+    const all = await box("#toolbar .figure-series-all");
+    const clear = await box("#toolbar .figure-series-clear");
+    const presets = await box("#toolbar .figure-series-presets > .inline-select");
+    const menu = await box('#toolbar .figure-control[data-control="measure"] .inline-select');
+    expect(all.h).toBeGreaterThan(15);
+    expect(Math.abs(presets.h - all.h)).toBeLessThanOrEqual(1);
+    expect(Math.abs(presets.h - clear.h)).toBeLessThanOrEqual(1);
+    expect(presets.radius).toBe(all.radius);
+    expect(presets.border).toBe(all.border);
+    expect(presets.lh).toBe(all.lh);
+    expect(menu.h).toBe(28);
+    expect(menu.radius).toBe("6px");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.getElementById("toolbar")!.remove());
+  });
+});

@@ -25,7 +25,26 @@ function quoteCsvField(value: string): string {
  */
 export function rowsToCsv(rows: TidyRow[]): string {
   if (rows.length === 0) return "";
+  const headers = csvColumns(rows);
+  const lines: string[] = [headers.map(quoteCsvField).join(",")];
 
+  for (const row of rows) {
+    lines.push(headers.map((h) => quoteCsvField(row[h] ?? "")).join(","));
+  }
+
+  return lines.join("\n") + "\n";
+}
+
+/** The header line `rowsToCsv(rows)` would start with (same columns, same quoting) and its line
+ *  ending, with no data line; empty for no rows. Built from the column names, never by cutting the
+ *  CSV text, which a quoted name holding a line break would truncate. */
+export function csvHeaderLine(rows: TidyRow[]): string {
+  return rows.length === 0 ? "" : csvColumns(rows).map(quoteCsvField).join(",") + "\n";
+}
+
+/** rowsToCsv's column order: `time`, `series`, `value` first (if present), then the rest in
+ *  first-seen order. */
+function csvColumns(rows: TidyRow[]): string[] {
   // Build stable column order.
   const PRIORITY = ["time", "series", "value"] as const;
   const seenExtra = new Set<string>();
@@ -39,16 +58,8 @@ export function rowsToCsv(rows: TidyRow[]): string {
 
   // Which of the priority columns actually appear in any row?
   const allKeys = new Set(rows.flatMap((r) => Object.keys(r)));
-  const headers: string[] = [
+  return [
     ...PRIORITY.filter((k) => allKeys.has(k)),
     ...seenExtra,
   ];
-
-  const lines: string[] = [headers.map(quoteCsvField).join(",")];
-
-  for (const row of rows) {
-    lines.push(headers.map((h) => quoteCsvField(row[h] ?? "")).join(","));
-  }
-
-  return lines.join("\n") + "\n";
 }
