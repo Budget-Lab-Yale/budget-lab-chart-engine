@@ -267,14 +267,14 @@ describe("xAxis labels wrap and stay inside (O16, D4)", () => {
       expect(l.right).toBeLessThanOrEqual(507);
       expect(l.left).toBeGreaterThanOrEqual(0);
     }
-    // "CARES Act and related relief" (x 433.8 before the fix, anchor start, ~170 px past it) wraps
-    // and flips to the left of its line.
+    // "CARES Act and related relief" (x 433.8 before the fix, anchor start, ~170 px past it) moves
+    // to the left of its line. The three labels are a cluster (R6): all three go left, one line each.
     const cares = labs.find((l) => l.lines[0]!.startsWith("CARES"))!;
-    expect(cares.lines).toEqual(["CARES Act and", "related relief"]);
-    expect(cares.anchor).toBe("end");
+    expect(cares.lines).toEqual(["CARES Act and related relief"]);
+    expect(labs.map((l) => l.anchor)).toEqual(["end", "end", "end"]);
   });
 
-  it("the C7 repro: wrapped labels take stagger rows clear of each other", () => {
+  it("the C7 repro: the labels take stagger rows clear of each other", () => {
     const svg = renderChart(LAWS, years(1995, 30), { width: 507, height: 300, document }).svg;
     const boxes = labelExtents(svg, /Act|CARES/).map((e) => ({ ...e, bottom: e.top + e.lines.length * 13 }));
     expect(boxes).toHaveLength(3);
@@ -296,7 +296,7 @@ describe("xAxis labels wrap and stay inside (O16, D4)", () => {
       expect(l.right).toBeLessThanOrEqual(l.svgWidth);
       expect(l.left).toBeGreaterThanOrEqual(0);
     }
-    expect(labs.some((l) => l.lines.length === 2)).toBe(true);
+    expect(new Set(labs.map((l) => l.anchor)).size).toBe(1);
   });
 
   it("a middle- or bottom-position label is wrapped and flipped too", () => {

@@ -176,6 +176,8 @@ export interface IconSpec {
   color?: string;
   /** `line`: dash it. */
   dashed?: boolean;
+  /** `line`: stand it upright, centred in the box (an `annotations.xAxis` marker's key). */
+  vertical?: boolean;
   /** `line`: draw it heavier — a bold series (`series_styles.<key>.bold`). */
   bold?: boolean;
   /** `line`: also draw this marker centred on the line (a line chart with point markers). */
@@ -231,10 +233,7 @@ export function iconShapes(icon: IconSpec): IconPrimitive[] {
       const out: IconPrimitive[] = [
         {
           kind: "line",
-          x1: 0,
-          y1: mid,
-          x2: ICON_BOX,
-          y2: mid,
+          ...(icon.vertical ? { x1: mid, y1: 0, x2: mid, y2: ICON_BOX } : { x1: 0, y1: mid, x2: ICON_BOX, y2: mid }),
           stroke: color,
           strokeWidth: icon.bold ? BOLD_LINE_WEIGHT : LINE_WEIGHT,
           ...(icon.dashed ? { dasharray: LINE_DASH } : {}),
@@ -506,6 +505,7 @@ export function iconSvgGroup(doc: Document, icon: IconSpec): SVGElement | null {
 export function iconFromLegendItem(item: {
   color?: string | undefined;
   dashed?: boolean;
+  vertical?: boolean;
   bold?: boolean;
   markerShape?: "line" | "rect" | "dot" | "point" | "chip";
   markerSymbol?: string;
@@ -549,6 +549,7 @@ export function iconFromLegendItem(item: {
         shape: "line",
         ...(color ? { color } : {}),
         ...(item.dashed ? { dashed: true } : {}),
+        ...(item.vertical ? { vertical: true } : {}),
         ...(item.bold ? { bold: true } : {}),
         ...(item.markerSymbol ? { symbol: item.markerSymbol } : {}),
       };

@@ -130,6 +130,8 @@ function ruleRow(
   m: { color?: ColorRef; style?: "dashed" | "solid" },
   label: string,
   override?: { color?: string; dashed?: boolean },
+  /** The row keys an `xAxis` marker, a vertical rule: its swatch stands upright. */
+  vertical?: boolean,
 ): LegendItem {
   return {
     series: annotationKey(label),
@@ -137,6 +139,7 @@ function ruleRow(
     color: override?.color ?? resolveColorOr(m.color, TBL.color.annotationDim),
     dashed: override?.dashed ?? (m.style || "dashed") === "dashed",
     markerShape: "line",
+    ...(vertical ? { vertical: true } : {}),
     annotation: true,
     isExtra: true,
   };
@@ -252,10 +255,10 @@ export function buildAnnotationLegendItems(
     if (m.legend_group != null) {
       if (!inLegendGroup(spec, m) || groupsSeen.has(m.legend_group)) return;
       groupsSeen.add(m.legend_group);
-      rows.push(ruleRow(m, m.legend_group));
+      rows.push(ruleRow(m, m.legend_group, undefined, true));
       return;
     }
-    if (wantsRow(m)) rows.push(ruleRow(m, xMarkerLabel(m, annotationValueGrouping(spec, "x"))));
+    if (wantsRow(m)) rows.push(ruleRow(m, xMarkerLabel(m, annotationValueGrouping(spec, "x")), undefined, true));
   });
   // On a horizontal bar / stack / dumbbell a yAxis marker sits on the categorical y scale and draws
   // nothing (Ruling 78: validation rejects it, renderPane does not fold it), so it keys no row either
@@ -277,7 +280,7 @@ export function buildAnnotationLegendItems(
   // different tints (one per series, the other way to write a per-series fill) collapse to ONE row
   // whose chip shows every tint, instead of three identically-worded rows or one that keys two of
   // the three fills wrongly. A rect and a rule sharing a label stay separate rows: one swatch
-  // cannot be both.
+  // cannot be both. Rules of both orientations merge; the row is the first one's, upright or flat.
   const byKey = new Map<string, LegendItem>();
   for (const r of rows) {
     const key = `${r.label} ${r.markerShape} ${r.dashed}`;

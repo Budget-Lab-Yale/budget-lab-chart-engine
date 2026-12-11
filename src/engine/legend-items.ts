@@ -25,6 +25,9 @@ export interface LegendItem {
    *  filled colored marker (the `markerSymbol`, default circle); "chip" — a filled rounded-square
    *  color key (point charts' color-only legend, where a point shape would be ambiguous). */
   markerShape: "line" | "rect" | "dot" | "point" | "chip";
+  /** A `line` swatch drawn upright: the row keys an `annotations.xAxis` marker (a vertical rule).
+   *  Present only when true. */
+  vertical?: boolean;
   /** Line charts with point markers, or point charts with redundant color+shape encoding: the
    *  d3 symbol name for this series (shown on the swatch so series can be told apart by shape,
    *  not just color). */

@@ -207,6 +207,8 @@ function drawLegend(
     label: string;
     color: string | undefined;
     dashed: boolean;
+    /** An `annotations.xAxis` marker's key: an upright line. */
+    vertical?: boolean;
     /** A bold line series' heavier key. */
     bold?: boolean;
     markerSymbol?: string;

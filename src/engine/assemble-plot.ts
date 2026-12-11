@@ -38,7 +38,7 @@ import {
 } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutPlacement, textBox, type MarkerLabelFit } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutPlacement, textBox, placeLabelCluster, clusterReadsInOrder, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -589,7 +589,15 @@ export function assemblePlot({
     }
     // `lines`: stagger rows the label takes (a wrapped xAxis label takes two). `wrapped`: the
     // two-line form of an xAxis label that fits on one line, tried only if the one line collides.
-    type L = { id: string; iv: Iv; lines: number; wrapped?: { iv: Iv; fit: MarkerLabelFit; marker: number } };
+    // `cluster`: an xAxis label that may be placed with its neighbours (placeLabelCluster): a
+    // top label whose side and dx the author left to the engine.
+    type L = {
+      id: string;
+      iv: Iv;
+      lines: number;
+      wrapped?: { iv: Iv; fit: MarkerLabelFit; marker: number };
+      cluster?: ClusterLabel & { anchor: "start" | "middle" | "end" };
+    };
     const labels: L[] = [];
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
@@ -627,11 +635,13 @@ export function assemblePlot({
         return [left, left + w];
       };
       const wrapped = fit ? null : wrappedMarkerLabel(m.label, anchor, dx);
+      const engineSide = m.labelSide == null && m.labelDx == null;
       labels.push({
         id: `m${i}`,
         iv: ivOf(fit?.anchor ?? anchor, fit?.dx ?? dx, fit?.width ?? m.label.length * LABEL_CHAR_PX),
         lines: fit?.lines ?? 1,
         ...(wrapped ? { wrapped: { iv: ivOf(anchor, dx, wrapped.width), fit: wrapped, marker: i } } : {}),
+        ...(engineSide ? { cluster: { marker: i, px, text: m.label, anchor: fit?.anchor ?? anchor } } : {}),
       });
     });
     labels.sort((a, b) => a.iv[0] - b.iv[0]);
@@ -643,22 +653,100 @@ export function assemblePlot({
         if (free) return r;
       }
     };
-    for (const l of labels) {
-      let iv = l.iv;
-      let lines = l.lines;
-      let r = firstFree(iv, lines);
-      // A long one-line label pushed below the top row wraps when its two-line form starts higher.
-      if (r > 0 && l.wrapped) {
-        const r2 = firstFree(l.wrapped.iv, 2);
-        if (r2 < r) {
-          ({ iv } = l.wrapped);
-          lines = 2;
-          r = r2;
-          markerLabelFit.set(l.wrapped.marker, l.wrapped.fit);
+    // Round 1's greedy stagger, label by label in order of left edge. A label in one of `clusters`
+    // is placed with its whole cluster when the first of them comes up (placeLabelCluster); a
+    // cluster that no layout fits falls back to the greedy. Records where each label landed.
+    const seeds = rowsOcc.map((r) => r.slice());
+    const fitsBefore = new Map(markerLabelFit);
+    const landed = new Map<string, { row: number; lines: number; iv: Iv }>();
+    const markerLines = xAxisAnn.flatMap((m, i) => {
+      const px = xPastPinnedBound(spec, m.x) ? null : markerPx(xOpts.markerToX(m));
+      return px == null ? [] : [{ marker: i, px }];
+    });
+    const stagger = (clusters: ClusterLabel[][]): void => {
+      rowsOcc.length = 0;
+      for (const r of seeds) rowsOcc.push(r.slice());
+      markerLabelFit.clear();
+      for (const [k, v] of fitsBefore) markerLabelFit.set(k, v);
+      const clusterOf = new Map<number, ClusterLabel[]>();
+      for (const c of clusters) for (const m of c) clusterOf.set(m.marker, c);
+      const settled = new Set<number>();
+      for (const l of labels) {
+        if (l.cluster && settled.has(l.cluster.marker)) continue;
+        const c = l.cluster ? clusterOf.get(l.cluster.marker) : undefined;
+        if (c) {
+          for (const m of c) clusterOf.delete(m.marker);
+          const placed = placeLabelCluster(c, {
+            left: effMarginLeft,
+            svgWidth: width,
+            lines: markerLines,
+            free: (row, iv) => !rowsOcc[row]?.some((o) => hit(o, iv)),
+            hit,
+          });
+          if (placed) {
+            for (const p of placed) {
+              const px = c.find((m) => m.marker === p.marker)!.px;
+              const a = p.fit.anchor;
+              const iv: Iv = a === "end" ? [px + p.fit.dx - p.fit.width, px + p.fit.dx] : [px + p.fit.dx, px + p.fit.dx + p.fit.width];
+              for (let k = 0; k < p.fit.lines; k++) reserve(p.row + k, iv);
+              staggerDy.set(`m${p.marker}`, LABEL_BASE_DY + p.row * LABEL_ROW_H);
+              markerLabelFit.set(p.marker, p.fit);
+              landed.set(`m${p.marker}`, { row: p.row, lines: p.fit.lines, iv });
+              settled.add(p.marker);
+            }
+            continue;
+          }
         }
+        let iv = l.iv;
+        let lines = l.lines;
+        let r = firstFree(iv, lines);
+        // A long one-line label pushed below the top row wraps when its two-line form starts higher.
+        if (r > 0 && l.wrapped) {
+          const r2 = firstFree(l.wrapped.iv, 2);
+          if (r2 < r) {
+            ({ iv } = l.wrapped);
+            lines = 2;
+            r = r2;
+            markerLabelFit.set(l.wrapped.marker, l.wrapped.fit);
+          }
+        }
+        for (let k = 0; k < lines; k++) reserve(r + k, iv);
+        staggerDy.set(l.id, LABEL_BASE_DY + r * LABEL_ROW_H);
+        landed.set(l.id, { row: r, lines, iv });
       }
-      for (let k = 0; k < lines; k++) reserve(r + k, iv);
-      staggerDy.set(l.id, LABEL_BASE_DY + r * LABEL_ROW_H);
+    };
+    stagger([]);
+    // xAxis labels close enough to interact form clusters: two labels interact when, on one line
+    // and on the same side of their lines, they would collide, or when they collide as placed
+    // above. A cluster that does not read in line order (all on one side, rows in line order) is
+    // placed again as a set. Labels with nothing near them, and clusters that already read in
+    // order, keep the placement above.
+    const loose = labels.flatMap((l) => (l.cluster ? [l.cluster] : [])).sort((a, b) => a.px - b.px || a.marker - b.marker);
+    if (loose.length > 1) {
+      const parent = loose.map((_, i) => i);
+      const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
+      const g = MARKER_LABEL_LINE_GAP;
+      for (let i = 0; i < loose.length; i++)
+        for (let j = i + 1; j < loose.length; j++) {
+          const a = loose[i]!;
+          const b = loose[j]!;
+          const wa = annotationLabelWidth(a.text);
+          const wb = annotationLabelWidth(b.text);
+          const sameSide =
+            hit([a.px + g, a.px + g + wa], [b.px + g, b.px + g + wb]) || hit([a.px - g - wa, a.px - g], [b.px - g - wb, b.px - g]);
+          if (sameSide || hit(landed.get(`m${a.marker}`)!.iv, landed.get(`m${b.marker}`)!.iv)) parent[root(j)] = root(i);
+        }
+      const groups = new Map<number, typeof loose>();
+      loose.forEach((m, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), m]));
+      const unordered = [...groups.values()].filter(
+        (c) =>
+          c.length > 1 &&
+          !clusterReadsInOrder(
+            c.map((m) => ({ anchor: markerLabelFit.get(m.marker)?.anchor ?? m.anchor, ...landed.get(`m${m.marker}`)! })),
+            hit,
+          ),
+      );
+      if (unordered.length) stagger(unordered.map((c) => c.map(({ marker, px, text }) => ({ marker, px, text }))));
     }
   }
 
