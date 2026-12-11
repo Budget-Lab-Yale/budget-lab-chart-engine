@@ -42,7 +42,13 @@ export function renderEmptyPane(
     for (const c of valueCols) if (Object.hasOwn(out, c)) out[c] = "";
     return out;
   });
-  const pane = render(plain, blank, { ...opts, yDomain: opts.yDomain ?? probe.yDomain }, classNameSuffix);
+  // No labels: a stack would print a 0 net over every blank category, a bar its value label.
+  const quiet: ChartSpec = {
+    ...plain,
+    ...(plain.valueLabels ? { valueLabels: { ...plain.valueLabels, show: false } } : {}),
+    ...(plain.chartType === "stacked" ? { barStack: { ...plain.barStack, netDisplay: "none" as const } } : {}),
+  };
+  const pane = render(quiet, blank, { ...opts, yDomain: opts.yDomain ?? probe.yDomain }, classNameSuffix);
   // A blank value still leaves some marks behind (a bar of height 0): no series mark stays.
   for (const el of Array.from(pane.svg.querySelectorAll("[data-series]"))) el.remove();
   drawMessage(pane.svg, message);

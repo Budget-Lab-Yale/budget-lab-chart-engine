@@ -248,9 +248,9 @@ name. Escape, a press outside the panel, or the focus leaving the picker closes 
   draws none.
 - **No picks.** With nothing picked (Clear, or the last box unchecked) the plot keeps the axes and
   frame that `default`'s series give it, draws no series, keys none in the legend, shows no hover
-  card, and shows "Pick series to show" at the centre of the plot; each pane of a `small_multiples`
-  figure does the same. The title token reads `0 of <offered>`, and the **Download image** PNG draws
-  the same. A `timeline` or `treemap` may not have a series picker (validated).
+  card, prints no net or value labels, and shows "Pick series to show" at the centre of the plot;
+  each pane of a `small_multiples` figure does the same. The title token reads `0 of <offered>`, the
+  **Download image** PNG draws the same, and **Download data** serves the CSV header line alone. A `timeline` or `treemap` may not have a series picker (validated).
 - **At most `max`.** With `max` set and `max` series drawn, the other boxes are disabled and the
   panel says "Up to `max` series". Without `max` there is no cap.
 - **Presets.** The **Presets** menu lists **Default**, which returns to `default` and its colours (as
@@ -258,10 +258,11 @@ name. Escape, a press outside the panel, or the focus leaving the picker closes 
   are offered, up to `max`, and is disabled when it offers none. The item whose series are exactly
   those drawn is marked.
 - **Colours.** A picked series takes the first palette colour (blue, amber, violet, green, red, rose,
-  russet, then the light tiers: 14 in all) that no other series holds: no other drawn series, and no
+  russet, then `blue-light`: 8 in all) that no other series holds: no other drawn series, and no
   `series_colors` entry or coloured `series_groups` group of a series offered, picked or not. When
-  none is free it draws in the house grey (`grey`), beneath the coloured series, with a legend row
-  like any other. A series keeps its colour while it is drawn, so adding or removing a series
+  none is free it draws in the house grey (`grey`), with a legend row like any other; on a `line`,
+  `scatter` or `dotplot` chart its marks paint beneath the coloured series'. Grey picks leave the
+  order of a categorical axis as the rows give it. A series keeps its colour while it is drawn, so adding or removing a series
   repaints no other coloured series. Unpicking a series frees its colour: the first grey series in
   pick order takes it, else the next pick does. Before any pick, and after **Default**,
   `default`'s series take the free colours in `default` order. A series with its own

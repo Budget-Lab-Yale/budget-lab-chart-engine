@@ -17,9 +17,17 @@ import { buildFigureHeader, type SelectorChange } from "./title-select.js";
 import { buildDownloadActions } from "./downloads.js";
 import { buildControlRow, type ControlRow } from "./control-row.js";
 import { titleMenuWiring } from "./controls-ui.js";
+import { emptyPickerMessage } from "../../spec/controls.js";
+import { rowsToCsv } from "../../data/csv-browser.js";
 import { appendAxisTitleEl } from "./axis-chrome.js";
 import { readPlotGeometry } from "./plot-geometry.js";
 import type { MountOptions, RenderCtx } from "../render-live.js";
+
+/** The CSV header line `rows` would have (their columns), with no data line. */
+function csvHeader(rows: MountOptions["rows"]): string {
+  const csv = rowsToCsv(rows);
+  return csv ? `${csv.slice(0, csv.indexOf("\n"))}\n` : "";
+}
 
 /** Reports `onRender` (and `tbl-render`) for a mount's committed draws. */
 export interface RenderReporter {
@@ -80,7 +88,7 @@ function buildCardActions(
   doc: Document,
   opts: MountOptions,
   view: ViewState,
-  drawnRows: () => MountOptions["rows"],
+  drawnRows: () => MountOptions["rows"] | string,
 ): HTMLElement | undefined {
   const { spec, rows, screenChrome: show = {} } = opts;
   return show.downloads === false || (show.data === false && show.image === false)
@@ -276,7 +284,12 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   // The footer: the note, the source and the download buttons, built once and moved into each
   // rebuilt footer. A body goes before the footer (null when it has none: at the card's end). Built
   // after the control row, whose widgets may set the state as they are drawn.
-  const actions = buildCardActions(doc, opts, view, () => shell.viewOpts().rows);
+  // With no series picked (spec/controls.ts emptyPickerMessage) the rows drawn set only the axes:
+  // the Data button then serves the header line alone.
+  const actions = buildCardActions(doc, opts, view, () => {
+    const drawn = shell.viewOpts();
+    return emptyPickerMessage(drawn.spec) ? csvHeader(drawn.rows) : drawn.rows;
+  });
   let footer: HTMLElement | null = null;
 
   /** The control row's `setState` (control-row.ts ControlRowCtx), which a title menu's pick calls too. */

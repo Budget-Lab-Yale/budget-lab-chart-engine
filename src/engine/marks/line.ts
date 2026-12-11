@@ -15,6 +15,7 @@ import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { splitProjectedRuns } from "./projected";
 import { groupEmissionOrder } from "./emission-order";
 import { resolveSeriesGroups } from "../../spec/series-groups";
+import { seriesBeneath } from "../../spec/controls";
 import { ownValue } from "../../spec/own-key";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
 import { LABEL_HALO } from "../assemble-plot";
@@ -342,9 +343,12 @@ export function buildLineMarks(
           { rows: rows.filter((r) => boldNames.has(r.series)), solidWidth: TBL.strokeWidth.bold, dashedWidth: TBL.strokeWidth.bold },
         ]
       : [{ rows, solidWidth: solidStroke, dashedWidth: dashedStroke }];
-  // `series_groups` members go beneath every ungrouped series, each half split by bold as above:
-  // members (non-bold, bold), then ungrouped (non-bold, bold). No members: the tiers are unchanged.
-  const members = resolveSeriesGroups(spec, [...new Set(data.map((r) => r.series))]);
+  // `series_groups` members, and a series picker's grey picks (seriesBeneath), go beneath every other
+  // series, each half split by bold as above: beneath (non-bold, bold), then the rest (non-bold,
+  // bold). None: the tiers are unchanged.
+  const beneath = seriesBeneath(spec);
+  const groupMembers = resolveSeriesGroups(spec, [...new Set(data.map((r) => r.series))]);
+  const members: ReadonlySet<string> | Map<string, number> = beneath.size ? new Set([...groupMembers.keys(), ...beneath]) : groupMembers;
   const tiers: Tier[] = members.size
     ? [...boldTiers(data.filter((r) => members.has(r.series))), ...boldTiers(data.filter((r) => !members.has(r.series)))]
     : boldTiers(data);

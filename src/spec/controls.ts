@@ -150,13 +150,10 @@ export function applyControls(
     if (!empty && Object.keys(picker.colors).length) {
       s = { ...s, series_colors: Object.fromEntries([...Object.entries(s.series_colors ?? {}), ...Object.entries(picker.colors)]) };
     }
-    const grey = new Set(picker.picks.filter((p) => ownValue(picker.colors, p) === SERIES_PICK_OVERFLOW));
-    if (grey.size) {
-      // Grey picks paint beneath the coloured ones: their rows first (a line's paint order is its
-      // series' first row), with `series_order` keeping the legend in the order offered.
-      r = [...r.filter((row) => grey.has(seriesCell(row, seriesCol))), ...r.filter((row) => !grey.has(seriesCell(row, seriesCol)))];
-      s = { ...s, series_order: picker.series.filter((x) => picked.has(x)) };
-    }
+    // Grey picks paint beneath the coloured ones. The rows keep their order (it decides the order of
+    // categories, sections and panes); the marks read the set (seriesBeneath).
+    const grey = picker.picks.filter((p) => ownValue(picker.colors, p) === SERIES_PICK_OVERFLOW);
+    if (grey.length) s = { ...s, [BENEATH]: new Set(grey) } as ChartSpec;
   }
   s = withSeriesNotes(s, empty ? [] : r, seriesCol);
   for (const id of keepTokens ?? []) tokens.delete(id);
@@ -182,6 +179,18 @@ const EMPTY_PICKER = Symbol("tbl.emptyPicker");
 export function emptyPickerMessage(spec: ChartSpec): string | undefined {
   const v = (spec as { [EMPTY_PICKER]?: unknown })[EMPTY_PICKER];
   return typeof v === "string" ? v : undefined;
+}
+
+/** Set by applyControls on the spec it draws when picks draw in grey (SERIES_PICK_OVERFLOW): those
+ *  series. A symbol key, as EMPTY_PICKER. */
+const BENEATH = Symbol("tbl.seriesBeneath");
+const NONE: ReadonlySet<string> = new Set();
+
+/** The series the marks paint beneath every other (a series picker's grey picks): drawn first on a
+ *  line, scatter or dot-plot chart. Empty for every other spec. */
+export function seriesBeneath(spec: ChartSpec): ReadonlySet<string> {
+  const v = (spec as { [BENEATH]?: unknown })[BENEATH];
+  return v instanceof Set ? (v as ReadonlySet<string>) : NONE;
 }
 
 /** `spec` without the empty-picker mark: the spec whose rows set the empty pane's axes. */
@@ -215,13 +224,13 @@ function withSeriesNotes(spec: ChartSpec, rows: TidyRow[], seriesCol: string | n
   return { ...spec, note: [...(own ? [own] : []), ...sentences].join(" ") };
 }
 
-/** The palette slots a picked series takes, in slot order: palette names, the seven categorical hues
- *  and then their light tiers (the order the engine's own palette assigns them, engine/palette.ts
- *  tblColorScale). */
+/** The palette slots a picked series takes, in slot order: palette names, the first 8 of the order
+ *  the engine's own palette assigns them (engine/palette.ts tblColorScale): the seven categorical
+ *  hues, then blue's light tier. A pick past them draws grey (SERIES_PICK_OVERFLOW). */
 export const SERIES_PICK_SLOTS: readonly string[] = [
   ...tokens.categorical.map((c) => c.key),
   ...tokens.categorical.map((c) => `${c.key}-light`),
-];
+].slice(0, 8);
 
 /** The colour of a pick made while no slot of SERIES_PICK_SLOTS is free: the house grey. */
 export const SERIES_PICK_OVERFLOW = "grey";

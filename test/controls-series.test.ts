@@ -27,6 +27,7 @@ import { validateSpec, validateChart } from "../src/spec/validate";
 import { TBL_COLORS } from "../src/spec/color-ref";
 import { buildExportSvg, exportChartPng } from "../src/embed/export-png";
 import { mountChart } from "../src/engine/render-live";
+import { rowsToCsv } from "../src/data/csv-browser";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -111,8 +112,6 @@ const presetItem = (host: HTMLElement, label: string): HTMLElement => presetItem
 /** Every line path drawn, in paint order (bottom first). */
 const linePaths = (root: Element): Element[] => Array.from(root.querySelectorAll('g[aria-label="line"] path[data-series]'));
 const emptyMessage = (root: Element): string | null => root.querySelector(".figure-empty-message")?.textContent ?? null;
-const yTicks = (root: Element): string[] =>
-  Array.from(root.querySelectorAll('g[aria-label="y-axis tick label"] text')).map((t) => t.textContent ?? "");
 const noteText = (host: HTMLElement): string => host.querySelector(".figure-note")?.textContent ?? "";
 /** The view the Download image button hands the export. */
 function downloadedView(host: HTMLElement): ViewState {
@@ -592,8 +591,8 @@ describe("series picker: Select all, Clear, presets menu, no cap (round 2)", () 
     expect(bare.querySelector(".figure-series-clear")).not.toBeNull();
   });
 
-  it("Select all on 15 series draws 15 lines: 14 in distinct palette colours, the 15th grey beneath them; the export matches", () => {
-    expect(SERIES_PICK_SLOTS).toHaveLength(14);
+  it("Select all on 15 series draws 15 lines: 8 in distinct palette colours, 7 grey beneath them; the export matches", () => {
+    expect(SERIES_PICK_SLOTS).toEqual(["blue", "amber", "violet", "green", "red", "rose", "russet", "blue-light"]);
     const { host } = mount(UNCAPPED, ROWS15);
     selectAll(host);
     expect(button(host).textContent).toContain("Series: 15 of 15");
@@ -603,39 +602,69 @@ describe("series picker: Select all, Clear, presets menu, no cap (round 2)", () 
     expect(live.Alabama).toBe(hex("blue"));
     expect(live.Alaska).toBe(hex("amber"));
     expect(live.Arizona).toBe(hex("violet"));
-    const coloured = Object.entries(live).filter(([, c]) => c !== GREY);
-    expect(coloured).toHaveLength(14);
-    expect(new Set(coloured.map(([, c]) => c)).size).toBe(14);
-    expect(live.Iowa).toBe(GREY);
+    const coloured = FIFTEEN.slice(0, 8);
+    const grey = FIFTEEN.slice(8);
+    expect(new Set(coloured.map((s) => live[s]))).toHaveProperty("size", 8);
+    expect(coloured.every((s) => live[s] !== GREY)).toBe(true);
+    expect(grey.every((s) => live[s] === GREY)).toBe(true);
     // Grey paints first, beneath every coloured line; the legend keeps the order offered.
-    expect(linePaths(canvas(host))[0]!.getAttribute("data-series")).toBe("Iowa");
+    expect(new Set(linePaths(canvas(host)).slice(0, 7).map((p) => p.getAttribute("data-series")))).toEqual(new Set(grey));
     const legend = Array.from(host.querySelectorAll(".tbl-legend-item[data-series]")).map((e) => e.getAttribute("data-series"));
     expect(legend).toEqual(FIFTEEN);
     const view = downloadedView(host);
     expect(view.controls!.states).toEqual(FIFTEEN);
     const exported = buildExportSvg(UNCAPPED, ROWS15, { view });
     expect(strokes(exported)).toEqual(live);
-    expect(linePaths(exported)[0]!.getAttribute("data-series")).toBe("Iowa");
+    expect(new Set(linePaths(exported).slice(0, 7).map((p) => p.getAttribute("data-series")))).toEqual(new Set(grey));
   });
 
-  it("past the palette every further pick draws grey; a colour freed goes to a grey series", () => {
-    const twenty = [...FIFTEEN, "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland"];
-    const rows = rowsOf(twenty);
-    const { host } = mount(UNCAPPED, rows);
+  it("a colour freed goes to the first grey series in pick order", () => {
+    const { host } = mount(UNCAPPED, ROWS15);
     selectAll(host);
-    const live = strokes(canvas(host));
-    expect(Object.values(live).filter((c) => c === GREY)).toHaveLength(6);
-    expect(twenty.slice(14).every((s) => live[s] === GREY)).toBe(true);
-    // The grey lines all paint before the first coloured one.
-    const order = linePaths(canvas(host)).map((p) => p.getAttribute("data-series")!);
-    expect(new Set(order.slice(0, 6))).toEqual(new Set(twenty.slice(14)));
-    // Unpicking a coloured series frees its colour for the first grey series in pick order.
     toggle(host, "Alaska");
     const after = strokes(canvas(host));
-    expect(after.Iowa).toBe(hex("amber"));
-    expect(Object.values(after).filter((c) => c === GREY)).toHaveLength(5);
+    expect(after.Florida).toBe(hex("amber"));
+    expect(Object.values(after).filter((c) => c === GREY)).toHaveLength(6);
     expect(after.Alabama).toBe(hex("blue"));
-    expect(strokes(buildExportSvg(UNCAPPED, rows, { view: downloadedView(host) }))).toEqual(after);
+    expect(strokes(buildExportSvg(UNCAPPED, ROWS15, { view: downloadedView(host) }))).toEqual(after);
+  });
+
+  it("grey picks paint beneath the coloured ones on scatter and dot-plot charts, live order of the rows kept", () => {
+    const view = { controls: { states: FIFTEEN } };
+    const grey = new Set(FIFTEEN.slice(8));
+    for (const [chartType, xAxisType] of [["scatter", "numeric"], ["dotplot", "categorical"]] as const) {
+      const rows = (chartType === "scatter"
+        ? FIFTEEN.flatMap((s, i) => ["1", "2", "3"].map((time, t) => ({ time, series: s, value: String(10 * (i + 1) + t) })))
+        : ROWS15) as unknown as TidyRow[];
+      const spec = { ...UNCAPPED, chartType, xAxisType } as unknown as ChartSpec;
+      const svg = buildExportSvg(spec, rows, { view });
+      const marks = Array.from(svg.querySelectorAll('g[aria-label="dot"] [data-series]')).map((m) => m.getAttribute("data-series")!);
+      expect(marks.length, chartType).toBeGreaterThan(15);
+      const lastGrey = Math.max(...marks.map((s, i) => (grey.has(s) ? i : -1)));
+      const firstColoured = marks.findIndex((s) => !grey.has(s));
+      expect(lastGrey, chartType).toBeLessThan(firstColoured);
+      const fills = Array.from(svg.querySelectorAll('g[aria-label="dot"] [data-series]')).slice(0, 3).map((m) => (m.getAttribute("fill") ?? "").toLowerCase());
+      expect(fills.every((f) => f === GREY), chartType).toBe(true);
+    }
+  });
+
+  it("grey picks leave the order of a categorical axis as the rows give it (line, bar, dot plot)", () => {
+    const CATS = ["Under 10k", "10k-50k", "50k-100k", "100k-200k", "200k+"];
+    const names = Array.from({ length: 9 }, (_, i) => `S${i}`);
+    // The 9th series, the only grey one once 8 are coloured, has only the two top categories.
+    const rows = names.flatMap((series, i) =>
+      (i === 8 ? CATS.slice(3) : CATS).map((time, t) => ({ time, series, value: String(10 * (i + 1) + t) })),
+    ) as unknown as TidyRow[];
+    const xDomain = (svg: Element): unknown => {
+      const p = plotSvgs(svg)[0]!;
+      const fx = (p as unknown as { scale: (n: string) => { domain: unknown[] } | undefined }).scale("fx");
+      return (fx ?? p.scale("x")!).domain;
+    };
+    for (const chartType of ["line", "bar", "dotplot"]) {
+      const spec = { ...UNCAPPED, chartType, xAxisType: "categorical", controls: [{ kind: "series", id: "s", label: "Series", default: ["S0"] }] } as unknown as ChartSpec;
+      expect(xDomain(buildExportSvg(spec, rows, { view: { controls: { s: names } } })), chartType).toEqual(CATS);
+      expect(xDomain(buildExportSvg(spec, rows, { view: { controls: { s: names.slice(0, 8) } } })), chartType).toEqual(CATS);
+    }
   });
 
   it("max: 3 caps Select all at the first 3 series offered", () => {
@@ -650,12 +679,10 @@ describe("series picker: Select all, Clear, presets menu, no cap (round 2)", () 
   it("Clear draws no series: the axes of the default picks, the frame and a centred message; the export matches", () => {
     const { host } = mount(SPEC);
     const firstY = yDomain(plotSvgs(canvas(host))[0]!);
-    const firstTicks = yTicks(canvas(host));
     clearPicks(host);
     expect(linePaths(canvas(host))).toHaveLength(0);
     expect(emptyMessage(canvas(host))).toBe("Pick series to show");
     expect(yDomain(plotSvgs(canvas(host))[0]!)).toEqual(firstY);
-    expect(yTicks(canvas(host))).toEqual(firstTicks);
     expect(host.querySelector(".figure-title")!.textContent).toBe("Returns filed, 0 of 10");
     expect(button(host).textContent).toContain("Series: 0 of 10");
     expect(host.querySelectorAll(".tbl-legend-item[data-series]")).toHaveLength(0);
@@ -745,6 +772,63 @@ describe("series picker: Select all, Clear, presets menu, no cap (round 2)", () 
     expect(Array.from(host.querySelectorAll<HTMLInputElement>(".figure-series-option input")).some((b) => b.disabled)).toBe(false);
     expect(host.querySelector(".figure-series-cap")!.textContent).toBe("");
     expect(resolveSeriesPicker(UNCAPPED, ROWS15, { controls: { states: FIFTEEN } })!.picks).toEqual(FIFTEEN);
+  });
+
+  it("Clear on a stacked chart, vertical and horizontal, prints no net or value labels, live and in the export", () => {
+    // A stack with a negative series (net dots) and one all-positive (net text), each with value labels.
+    const neg = ROWS.map((r) => (r.series === "Alaska" ? { ...r, value: String(-Number(r.value)) } : r)) as unknown as TidyRow[];
+    for (const orientation of [undefined, "horizontal"]) {
+      for (const rows of [ROWS, neg]) {
+        const spec = {
+          ...SPEC, chartType: "stacked", xAxisType: "categorical", valueLabels: { show: true },
+          ...(orientation ? { orientation } : {}),
+        } as unknown as ChartSpec;
+        const label = `${orientation ?? "vertical"} ${rows === neg ? "negative" : "positive"}`;
+        const full = buildExportSvg(spec, rows);
+        const empty = buildExportSvg(spec, rows, { view: { controls: { states: [] } } });
+        expect(full.querySelectorAll("[data-series]").length, label).toBeGreaterThan(0);
+        // The plot's texts must be those of the same chart drawn with no labels on the same value
+        // axis: its axes' alone, no net or value label (a blank stack nets to 0, which a net text
+        // would print, the negative stack included).
+        const plotTexts = (root: Element): string[] =>
+          Array.from(plotSvgs(root)[0]!.querySelectorAll("text"))
+            .filter((x) => !x.classList.contains("figure-empty-message"))
+            .map((x) => x.textContent ?? "");
+        const p = plotSvgs(full)[0]!;
+        const [lo, hi] = (orientation ? p.scale("x")! : p.scale("y")!).domain as number[];
+        const unlabelled = { ...spec, valueLabels: { show: false }, barStack: { netDisplay: "none" }, yAxisPolicy: { min: lo, max: hi } } as unknown as ChartSpec;
+        const axes = plotTexts(buildExportSvg(unlabelled, rows));
+        if (rows === ROWS) expect(plotTexts(full).length, label).toBeGreaterThan(axes.length);
+        expect(plotTexts(empty), label).toEqual(axes);
+        expect(emptyMessage(empty), label).toBe("Pick series to show");
+        const { host } = mount(spec, rows);
+        clearPicks(host);
+        // Live, the plot svg holds no tick labels of the value axis: none of its texts is a number.
+        expect(plotTexts(canvas(host)).filter((x) => /^-?\d/.test(x) && !axes.includes(x)), label).toEqual([]);
+        expect(plotTexts(canvas(host)).filter((x) => x === "0").length, label).toBeLessThanOrEqual(axes.filter((x) => x === "0").length);
+        expect(host.querySelectorAll(".tbl-legend-item"), label).toHaveLength(0);
+      }
+    }
+  });
+
+  it("Download data after Clear serves the header line alone", async () => {
+    const { host } = mount(SPEC);
+    clearPicks(host);
+    const blobs: Blob[] = [];
+    const orig = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = ((b: Blob) => { blobs.push(b); return "blob:x"; }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = () => {};
+    try {
+      host.querySelector<HTMLButtonElement>('.figure-download-btn[aria-label="Download data (CSV)"]')!.click();
+      toggle(host, "Georgia");
+      host.querySelector<HTMLButtonElement>('.figure-download-btn[aria-label="Download data (CSV)"]')!.click();
+    } finally {
+      URL.createObjectURL = orig.create;
+      URL.revokeObjectURL = orig.revoke;
+    }
+    const [cleared, picked] = await Promise.all(blobs.map((b) => b.text()));
+    expect(cleared).toBe("time,series,value\n");
+    expect(picked).toBe(rowsToCsv(ROWS.filter((r) => r.series === "Georgia")));
   });
 
   it("Clear on a small-multiples figure: every pane draws its message and no line, and the legend keys no series", () => {

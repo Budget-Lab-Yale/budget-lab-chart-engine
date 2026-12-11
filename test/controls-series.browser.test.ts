@@ -166,3 +166,60 @@ describe.skipIf(!HAS_BROWSER)("series picker in Chromium", () => {
     await page.mouse.move(1, 1);
   });
 });
+
+describe.skipIf(!HAS_BROWSER)("series picker cleared: no hover on a bar or a stacked chart", () => {
+  const BAR = { ...SPEC, chartType: "bar", xAxisType: "categorical" };
+  const STACKED = { ...SPEC, chartType: "stacked", xAxisType: "categorical", barStack: { hover: "tooltip" } };
+
+  /** Visible hover feedback in `#id`'s card and the page: a hover card with text, or a value pill. */
+  const feedback = (id: string) =>
+    page.evaluate((id) => {
+      const shown = (el: Element): boolean => {
+        const s = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== "none" && s.visibility !== "hidden" && Number(s.opacity) > 0 && r.width > 0 && r.height > 0;
+      };
+      const cards = Array.from(document.querySelectorAll(".tbl-tooltip")).filter((t) => shown(t) && t.textContent !== "").length;
+      const pills = Array.from(document.querySelectorAll(`#${id} .tbl-coord-pill-text`)).filter((t) => shown(t) && t.textContent !== "").length;
+      return cards + pills;
+    }, id);
+
+  for (const [id, spec, kind] of [["bar", BAR, "value pills"], ["stacked", STACKED, "band card"]] as const) {
+    it(`${id}: a hover shows ${kind} with picks and nothing after Clear`, async () => {
+      await page.mouse.move(1, 1);
+      await page.evaluate(({ id, spec, rows }) => {
+        document.getElementById("chart")!.style.display = "none";
+        const el = document.createElement("div");
+        el.id = id;
+        el.style.width = "800px";
+        document.body.appendChild(el);
+        const w = window as unknown as { BudgetLabExport: { mountChart: (el: Element, opts: unknown) => void } };
+        w.BudgetLabExport.mountChart(el, { spec, rows, width: 800, height: 400 });
+      }, { id, spec, rows: ROWS });
+      const mid = await page.$$eval(`#${id} .figure-canvas svg`, (svgs) => {
+        type Scaled = SVGSVGElement & { scale?: (n: string) => { range: number[] } | undefined };
+        const s = (svgs as Scaled[]).find((v) => typeof v.scale === "function" && v.scale("y") != null)!;
+        const r = s.getBoundingClientRect();
+        const [x0, x1] = s.scale!("x")!.range;
+        const [y0, y1] = s.scale!("y")!.range;
+        // A third of the way across: inside a category's band, not on a gap between bands.
+        return { x: r.left + x0! + (x1! - x0!) / 3, y: r.top + (y0! + y1!) / 2 };
+      });
+      await page.mouse.move(mid.x, mid.y);
+      await page.mouse.move(mid.x + 3, mid.y);
+      await expect.poll(() => feedback(id), { timeout: 10_000 }).toBeGreaterThan(0);
+      await page.mouse.move(1, 1);
+      await page.click(`#${id} .figure-series-button`);
+      await page.click(`#${id} .figure-series-clear`);
+      await page.keyboard.press("Escape");
+      await expect.poll(() => page.$$eval(`#${id} .figure-canvas [data-series]`, (els) => els.length), { timeout: 10_000 }).toBe(0);
+      expect(await page.$eval(`#${id} .figure-empty-message`, (m) => m.textContent)).toBe("Pick series to show");
+      await page.mouse.move(mid.x, mid.y);
+      await page.mouse.move(mid.x + 3, mid.y);
+      await page.waitForTimeout(500);
+      expect(await feedback(id)).toBe(0);
+      await page.mouse.move(1, 1);
+      await page.evaluate((id) => document.getElementById(id)!.remove(), id);
+    });
+  }
+});
