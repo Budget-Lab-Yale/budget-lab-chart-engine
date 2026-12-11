@@ -15,6 +15,9 @@ import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { splitProjectedRuns } from "./projected";
 import { groupEmissionOrder } from "./emission-order";
 import { resolveSeriesGroups } from "../../spec/series-groups";
+import { ownValue } from "../../spec/own-key";
+import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
+import { LABEL_HALO } from "../assemble-plot";
 
 /** Stamped on every `shading` fill group so tagging (and any future styling) can address the fills
  *  without catching confidence bands, which render as `g[aria-label="area"]` too. Plot puts `class`
@@ -44,6 +47,133 @@ export function lonePoints(rows: PreparedRow[], defined: (r: PreparedRow) => boo
     });
   }
   return lone;
+}
+
+/** Stamped on every `end_labels` name (one text mark per name). */
+export const END_LABEL_CLASS = "tbl-end-label";
+/** Least centre-to-centre distance (px) between two end labels. The names draw at the annotation
+ *  size (11px), so 13px leaves a hair between their glyphs. */
+export const END_LABEL_MIN_GAP = 13;
+/** Space (px) between a line's last point and the start of its name. */
+const END_LABEL_DX = 6;
+
+/** `end_labels: true` on a line chart: its lines are named at their ends instead of in the legend.
+ *  The field is accepted on other chart types and does nothing there. */
+export function drawsEndLabels(spec: ChartSpec): boolean {
+  return spec.end_labels === true && spec.chartType === "line";
+}
+
+/** The name an end label draws for `series`: its `series_labels` entry, else the key. */
+function endLabelText(spec: ChartSpec, series: string): string {
+  return ownValue(spec.series_labels, series) ?? series;
+}
+
+/** The series of `series` an end label names: every one but `series_groups` members, which stay
+ *  keyed by their group's legend row (a group exists to collapse lines too many to name). */
+function endLabelledSeries(spec: ChartSpec, series: readonly string[]): string[] {
+  const members = resolveSeriesGroups(spec, [...series]);
+  return series.filter((s) => !members.has(s) && endLabelText(spec, s) !== "");
+}
+
+/** The right margin (px) a chart naming `series` at their line ends needs: room for the widest name
+ *  past the frame (Figtree's advances at the annotation size plus FRAME_LABEL_EDGE_PAD, which covers
+ *  the 600 weight's wider ink), never less than `base`. Undefined when the chart draws no end labels,
+ *  so the caller's margin is untouched. A small-multiples figure takes it over the figure's series, so
+ *  every pane is as wide as every other. */
+export function endLabelsMarginRight(spec: ChartSpec, series: readonly string[], base: number): number | undefined {
+  if (!drawsEndLabels(spec)) return undefined;
+  const widest = Math.max(0, ...endLabelledSeries(spec, series).map((s) => edgeLabelWidth(endLabelText(spec, s))));
+  return widest ? Math.max(base, Math.ceil(END_LABEL_DX + widest + FRAME_LABEL_EDGE_PAD)) : base;
+}
+
+/** Positions (px) for labels that want to sit at `desired`, at least `gap` apart, returned in input
+ *  order. A label nothing crowds stays where it is; a crowd is spread evenly about the mean of what
+ *  its members want, then the whole set is moved inside [lo, hi] where it fits there. */
+export function spreadLabels(desired: readonly number[], gap: number, lo: number, hi: number): number[] {
+  const order = desired.map((_, i) => i).sort((a, b) => (desired[a] as number) - (desired[b] as number) || a - b);
+  // Clusters in top-to-bottom order; each holds its members (indices into `desired`) and its top.
+  const clusters: Array<{ members: number[]; top: number }> = [];
+  for (const idx of order) {
+    clusters.push({ members: [idx], top: desired[idx] as number });
+    for (;;) {
+      const cur = clusters[clusters.length - 1]!;
+      const prev = clusters[clusters.length - 2];
+      if (!prev || prev.top + prev.members.length * gap <= cur.top) break;
+      const members = [...prev.members, ...cur.members];
+      const mean = members.reduce((s, m) => s + (desired[m] as number), 0) / members.length;
+      clusters.splice(-2, 2, { members, top: mean - ((members.length - 1) * gap) / 2 });
+    }
+  }
+  const sorted = clusters.flatMap((c) => c.members.map((m, k) => ({ m, y: c.top + k * gap })));
+  // Inside the bounds where the set fits, keeping every gap: down from the top, then up from the bottom.
+  for (let i = 0; i < sorted.length; i++) {
+    const floor = i === 0 ? lo : sorted[i - 1]!.y + gap;
+    if (sorted[i]!.y < floor) sorted[i]!.y = floor;
+  }
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const ceil = i === sorted.length - 1 ? hi : sorted[i + 1]!.y - gap;
+    if (sorted[i]!.y > ceil) sorted[i]!.y = ceil;
+  }
+  const out = new Array<number>(desired.length);
+  for (const { m, y } of sorted) out[m] = y;
+  return out;
+}
+
+/** Each drawn series' last point: its rightmost row with a value (by x on a numeric or date axis,
+ *  by category position on a categorical one), in `seriesNames` order. */
+function lineEnds(data: PreparedRow[], seriesNames: readonly string[], xField: string): PreparedRow[] {
+  const catRank = new Map<string, number>();
+  if (xField === "_xc") for (const r of data) if (r._xc != null && !catRank.has(r._xc)) catRank.set(r._xc, catRank.size);
+  const xOf = (r: PreparedRow): number =>
+    xField === "_xc"
+      ? (catRank.get(r._xc ?? "") ?? NaN)
+      : xField === "_xd"
+        ? (r._xd?.getTime() ?? NaN)
+        : (r._xn ?? NaN);
+  const end = new Map<string, PreparedRow>();
+  for (const r of data) {
+    if (!Number.isFinite(r._y) || !Number.isFinite(xOf(r))) continue;
+    const cur = end.get(r.series);
+    if (!cur || xOf(r) >= xOf(cur)) end.set(r.series, r);
+  }
+  return seriesNames.flatMap((s) => {
+    const r = end.get(s);
+    return r ? [r] : [];
+  });
+}
+
+/** `end_labels`: one text mark per drawn series, its name right of its last point in its colour (the
+ *  `fill: "series"` channel maps through the chart's colour scale, as the lines' stroke does). Names
+ *  whose ends sit closer than END_LABEL_MIN_GAP are nudged apart vertically (spreadLabels), in px
+ *  measured on the frame the builder is told about (`yDomain`, `plotHeight`); without both, each
+ *  name sits at its end. Never clipped, like every other in-frame label. */
+function endLabelMarks(data: PreparedRow[], spec: ChartSpec, ctx: MarkContext): unknown[] {
+  const names = ctx.seriesNames ?? Array.from(new Set(data.map((r) => r.series)));
+  const ends = lineEnds(data, endLabelledSeries(spec, names), ctx.xField);
+  if (!ends.length) return [];
+  const toPx = ((): ((v: number) => number) | null => {
+    const d = ctx.yDomain;
+    const h = ctx.plotHeight;
+    if (!d || !h || d[1] === d[0]) return null;
+    return (v) => h * (1 - (v - d[0]) / (d[1] - d[0]));
+  })();
+  const at = toPx ? ends.map((r) => toPx(r._y as number)) : ends.map(() => 0);
+  const placed = toPx ? spreadLabels(at, END_LABEL_MIN_GAP, 0, ctx.plotHeight as number) : at;
+  return ends.map((r, i) =>
+    Plot.text([{ ...r, _endLabel: endLabelText(spec, r.series) }], {
+      x: ctx.xField,
+      y: "_y",
+      text: "_endLabel",
+      textAnchor: "start",
+      dx: END_LABEL_DX,
+      dy: (placed[i] as number) - (at[i] as number),
+      fill: "series",
+      fontSize: TBL.size.annotation,
+      fontWeight: 600,
+      className: END_LABEL_CLASS,
+      ...LABEL_HALO,
+    }),
+  );
 }
 
 
@@ -331,6 +461,9 @@ export function buildLineMarks(
       }),
     );
   }
+
+  // Line-end names last, so they paint over every line they sit beside.
+  if (drawsEndLabels(spec)) overlay.push(...endLabelMarks(data, spec, ctx));
 
   // Categorical x (xField "_xc"): a line connects category points, so use a POINT scale (points
   // span the axis with only a small edge inset) instead of the bar BAND scale (whose outer

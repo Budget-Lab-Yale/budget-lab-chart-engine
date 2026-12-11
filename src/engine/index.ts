@@ -111,7 +111,7 @@ export function renderChart(
   const seriesKeyRows = buildSeriesKeyRows(
     spec, seriesNames, colors, layers, pane.seriesHatches, pane.seriesPainted, filtered ? pane.paletteSeries : undefined,
   );
-  const legendItems = buildLegendItems(spec, seriesNames, colors, layers, seriesKeyRows, pane.formatValue);
+  const legendItems = buildLegendItems(spec, seriesNames, colors, layers, seriesKeyRows, pane.formatValue, dataInScope);
   const shapeLegendItems = buildShapeLegendItems(spec, layers, filtered ? opts.paletteShapes : undefined);
 
   // Escape hatch: LAST thing before the SVG is handed back — every mark/axis/legend-metadata build

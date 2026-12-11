@@ -27,6 +27,7 @@ import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, pane
 import type { RenderOptions, PaneResult } from "./pane";
 import { figureSeriesColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
+import { endLabelsMarginRight } from "./marks/line";
 import type { LegendItem, ShapeLegendItem } from "./legend-items";
 import type { SharedXDomain } from "./x-adapter";
 import { resolveValueAffixes, normalizeSpec } from "./util";
@@ -902,6 +903,10 @@ export function renderFigure(
   // panes all carry every series resolves exactly what pane 0 resolved — nothing moves.
   // The colours are resolved here too, over the same rows (color-map.ts figureSeriesColors).
   const { series: figureSeries, groups: figureGroups, colors: figureColors } = figureSeriesColors(spec, rows, cols.series);
+  // `end_labels`: one right margin for every pane, wide enough for any figure series' name, so the
+  // panes' frames stay aligned (each pane names only its own lines).
+  const endLabelsMargin = endLabelsMarginRight(spec, figureSeries, opts.marginRight ?? TBL_MARGIN_RIGHT);
+  if (endLabelsMargin != null) opts = { ...opts, marginRight: endLabelsMargin };
   rows = inSectionOrder(spec, cols, rows);
   // A filtering title selector (`title_selectors.<key>.column`): the panes DRAW the rows it keeps, while
   // the series list above (colours), the shape list, the bin edges and the probes that set the shared
@@ -1251,6 +1256,7 @@ export function renderFigure(
       figureLayers,
       drawnKeyRows(buildSeriesKeyRows(spec, figureSeries, figureColors, figureLayers, figureSeriesHatches(panePainted), firstPainted(paneFills))),
       firstFormatValue,
+      panes.flatMap((p) => p.dataInScope ?? []),
     );
 
     return {

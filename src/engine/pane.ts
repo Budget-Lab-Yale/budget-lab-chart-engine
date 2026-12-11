@@ -50,6 +50,7 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
+import { endLabelsMarginRight } from "./marks/line";
 import { netDotsDrawn } from "./marks/stacked";
 import { stackRank, drawnStackOrder } from "./marks/stack-order";
 import { areaVisibleExtent, lineBoundaryYs } from "./pinned-x-extent";
@@ -868,6 +869,9 @@ function assemblePaneResult(
 
   sortByCategoryOrder(spec, dataInScope);
   if (opts.sharedRowOrder) sortToSharedRows(dataInScope, opts.sharedRowOrder, opts.sharedSeries);
+  // `end_labels`: the right margin holds the widest line-end name. Undefined (every other chart)
+  // leaves the caller's margin as it was.
+  const marginRight = endLabelsMarginRight(spec, seriesNames, opts.marginRight ?? TBL_MARGIN_RIGHT) ?? opts.marginRight;
 
   // Y-axis: fold CI band bounds into the computed range when present, plus any horizontal
   // reference-line (yAxisPolicy.markers) values so a marker at/beyond the data extent gets a
@@ -1183,7 +1187,7 @@ function assemblePaneResult(
       ? Array.from(new Set(dataInScope.map((r) => r._xc).filter((c): c is string => !!c)))
       : [];
   const dataWidthForX =
-    (opts.width ?? 720) - (opts.marginLeft ?? TBL_MARGIN_LEFT) - (opts.marginRight ?? TBL_MARGIN_RIGHT);
+    (opts.width ?? 720) - (opts.marginLeft ?? TBL_MARGIN_LEFT) - (marginRight ?? TBL_MARGIN_RIGHT);
   // A figure-forced mode (worst case across panes) wins, so every pane reserves the same bottom
   // margin and their baselines align; otherwise decide per-pane from this pane's width + categories.
   const xLabelMode = opts.xLabelMode ?? bandLabelMode(catsForX, dataWidthForX);
@@ -1453,7 +1457,7 @@ function assemblePaneResult(
     width: opts.width,
     height,
     ...(opts.heightFromModel ? { heightFromModel: true } : {}),
-    marginRight: opts.marginRight,
+    marginRight,
     document: opts.document,
     classNameSuffix,
     hooks: opts.hooks,
