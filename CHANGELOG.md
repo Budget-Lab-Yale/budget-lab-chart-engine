@@ -68,12 +68,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `classes` is 3 to 7 (default 5); `breaks` is `quantile` (default), `equal` or a list. Every
   scale is stepped, with no smooth scale. Shades are house tonal tiers, and text on a shade is black
   or white, whichever reaches 4.5:1. Its legend, above the map, is one stepped bar, a segment per
-  class, labelled under the bar at the breaks (and at its ends with the lowest and highest value,
-  except under a list of breaks; labels that would collide alternate onto a second row before any
-  is dropped) and never wider than the card while 12px segments fit, plus a
+  class, labelled on one row under the bar at its ends (the lowest and highest value, or a list's
+  first and last break), which always show, and at as many interior breaks as fit beside them, and
+  never wider than the card while 12px segments and the end labels fit, plus a
   dashed `No data` swatch when a state has no value; `legend: false` hides it, on screen and in the
   PNG export. On screen, pointing at or focusing a segment (or the `No data` swatch) highlights its
-  states and dims the rest, and pointing at a state rings its segment. A validation error on every
+  states and dims the rest, and pointing at a state rings its segment; either way the segment's two
+  bounds show in pills, as a crowded axis shows the hovered year, over any label they cover. A validation error on every
   other chart type.
 - `annotation_toggles`, with `toggle` on `annotations.xAxis`, `bands` and `points` entries (and the
   legacy `xAxisPolicy.markers` and `bands`): one chip per group in the card's control row
@@ -118,6 +119,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   PNG export. `axis_decimals` (0 to 10) sets the fewest decimals the ticks and the statemap legend
   print. A validation error on
   a treemap or a timeline. Absent, nothing changes.
+- `position` on an `annotations.points` entry (`above`, `below`, `left` or `right`): the callout sits
+  on that side of its point, 2px clear of the marker drawn there (6.6px from a round marker's
+  centre), centred along the other axis, without hand-tuned `dx`/`dy`. Auto-placed callouts avoid it,
+  and the frame hold keeps it inside the plot; at the edge it faces it takes the opposite side rather
+  than cover its point. With `dx` or `dy` it is a validation error. Live and in the PNG export.
+  Absent, callouts are unchanged.
 - `tooltip_pill_names: true`: a hover value pill names what it shows: its category on a horizontal
   `bar` or `stacked`, its series on a `bar` or `stacked` of several series (`Alpha, Apples: 10.00`
   where both apply). A single-series vertical bar's, a waterfall's and the legend-gesture pills stay
