@@ -601,6 +601,96 @@ describe("a points callout's text stays inside the plot frame", () => {
     near(x1, x2, 0.01);
   });
 
+  /** The first leader's two ends, in svg px: [label end x, y, point end x, y]. */
+  const leaderEnds = (svg: Element): number[] | null => {
+    const path = svg.querySelector('g[aria-label="arrow"] path');
+    if (!path) return null;
+    const nums = (path.getAttribute("d") ?? "").match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number);
+    const [gx, gy] = offsetOf(path.parentElement);
+    return [nums[0]! + gx, nums[1]! + gy, nums.at(-2)! + gx, nums.at(-1)! + gy];
+  };
+  const overlaps = (a: Box, b: Box): boolean => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  /** Whether the segment from (x1, y1) to (x2, y2) passes through the box (sampled every 0.25px). */
+  const crosses = (b: Box, [x1, y1, x2, y2]: number[]): boolean => {
+    const n = Math.ceil(Math.hypot(x2! - x1!, y2! - y1!) * 4);
+    for (let i = 0; i <= n; i++) {
+      const x = x1! + ((x2! - x1!) * i) / n;
+      const y = y1! + ((y2! - y1!) * i) / n;
+      if (x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1) return true;
+    }
+    return false;
+  };
+
+  it("placement sees a label where the hold puts it: one held off the right edge is kept clear of its neighbour", () => {
+    // The scorecard shape: the rightmost point's label, held ~18px left, lands on its neighbour's,
+    // which sits clear of it at their default positions (~40px apart at this width).
+    const pts = rowsOf([
+      { x: 0, y: 0, p: "far" },
+      { x: 10, y: 4, p: "2025a" },
+      { x: 9.1, y: 4, p: "2026a" },
+    ]);
+    const spec = {
+      chartType: "scatter", title: "t", xAxisType: "numeric", columns: { x: "x", value: "y", point_label: "p" },
+      annotations: { points: [{ point: "2025a", label: "{point_label}", connector: true }, { point: "2026a", label: "{point_label}", connector: true }] },
+    };
+    for (const [svg, where] of [[render(spec, pts), "live"], [buildExportSvg(spec as unknown as ChartSpec, pts), "export"]] as const) {
+      const chart = chartOf(svg);
+      const frame = frameOf(chart);
+      const a = glyphBox(textsMatching(chart, /^2025a$/)[0]!);
+      const b = glyphBox(textsMatching(chart, /^2026a$/)[0]!);
+      inside(a, frame, `${where} 2025a`);
+      expect(overlaps(a, b), `${where} 2025a on 2026a`).toBe(false);
+    }
+  });
+
+  it("an auto-placed label avoids a pinned one at its held position, not where its dy alone put it", () => {
+    const flat = rowsOf(Array.from({ length: 12 }, (_, i) => ({ time: String(2010 + i), value: 90000 + i * 500 })));
+    const spec = {
+      chartType: "line", title: "t", xAxisType: "temporal", columns: { x: "time", value: "value" }, yAxisPolicy: { min: 85000, max: 96000 },
+      annotations: { points: [{ x: "2015", y: 92500, label: "Pinned note here", dy: 400 }, { x: "2015", y: 95800, label: "Auto note here" }] },
+    };
+    const svg = render(spec, flat);
+    const frame = frameOf(svg);
+    const pinned = glyphBox(textsMatching(svg, /^Pinned note/)[0]!);
+    const auto = glyphBox(textsMatching(svg, /^Auto note/)[0]!);
+    inside(pinned, frame, "pinned");
+    near(pinned.y0 - frame.top, 1.5, 1); // held down to the top edge
+    inside(auto, frame, "auto");
+    expect(overlaps(pinned, auto)).toBe(false);
+  });
+
+  it("a label the hold moved sideways starts its leader outside its own text", () => {
+    for (const p of [
+      { x: "2010", y: 80000, label: "Starting level, 2010", dx: -40, dy: 20, connector: true }, // end-anchored, pushed right past its point
+      { x: "2021", y: 85000, label: "A fairly long label at the end", dy: 25, connector: true }, // centred, pushed left off the right edge
+    ]) {
+      const svg = render({ ...base, annotations: { points: [p] } }, rows);
+      const box = glyphBox(textsMatching(svg, new RegExp(`^${p.label.slice(0, 8)}`))[0]!);
+      const ends = leaderEnds(svg);
+      expect(ends, p.label).not.toBeNull();
+      expect(crosses(box, ends!), `${p.label}: leader crosses its text`).toBe(false);
+      // It still ends 6.6px short of the point.
+      const sc = svg as unknown as { scale: (n: string) => { apply: (v: unknown) => number } };
+      const [px, py] = [sc.scale("x").apply(new Date(Number(p.x), 0, 1)), sc.scale("y").apply(p.y)];
+      near(Math.hypot(ends![2]! - px, ends![3]! - py), 6.6, 1);
+    }
+  });
+
+  it("a connector callout only the hold moved draws no leader", () => {
+    // A lone scorecard label on the rightmost point, overhanging only the right margin: held ~18px
+    // left of its 12px-up default, far enough that a leader would have room.
+    const pts = rowsOf([{ x: 0, y: 0, p: "far" }, { x: 10, y: 4, p: "2025a" }]);
+    const spec = {
+      chartType: "scatter", title: "t", xAxisType: "numeric", columns: { x: "x", value: "y", point_label: "p" },
+      annotations: { points: [{ point: "2025a", label: "{point_label}", connector: true }] },
+    };
+    const svg = render(spec, pts);
+    const box = glyphBox(textsMatching(svg, /^2025a$/)[0]!);
+    inside(box, frameOf(svg), "2025a");
+    expect(textPoint(textsMatching(svg, /^2025a$/)[0]!)[0]).toBeLessThan(frameOf(svg).right - 10);
+    expect(svg.querySelector('g[aria-label="arrow"]')).toBeNull();
+  });
+
   it("a label wider than the frame starts at its left edge, overrunning only the right margin", () => {
     const label = "An annotation far too long to fit across this narrow plot frame at any offset";
     const spec = { ...base, annotations: { points: [{ x: "2016", y: 86240, label, dy: -20 }] } };
