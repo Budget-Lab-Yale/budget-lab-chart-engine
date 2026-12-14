@@ -1,7 +1,8 @@
-// The control row in real Chromium (live/control-row.ts): menus, the range's From/To, the series
-// picker's button and the toggle chips share one box (28px high, 6px radius, Figtree 13px), the
-// selectors come first and the chips after them, and at phone widths (320-430px) the row wraps
-// inside the card instead of running past it. A menu placed in the title takes the title's type, as a
+// The control row in real Chromium (live/control-row.ts): menus, the range's From/To and the series
+// picker's button share one box (28px high, 6px radius, Figtree 13px), the selectors come first and
+// the chips after them, on a line of their own (their type is the legend's:
+// controls-combobox.browser.test.ts), and at phone widths (320-430px) the row wraps inside the card
+// instead of running past it. A menu placed in the title takes the title's type, as a
 // title selector does. jsdom has no layout, so the rest is in test/annotation-toggle-chips.test.ts and
 // test/controls-menu-title.test.ts.
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -86,22 +87,23 @@ const cardRight = () => page.$eval("#chart .figure-card", (c) => c.getBoundingCl
 
 describe.skipIf(!HAS_BROWSER)("the control row in Chromium", () => {
   for (const width of [320, 375, 430, 800]) {
-    it(`at ${width}px every control is one box, selectors before chips, and the row stays inside the card`, async () => {
+    it(`at ${width}px every selector is one box, chips on a line after them, and the row stays inside the card`, async () => {
       await mountAt(width);
       const bs = await boxes();
       // Basis menu, From, To, the series button, then three chips.
       expect(bs.map((b) => b.kind)).toEqual(["selector", "selector", "selector", "selector", "chip", "chip", "chip"]);
       for (const b of bs) {
+        expect(b.family.startsWith("Figtree")).toBe(true);
+        if (b.kind === "chip") continue;
         expect(b.height).toBe(28);
         expect(b.radius).toBe("6px");
-        expect(b.family.startsWith("Figtree")).toBe(true);
         expect(b.size).toBe("13px");
       }
       const right = await cardRight();
       for (const b of bs) expect(b.right).toBeLessThanOrEqual(right + 0.5);
-      // The chips start no higher than the last selector's line.
-      const lastSelector = bs.filter((b) => b.kind === "selector").at(-1)!;
-      expect(bs.filter((b) => b.kind === "chip")[0]!.top).toBeGreaterThanOrEqual(lastSelector.top);
+      // The chips start below every selector.
+      const selectorsBottom = Math.max(...bs.filter((b) => b.kind === "selector").map((b) => b.top + b.height));
+      expect(bs.filter((b) => b.kind === "chip")[0]!.top).toBeGreaterThanOrEqual(selectorsBottom);
     });
   }
 

@@ -272,7 +272,7 @@ describe("range", () => {
     pick(from!, "2010");
     [from, to] = widgets(host);
     expect(optionIds(to!)[0]).toBe("2010");
-    expect(to!.querySelector(".inline-select-label")!.textContent).toBe("2010");
+    expect(to!.querySelector<HTMLInputElement>("input[role=combobox]")!.value).toBe("2010");
     expect(xYears(liveSvg(host))).toEqual([2010, 2010]);
   });
 
@@ -471,7 +471,7 @@ describe("range bounds: one rule for the menus and the drawing (resolveRange)", 
   const withDefault = (d: unknown): ChartSpec =>
     ({ ...RANGE_SPEC, controls: [{ kind: "range", id: "years", label: "Years", default: d }] }) as unknown as ChartSpec;
   const labels = (host: HTMLElement): string[] =>
-    widgets(host).map((w) => w.querySelector(".inline-select-label")!.textContent ?? "");
+    widgets(host).map((w) => w.querySelector<HTMLInputElement>("input[role=combobox]")!.value);
 
   it("a default between the data's years snaps to them; the menus, the title and the drawing agree", () => {
     const spec = withDefault([1995, 2007]);
@@ -604,18 +604,22 @@ describe("menu: more patch keys, data checks, ids and teardown", () => {
     expect(buildExportSvg(spec, MEASURE_ROWS, { view: { controls: JSON.parse('{"__proto__": "y"}') } }).textContent).toContain("Y / U");
   });
 
-  it("teardown closes an open control menu and its document listener", () => {
+  it("teardown closes an open control menu, and a later blur commits nothing", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const handle = mountChart(host, { spec: RANGE_SPEC, rows: YEAR_ROWS, width: 700, height: 400 });
+    const onRender = vi.fn();
+    const handle = mountChart(host, { spec: RANGE_SPEC, rows: YEAR_ROWS, width: 700, height: 400, onRender });
     const w = widgets(host)[0]!;
-    w.querySelector<HTMLButtonElement>(".inline-select")!.click();
+    w.querySelector<HTMLElement>(".inline-select")!.click();
     const popover = w.querySelector<HTMLElement>(".inline-select-popover")!;
+    const input = w.querySelector<HTMLInputElement>("input[role=combobox]")!;
     expect(popover.hidden).toBe(false);
-    const removed = vi.spyOn(document, "removeEventListener");
     handle();
     expect(popover.hidden).toBe(true);
-    expect(removed.mock.calls.some(([type]) => type === "click")).toBe(true);
-    removed.mockRestore();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    onRender.mockClear();
+    input.value = "2005";
+    input.blur();
+    expect(onRender).not.toHaveBeenCalled();
   });
 });

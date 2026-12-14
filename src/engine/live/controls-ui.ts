@@ -1,7 +1,6 @@
 // The explorer `controls` (series picker, x range, menus) in a card's control row, and the menus
-// placed in the title. A menu and each end of a range are the inline title selector's widget
-// (title-select.ts buildInlineSelect), so they look and behave as it does. The series picker is a
-// button opening a panel of checkboxes.
+// placed in the title. A menu and each end of a range are an editable combobox (combobox.ts). The
+// series picker is a button opening a panel of checkboxes.
 import type { ChartSpec, MenuControl, RangeControl, SeriesControl } from "../../spec/types.js";
 import type { ViewState } from "../../spec/view-state.js";
 import {
@@ -9,7 +8,8 @@ import {
 } from "../../spec/controls.js";
 import { ownValue } from "../../spec/own-key.js";
 import type { ControlRowCtx } from "./control-row.js";
-import { buildInlineSelect, type TitleMenu } from "./title-select.js";
+import type { TitleMenu } from "./title-select.js";
+import { buildComboBox, chevronSvg, type ComboBox } from "./combobox.js";
 
 /** The spec's `placement: "title"` menus as the header's title draws them (TitleSelectorWiring.menus):
  *  per control id, its label, its options' labels, the option active under `state`, and `pick`,
@@ -102,15 +102,16 @@ function group(ctx: ControlRowCtx, id: string, label: string): HTMLElement {
 function menuControl(c: MenuControl, ctx: ControlRowCtx, set: SetState, destroyers: Array<() => void>): HTMLElement {
   const g = group(ctx, c.id, c.label);
   const items = c.options.map((o) => ({ id: o.id, label: o.label }));
-  const menu = buildInlineSelect(ctx.doc, items, activeMenuId(c, ctx.state)!, (id) => set({ controls: { [c.id]: id } }));
+  const menu = buildComboBox(ctx.doc, items, activeMenuId(c, ctx.state)!, (id) => set({ controls: { [c.id]: id } }), c.label);
   destroyers.push(menu.destroy);
   g.appendChild(menu.el);
   return g;
 }
 
-/** A range: a "From" and a "To" menu over the years and bounds resolveRange gives (the same rule
- *  applyControls draws by, so the menus show the span drawn). To lists only the years from From on,
- *  and picking a From past To moves To to it. The menus are empty while the rows give no year. */
+/** A range: a "From" and a "To" combobox over the years and bounds resolveRange gives (the same rule
+ *  applyControls draws by, so they show the span drawn). To lists only the years from From on, and
+ *  picking a From past To moves To to it. A redraw updates both in place, so the focus stays where it
+ *  is (a From committed by Tab leaves the focus on To). Empty while the rows give no year. */
 function rangeControl(c: RangeControl, ctx: ControlRowCtx): { el: HTMLElement; redraw: () => void; destroy: () => void } {
   const g = group(ctx, c.id, c.label);
   const menus = ctx.doc.createElement("span");
@@ -124,33 +125,42 @@ function rangeControl(c: RangeControl, ctx: ControlRowCtx): { el: HTMLElement; r
     s.textContent = text;
     return s;
   };
-  let destroyers: Array<() => void> = [];
+  let boxes: { from: ComboBox; to: ComboBox } | undefined;
   const destroy = (): void => {
-    for (const d of destroyers) d();
-    destroyers = [];
+    boxes?.from.destroy();
+    boxes?.to.destroy();
+    boxes = undefined;
   };
-  // `focus`: the menu whose button takes the focus once redrawn, as the widget gives it back to its
-  // own button after a pick.
-  const draw = (focus?: "from" | "to"): void => {
-    destroy();
-    const range = resolveRange(ctx.spec, ctx.rows, ctx.state);
-    menus.replaceChildren();
-    if (!range) return;
+  const now = () => resolveRange(ctx.spec, ctx.rows, ctx.state);
+  const pick = (next: [number, number]): void => {
+    ctx.setState({ controls: { [c.id]: [String(next[0]), String(next[1])] } });
+    draw();
+  };
+  const draw = (): void => {
+    const range = now();
+    if (!range) {
+      destroy();
+      menus.replaceChildren();
+      return;
+    }
     const { years, from, to } = range;
-    const pick = (next: [number, number], side: "from" | "to"): void => {
-      ctx.setState({ controls: { [c.id]: [String(next[0]), String(next[1])] } });
-      draw(side);
-    };
-    const fromMenu = buildInlineSelect(ctx.doc, years.map(item), String(from), (id) => {
+    const fromItems = years.map(item);
+    const toItems = years.filter((y) => y >= from).map(item);
+    if (boxes) {
+      boxes.from.setItems(fromItems, String(from));
+      boxes.to.setItems(toItems, String(to));
+      return;
+    }
+    // The picks read the range as it is then, not as it was drawn.
+    const fromBox = buildComboBox(ctx.doc, fromItems, String(from), (id) => {
       const f = Number(id);
-      pick([f, Math.max(f, to)], "from");
-    });
-    const toMenu = buildInlineSelect(ctx.doc, years.filter((y) => y >= from).map(item), String(to), (id) => {
-      pick([from, Number(id)], "to");
-    });
-    destroyers = [fromMenu.destroy, toMenu.destroy];
-    menus.append(caption("From"), fromMenu.el, caption("To"), toMenu.el);
-    if (focus) (focus === "from" ? fromMenu : toMenu).el.querySelector<HTMLElement>(".inline-select")?.focus();
+      pick([f, Math.max(f, now()?.to ?? f)]);
+    }, `${c.label} from`);
+    const toBox = buildComboBox(ctx.doc, toItems, String(to), (id) => {
+      pick([now()?.from ?? Number(id), Number(id)]);
+    }, `${c.label} to`);
+    boxes = { from: fromBox, to: toBox };
+    menus.append(caption("From"), fromBox.el, caption("To"), toBox.el);
   };
   draw();
   return { el: g, redraw: () => draw(), destroy };
@@ -399,12 +409,13 @@ function seriesControl(c: SeriesControl, ctx: ControlRowCtx): { el: HTMLElement;
   return { el: g, redraw: sync, destroy: () => close(false) };
 }
 
-/** The inline-select caret. */
+/** The dropdown indicator of the series picker's button and the Presets menu: the control menus'
+ *  chevron (combobox.ts chevronSvg). */
 function caretEl(doc: Document): HTMLElement {
   const caret = doc.createElement("span");
-  caret.className = "inline-select-caret";
+  caret.className = "inline-select-caret control-caret";
   caret.setAttribute("aria-hidden", "true");
-  caret.textContent = "▾";
+  caret.appendChild(chevronSvg(doc));
   return caret;
 }
 

@@ -6,6 +6,7 @@ import { parseTitleTokens } from "../../spec/title.js";
 import { resolveColor } from "../palette.js";
 import { LOGO_SVG } from "../../embed/assets.js";
 import { notify } from "./lifecycle.js";
+import { buildComboBox } from "./combobox.js";
 
 /** Live wiring for the inline title selector(s): the spec's `title_selectors`, the mount's
  *  SHARED mutable selections object (updated in place on change, so later reads — e.g. the PNG
@@ -30,8 +31,9 @@ export interface TitleSelectorWiring {
    *  widget before it closes the header (its own `onHover(null)` may pick an option). */
   isDisposed?: () => boolean;
   /** Explorer `menu` controls with `placement: "title"`, by control id: each `{id}` token in the
-   *  title draws its menu with the same widget. A pick calls the menu's `onSelect`, which changes
-   *  the mount's view state (the selections, the callback and the event above are the selectors'). */
+   *  title draws its menu as an editable combobox (combobox.ts) in the title's type. A committed pick
+   *  calls the menu's `onSelect`, which changes the mount's view state (the selections, the callback
+   *  and the event above are the selectors'). */
   menus?: Record<string, TitleMenu>;
 }
 
@@ -291,13 +293,12 @@ function buildSelectorTitle(
     const key = seg.key;
     const menu = menus && Object.hasOwn(menus, key) ? menus[key]! : undefined;
     if (menu) {
-      const { el, destroy, setActive } = buildInlineSelect(doc, menu.items, menu.active, (value) => {
+      const { el, destroy, setActive } = buildComboBox(doc, menu.items, menu.active, (value) => {
         for (const set of menuWidgets.get(key) ?? []) if (set !== setActive) set(value);
         if (!off()) menu.onSelect(value);
-      });
+      }, menu.label);
       menuWidgets.set(key, [...(menuWidgets.get(key) ?? []), setActive]);
       el.dataset.control = key;
-      el.querySelector("ul")!.setAttribute("aria-label", menu.label);
       h.appendChild(el);
       cleanups.push(destroy);
       continue;

@@ -8,6 +8,8 @@
 //   tbl-tooltip-label / tbl-tooltip-value,
 //   inline-select-wrap / inline-select / inline-select-caret / inline-select-popover (title
 //   selector widget), figure-controls / figure-control (explorer controls),
+//   combo / combo-box / combo-input / combo-toggle / combo-list (explorer menus' combobox),
+//   control-chevron / control-caret (the control menus' dropdown indicator),
 //   tbl-toggles / tbl-toggle / tbl-toggle-swatch / tbl-toggle-label (annotation_toggles chips).
 // Base font/color variables and body defaults are included so the standalone HTML
 // renders correctly without any external stylesheet.
@@ -180,9 +182,10 @@ body {
 }
 
 /* The control row (live/control-row.ts): the explorer controls (live/controls-ui.ts), then the
-   annotation_toggles chips (live/toggles-ui.ts). One system: every control is a 28px box with a 1px
-   border and a 6px radius, set in Figtree 13px; a selector is headed by a muted semibold label. The
-   row wraps between controls, and the chips wrap among themselves. Screen only. */
+   annotation_toggles chips (live/toggles-ui.ts) on a line of their own. Every selector is a 28px box
+   with a 1px border and a 6px radius, set in Figtree 13px, headed by a muted semibold label; the row
+   wraps between them. The chips take the legend rows' type and height, as they stand for legend rows,
+   and wrap among themselves. Screen only. */
 .figure-controls {
   display: flex;
   flex-wrap: wrap;
@@ -204,8 +207,7 @@ body {
   font-weight: var(--tw-semi);
   color: var(--tbl-text-muted);
 }
-.figure-controls .inline-select,
-.tbl-toggle {
+.figure-controls .inline-select {
   box-sizing: border-box;
   height: 28px;
   margin: 0;
@@ -226,25 +228,118 @@ body {
 .figure-controls .inline-select-caret {
   margin-left: 0;
 }
-/* The chips: a switch per group, its legend swatch then its label. On: a filled box with the swatch
-   in colour. Off: a hollow dashed box, the swatch faded to grey and the label muted. */
+/* The control menus' dropdown indicator (live/combobox.ts chevronSvg): 1em square and stroked in
+   currentColor, so it takes the size and colour of the control's text. */
+.control-chevron {
+  display: block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+.control-caret {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  font-size: inherit;
+  color: inherit;
+  margin: 0;
+}
+/* The combobox (live/combobox.ts): the box holds a text field and the chevron. The field is as wide as
+   its widest option: every label sits hidden in the field's one grid cell. */
+.inline-select.combo-box {
+  cursor: text;
+}
+.combo-field {
+  display: inline-grid;
+}
+.combo-field > .combo-input,
+.combo-sizers {
+  grid-area: 1 / 1;
+}
+.combo-sizers {
+  display: grid;
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.combo-sizer {
+  grid-area: 1 / 1;
+  white-space: pre;
+}
+.combo-input {
+  appearance: none;
+  width: 100%;
+  min-width: 2ch;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  line-height: 1.2;
+  letter-spacing: inherit;
+  color: inherit;
+  caret-color: currentColor;
+  text-overflow: clip;
+  cursor: text;
+  outline: none;
+}
+.combo-toggle {
+  appearance: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.combo-box:focus-within {
+  border-color: var(--tbl-navy);
+  background: var(--tbl-bg-subtle);
+}
+.combo-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+/* The option aria-activedescendant names (the focus stays in the field). */
+.inline-select-popover li.is-current {
+  background: var(--tbl-bg-subtle);
+  color: var(--tbl-text-heading);
+}
+/* The chips, on their own line: a switch per group, its legend swatch then its label, in the legend
+   row's type (12px/1.2, body weight and colour) and height. Padding is the legend row's less the 1px
+   border, so a chip's swatch and label sit where a legend row's do. On: a solid light border. Off: a
+   dashed border, the swatch faded to grey and the label muted. */
 .tbl-toggles {
+  flex: 1 0 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 4px;
 }
 .tbl-toggle {
   appearance: none;
-}
-.tbl-toggle[aria-checked="true"] {
-  border-color: var(--tbl-grey-50);
-  background: var(--tbl-bg-subtle);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 3px 7px 2px 5px;
+  border: 1px solid var(--tbl-grey-50);
+  border-radius: 4px;
+  background: transparent;
+  font: var(--tw-body) 12px/1.2 var(--tbl-font-sans-compact, var(--tbl-font-sans));
+  letter-spacing: normal;
+  color: var(--tbl-text-body);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
 }
 .tbl-toggle[aria-checked="false"] {
   border-style: dashed;
-  border-color: var(--tbl-grey-50);
-  background: transparent;
   color: var(--tbl-text-muted);
 }
 .tbl-toggle-swatch {
@@ -262,14 +357,19 @@ body {
   filter: grayscale(1);
 }
 /* Hover and keyboard focus, after the chip states so they win over them (same specificity): hover
-   borders the box in navy on the subtle ground; focus also rings it, 2px outside the box. */
+   borders the box in navy on the subtle ground; focus also rings it, 2px outside the box (a text
+   field shows its focus however it came, so a combobox rings while it holds the focus). */
 .figure-controls .inline-select:hover,
 .figure-controls .inline-select[aria-expanded="true"],
 .tbl-toggle:hover {
   border-color: var(--tbl-navy);
   background: var(--tbl-bg-subtle);
 }
+.tbl-toggle:hover {
+  color: var(--tbl-text-heading);
+}
 .figure-controls .inline-select:focus-visible,
+.figure-controls .combo-box:focus-within,
 .tbl-toggle:focus-visible {
   border-color: var(--tbl-navy);
   outline: 2px solid var(--tbl-navy);

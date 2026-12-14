@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // A `menu` control with `placement: "title"` (CONFIG-SPEC "Explorer controls", **Menu**): the live card
-// draws it in the title at its `{<id>}` token, with the inline title selector's widget, instead of in
+// draws it in the title at its `{<id>}` token, as an editable combobox, instead of in
 // the control row. It keeps the menu's semantics (column filter, `patch`, value-axis refit), and the
 // PNG export prints the chosen option's label in the title.
 import { describe, it, expect, afterEach, vi } from "vitest";
@@ -73,19 +73,22 @@ function pick(w: HTMLElement, id: string): void {
   w.querySelector<HTMLButtonElement>(".inline-select")!.click();
   w.querySelector<HTMLElement>(`li[data-id="${id}"]`)!.click();
 }
-/** The title as read: its text with each widget's caret left out. */
+/** The title as read: its text with each menu's field read as its value (a selector as its label). */
 const titleText = (host: HTMLElement): string => {
   const h = host.querySelector(".figure-title")!.cloneNode(true) as HTMLElement;
+  const live = [...host.querySelectorAll<HTMLInputElement>(".figure-title input[role=combobox]")];
+  h.querySelectorAll("input[role=combobox]").forEach((n, i) => n.closest(".inline-select-wrap")!.replaceWith(live[i]!.value));
   h.querySelectorAll(".inline-select-caret, .inline-select-popover").forEach((n) => n.remove());
   return h.textContent ?? "";
 };
+const valueOf = (w: HTMLElement): string => w.querySelector<HTMLInputElement>("input[role=combobox]")!.value;
 
 describe("menu placement: title", () => {
-  it("draws the menu in the title at its token, with the title selector's widget, and not in the control row", () => {
+  it("draws the menu in the title at its token, as a combobox in the title's type, and not in the control row", () => {
     const host = mount(SPEC);
     const w = titleMenu(host);
     expect(w).not.toBeNull();
-    expect(w!.querySelector(".inline-select-label")!.textContent).toBe("Dollars");
+    expect(valueOf(w!)).toBe("Dollars");
     expect(titleText(host)).toBe("Revenue, Dollars");
     // The only control is in the title, so there is no control row at all.
     expect(host.querySelector(".figure-controls")).toBeNull();
@@ -107,9 +110,9 @@ describe("menu placement: title", () => {
     // The widget is still in the title (the header was rebuilt for the new subtitle), showing the
     // pick, and keeps the focus.
     const w = titleMenu(host)!;
-    expect(w.querySelector(".inline-select-label")!.textContent).toBe("Percent of GDP");
+    expect(valueOf(w)).toBe("Percent of GDP");
     expect(titleText(host)).toBe("Revenue, Percent of GDP");
-    expect(document.activeElement).toBe(w.querySelector(".inline-select"));
+    expect(document.activeElement).toBe(w.querySelector("input[role=combobox]"));
     // Same as the row menu draws it.
     const row = mount({ ...SPEC, controls: [{ ...MENU, placement: "row" }] } as unknown as ChartSpec);
     pick(row.querySelector<HTMLElement>(".figure-controls .inline-select-wrap")!, "pct");
@@ -172,7 +175,7 @@ describe("menu placement: title", () => {
     const ws = [...host.querySelectorAll<HTMLElement>('.figure-title [data-control="measure"]')];
     expect(ws.length).toBe(2);
     pick(ws[0]!, "pct");
-    const labels = [...host.querySelectorAll('.figure-title [data-control="measure"] .inline-select-label')].map((l) => l.textContent);
+    const labels = [...host.querySelectorAll<HTMLElement>('.figure-title [data-control="measure"]')].map(valueOf);
     expect(labels).toEqual(["Percent of GDP", "Percent of GDP"]);
     expect([...host.querySelectorAll('.figure-title [data-control="measure"] li.is-active')].map((li) => li.textContent)).toEqual(["Percent of GDP", "Percent of GDP"]);
   });

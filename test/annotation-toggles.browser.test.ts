@@ -89,9 +89,10 @@ describe.skipIf(!HAS_BROWSER)("annotation_toggles in Chromium", () => {
     const off = await look("Changes in law");
     const on = await look("Recessions");
     expect(off).toMatchObject({ border: "dashed", color: "rgb(109, 109, 109)", opacity: "0.4", filter: "grayscale(1)" });
-    expect(on).toMatchObject({ border: "solid", color: "rgb(26, 26, 46)", opacity: "1", filter: "none" });
-    expect(on.height).toBe(28);
-    expect(off.height).toBe(28);
+    // On: the legend rows' body colour (the chips' type and height are the legend's:
+    // controls-combobox.browser.test.ts).
+    expect(on).toMatchObject({ border: "solid", color: "rgb(74, 74, 74)", opacity: "1", filter: "none" });
+    expect(on.height).toBeCloseTo(off.height, 1);
   });
 
   it("a keyboard-focused chip is ringed in navy, on or off, and a hovered one is bordered in navy", async () => {

@@ -274,13 +274,18 @@ name. Escape, a press outside the panel, or the focus leaving the picker closes 
   the picker's colours would replace its shades.
 - **Title token.** A `{<id>}` token in `title` prints `<drawn> of <offered>`.
 
-**Menu.** A menu is the inline title selector's widget (see [Inline title selector](#inline-title-selector)): a
-boxed label with a caret, opening a list of the options' labels. In the control row it takes the
-row's type; placed in the title, it takes the title's, as a title selector does. A `{<id>}` token in
+**Menu.** A menu is an editable combobox: a box holding the chosen option's `label` as text, and a
+chevron. A click on it, or ArrowDown or Alt+ArrowDown while it has the focus, opens the list of the
+options' labels; typing filters the list to the labels that contain the text, ignoring case. Enter,
+or leaving the box, chooses the option whose label is the text (ignoring case and outer spaces), else
+the one option the text still matches; any other text goes back to the option chosen before, and so
+does Escape. In the control row it takes the row's type; placed in the title, it takes the title's,
+as a title selector does. A `{<id>}` token in
 `title` prints the chosen option's `label`; on screen, the token of a menu placed in the title is the
 menu itself.
 
-**Range.** `kind: range` picks a span of x years with two menus, **From** and **To**. A row's x year
+**Range.** `kind: range` picks a span of x years with two menus, **From** and **To** (typing `20` in
+one lists the years that contain 20). A row's x year
 is a date's calendar year or, on a numeric x-axis, its x value rounded down (`2020.5` is in 2020).
 Each lists every x year of the rows the `menu` controls leave, once. **To** lists only the years from
 **From** on, and choosing a **From** later than **To** moves **To** to it. A range needs a numeric,
@@ -683,7 +688,7 @@ same way; `annotations.yAxis` entries take no `toggle`.
 
 | field | type | notes |
 |---|---|---|
-| `annotation_toggles` | array | The groups, one chip each, in this order, in the control row (`figure-controls`) between the subtitle and the plot, after the explorer controls. Each `{id, label, default?, note?}`. |
+| `annotation_toggles` | array | The groups, one chip each, in this order, in the control row (`figure-controls`) between the subtitle and the plot, on a line of their own below the explorer controls, set in the legend rows' type. Each `{id, label, default?, note?}`. |
 | `annotation_toggles[].id` | string | The id an entry's `toggle` names. Unique among the groups. |
 | `annotation_toggles[].label` | string | The chip's text. |
 | `annotation_toggles[].default` | boolean | Checked when the figure first draws. Default `true`. A PNG export given no state draws every group at its default. |

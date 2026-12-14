@@ -240,13 +240,16 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
   let controlRow: ControlRow | undefined;
   const pickTitleMenu = (id: string, option: string): void => {
     const before = header;
+    // Committed by Enter or a click, the focus is in the field; by Tab or a press elsewhere, it has
+    // left, and stays where it went.
+    const focused = before.contains(doc.activeElement);
     setState({ controls: { [id]: option } });
     controlRow?.afterMenuPick();
     // A pick that rebuilt the header (its patch moved the subtitle) gives the focus to the new
-    // header's widget, as the widget gives it back to its own button.
-    if (header !== before && !life.disposed) {
+    // header's field when the old one had it.
+    if (header !== before && focused && !life.disposed) {
       const widget = [...header.querySelectorAll<HTMLElement>("[data-control]")].find((w) => w.dataset.control === id);
-      widget?.querySelector<HTMLElement>(".inline-select")?.focus();
+      widget?.querySelector<HTMLElement>("[role=combobox]")?.focus();
     }
   };
 
