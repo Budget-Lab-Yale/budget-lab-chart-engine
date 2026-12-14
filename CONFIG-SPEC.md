@@ -539,11 +539,14 @@ type, `color_scale` and a menu option's `patch.color_scale` are validation error
   break values only, since its lowest and highest classes are open. The end labels sit flush with
   the bar's ends and each break's label is centred on its break. A break that would read the same
   as an end (a top class holding one value) is labelled at the end only, and a single class whose
-  values are all equal has one label, its value. Labels never come within 8px of each other: a
-  segment is as wide as its labels need, from 40px to 120px, and narrower (down to 12px) where the
-  legend has less room, labels reaching past the bar's ends included. Where the labels still do not
-  fit, the two ends come first, then a diverging
-  scale's midpoint when it is a break, then as many other breaks as fit, left to right; end
+  values are all equal has one label, its value. No two labels on a row come within 8px of each
+  other: a segment is as wide as its labels need, from 40px to 120px, and narrower (down to 12px)
+  where the legend has less room, labels reaching past the bar's ends included. Where one row would
+  leave a label out and two rows label more boundaries, every other label (the second, fourth, and
+  so on from the left) moves to a second row 16px below the first, still at its boundary, and the
+  legend is one row taller, on screen and in the PNG export; labels that fit on one row stay on
+  one. Where the labels still do not fit, the two ends come first, then a diverging scale's
+  midpoint when it is a break, then as many other breaks as fit on their rows, left to right; end
   labels too long to sit side by side under the bar run on past its right end, and a label that
   would still reach past the legend's width is left out. Where two
   different numbers in the legend would read the same, it shows up to three more decimal places

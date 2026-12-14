@@ -26,11 +26,14 @@ const SEG_MAX = 120;
 const SEG_FLOOR = 12;
 /** The least space between two labels under the bar. */
 const LABEL_GAP = 8;
-/** The bar's labels' baseline, and the legend's height. */
+/** The bar's labels' baseline, and the legend's height with one row of labels. */
 const FONT_PX = 13;
 const FONT_WEIGHT = 500;
 const LABEL_BASELINE = BAR_Y + BAR_H + FONT_PX;
 const LEGEND_H = LABEL_BASELINE + 4;
+/** How far the second row of labels sits below the first (a wrapped legend label's line pitch),
+ *  and so how much taller the legend is when it uses that row. */
+const ROW_STEP = 16;
 /** The no-data swatch: BAR_GAP right of the bar, the bar's height (square), its label GAP right of
  *  it with its baseline centring the cap height on the bar. */
 const NO_DATA_GAP = 16;
@@ -66,11 +69,13 @@ export interface ScaleLegendOpts {
 }
 
 type Anchor = "start" | "middle" | "end";
-/** A label under the bar: its text, anchored at `x` px from the legend's left. */
+/** A label under the bar: its text, anchored at `x` px from the legend's left, on the first row of
+ *  labels (0) or the second (1). */
 interface BarLabel {
   text: string;
   anchor: Anchor;
   x: number;
+  row: 0 | 1;
 }
 
 interface LegendModel {
@@ -109,10 +114,20 @@ function decimalsFor(values: number[], fmt: ScaleFormatter, base: number): numbe
  *
  *  Labels never overlap: the ends are placed first, then a diverging scale's midpoint when it is a
  *  break, then the other breaks left to right; one that would come within LABEL_GAP of a label
- *  already placed is left out. End labels too wide to sit side by side put the high one just right
- *  of the low one, past the bar's end. Anything left of the legend's edge shifts the whole legend
- *  right. Under `maxWidth`, the whole legend (labels reaching past the bar's ends included) is
- *  fitted by narrowing the segments, down to SEG_FLOOR; a label still outside it is left out.
+ *  already placed on its row is left out. End labels too wide to sit side by side put the high one
+ *  just right of the low one, past the bar's end. Anything left of the legend's edge shifts the
+ *  whole legend right. Under `maxWidth`, the whole legend (labels reaching past the bar's ends
+ *  included) is fitted by narrowing the segments, down to SEG_FLOOR; a label still outside it is
+ *  left out.
+ *
+ *  All on one row first. When that leaves a label out, every other label (the second, fourth, ...
+ *  left to right) moves to a second row ROW_STEP below, and the bar starts again at the width one
+ *  row started at; that layout is used when it labels more boundaries than one row did, so the
+ *  legend is one row taller only when the second row labels something one row could not. A label
+ *  collides only with labels on its own row; where two rows still collide, the rule above leaves
+ *  labels out row by row. Row-two labels sit at their boundaries as row-one labels do, with no
+ *  tick: a tick would cross the row-one label it passes under, since staggering only helps where
+ *  labels on neighbouring boundaries overlap.
  *
  *  Every number is written at one precision: the base, plus up to three decimals until no two
  *  different numbers shown read the same. */
@@ -150,11 +165,14 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
   const noDataW = noDataText ? NO_DATA_GAP + BAR_H + GAP + textW(noDataText) : 0;
 
   // Place the labels on a bar of `segW` segments: ends, then the midpoint break, then the other
-  // breaks left to right. `pad` shifts everything right of a label reaching left of the bar.
-  type Placed = BarLabel & { l: number; r: number };
+  // breaks left to right. `pad` shifts everything right of a label reaching left of the bar. With
+  // `twoRows`, the second, fourth, ... candidate (left to right) goes on row 1.
+  type Placed = BarLabel & { l: number; r: number; p: number };
+  let twoRows = false;
   const span = (c: Cand, anchor: Anchor, x: number): Placed => {
     const l = anchor === "start" ? x : anchor === "end" ? x - c.w : x - c.w / 2;
-    return { text: c.text, anchor, x, l, r: l + c.w };
+    const row = twoRows && cands.indexOf(c) % 2 === 1 ? 1 : 0;
+    return { text: c.text, anchor, x, row, l, r: l + c.w, p: c.p };
   };
   const loC = cands.find((c) => c.end === "lo");
   const hiC = cands.find((c) => c.end === "hi");
@@ -164,7 +182,8 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
   const layout = (segW: number, keep: (q: Placed) => boolean = () => true): { placed: Placed[]; pad: number; width: number } => {
     const barW = segW * n;
     const placed: Placed[] = [];
-    const fits = (s: { l: number; r: number }): boolean => placed.every((q) => s.r + LABEL_GAP <= q.l || q.r + LABEL_GAP <= s.l);
+    const fits = (s: Placed): boolean =>
+      placed.every((q) => q.row !== s.row || s.r + LABEL_GAP <= q.l || q.r + LABEL_GAP <= s.l);
     const add = (s: Placed): void => { if (keep(s) && fits(s)) placed.push(s); };
     if (single) add(span(single, "middle", barW / 2));
     if (loC) add(span(loC, "start", 0));
@@ -173,7 +192,8 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
       add(fits(flush) ? flush : span(hiC, "start", (loC ? loC.w : 0) + LABEL_GAP));
     }
     for (const c of order) add(span(c, "middle", c.p * segW));
-    placed.sort((a, b) => a.l - b.l);
+    // Left to right by boundary. On one row this is also left to right by extent (no two overlap).
+    placed.sort((a, b) => a.p - b.p);
     const pad = Math.ceil(Math.max(0, -Math.min(0, ...placed.map((q) => q.l))));
     return { placed, pad, width: Math.ceil(Math.max(pad + barW + noDataW, ...placed.map((q) => pad + q.r))) };
   };
@@ -181,16 +201,28 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
   // Fit `maxWidth`, labels reaching past the bar's ends included: narrow the segments while that
   // narrows the legend (down to SEG_FLOOR), then leave out any label still outside it.
   const max = opts.maxWidth;
-  let segW = Math.min(SEG_MAX, Math.max(SEG_MIN, Math.ceil(need)));
-  if (max != null) segW = Math.max(SEG_FLOOR, Math.min(segW, Math.floor((max - noDataW) / n)));
-  let fit = layout(segW);
-  while (max != null && fit.width > max && segW > SEG_FLOOR) {
-    const next = layout(segW - 1);
-    if (next.width >= fit.width) break;
-    segW -= 1;
-    fit = next;
+  let startW = Math.min(SEG_MAX, Math.max(SEG_MIN, Math.ceil(need)));
+  if (max != null) startW = Math.max(SEG_FLOOR, Math.min(startW, Math.floor((max - noDataW) / n)));
+  const fitRows = (rows2: boolean): { fit: ReturnType<typeof layout>; segW: number } => {
+    twoRows = rows2;
+    let segW = startW;
+    let fit = layout(segW);
+    while (max != null && fit.width > max && segW > SEG_FLOOR) {
+      const next = layout(segW - 1);
+      if (next.width >= fit.width) break;
+      segW -= 1;
+      fit = next;
+    }
+    if (max != null && fit.width > max) fit = layout(segW, (q) => q.l >= 0 && q.r <= max);
+    return { fit, segW };
+  };
+  // One row, then two when one leaves a label out and two label more.
+  let chosen = fitRows(false);
+  if (!single && chosen.fit.placed.length < cands.length) {
+    const two = fitRows(true);
+    if (two.fit.placed.length > chosen.fit.placed.length) chosen = two;
   }
-  if (max != null && fit.width > max) fit = layout(segW, (q) => q.l >= 0 && q.r <= max);
+  const { fit, segW } = chosen;
   const { placed, pad } = fit;
   const barW = segW * n;
 
@@ -203,11 +235,12 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
     return f(st.from) === f(st.to) ? f(st.from) : `${f(st.from)} to ${f(st.to)}`;
   };
   const segments = steps.map((st, i) => ({ x: pad + i * segW, fill: st.fill, range: rangeOf(i), count: st.count }));
-  const labels = placed.map(({ text, anchor, x }) => ({ text, anchor, x: pad + x }));
+  const labels = placed.map(({ text, anchor, x, row }) => ({ text, anchor, x: pad + x, row }));
   const noData = noDataText
     ? { x: pad + barW + NO_DATA_GAP, labelX: pad + barW + NO_DATA_GAP + BAR_H + GAP, text: noDataText }
     : null;
-  return { segments, segW, labels, noData, width: fit.width, height: LEGEND_H };
+  const height = LEGEND_H + (labels.some((l) => l.row === 1) ? ROW_STEP : 0);
+  return { segments, segW, labels, noData, width: fit.width, height };
 }
 
 /** The labels the legend draws under its bar, left to right, without the no-data label (see
@@ -286,11 +319,11 @@ export function scaleLegendHtml(scale: ColorScale, fmt: ScaleFormatter, opts: Sc
     focusable(el, nameOf(seg.range, seg.count, noun));
     block.appendChild(el);
   });
-  for (const { text, anchor, x } of model.labels) {
+  for (const { text, anchor, x, row } of model.labels) {
     const t = doc.createElement("span");
     t.dataset.scaleLabel = "";
     t.textContent = text;
-    Object.assign(t.style, { position: "absolute", top: `${BAR_Y + BAR_H + 3}px`, whiteSpace: "nowrap" });
+    Object.assign(t.style, { position: "absolute", top: `${BAR_Y + BAR_H + 3 + row * ROW_STEP}px`, whiteSpace: "nowrap" });
     if (anchor === "end") t.style.right = `${model.width - x}px`;
     else t.style.left = `${x}px`;
     if (anchor === "middle") t.style.transform = "translateX(-50%)";
@@ -362,7 +395,7 @@ export function scaleLegendSvg(scale: ColorScale, fmt: ScaleFormatter, opts: Sca
       "data-scale-swatch": "", "data-class": i, x: seg.x, y: BAR_Y, width: model.segW, height: BAR_H, fill: seg.fill,
     }));
   });
-  for (const { text: str, anchor, x } of model.labels) root.appendChild(text(x, LABEL_BASELINE, str, anchor));
+  for (const { text: str, anchor, x, row } of model.labels) root.appendChild(text(x, LABEL_BASELINE + row * ROW_STEP, str, anchor));
   if (model.noData) {
     const g = svgEl(doc, "g", { "data-scale-nodata": "", transform: `translate(${model.noData.x},${BAR_Y})` });
     g.appendChild(noDataRect(doc, scale));
