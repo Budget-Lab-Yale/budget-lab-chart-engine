@@ -414,6 +414,12 @@ function calloutAnchor(outline: boolean, abbr: string, f: MapFrame, side: Callou
   };
 }
 
+/** The west-coast states, whose callouts go in the left margin wherever it leaves the map readable
+ *  (layoutCallouts), as the PNG's wider frame puts them, rather than in a row with a leader down
+ *  over the map. Nevada and Hawaii are not among them: a leader from the left margin would cross
+ *  California to Nevada, and Alaska on the outline to Hawaii. */
+const WEST_COAST: ReadonlySet<string> = new Set(["WA", "OR", "CA", "AK"]);
+
 /** The margins a callout can take. */
 export type CalloutSide = "left" | "right" | "top" | "bottom";
 const SIDES: readonly CalloutSide[] = ["left", "right", "top", "bottom"];
@@ -513,7 +519,8 @@ function orders<T>(items: readonly T[]): T[][] {
  *  choice of margins is tried (at most 4^3) and the one kept has, in turn: the fewest collisions
  *  (two leaders meeting, or one passing within a pixel of another's end dot; a leader through
  *  another callout's text or an offshore label, or across an offshore leader; two callouts' text
- *  overlapping); the fewest callouts in the row farther from their state (nearerRow); and the
+ *  overlapping); the fewest callouts in the row farther from their state (nearerRow); the most
+ *  west-coast callouts (WEST_COAST) in the left margin; and the
  *  least leader over the map (the tiles on the tile grid, the frame on the outline), measured at
  *  full size, plus a quarter of its length off it and SM_CALLOUT.rowBias per callout in a row. The
  *  first such in the order left, right, top, bottom wins a tie. Within a margin callouts follow
@@ -536,8 +543,9 @@ export function layoutCallouts(labels: readonly StatemapLabel[], layout: Statema
   const cap = Math.min(SM_CALLOUT.maxWidth, Math.round(width * SM_CALLOUT.maxShare));
   const readable = outline ? SM_OUTLINE.minLabelScale : SM_CALLOUT.minTile / SM_GEOM.tile;
 
-  type Scored = { lay: CalloutLayout; collisions: number; farRows: number; cost: number };
+  type Scored = { lay: CalloutLayout; collisions: number; westOff: number; farRows: number; cost: number };
   const attempt = (assign: readonly CalloutSide[], kCap = Infinity): Scored | null => {
+    const westOff = assign.filter((side, i) => side !== "left" && WEST_COAST.has(labels[i]!.state.abbr)).length;
     const farRows = assign.filter((side, i) => isRow(side) && side !== nearerRow(outline, labels[i]!.state.abbr)).length;
     const items = labels.map((label, i) => {
       const side = assign[i]!;
@@ -673,12 +681,13 @@ export function layoutCallouts(labels: readonly StatemapLabel[], layout: Statema
         if (m.abbr !== p.label.state.abbr && segmentsMeet(p.from, p.to, m.p, m.q)) collisions++;
       }
     });
-    return { lay: { frame, map, height: svgH, callouts }, collisions, farRows, cost };
+    return { lay: { frame, map, height: svgH, callouts }, collisions, westOff, farRows, cost };
   };
 
   const better = (got: Scored | null, than: Scored | null): boolean => got != null && (than == null
     || got.collisions < than.collisions || (got.collisions === than.collisions
-      && (got.farRows < than.farRows || (got.farRows === than.farRows && got.cost < than.cost))));
+      && (got.farRows < than.farRows || (got.farRows === than.farRows
+        && (got.westOff < than.westOff || (got.westOff === than.westOff && got.cost < than.cost))))));
   const search = (kCap: number): Scored => {
     let best: Scored | null = null;
     for (let code = 0; code < SIDES.length ** labels.length; code++) {
@@ -699,9 +708,11 @@ export function layoutCallouts(labels: readonly StatemapLabel[], layout: Statema
   return best.lay;
 }
 
-/** renderStatemap, with the model it drew: the live mount and the export draw the legend and wire
- *  the hover from it. */
-export function drawStatemap(spec: ChartSpec, rows: TidyRow[], opts: RenderStatemapOptions): { svg: SVGSVGElement; model: StatemapModel } {
+/** renderStatemap, with the model it drew (the live mount and the export draw the legend and wire
+ *  the hover from it) and its layout (the export sizes its frame to it). */
+export function drawStatemap(
+  spec: ChartSpec, rows: TidyRow[], opts: RenderStatemapOptions,
+): { svg: SVGSVGElement; model: StatemapModel; layout: CalloutLayout } {
   const doc = opts.document ?? document;
   const model = statemapModel(spec, rows);
   const width = Math.max(1, opts.width);
@@ -862,7 +873,17 @@ export function drawStatemap(spec: ChartSpec, rows: TidyRow[], opts: RenderState
   }
   // Last, as on every chart type: nothing below touches the SVG.
   if (opts.hooks?.afterRender) opts.hooks.afterRender(svg, { phase: opts.phase ?? "live" });
-  return { svg, model };
+  return { svg, model, layout: lay };
+}
+
+/** What a drawn map occupies across its svg, px: the map's frame (the tile grid's, whose first and
+ *  last columns hold Alaska and Maine; the outline's) and its callouts' text. The PNG export sizes
+ *  its frame to this (export-png.ts buildStatemapExportSvg). */
+export function statemapExtent(lay: CalloutLayout): { x0: number; x1: number } {
+  return {
+    x0: Math.min(lay.map.x0, ...lay.callouts.map((c) => c.box.x0)),
+    x1: Math.max(lay.map.x1, ...lay.callouts.map((c) => c.box.x1)),
+  };
 }
 
 /** The map's ring colour, for the hovered or focused state (statemap-hover.ts). */

@@ -478,3 +478,147 @@ describe("statemap callouts: rows, offshore labels and dots (fix round 1)", () =
     }
   });
 });
+
+// Round 3: Sylva's notes on the gallery. "The California label should be allowed to the left of
+// California, not above (as on png, which looks good)", and "png of state map has a lot of whitespace".
+describe("statemap round 3: west-coast callouts left of the map; the PNG frame hugs the map", () => {
+  const sideOf = (m: ReturnType<typeof measure>, abbr: string) => {
+    const c = m.callouts.find((x) => x.abbr === abbr)!;
+    return c.box.x1 <= m.map.x0 ? "left" : c.box.x0 >= m.map.x1 ? "right" : c.box.y1 <= m.map.y0 ? "above" : "below";
+  };
+  /** Nothing collides: leaders apart, none through text or an offshore label or across an offshore
+   *  leader (its own state's aside), every callout inside the svg. */
+  const clean = (svg: SVGSVGElement, at: string) => {
+    const m = measure(svg);
+    const boxes = [...svg.querySelectorAll("rect.statemap-proxy")].map((r) => {
+      const x = Number(r.getAttribute("x"));
+      const y = Number(r.getAttribute("y"));
+      return { x0: x, y0: y, x1: x + Number(r.getAttribute("width")), y1: y + Number(r.getAttribute("height")) };
+    });
+    const offLeaders = [...svg.querySelectorAll(":scope > line")].map((l) => {
+      const n = (a: string) => Number(l.getAttribute(a));
+      return [[n("x1"), n("y1")], [n("x2"), n("y2")]] as [Pt, Pt];
+    });
+    for (const [i, a] of m.callouts.entries()) {
+      expect(a.box.x0, at).toBeGreaterThanOrEqual(-0.5);
+      expect(a.box.x1, at).toBeLessThanOrEqual(m.W + 0.5);
+      for (const b of boxes) expect(through(a.from, a.to, b), `${at}: ${a.abbr} through an offshore label`).toBe(false);
+      for (const [p, q] of offLeaders) {
+        if (Math.hypot(q[0] - a.to[0], q[1] - a.to[1]) < 0.5) continue;
+        expect(meet(a.from, a.to, p, q), `${at}: ${a.abbr} meets an offshore leader`).toBe(false);
+      }
+      for (const [j, b] of m.callouts.entries()) {
+        if (j > i) expect(meet(a.from, a.to, b.from, b.to), `${at}: ${a.abbr}/${b.abbr} leaders`).toBe(false);
+        if (j !== i) expect(through(a.from, a.to, b.box), `${at}: ${a.abbr} through ${b.abbr}`).toBe(false);
+      }
+    }
+    return m;
+  };
+
+  it("on the outline, California's callout is left of the map at every card width that leaves the map readable beside it, as in the PNG", () => {
+    // 568-728px: the svg of the gallery's 600-760px cards (a card is 32px wider than its map's svg).
+    // Vermont and DC go in rows where the right margin would shrink the map below 45% as well.
+    for (const width of [568, 608, 640, 668, 700, 728, 770, 920]) {
+      const m = clean(svgAt(OUTLINE, width), `outline ${width}`);
+      expect(sideOf(m, "CA"), `outline ${width}`).toBe("left");
+      expect(m.map.x1 - m.map.x0, `outline ${width}`).toBeGreaterThanOrEqual(SM_OUTLINE.minLabelScale * 975 - 0.5);
+    }
+    // Narrower, a left margin would drop the map under 45%: California's callout goes above it.
+    for (const width of [398, 468, 540]) expect(sideOf(clean(svgAt(OUTLINE, width), `outline ${width}`), "CA"), `${width}`).toBe("above");
+  });
+
+  it("a callout for Washington, Oregon, California or Alaska takes the left margin wherever it leaves the map readable", () => {
+    const text = "Most: California, 19,539,000 returns";
+    for (const [layout, spec, widths] of [["tiles", TILES, [520, 620, 770, 1000]], ["outline", OUTLINE, [620, 770, 1000]]] as const) {
+      for (const width of widths) {
+        for (const abbr of ["WA", "OR", "CA", "AK"]) {
+          const m = clean(svgAt(withLabels(spec, [{ state: abbr, text }]), width), `${layout} ${width} ${abbr}`);
+          expect(sideOf(m, abbr), `${layout} ${width} ${abbr}`).toBe("left");
+        }
+        // All three of the coast at once stack down the left margin.
+        const coast = clean(svgAt(withLabels(spec, ["WA", "OR", "CA"].map((state) => ({ state, text: state }))), width), `${layout} ${width} coast`);
+        for (const abbr of ["WA", "OR", "CA"]) expect(sideOf(coast, abbr), `${layout} ${width} coast ${abbr}`).toBe("left");
+      }
+    }
+  });
+
+  it("a lone callout for one of them is left of the map at exactly the widths where that margin leaves the map readable", () => {
+    let left = 0;
+    let rows = 0;
+    for (const layout of ["tiles", "outline"] as const) {
+      const natW = layout === "outline" ? OUTLINE_VIEWBOX.width : 502;
+      const readable = layout === "outline" ? SM_OUTLINE.minLabelScale : SM_CALLOUT.minTile / 40;
+      for (const [abbr, name] of [["WA", "Washington"], ["OR", "Oregon"], ["CA", "California"], ["AK", "Alaska"]]) {
+        // One word: the callout never wraps, so its margin is its text's width and the pad.
+        const gutter = measuredLabelWidth(name!, SM_CALLOUT.fontSize) * 1.04 + SM_CALLOUT.pad;
+        for (let width = 300; width <= 1000; width += 5) {
+          const k = Math.min(1, (width - gutter) / natW);
+          if (Math.abs(k - readable) < 0.002) continue;
+          const labels = [{ state: { abbr }, text: name }] as unknown as StatemapLabel[];
+          const side = layoutCallouts(labels, layout, width).callouts[0]!.side;
+          expect(side, `${layout} ${width} ${abbr}`).toBe(k >= readable ? "left" : side === "top" ? "top" : "bottom");
+          if (k >= readable) left++;
+          else rows++;
+        }
+      }
+    }
+    expect(left).toBeGreaterThan(500);
+    expect(rows).toBeGreaterThan(100);
+  });
+
+  /** The export's map svg, its frame width, and the map's and callouts' extent across, in frame px. */
+  const exported = (spec: ChartSpec, opts: Parameters<typeof buildExportSvg>[2] = {}, rows = ROWS) => {
+    const root = buildExportSvg(spec, rows, opts);
+    const svg = root.querySelector<SVGSVGElement>("svg.tbl-statemap")!;
+    const [vx, , vw] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    expect(vw).toBe(Number(svg.getAttribute("width")));
+    const at = (x: number) => Number(svg.getAttribute("x")) + x - vx!;
+    const m = measure(svg);
+    const tiles = [...svg.querySelectorAll("rect.statemap-tile")].map((r) => [Number(r.getAttribute("x")), Number(r.getAttribute("x")) + Number(r.getAttribute("width"))]);
+    const xs = [...tiles.flat(), m.map.x0, m.map.x1, ...m.callouts.flatMap((c) => [c.box.x0, c.box.x1])];
+    const legend = root.querySelector("g.tbl-scale-legend");
+    return {
+      root, svg, m, width: Number(root.getAttribute("width")),
+      x0: at(Math.min(...xs)), x1: at(Math.max(...xs)), legendW: legend ? Number(legend.getAttribute("data-width")) : 0,
+    };
+  };
+  const PLAIN = withLabels(TILES, []);
+
+  it("the PNG frame is as wide as the map, its callouts and its legend need, plus the margins; the map is centred in it", () => {
+    // The tile grid at full size, 502px: no 200px of white either side of it in a 1000px frame. (In
+    // thousands, so that the legend is narrower than the grid.)
+    const thousands = (ROWS as unknown as Array<Record<string, string>>).map((r) => ({ ...r, returns: String(Math.round(Number(r.returns) / 1000)) })) as unknown as TidyRow[];
+    const plain = exported(PLAIN, {}, thousands);
+    expect(plain.legendW).toBeLessThan(502);
+    expect(plain.width).toBe(502 + 2 * MARGIN);
+    expect(plain.x0).toBeCloseTo(MARGIN, 1);
+    expect(plain.x1).toBeCloseTo(plain.width - MARGIN, 1);
+    // With callouts: the layout of the 1000px frame's 920px map, its empty sides cut away.
+    const labelled = exported(TILES);
+    expect(labelled.width).toBeLessThan(1000);
+    expect(labelled.width).toBe(Math.ceil(Math.max(labelled.legendW, labelled.x1 - labelled.x0)) + 2 * MARGIN);
+    expect((labelled.x0 + labelled.x1) / 2).toBeCloseTo(labelled.width / 2, 0);
+    const wide = measure(svgAt(TILES, 1000 - 2 * MARGIN));
+    expect(labelled.m.callouts).toEqual(wide.callouts);
+    // The title, legend, note and source are laid out in the narrower frame.
+    expect(labelled.root.querySelector("image")!.getAttribute("x")).toBe(String(labelled.width - MARGIN - 150));
+    // A legend wider than the map widens the frame to it (the full returns, in seven-digit numbers,
+    // and a no-data swatch), the map centred in it.
+    const wideLegend = exported(PLAIN);
+    expect(wideLegend.legendW).toBeGreaterThan(502);
+    expect(wideLegend.width).toBe(Math.ceil(wideLegend.legendW) + 2 * MARGIN);
+    expect((wideLegend.x0 + wideLegend.x1) / 2).toBeCloseTo(wideLegend.width / 2, 0);
+    // An outline (with or without callouts) fills the 920px map width already: the frame stays 1000px.
+    expect(exported(OUTLINE).width).toBe(1000);
+    expect(exported(withLabels(OUTLINE, [])).width).toBe(1000);
+  });
+
+  it("a caller-given export frame keeps its width", () => {
+    for (const width of [1000, 1280, 640]) {
+      const e = exported(TILES, { frame: { width, height: 750 } });
+      expect(e.width).toBe(width);
+      expect(Number(e.svg.getAttribute("width"))).toBe(width - 2 * MARGIN);
+      expect(e.svg.getAttribute("viewBox")!.startsWith("0 0 ")).toBe(true);
+    }
+  });
+});

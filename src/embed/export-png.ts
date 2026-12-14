@@ -14,7 +14,7 @@ import type { FigureRenderResult, LegendItem } from "../engine/index.js";
 import { horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../engine/figure.js";
 import { timelineHeight, timelineExportFrame } from "../engine/marks/timeline.js";
 import { treemapHeight } from "../engine/marks/treemap.js";
-import { drawStatemap, NO_DATA_LABEL } from "../engine/marks/statemap.js";
+import { drawStatemap, statemapExtent, NO_DATA_LABEL } from "../engine/marks/statemap.js";
 import { scaleLegendSvg } from "../engine/scale-legend.js";
 import { resolveAccentColor } from "../engine/palette.js";
 import { SHAPE_LEGEND_COLOR } from "../engine/theme.js";
@@ -1140,22 +1140,39 @@ function buildStatemapExportSvg(
   FW: number,
   frame: ExportFrame | undefined,
 ): SVGSVGElement {
-  const innerW = FW - MARGIN * 2;
   const title = spec.title ? resolveTitleText(spec, selections) : "";
   const note = spec.note ?? "";
   const source = spec.source ?? "";
-  const { root, bgRect } = createExportRoot(document, FW, H);
-  const logoRow = frame != null && !titleFitsBesideLogo(title, FW);
-  let cursor = composeTopChrome(document, root, { title, subtitle: spec.subtitle ?? "", width: FW, logoRow, topPad: frame?.logoTop });
-
   const drawnRows = filterRowsBySelections(spec, rows, selections ?? {});
-  const { svg, model } = drawStatemap(spec, drawnRows, { width: innerW, medium: "svg", hooks, phase: "export", selections });
+  const { svg, model, layout } = drawStatemap(spec, drawnRows, { width: FW - MARGIN * 2, medium: "svg", hooks, phase: "export", selections });
+  const legendAt = (maxWidth: number): SVGGElement => scaleLegendSvg(model.scale, model.legendFormat, {
+    maxWidth, decimals: model.legendDecimals, ...(model.hasNoData ? { noData: NO_DATA_LABEL } : {}),
+  });
+  // The default frame hugs what the map draws: no wider than the map and its callouts, or the
+  // legend where that is wider, plus the margins (a full-size tile grid is 502px, and in the 1000px
+  // frame sat in 200px of white either side). The map keeps the 1000px frame's layout, its empty
+  // sides cut away, centred in the frame. A caller-given frame keeps its width.
+  let frameW = FW;
+  if (!frame) {
+    const ext = statemapExtent(layout);
+    const legendW = spec.legend !== false ? Number(legendAt(FW - MARGIN * 2).getAttribute("data-width")) : 0;
+    frameW = Math.min(FW, Math.max(320, Math.ceil(Math.max(ext.x1 - ext.x0, legendW)) + MARGIN * 2));
+    if (frameW < FW) {
+      const w = frameW - MARGIN * 2;
+      const vx = Math.round(((ext.x0 + ext.x1 - w) / 2) * 100) / 100;
+      svg.setAttribute("width", String(w));
+      svg.setAttribute("viewBox", `${vx} 0 ${w} ${svg.getAttribute("height")}`);
+    }
+  }
+  const innerW = frameW - MARGIN * 2;
+  const { root, bgRect } = createExportRoot(document, frameW, H);
+  const logoRow = (frame != null || frameW < FW) && !titleFitsBesideLogo(title, frameW);
+  let cursor = composeTopChrome(document, root, { title, subtitle: spec.subtitle ?? "", width: frameW, logoRow, topPad: frame?.logoTop });
+
   // Its first row's baseline where a chart's top legend puts its first (drawLegend), and the map
   // the same distance below its last row as a chart's plot sits below its legend.
   if (spec.legend !== false) {
-    const legend = scaleLegendSvg(model.scale, model.legendFormat, {
-      maxWidth: innerW, decimals: model.legendDecimals, ...(model.hasNoData ? { noData: NO_DATA_LABEL } : {}),
-    });
+    const legend = legendAt(innerW);
     const LEGEND_BASELINE = 14;
     const legendTop = cursor + 26 - LEGEND_BASELINE;
     legend.setAttribute("transform", `translate(${MARGIN},${legendTop})`);
@@ -1169,10 +1186,10 @@ function buildStatemapExportSvg(
   svg.setAttribute("y", String(chartTop));
   root.appendChild(svg);
 
-  const height = Math.round(chartTop + mapH + bottomChromeHeight({ note, source, width: FW }));
+  const height = Math.round(chartTop + mapH + bottomChromeHeight({ note, source, width: frameW }));
   root.setAttribute("height", String(height));
   bgRect.setAttribute("height", String(height));
-  composeBottomChrome(document, root, chartTop + mapH, { note, source, width: FW });
+  composeBottomChrome(document, root, chartTop + mapH, { note, source, width: frameW });
   return root;
 }
 

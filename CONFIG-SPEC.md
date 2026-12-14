@@ -1602,8 +1602,12 @@ where the state's centre (its tile's centre on the tile grid) is in the map's up
 otherwise; it takes the farther row only where that avoids a collision (below) the nearer cannot.
 Between the side margins and the rows, the callouts take the arrangement that first avoids leaders that meet or pass within a pixel
 of another callout's dot, a leader through another callout's text, and on the outline a leader
-through an Atlantic label or its leader, and then runs their leaders over the least of the map (on
-the tile grid only its tiles count, so a leader may run through the grid's empty cells). Callouts
+through an Atlantic label or its leader, then puts the most callouts for Washington, Oregon,
+California and Alaska in the left margin, and then runs their leaders over the least of the map (on
+the tile grid only its tiles count, so a leader may run through the grid's empty cells). So a lone
+callout for one of those four states sits left of the map at every width where that margin leaves
+the map readable (below), as in the PNG export's wider frame, and goes in a row only where it does
+not. Callouts
 in a side margin stack in the order of their states' heights, each as near its state's height as it
 can be without overlapping another; a row's run left to right in the order of their states, each as
 near its state as it can be; either order changes only where it would cross two of their leaders. A
@@ -1661,7 +1665,10 @@ follows that view's breaks. Live only: the PNG export draws the legend without e
 **Card and PNG.** The live card has the title, subtitle, note, source and the Data and Image buttons
 of every card. The PNG export draws the title, subtitle, the legend, the map at full size (centred)
 or scaled to the frame, then the note and source, in an image as tall as its content, from the rows
-the title selectors keep, as on screen. `renderChart` and `renderFigure` throw on a statemap; mount
+the title selectors keep, as on screen. The image is as wide as the map and its callouts, laid out
+as in a 1000px frame, or as the legend where that is wider, plus the 40px margins, and at most
+1000px: a full-size tile grid with a narrower legend makes a 582px image, and an outline, which
+fills the 1000px frame, a 1000px one. A caller's `frame` keeps its width. `renderChart` and `renderFigure` throw on a statemap; mount
 it with `mountChart`, and export it with `buildExportSvg`.
 
 ```yaml
