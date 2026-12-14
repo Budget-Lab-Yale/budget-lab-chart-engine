@@ -31,7 +31,8 @@ export interface TitleSelectorWiring {
    *  widget before it closes the header (its own `onHover(null)` may pick an option). */
   isDisposed?: () => boolean;
   /** Explorer `menu` controls with `placement: "title"`, by control id: each `{id}` token in the
-   *  title draws its menu as an editable combobox (combobox.ts) in the title's type. A committed pick
+   *  title draws its menu as an editable combobox (combobox.ts) in the title's type, as wide as the
+   *  text it shows, so the title runs on without a gap. A committed pick
    *  calls the menu's `onSelect`, which changes the mount's view state (the selections, the callback
    *  and the event above are the selectors'). */
   menus?: Record<string, TitleMenu>;
@@ -296,7 +297,7 @@ function buildSelectorTitle(
       const { el, destroy, setActive } = buildComboBox(doc, menu.items, menu.active, (value) => {
         for (const set of menuWidgets.get(key) ?? []) if (set !== setActive) set(value);
         if (!off()) menu.onSelect(value);
-      }, menu.label);
+      }, menu.label, "text");
       menuWidgets.set(key, [...(menuWidgets.get(key) ?? []), setActive]);
       el.dataset.control = key;
       h.appendChild(el);
@@ -384,14 +385,28 @@ export function buildFigureHeader(
     titlebar.appendChild(logoWrapper);
   }
   header.appendChild(titlebar);
-  if (spec.subtitle) {
-    const s = doc.createElement("p");
-    s.className = "figure-subtitle";
-    s.textContent = spec.subtitle;
-    header.appendChild(s);
-  }
+  setHeaderSubtitle(header, doc, spec.subtitle);
   card.appendChild(header);
   return () => {
     for (const cleanup of cleanups) cleanup();
   };
+}
+
+/** Give `header` (a buildFigureHeader header) the subtitle `subtitle`, in place: the header's last
+ *  child, `p.figure-subtitle`, is added, rewritten or removed. Used when only the subtitle changes, so
+ *  the title's widgets (and the focus or a press in one) are left alone. */
+export function setHeaderSubtitle(header: Element, doc: Document, subtitle: string | undefined): void {
+  const old = [...header.children].find((c) => c.classList.contains("figure-subtitle"));
+  if (!subtitle) {
+    old?.remove();
+    return;
+  }
+  if (old) {
+    old.textContent = subtitle;
+    return;
+  }
+  const s = doc.createElement("p");
+  s.className = "figure-subtitle";
+  s.textContent = subtitle;
+  header.appendChild(s);
 }

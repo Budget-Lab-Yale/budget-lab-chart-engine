@@ -56,7 +56,7 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => closeBrowser(browser), CLOSE_HOOK_TIMEOUT_MS);
 
-async function mountAt(width: number): Promise<void> {
+async function mountAt(width: number, spec: ChartSpec = SPEC, rows: TidyRow[] = ROWS): Promise<void> {
   await page.setContent(
     `<!doctype html><html><head><style>${CHART_CSS}</style></head><body style="margin:0;background:#fff">` +
       `<div id="chart" style="width:${width}px"></div>` +
@@ -66,7 +66,7 @@ async function mountAt(width: number): Promise<void> {
   await page.evaluate(({ spec, rows, width }) => {
     const w = window as unknown as { BudgetLabExport: { mountChart: (el: Element, opts: unknown) => void } };
     w.BudgetLabExport.mountChart(document.getElementById("chart")!, { spec, rows, width, height: 360 });
-  }, { spec: SPEC, rows: ROWS, width });
+  }, { spec, rows, width });
 }
 
 /** The focused element's combobox name, else its text. */
@@ -119,6 +119,8 @@ describe.skipIf(!HAS_BROWSER)("control menus in Chromium", () => {
     for (const f of fields) {
       expect(f.widest).toBeGreaterThan(10);
       expect(f.width).toBeGreaterThanOrEqual(f.widest - 0.5);
+      // Not wider either: the input's own default width does not leak in.
+      if (f.inRow) expect(f.width).toBeLessThanOrEqual(f.widest + 0.5);
       if (f.inRow) expect(f.box).toBe(28);
     }
   });
@@ -184,6 +186,81 @@ describe.skipIf(!HAS_BROWSER)("control menus in Chromium", () => {
     expect(geo.listTop).toBeGreaterThanOrEqual(geo.boxBottom);
     expect(geo.activeTop).toBeGreaterThanOrEqual(geo.listTop - 0.5);
     expect(geo.activeBottom).toBeLessThanOrEqual(geo.listBottom + 0.5);
+  });
+});
+
+describe.skipIf(!HAS_BROWSER)("two menus in the title in Chromium", () => {
+  /** Share rows only from 2000: picking "percent of GDP" moves the range, so the {years} token. */
+  const TITLE_ROWS = (ROWS as unknown as Array<Record<string, string>>).filter(
+    (r) => !(r.measure === "share" && Number(r.year) < 2000),
+  ) as unknown as TidyRow[];
+  const two = (title: string): ChartSpec =>
+    ({
+      ...SPEC,
+      title,
+      annotations: undefined,
+      annotation_toggles: undefined,
+      controls: [
+        SPEC.controls![0],
+        { kind: "menu", id: "basis", label: "Basis", placement: "title", options: [{ id: "a", label: "fiscal years" }, { id: "b", label: "calendar years" }] },
+        { kind: "range", id: "years", label: "Years" },
+      ],
+    }) as unknown as ChartSpec;
+  const focused = () =>
+    page.evaluate(() => ({
+      name: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName,
+      connected: !!document.activeElement?.isConnected,
+    }));
+
+  it("type in the first, Tab: its pick rewrites the subtitle, and the second keeps the focus", async () => {
+    await mountAt(800, two("Receipts, {unit}, {basis}"), TITLE_ROWS);
+    const second = await page.$('input[aria-label="Basis"]');
+    await page.focus('input[aria-label="Unit"]');
+    await page.keyboard.type("perc");
+    await page.keyboard.press("Tab");
+    expect(await page.$eval(".figure-subtitle", (s) => s.textContent)).toBe("Percent of GDP");
+    expect(await focused()).toEqual({ name: "Basis", connected: true });
+    // The same element: the title was not rebuilt.
+    expect(await second!.evaluate((el) => el === document.activeElement)).toBe(true);
+  });
+
+  it("type in the first, then press the second: the press lands and opens its list", async () => {
+    await mountAt(800, two("Receipts, {unit}, {basis}"), TITLE_ROWS);
+    await page.focus('input[aria-label="Unit"]');
+    await page.keyboard.type("perc");
+    await page.click('input[aria-label="Basis"]');
+    expect(await page.$eval('input[aria-label="Unit"]', (i) => (i as HTMLInputElement).value)).toBe("percent of GDP");
+    expect(await focused()).toEqual({ name: "Basis", connected: true });
+    expect(await page.$eval('input[aria-label="Basis"]', (i) => i.getAttribute("aria-expanded"))).toBe("true");
+  });
+
+  it("when the pick also changes the title text (the {years} token), the rebuilt title gives the focus to the second", async () => {
+    await mountAt(800, two("Receipts, {unit}, {years}, {basis}"), TITLE_ROWS);
+    const titleBefore = await page.$eval(".figure-title", (h) => h.textContent);
+    const header = await page.$(".figure-header");
+    await page.focus('input[aria-label="Unit"]');
+    await page.keyboard.type("perc");
+    await page.keyboard.press("Tab");
+    // Rebuilt: a new header, whose title reads the new years.
+    expect(await header!.evaluate((h) => h.isConnected)).toBe(false);
+    expect(await page.$eval(".figure-title", (h) => h.textContent)).not.toBe(titleBefore);
+    expect(await focused()).toEqual({ name: "Basis", connected: true });
+  });
+
+  it("a field in the title is as wide as its text, not its widest option", async () => {
+    await mountAt(800, two("Receipts, {unit}, {basis}"), TITLE_ROWS);
+    const m = await page.$eval('input[aria-label="Unit"]', (i) => {
+      const input = i as HTMLInputElement;
+      const probe = document.createElement("span");
+      probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font:inherit;letter-spacing:inherit";
+      input.parentElement!.appendChild(probe);
+      const widthOf = (s: string) => { probe.textContent = s; return probe.getBoundingClientRect().width; };
+      const out = { field: input.getBoundingClientRect().width, text: widthOf(input.value), widest: widthOf("percent of GDP") };
+      probe.remove();
+      return out;
+    });
+    expect(m.field).toBeCloseTo(m.text, 0);
+    expect(m.field).toBeLessThan(m.widest - 10);
   });
 });
 

@@ -276,11 +276,13 @@ name. Escape, a press outside the panel, or the focus leaving the picker closes 
 
 **Menu.** A menu is an editable combobox: a box holding the chosen option's `label` as text, and a
 chevron. A click on it, or ArrowDown or Alt+ArrowDown while it has the focus, opens the list of the
-options' labels; typing filters the list to the labels that contain the text, ignoring case. Enter,
-or leaving the box, chooses the option whose label is the text (ignoring case and outer spaces), else
-the one option the text still matches; any other text goes back to the option chosen before, and so
-does Escape. In the control row it takes the row's type; placed in the title, it takes the title's,
-as a title selector does. A `{<id>}` token in
+options' labels; typing filters the list to the labels that contain the text, ignoring case. A click
+on an option, or Enter on the one the arrow keys reach, chooses that option. Otherwise Enter, or
+leaving the box, chooses the option whose label is the text (ignoring case and outer spaces; of
+several with that label, the one chosen, else the first), else the one option the text still
+matches; any other text goes back to the option chosen before, and so does Escape. In the control row
+it takes the row's type; placed in the title, it takes the title's, as a title selector does, and is
+as wide as the text it shows. A `{<id>}` token in
 `title` prints the chosen option's `label`; on screen, the token of a menu placed in the title is the
 menu itself.
 
@@ -2398,7 +2400,8 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `tbl-tooltip-swatch`, `tbl-tooltip-label`, `tbl-tooltip-value` | the parts of a `tbl-tooltip-row` | line chart, with the same `hooks.tooltip` exception; `tbl-tooltip-label` is also absent for an unnamed single series |
 | `tbl-crosshair`, `tbl-crosshair-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a temporal x axis |
 | `tbl-catline-guide`, `tbl-catline-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a categorical x axis |
-| `inline-select-wrap`, `inline-select`, `inline-select-label`, `inline-select-caret`, `inline-select-popover` | the title-selector widget: a wrapper, its `<button>`, the label and caret `<span>`s, and the option `<ul>` (its `<li>`s take `is-active`) | the `figure-title` of a chart with `title_selectors` or a menu placed in the title (whose wrapper carries `data-control`, the menu's id) |
+| `inline-select-wrap`, `inline-select`, `inline-select-label`, `inline-select-caret`, `inline-select-popover` | the title-selector widget: a wrapper, its `<button>`, the label and caret `<span>`s, and the option `<ul>` (its `<li>`s take `is-active`) | the `figure-title` of a chart with `title_selectors` |
+| `combo`, `combo-box`, `combo-input`, `combo-toggle`, `combo-list` | an explorer menu's combobox: the wrapper `<span>` (also `inline-select-wrap`), the box `<span>` (also `inline-select`), the text `<input role="combobox">`, the chevron `<button>`, and the option `<ul role="listbox">` (also `inline-select-popover`; its `<li role="option">`s take `is-active` for the option chosen) | the `figure-controls` row of a chart with a `menu` or `range` control (a range has two), and the `figure-title` of a chart with a menu placed in the title, whose wrapper there carries `data-control`, the menu's id |
 | `tbl-table` | the `<table>` | table |
 | `tbl-table--sticky-first` | added to `tbl-table` | a table with `sticky.firstColumn` |
 | `tbl-table-stub-header` | the corner `<th>` | table |

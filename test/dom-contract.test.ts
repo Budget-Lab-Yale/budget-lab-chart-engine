@@ -459,6 +459,52 @@ describe("DOM contract: inline-select*", () => {
   });
 });
 
+describe("DOM contract: combo*", () => {
+  const COMBO_SPEC = {
+    chartType: "line", title: "By {basis}", xAxisType: "temporal", data: "inline",
+    controls: [
+      { kind: "menu", id: "basis", label: "Basis", placement: "title", options: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }] },
+      { kind: "menu", id: "m", label: "Measure", options: [{ id: "x", label: "X" }, { id: "y", label: "Y" }] },
+      { kind: "range", id: "years", label: "Years" },
+    ],
+  } as unknown as ChartSpec;
+  /** The combobox parts under `wrap`, as the contract names them. */
+  function parts(wrap: Element) {
+    expect(wrap.tagName).toBe("SPAN");
+    expect(wrap.classList.contains("combo") && wrap.classList.contains("inline-select-wrap")).toBe(true);
+    const box = wrap.querySelector(":scope > span.combo-box.inline-select")!;
+    expect(box).not.toBeNull();
+    const input = box.querySelector("input.combo-input")!;
+    expect(input.getAttribute("role")).toBe("combobox");
+    expect(box.querySelector("button.combo-toggle")).not.toBeNull();
+    const list = wrap.querySelector(":scope > ul.combo-list.inline-select-popover")!;
+    expect(list.getAttribute("role")).toBe("listbox");
+    const lis = [...list.querySelectorAll("li")];
+    expect(lis.every((li) => li.getAttribute("role") === "option")).toBe(true);
+    // No title-selector parts.
+    expect(wrap.querySelector(".inline-select-label, .inline-select-caret")).toBeNull();
+    return { input: input as HTMLInputElement, lis };
+  }
+  it("a menu placed in the title is span.combo.inline-select-wrap[data-control] > span.combo-box > input.combo-input[role=combobox] + button.combo-toggle, then ul.combo-list[role=listbox]", () => {
+    const c = host();
+    mountChart(c, { spec: COMBO_SPEC, rows: LINE_ROWS, width: 700, height: 400 });
+    const title = el(c, "h3", "figure-title")!;
+    const wrap = title.querySelector(".combo")!;
+    expect((wrap as HTMLElement).dataset.control).toBe("basis");
+    const { input, lis } = parts(wrap);
+    expect(input.value).toBe("Alpha");
+    expect(lis.map((li) => li.classList.contains("is-active"))).toEqual([true, false]);
+  });
+  it("a row menu and each end of a range carry the same parts, in figure-controls", () => {
+    const c = host();
+    mountChart(c, { spec: COMBO_SPEC, rows: LINE_ROWS, width: 700, height: 400 });
+    const row = el(c, "div", "figure-controls")!;
+    const wraps = [...row.querySelectorAll(".combo")];
+    expect(wraps).toHaveLength(3);
+    for (const w of wraps) parts(w);
+  });
+});
+
 describe("DOM contract: annotation toggles", () => {
   it("figure-controls holds div.tbl-toggles of button.tbl-toggle[role=switch][aria-checked], each with span.tbl-toggle-swatch and span.tbl-toggle-label", () => {
     const c = mountLine({}, {

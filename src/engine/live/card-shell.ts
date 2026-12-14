@@ -13,7 +13,7 @@ import { applyViewState, defaultViewState, type ViewState } from "../../spec/vie
 import { liveControlTitle, titleMenus } from "../../spec/controls.js";
 import { renderSourceLine } from "../source-line.js";
 import { LiveLifecycle } from "./lifecycle.js";
-import { buildFigureHeader, type SelectorChange } from "./title-select.js";
+import { buildFigureHeader, setHeaderSubtitle, type SelectorChange } from "./title-select.js";
 import { buildDownloadActions } from "./downloads.js";
 import { buildControlRow, type ControlRow } from "./control-row.js";
 import { titleMenuWiring } from "./controls-ui.js";
@@ -239,19 +239,13 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
     hasTitleMenus ? liveControlTitle(spec, opts.rows, view) : s.title;
   let controlRow: ControlRow | undefined;
   const pickTitleMenu = (id: string, option: string): void => {
-    const before = header;
-    // Committed by Enter or a click, the focus is in the field; by Tab or a press elsewhere, it has
-    // left, and stays where it went.
-    const focused = before.contains(doc.activeElement);
     setState({ controls: { [id]: option } });
     controlRow?.afterMenuPick();
-    // A pick that rebuilt the header (its patch moved the subtitle) gives the focus to the new
-    // header's field when the old one had it.
-    if (header !== before && focused && !life.disposed) {
-      const widget = [...header.querySelectorAll<HTMLElement>("[data-control]")].find((w) => w.dataset.control === id);
-      widget?.querySelector<HTMLElement>("[role=combobox]")?.focus();
-    }
   };
+  // Where the focus is going as it leaves a header control (a focusout's relatedTarget), until it
+  // lands: a combobox commits as the focus leaves it, and a rebuild of the header then must hand the
+  // focus to the new header's counterpart of where it was going (refreshChrome).
+  let focusLeavingTo: Element | null = null;
 
   // Header: eyebrow above a title row (title left, logo baseline-aligned top-right); subtitle
   // below (live/title-select.ts). Appended to the card; returns the header element. No logo when
@@ -273,7 +267,12 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
         : undefined,
       opts.screenChrome?.logo !== false && s.chrome?.logo !== false,
     );
-    return card.lastElementChild!;
+    const built = card.lastElementChild!;
+    if (menus) {
+      built.addEventListener("focusout", (e) => { focusLeavingTo = (e as FocusEvent).relatedTarget as Element | null; }, true);
+      built.addEventListener("focusin", () => { focusLeavingTo = null; }, true);
+    }
+    return built;
   };
   let header = buildHeader(shown);
   let shownTitle = headerTitle(shown);
@@ -301,20 +300,26 @@ export function createCardShell(container: HTMLElement, opts: MountOptions, clas
     shell.onViewChange?.();
   }
 
-  /** Rebuild the header (its title, subtitle or the series colours its selector labels take) and,
-   *  once it is built, the footer, where the spec drawn under the new state moved them. */
+  /** Bring the header and, once it is built, the footer to the spec drawn under the new state. A
+   *  change of the title or of the series colours its selector labels take rebuilds the header; a
+   *  change of the subtitle alone rewrites the subtitle in place, leaving the title's widgets (and a
+   *  focus or press in one) alone. A rebuild gives the focus, if it was in the old header or going
+   *  to it, to the control at the same place in the new one. */
   const refreshChrome = (): void => {
     const next = shell.viewOpts().spec;
     const nextTitle = headerTitle(next);
-    if (
-      nextTitle !== shownTitle ||
-      next.subtitle !== shown.subtitle ||
-      mapKey(next.series_colors) !== mapKey(shown.series_colors)
-    ) {
-      shell.closeTitleSelectors();
+    if (nextTitle !== shownTitle || mapKey(next.series_colors) !== mapKey(shown.series_colors)) {
       const old = header;
+      const controls = (h: Element): HTMLElement[] => [...h.querySelectorAll<HTMLElement>("input, button")];
+      const target = focusLeavingTo && old.contains(focusLeavingTo) ? focusLeavingTo : doc.activeElement;
+      const at = target && old.contains(target) ? controls(old).indexOf(target as HTMLElement) : -1;
+      focusLeavingTo = null;
+      shell.closeTitleSelectors();
       header = buildHeader(next);
       card.replaceChild(header, old);
+      if (at >= 0) controls(header)[at]?.focus();
+    } else if (next.subtitle !== shown.subtitle) {
+      setHeaderSubtitle(header, doc, next.subtitle);
     }
     shownTitle = nextTitle;
     if (ready && (next.note !== shown.note || next.source !== shown.source)) {

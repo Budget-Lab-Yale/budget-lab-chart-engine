@@ -107,7 +107,7 @@ describe("menu placement: title", () => {
     expect(yTicks(host).every((t) => t.endsWith("%"))).toBe(true);
     const liveY = plotSvg(host.querySelector(".figure-canvas")!).scale("y")!.domain as number[];
     expect(liveY[1]).toBeLessThan(10);
-    // The widget is still in the title (the header was rebuilt for the new subtitle), showing the
+    // The widget is still in the title (only the subtitle was rewritten), showing the
     // pick, and keeps the focus.
     const w = titleMenu(host)!;
     expect(valueOf(w)).toBe("Percent of GDP");

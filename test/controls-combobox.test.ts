@@ -120,7 +120,9 @@ describe("every control menu is a combobox over a listbox", () => {
         expect(li.getAttribute("role")).toBe("option");
         expect(li.id).not.toBe("");
       }
-      expect(list.querySelector('li[aria-selected="true"]')!.textContent).toBe(value);
+      // The chosen option is marked is-active; aria-selected waits for an active option.
+      expect(list.querySelector("li.is-active")!.textContent).toBe(value);
+      expect(list.querySelector('li[aria-selected="true"]')).toBeNull();
     }
     // The title menu sits in the title.
     expect(host.querySelector(".figure-title")!.contains(field(host, "basis"))).toBe(true);
@@ -340,7 +342,7 @@ describe("the range's rules stay", () => {
 });
 
 describe("a menu in the title", () => {
-  it("a committed pick rebuilds what it patches and gives the focus to the new field; a revert changes nothing", () => {
+  it("a committed pick rewrites the subtitle it patches in place, keeping the field and its focus; a revert changes nothing", () => {
     const spec = {
       ...SPEC,
       controls: [
@@ -369,8 +371,123 @@ describe("a menu in the title", () => {
     type(input, "calendar");
     key(input, "Enter");
     expect(host.querySelector(".figure-subtitle")!.textContent).toBe("Calendar-year basis");
-    const next = field(host, "basis");
-    expect(next.value).toBe("calendar year");
-    expect(document.activeElement).toBe(next);
+    // Only the subtitle changed: the header, and the field in it, are the same elements.
+    expect(field(host, "basis")).toBe(input);
+    expect(input.value).toBe("calendar year");
+    expect(document.activeElement).toBe(input);
+    type(input, "fiscal year");
+    key(input, "Enter");
+    expect(host.querySelector(".figure-subtitle")).toBeNull();
+    expect(field(host, "basis")).toBe(input);
+  });
+
+  it("a menu placed in the title sizes its field to the text shown; a row menu to its widest option", () => {
+    const host = mount();
+    const sizers = (input: HTMLInputElement) =>
+      [...input.parentElement!.querySelectorAll(".combo-sizer")].map((s) => s.textContent);
+    const basis = field(host, "basis");
+    expect(sizers(basis)).toEqual(["fiscal year"]);
+    type(basis, "cal");
+    expect(sizers(basis)).toEqual(["cal"]);
+    key(basis, "Escape");
+    expect(sizers(basis)).toEqual(["fiscal year"]);
+    basis.focus();
+    key(basis, "ArrowDown");
+    key(basis, "ArrowDown");
+    expect(sizers(basis)).toEqual(["calendar year"]);
+    expect(sizers(field(host, "measure"))).toEqual(["Dollars", "Percent of GDP"]);
+  });
+});
+
+describe("options are told apart by id, not label", () => {
+  const DUP = {
+    ...SPEC,
+    controls: [
+      {
+        kind: "menu",
+        id: "measure",
+        label: "Measure",
+        default: "b",
+        options: [
+          { id: "a", label: "Total", column_value: "level" },
+          { id: "b", label: "Total", column_value: "share" },
+          { id: "c", label: "total", column_value: "level" },
+          { id: "d", label: "Other", column_value: "share" },
+        ],
+        column: "measure",
+      },
+    ],
+  } as unknown as ChartSpec;
+
+  it("focus and blur on a later option among equal labels keeps it, and draws nothing new", async () => {
+    const host = mount(DUP);
+    await new Promise((r) => setTimeout(r, 0));
+    const onRender = vi.fn();
+    host.addEventListener("tbl-render", onRender);
+    const input = field(host, "measure");
+    input.focus();
+    input.blur();
+    input.click();
+    input.blur();
+    expect(onRender).not.toHaveBeenCalled();
+    expect((await downloadedView(host)).controls?.measure).toBe("b");
+    expect(listOf(input).querySelector("li.is-active")!.getAttribute("data-id")).toBe("b");
+  });
+
+  it("a click on, or arrows to, the later of two equal or case-equal labels commits that option", async () => {
+    const host = mount(DUP);
+    const input = field(host, "measure");
+    input.click();
+    listOf(input).querySelector<HTMLElement>('li[data-id="c"]')!.click();
+    expect((await downloadedView(host)).controls).toMatchObject({ measure: "c" });
+    input.click();
+    listOf(input).querySelector<HTMLElement>('li[data-id="a"]')!.click();
+    expect((await downloadedView(host)).controls).toMatchObject({ measure: "a" });
+    // From a: ArrowDown opens on a, then b; Enter commits b, not the first "Total".
+    input.focus();
+    key(input, "ArrowDown");
+    key(input, "ArrowDown");
+    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)!.dataset.id).toBe("b");
+    key(input, "Enter");
+    expect((await downloadedView(host)).controls).toMatchObject({ measure: "b" });
+    // Arrows to c, then leaving the field commits c.
+    key(input, "ArrowDown");
+    key(input, "ArrowDown");
+    input.blur();
+    expect((await downloadedView(host)).controls).toMatchObject({ measure: "c" });
+  });
+
+  it("typing a label several options share keeps the current one, else takes the first", async () => {
+    const host = mount(DUP);
+    const input = field(host, "measure");
+    type(input, "TOTAL");
+    key(input, "Enter");
+    expect((await downloadedView(host)).controls?.measure).toBe("b");
+    type(input, "other");
+    key(input, "Enter");
+    expect((await downloadedView(host)).controls).toMatchObject({ measure: "d" });
+    type(input, "total");
+    key(input, "Enter");
+    expect((await downloadedView(host)).controls).toMatchObject({ measure: "a" });
+  });
+});
+
+describe("aria-selected follows the active option (APG list autocomplete)", () => {
+  it("only the option aria-activedescendant names is aria-selected; none while no option is active", () => {
+    const host = mount();
+    const input = field(host, "measure");
+    const selected = () =>
+      [...listOf(input).querySelectorAll<HTMLElement>('li[aria-selected="true"]')].map((li) => li.dataset.id);
+    input.click();
+    expect(selected()).toEqual([]);
+    key(input, "ArrowDown");
+    expect(selected()).toEqual(["level"]);
+    key(input, "ArrowDown");
+    expect(selected()).toEqual(["share"]);
+    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)!.dataset.id).toBe("share");
+    // The committed option is still the one marked is-active.
+    expect(listOf(input).querySelector("li.is-active")!.getAttribute("data-id")).toBe("level");
+    key(input, "Escape");
+    expect(selected()).toEqual([]);
   });
 });

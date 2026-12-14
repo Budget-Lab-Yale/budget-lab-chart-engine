@@ -50,12 +50,16 @@ let comboSeq = 0;
  *   the field's text, so typing replaces it.
  * - Typing filters the list to the options whose label holds the text, ignoring case (`20` keeps the
  *   years holding 20). No option is made active by typing.
- * - ArrowDown/ArrowUp move the active option (aria-activedescendant), wrapping, and put its label in
- *   the field. Alt+ArrowUp closes the list.
- * - Enter, or the focus leaving the field, commits the option whose label equals the text (ignoring
- *   case and outer spaces), else the one option the text still matches; anything else reverts to the
- *   value before. Escape reverts and closes. A click on an option commits it.
+ * - ArrowDown/ArrowUp move the active option (aria-activedescendant, which alone carries
+ *   `aria-selected="true"`), wrapping, and put its label in the field. Alt+ArrowUp closes the list.
+ * - Enter, or the focus leaving the field, commits by id: the option a click or the arrows chose
+ *   (while the field still shows its label), else the value shown if the text was not touched, else
+ *   the option whose label equals the text (ignoring case and outer spaces; the current one first,
+ *   then the first in order), else the one option the text still matches; anything else reverts to
+ *   the value before. Escape reverts and closes. Labels need not be unique: ids are.
  * - `onSelect` is called with the option's id only when a commit changes the value.
+ * - `fit`: "widest" (the row) makes the field as wide as its widest option, so the row does not
+ *   shift; "text" (the title) as wide as the text it shows, so running title text has no gap.
  */
 export function buildComboBox(
   doc: Document,
@@ -63,6 +67,7 @@ export function buildComboBox(
   initialActiveId: string,
   onSelect: (id: string) => void,
   label: string,
+  fit: "widest" | "text" = "widest",
 ): ComboBox {
   const listId = `tbl-combo-${++comboSeq}`;
   const wrap = doc.createElement("span");
@@ -81,8 +86,11 @@ export function buildComboBox(
   input.setAttribute("aria-label", label);
   input.setAttribute("autocomplete", "off");
   input.spellcheck = false;
-  // The sizers: every label, hidden and stacked in the field's one grid cell, so the field is as
-  // wide as its widest option (an input does not size to its text).
+  // The field's width is the sizers' (below); left at its default `size` (20), the input's own
+  // width would set the grid cell's.
+  input.size = 1;
+  // The sizers, hidden in the field's one grid cell (an input does not size to its text): every label
+  // (fit "widest"), or the text shown (fit "text").
   const sizers = doc.createElement("span");
   sizers.className = "combo-sizers";
   sizers.setAttribute("aria-hidden", "true");
@@ -109,34 +117,47 @@ export function buildComboBox(
   let itemsKey = "";
   /** The option aria-activedescendant names, or null. */
   let current: (typeof options)[number] | null = null;
+  /** The option a click or the arrows chose, committed by id while the field shows its label. */
+  let picked: (typeof options)[number] | null = null;
   /** Whether the text was typed since the last commit (the list then shows only its matches). */
   let typed = false;
   let destroyed = false;
-  /** A press is focusing the field: its mouseup must not undo the selection focus made. */
+  /** A press is focusing the field: it opens the list, and its mouseup must not undo the selection
+   *  focus made. */
   let pointerFocus = false;
 
   const labelOf = (id: string): string => options.find((o) => o.item.id === id)?.item.label ?? "";
   const isOpen = (): boolean => !list.hidden;
   const visible = () => options.filter((o) => !o.li.hidden);
 
+  /** Put `text` in the field, and size a "text"-fit field to it. */
+  function setText(text: string): void {
+    input.value = text;
+    fitText();
+  }
+  function fitText(): void {
+    if (fit === "text") sizers.firstElementChild!.textContent = input.value;
+  }
   function showValue(): void {
-    input.value = labelOf(committed);
+    picked = null;
+    setText(labelOf(committed));
     if (doc.activeElement === input) input.select();
   }
   function markCommitted(): void {
-    for (const { item, li } of options) {
-      li.setAttribute("aria-selected", String(item.id === committed));
-      li.classList.toggle("is-active", item.id === committed);
-    }
+    for (const { item, li } of options) li.classList.toggle("is-active", item.id === committed);
   }
   function setCurrent(o: (typeof options)[number] | null): void {
-    current?.li.classList.remove("is-current");
+    if (current) {
+      current.li.classList.remove("is-current");
+      current.li.setAttribute("aria-selected", "false");
+    }
     current = o;
     if (!o) {
       input.removeAttribute("aria-activedescendant");
       return;
     }
     o.li.classList.add("is-current");
+    o.li.setAttribute("aria-selected", "true");
     input.setAttribute("aria-activedescendant", o.li.id);
     if (typeof o.li.scrollIntoView === "function") o.li.scrollIntoView({ block: "nearest" });
   }
@@ -161,12 +182,13 @@ export function buildComboBox(
     setCurrent(null);
     setExpanded(false);
   }
-  /** The id `text` commits: the option it names exactly, else the one option it matches; else null. */
+  /** The id typed `text` commits: the option it names exactly (the current one first, then the first
+   *  in order), else the one option it matches; else null. */
   function resolve(text: string): string | null {
     const q = text.trim().toLowerCase();
     if (!q) return null;
-    const exact = options.find((o) => o.item.label.toLowerCase() === q);
-    if (exact) return exact.item.id;
+    const exact = options.filter((o) => o.item.label.toLowerCase() === q);
+    if (exact.length) return (exact.find((o) => o.item.id === committed) ?? exact[0]!).item.id;
     const matches = options.filter((o) => o.item.label.toLowerCase().includes(q));
     return matches.length === 1 ? matches[0]!.item.id : null;
   }
@@ -176,7 +198,8 @@ export function buildComboBox(
     showValue();
   }
   function commit(): void {
-    const id = resolve(input.value);
+    const id =
+      picked && input.value === picked.item.label ? picked.item.id : !typed ? committed : resolve(input.value);
     typed = false;
     close();
     if (id == null || id === committed) return showValue();
@@ -195,30 +218,35 @@ export function buildComboBox(
         ? (shown.find((o) => o.item.id === committed) ?? (by > 0 ? shown[0]! : shown[shown.length - 1]!))
         : shown[(at + by + shown.length) % shown.length]!;
     setCurrent(next);
-    input.value = next.item.label;
+    picked = next;
+    setText(next.item.label);
   }
 
   function build(next: InlineSelectItem[]): void {
     itemsKey = JSON.stringify(next.map((i) => [i.id, i.label]));
     setCurrent(null);
+    picked = null;
     list.replaceChildren();
     sizers.replaceChildren();
     options = next.map((item, i) => {
       const li = doc.createElement("li");
       li.id = `${listId}-${i}`;
       li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", "false");
       li.dataset.id = item.id;
       li.textContent = item.label;
+      const option = { item, li };
       li.addEventListener("click", () => {
         if (destroyed) return;
-        input.value = item.label;
+        picked = option;
+        setText(item.label);
         commit();
         if (!destroyed && input.isConnected) input.focus();
       });
       list.appendChild(li);
-      return { item, li };
+      return option;
     });
-    for (const text of new Set(next.map((i) => i.label))) {
+    for (const text of fit === "text" ? [""] : new Set(next.map((i) => i.label))) {
       const s = doc.createElement("span");
       s.className = "combo-sizer";
       s.textContent = text;
@@ -231,6 +259,8 @@ export function buildComboBox(
 
   input.addEventListener("input", () => {
     typed = true;
+    picked = null;
+    fitText();
     filter(input.value);
     setCurrent(null);
     if (visible().length) setExpanded(true);
@@ -255,20 +285,31 @@ export function buildComboBox(
       revert();
     }
   });
-  input.addEventListener("focus", () => input.select());
-  input.addEventListener("mousedown", () => {
-    if (doc.activeElement !== input) pointerFocus = true;
+  input.addEventListener("focus", () => {
+    input.select();
+    // A press opens the list as it focuses the field, not on its click: the commit of the field the
+    // focus left can move this one (a title field is as wide as its text) before the press ends.
+    if (pointerFocus && !isOpen()) open(false);
   });
-  input.addEventListener("mouseup", (e) => {
-    if (!pointerFocus) return;
-    pointerFocus = false;
-    e.preventDefault();
+  input.addEventListener("mousedown", () => {
+    if (doc.activeElement === input) return;
+    pointerFocus = true;
+    // Wherever the press ends (the field may have moved from under it).
+    doc.addEventListener(
+      "mouseup",
+      (e) => {
+        if (pointerFocus && e.target === input) e.preventDefault();
+        pointerFocus = false;
+      },
+      { capture: true, once: true },
+    );
   });
   input.addEventListener("click", () => {
     if (!isOpen()) open(false);
   });
-  input.addEventListener("blur", () => {
-    pointerFocus = false;
+  // On focusout, after blur: a header listening in the capture phase has then seen where the focus
+  // is going (card-shell.ts refreshChrome) before this commit can rebuild it.
+  input.addEventListener("focusout", () => {
     if (!destroyed) commit();
   });
   // A press on the chevron or the list keeps the focus in the field.
