@@ -42,6 +42,7 @@ import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, b
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
+import { valueAxisFormat } from "./number-words";
 import type { ChartSpec, PointCallout, ValueAffixes, XAxisMarker } from "../spec/types";
 import type { RenderHooks, TickLabelHookCtx } from "../spec/hooks";
 import type { XOpts } from "./x-adapter";
@@ -467,7 +468,7 @@ export function assemblePlot({
   // single pass. Labels without a token are returned unchanged, so charts that don't use one get
   // byte-identical output. `{value}` is formatted only when the authored label asks for it, so the
   // tick-label hook is not invoked for labels that never show a value.
-  const yTickFallbackFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true), hooks, {
+  const yTickFallbackFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
     axis: "y",
     ticks: yTicks,
     affixes: valueAffixes,
@@ -797,7 +798,7 @@ export function assemblePlot({
     // direction here — same yTicks/valueAffixes as the vertical case, so ctx.axis reports the
     // semantic value axis ("y") rather than the screen direction, letting a tickLabel hook (e.g.
     // thousands separators) apply consistently regardless of orientation.
-    const xTickFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true), hooks, {
+    const xTickFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
       axis: "y",
       ticks: yTicks,
       affixes: valueAffixes,
@@ -869,7 +870,7 @@ export function assemblePlot({
     // 2. Gridlines + y-tick labels. 3. X-axis. (extend across both label columns so the
     //    chart edges sit flush with the canvas.)
     const gridMarks = gridAndYLabels(yTicks, {
-      yTickFormat: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true), hooks, {
+      yTickFormat: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
         axis: "y",
         ticks: yTicks,
         affixes: valueAffixes,

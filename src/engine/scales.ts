@@ -5,6 +5,7 @@ import type { PreparedRow } from "./marks/index";
 import { applyValueAffixes, minMax } from "./util";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import { tickFractionDigits, valueLabelDecimals } from "./value-decimals";
+import type { ValueAxisFormat } from "./number-words";
 
 export interface YAxisResult {
   domain: [number, number];
@@ -480,12 +481,14 @@ export function computeDrawnValueExtent(
 /** Decimal places for a waterfall's value text: an explicit `valueLabels.decimals` wins; else the
  *  minimum precision the data needs (capped at 2), computed across BOTH the step deltas AND the
  *  running totals so the hover delta and the always-on running-total label always agree. */
-export function waterfallValueDecimals(data: PreparedRow[], explicit?: number): number {
+export function waterfallValueDecimals(data: PreparedRow[], explicit?: number, scale?: (v: number) => number): number {
   if (explicit != null) return explicit;
   const vals: number[] = [];
   for (const s of computeWaterfallSteps(data)) {
     if (s.kind === "skip") continue;
-    vals.push(s.delta, s.level);
+    // `scale`: the labels print in `axis_units` (number-words.ts valueAxisFormat), so their
+    // precision is counted in it.
+    vals.push(scale ? scale(s.delta) : s.delta, scale ? scale(s.level) : s.level);
   }
   return valueLabelDecimals(vals);
 }
@@ -493,12 +496,25 @@ export function waterfallValueDecimals(data: PreparedRow[], explicit?: number): 
 /** A tick formatter that uses the minimum decimal precision needed across the whole
  * tick array — no ".0" when every tick is an integer; one decimal when ticks step by
  * 0.5; etc. Wraps each tick in the chart's value affixes (e.g. "%", "$"). `group` (the spec's
- * `thousands_separator`) puts a comma between each three integer digits: `2,000`, not `2000`. */
+ * `thousands_separator`) puts a comma between each three integer digits: `2,000`, not `2000`.
+ * `axis` (number-words.ts valueAxisFormat: `axis_units`, `axis_decimals`) prints each tick in the
+ * axis's unit, counts the precision there, at least `axis_decimals` places, grouped under
+ * `axis_units`; absent, the formatter is as it was. */
 export function makeTickFormatter(
   ticks: number[],
   affixes: ValueAffixes = { prefix: "", suffix: "" },
   group = false,
+  axis?: ValueAxisFormat,
 ): (d: number) => string {
+  if (axis) {
+    const frac = Math.max(axis.minDecimals, tickFractionDigits(ticks.map(axis.scale)));
+    const grouped = group || axis.group;
+    return (d: number) => {
+      if (!Number.isFinite(d)) return "";
+      const s = axis.scale(d).toFixed(frac);
+      return applyValueAffixes(grouped ? groupThousands(s) : s, affixes);
+    };
+  }
   const maxFrac = tickFractionDigits(ticks);
   return (d: number) => {
     if (!Number.isFinite(d)) return "";

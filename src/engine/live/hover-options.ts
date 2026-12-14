@@ -97,17 +97,23 @@ export function formatValue(v: number, affixes: ValueAffixes, decimals = 2, grou
  *  `formatValue` at `decimals`, grouped under `thousands_separator`. `tooltip_units` and
  *  `tooltip_significant_digits` round through number-words.ts instead: a value printed with a unit
  *  word takes `tooltip_decimals` (else 1) and no waterfall precision; one printed without a word
- *  (`auto` below a million) takes `decimals` (else 0); significant digits replace both. Without either field, `formatValue` alone. */
+ *  (`auto` below a million) takes `decimals` (else 0); significant digits replace both.
+ *  `data_units` scales the value to base units before `tooltip_units`, and without it is printed
+ *  after the number (at `decimals`, else 2: "$0.21 trillion"). With none of the three, `formatValue` alone. */
 export function hoverValueFormat(spec: ChartSpec, affixes: ValueAffixes, decimals = spec.tooltip_decimals): (v: number) => string {
   const group = spec.thousands_separator === true;
   const units = spec.tooltip_units;
   const significant = spec.tooltip_significant_digits;
-  if (units == null && significant == null) return (v) => formatValue(v, affixes, decimals, group);
+  const dataUnits = spec.data_units;
+  if (units == null && significant == null && dataUnits == null) return (v) => formatValue(v, affixes, decimals, group);
   const rounding = {
     ...(units != null ? { units } : {}),
     ...(significant != null ? { significant } : {}),
+    ...(dataUnits != null ? { dataUnits } : {}),
     unitDecimals: spec.tooltip_decimals ?? 1,
-    plainDecimals: decimals ?? 0,
+    // With no `tooltip_units` (so no significant digits either, or they replace this), a plain
+    // number keeps formatValue's default of 2; under `auto`, a value below a million prints none.
+    plainDecimals: decimals ?? (units == null ? 2 : 0),
     group,
   };
   return (v) => formatHoverAmount(v, affixes, rounding);

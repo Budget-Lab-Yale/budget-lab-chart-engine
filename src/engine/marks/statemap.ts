@@ -17,6 +17,7 @@ import { STATE_TILES } from "../assets/us-states-tiles";
 import { OUTLINE_VIEWBOX, STATE_CENTROIDS, STATE_PATHS } from "../assets/us-states-outline";
 import { measuredLabelWidth } from "../axes";
 import { formatValue, hoverValueFormat } from "../live/hover-options";
+import { valueAxisFormat } from "../number-words";
 import { resolveValueAffixes } from "../util";
 import { ownValue } from "../../spec/own-key";
 import { resolveTitleText } from "../../spec/title";
@@ -143,9 +144,12 @@ export interface StatemapModel {
   scale: ColorScale;
   /** Some state has no value: the legend adds the no-data swatch. */
   hasNoData: boolean;
-  /** The legend's formatter: the value affixes, grouped under `thousands_separator`. */
+  /** The legend's formatter: the value affixes, grouped under `thousands_separator`; under
+   *  `axis_units`, the value in that unit (after `data_units`), always grouped. A statemap has no
+   *  axis: its legend is its scale. */
   legendFormat: ScaleFormatter;
-  /** The legend's base decimals (ScaleLegendOpts.decimals): `value_format.decimals`, else 0. */
+  /** The legend's base decimals (ScaleLegendOpts.decimals): `axis_decimals`, else
+   *  `value_format.decimals`, else 0. */
   legendDecimals: number;
 }
 
@@ -220,6 +224,7 @@ export function statemapModel(spec: ChartSpec, rows: TidyRow[]): StatemapModel {
   const affixes = resolveValueAffixes(spec);
   const hoverFmt = hoverValueFormat(spec, affixes);
   const group = spec.thousands_separator === true;
+  const axisFmt = valueAxisFormat(spec);
 
   const states = US_STATES.map((s): StatemapStateInfo => {
     const datum = byState.get(s.abbr) ?? null;
@@ -248,8 +253,10 @@ export function statemapModel(spec: ChartSpec, rows: TidyRow[]): StatemapModel {
     labels: statemapLabels(spec.map?.labels ?? [], states, hoverFmt),
     scale,
     hasNoData: states.some((s) => s.noData),
-    legendFormat: (v, d) => formatValue(v, affixes, d, group),
-    legendDecimals: spec.value_format?.decimals ?? 0,
+    legendFormat: axisFmt
+      ? (v, d) => formatValue(axisFmt.scale(v), affixes, d, group || axisFmt.group)
+      : (v, d) => formatValue(v, affixes, d, group),
+    legendDecimals: spec.axis_decimals ?? spec.value_format?.decimals ?? 0,
   };
 }
 

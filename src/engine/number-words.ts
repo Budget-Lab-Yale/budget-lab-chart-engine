@@ -2,8 +2,48 @@
 // number of significant digits ("$641.7 billion", "$1,717,857.0 million", "$642 billion"). Grouped
 // by groupThousands, not the host locale, so a statemap's `{value}` callout, which this also prints,
 // reads the same in the PNG export as on screen.
-import type { TooltipUnit, ValueAffixes } from "../spec/types";
+//
+// `data_units` (what the data's numbers count) and `axis_units` (the unit the value axis prints in):
+// `rescale` moves a value between them, `valueAxisFormat` is what the value-axis formatters
+// (scales.ts makeTickFormatter, the value labels, a statemap's legend) take from the spec.
+import type { ChartSpec, TooltipUnit, ValueAffixes, ValueUnit } from "../spec/types";
 import { groupThousands } from "./scales";
+
+/** Each count unit's power of ten. */
+const UNIT_EXP: Readonly<Record<ValueUnit, number>> = { thousand: 3, million: 6, billion: 9, trillion: 12 };
+
+/** `v`, counted in `from` (absent: ones), counted in `to` (absent: ones): `rescale(0.21, "trillion")`
+ *  is 210000000000, `rescale(4.7, "trillion", "billion")` 4700. Multiplies or divides by an exact
+ *  power of ten, never by a fraction such as 1e-9, so a whole result stays whole. */
+export function rescale(v: number, from?: ValueUnit, to?: ValueUnit): number {
+  const e = (from != null ? UNIT_EXP[from] : 0) - (to != null ? UNIT_EXP[to] : 0);
+  return e >= 0 ? v * 10 ** e : v / 10 ** -e;
+}
+
+/** How the value axis prints a number, from `axis_units`, `data_units` and `axis_decimals`. */
+export interface ValueAxisFormat {
+  /** A data value in the axis's unit: base units (after `data_units`) divided by `axis_units`. The
+   *  identity without `axis_units`. */
+  scale: (v: number) => number;
+  /** `axis_decimals`: the fewest decimals a tick label prints (0 when unset). */
+  minDecimals: number;
+  /** Under `axis_units` the digits are grouped whatever `thousands_separator` says. */
+  group: boolean;
+}
+
+/** The value axis's format, or undefined when the spec sets neither `axis_units` nor
+ *  `axis_decimals` (so every formatter keeps its own path, byte for byte). `data_units` alone
+ *  changes nothing here: it is hover-only. */
+export function valueAxisFormat(spec: ChartSpec): ValueAxisFormat | undefined {
+  const axis = spec.axis_units;
+  if (axis == null && spec.axis_decimals == null) return undefined;
+  const data = spec.data_units;
+  return {
+    scale: axis == null ? (v) => v : (v) => rescale(v, data, axis),
+    minDecimals: spec.axis_decimals ?? 0,
+    group: axis != null,
+  };
+}
 
 /** The unit words, smallest first. `auto` picks among million, billion and trillion only. */
 const UNIT_SIZE: Readonly<Record<Exclude<TooltipUnit, "auto">, number>> = {
@@ -39,6 +79,9 @@ export interface HoverRounding {
   plainDecimals: number;
   /** `tooltip_significant_digits`: replaces both decimals when set. */
   significant?: number;
+  /** `data_units`: what the value counts. With `units`, the value is scaled to base units first;
+   *  without, it prints as a number followed by this word ("0.21 trillion"). */
+  dataUnits?: ValueUnit;
   /** `thousands_separator`: groups a value printed with no unit and no `tooltip_units` set. Under
    *  `tooltip_units` the digits are always grouped. */
   group: boolean;
@@ -51,8 +94,9 @@ export interface HoverRounding {
  *  number at `significant` digits, grouped under `group`. The minus sign sits before the prefix (as
  *  `applyValueAffixes` places it), and a value that rounds to zero carries none. Not finite: "—", as
  *  `formatValue`. */
-export function formatHoverAmount(v: number, affixes: ValueAffixes, o: HoverRounding): string {
-  if (!Number.isFinite(v)) return "—";
+export function formatHoverAmount(raw: number, affixes: ValueAffixes, o: HoverRounding): string {
+  if (!Number.isFinite(raw)) return "—";
+  const v = o.dataUnits != null && o.units != null ? rescale(raw, o.dataUnits) : raw;
   const a = Math.abs(v);
   const round = (x: number, decimals: number): string =>
     o.significant != null ? significantFixed(x, o.significant) : x.toFixed(decimals);
@@ -62,6 +106,7 @@ export function formatHoverAmount(v: number, affixes: ValueAffixes, o: HoverRoun
   if (o.units == null) {
     const s = round(a, o.plainDecimals);
     body = o.group ? groupThousands(s) : s;
+    if (o.dataUnits != null) body += ` ${o.dataUnits}`;
   } else if (o.units !== "auto") {
     body = withUnit(o.units);
   } else {

@@ -205,8 +205,11 @@ export interface ValueAffixes {
   suffix: string;
 }
 
+/** A count unit: what `data_units` says the data's numbers count, and what `axis_units` divides by. */
+export type ValueUnit = "thousand" | "million" | "billion" | "trillion";
+
 /** `tooltip_units`: the unit word hover values print in; `auto` picks million, billion or trillion. */
-export type TooltipUnit = "auto" | "thousand" | "million" | "billion" | "trillion";
+export type TooltipUnit = "auto" | ValueUnit;
 
 export interface XAxisMarker {
   /** A number is accepted as well as a string (YAML writes `x: 5` as a number); it reads as
@@ -1115,6 +1118,12 @@ export interface ChartSpec {
   tooltip_units?: TooltipUnit;
   /** Hover values rounded to this many significant digits (1-6). Not with `tooltip_decimals`. */
   tooltip_significant_digits?: number;
+  /** What the data's numbers count (`0.21` with `trillion` is 0.21 trillion). Hover only. */
+  data_units?: ValueUnit;
+  /** Value-axis tick labels (and value labels, a statemap's legend) in this unit, digits grouped. */
+  axis_units?: ValueUnit;
+  /** At least this many decimals on the value-axis tick labels and a statemap's legend (0-10). */
+  axis_decimals?: number;
   /** Hover value pills name their category (horizontal bar/stack) or series (several series). */
   tooltip_pill_names?: boolean;
   /** A hover card with no rows is not shown (the guide or highlight still is). */

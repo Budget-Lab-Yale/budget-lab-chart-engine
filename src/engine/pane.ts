@@ -62,6 +62,7 @@ import { endLabelsMarginRight } from "./marks/line";
 import { netDotsDrawn } from "./marks/stacked";
 import { emptyPickerMessage } from "../spec/controls";
 import { renderEmptyPane } from "./empty-pane";
+import { valueAxisFormat } from "./number-words";
 import { stackRank, drawnStackOrder } from "./marks/stack-order";
 import { areaVisibleExtent, lineBoundaryYs } from "./pinned-x-extent";
 
@@ -1367,7 +1368,7 @@ function assemblePaneResult(
       if (chartType === "stacked" && !opts.pane && resolveNetMode(spec, dataInScope.some((r) => (r._y ?? 0) < 0)) === "text") {
         const netByCat = new Map<string, number>();
         for (const r of dataInScope) if (r._xc != null && Number.isFinite(r._y as number)) netByCat.set(r._xc, (netByCat.get(r._xc) ?? 0) + (r._y as number));
-        const netFmt = makeValueFormatter([...netByCat.values()], resolveValueAffixes(spec), true, spec.valueLabels?.decimals, spec.thousands_separator === true);
+        const netFmt = makeValueFormatter([...netByCat.values()], resolveValueAffixes(spec), true, spec.valueLabels?.decimals, spec.thousands_separator === true, valueAxisFormat(spec));
         const nfs = TBL_VALUE_LABEL.fontSize;
         // From the stack's end to the text's far edge: its cap height above, its descender below.
         const pad = ascending ? TBL_VALUE_LABEL.gap + (0.71 - 0.32) * nfs : TBL_VALUE_LABEL.gapBelow + (0.32 + 0.21) * nfs;
@@ -1384,7 +1385,7 @@ function assemblePaneResult(
       const groupY = annotationValueGrouping(spec, "y");
       const affixes = resolveValueAffixes(spec);
       const sizeCallouts = (ticks: number[]): BarCalloutIn[] => {
-        const tickFmt = withTickLabelHook(makeTickFormatter(ticks, affixes, spec.thousands_separator === true), opts.hooks, { axis: "y", ticks, affixes });
+        const tickFmt = withTickLabelHook(makeTickFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec)), opts.hooks, { axis: "y", ticks, affixes });
         return entries.map(({ i, x0 }) => {
           const p = pointsForPlot[i]!;
           const value = p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, groupY) : undefined;
@@ -1622,7 +1623,7 @@ function assemblePaneResult(
     // pane.formatValue for a keyed annotation's LEGEND row token. Left un-wrapped, the two would
     // resolve `{value}` differently under a `tickLabel` hook: see annotation-legend.ts's invariant
     // comment on why that can never be allowed to happen.
-    formatValue: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true), opts.hooks, {
+    formatValue: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), opts.hooks, {
       axis: "y",
       ticks: yTicks,
       affixes: valueAffixes,

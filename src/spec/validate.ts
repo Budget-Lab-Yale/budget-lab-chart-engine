@@ -1206,6 +1206,7 @@ export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   // v1.23 (IRS Data Book) fields: no timeline behaviour.
   "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_units",
   "tooltip_significant_digits", "tooltip_pill_names", "tooltip_hide_empty", "no_hover_series", "end_labels",
+  "data_units", "axis_units", "axis_decimals",
   "category_legend",
 ];
 
@@ -1282,6 +1283,7 @@ export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
   // v1.23 (IRS Data Book) fields: no treemap behaviour.
   "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_units",
   "tooltip_significant_digits", "tooltip_pill_names", "tooltip_hide_empty", "no_hover_series", "end_labels",
+  "data_units", "axis_units", "axis_decimals",
   "category_legend",
 ];
 

@@ -19,6 +19,7 @@ import { applyValueAffixes, resolveValueAffixes, applyValueLabelHook } from "../
 import type { ValueAffixes } from "../../spec/types";
 import { computeWaterfallSteps, groupThousands, waterfallValueDecimals, isReversedDomain } from "../scales";
 import type { WaterfallStep } from "../scales";
+import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { categoryLegendTagging } from "../category-legend";
 import type { ChartSpec } from "../../spec/types";
@@ -37,12 +38,14 @@ const DEFAULT_TOTAL = "grey";
 /** Fixed-precision value-label formatter carrying the chart's value affixes. `decimals` is the
  *  shared waterfall precision (see waterfallValueDecimals), so labels and the hover delta agree;
  *  `group` (`thousands_separator`) groups both alike. */
-function makeLevelFormatter(affixes: ValueAffixes, decimals: number, group: boolean): (v: number) => string {
+function makeLevelFormatter(affixes: ValueAffixes, decimals: number, group: boolean, axis?: ValueAxisFormat): (v: number) => string {
   const maxFrac = decimals;
+  // `axis_units` (number-words.ts valueAxisFormat): each total in the axis's unit, grouped.
+  const grouped = group || axis?.group === true;
   return (v: number) => {
     if (!Number.isFinite(v)) return "";
-    const s = v.toFixed(maxFrac);
-    return applyValueAffixes(group ? groupThousands(s) : s, affixes);
+    const s = (axis ? axis.scale(v) : v).toFixed(maxFrac);
+    return applyValueAffixes(grouped ? groupThousands(s) : s, affixes);
   };
 }
 
@@ -135,10 +138,12 @@ export function buildWaterfallMarks(
   //     rising bar / below a falling one. Color-matched to the bar and drawn at ONE uniform
   //     size + weight for totals and deltas alike (pane-aware — smaller in small-multiples). ---
   if (spec.valueLabels?.show === true) {
+    const axisFmt = valueAxisFormat(spec);
     const fmt = makeLevelFormatter(
       resolveValueAffixes(spec),
-      waterfallValueDecimals(data, spec.valueLabels?.decimals),
+      waterfallValueDecimals(data, spec.valueLabels?.decimals, axisFmt?.scale),
       spec.thousands_separator === true,
+      axisFmt,
     );
     const labelSize = ctx.pane ? 10.5 : TBL_VALUE_LABEL.fontSize;
     // `rising` is a DATA-space property (delta >= 0) while `dy` is a PIXEL offset, so a reversed
