@@ -1291,8 +1291,8 @@ function assemblePaneResult(
   // title, legend or logo above the svg, nor the category labels under the frame. Only the axis ends
   // the engine chose move: not one pinned by `yAxisPolicy`, nor a shared small-multiples pane's
   // (`opts.yDomain`), whose figure builds the shared domain from probe panes that grow here. Grouped
-  // bars draw no callouts and a waterfall keeps its own placement. A callout with its own `dx` or
-  // `dy` is placed as written and takes no part. A `{value}` token is measured as written.
+  // bars draw no callouts and a waterfall keeps its own placement. A callout with its own `dx`,
+  // `dy` or `position` is placed as written and takes no part. A `{value}` token is measured as written.
   const barSpotFor = new Map<number, BarCalloutSpot & { wrapPx: number }>();
   if (
     (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) &&
@@ -1328,7 +1328,7 @@ function assemblePaneResult(
     const fs = TBL.size.annotation;
     const entries = band
       ? resolvedPoints.flatMap((p, i) => {
-          if (p.dx != null || p.dy != null || p.x == null || !Number.isFinite(p.y as number)) return [];
+          if (p.dx != null || p.dy != null || p.position != null || p.x == null || !Number.isFinite(p.y as number)) return [];
           const cat = xOpts.markerToX({ x: p.x });
           const x0 = typeof cat === "string" ? band.apply(cat) : NaN;
           return Number.isFinite(x0) ? [{ i, x0 }] : [];

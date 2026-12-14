@@ -120,11 +120,17 @@ function pointLabelChartTypeError(spec: {
 function pointCalloutSpecErrors(spec: {
   chartType?: unknown;
   columns?: { point_label?: unknown };
-  annotations?: { points?: Array<{ x?: unknown; point?: unknown; y?: unknown; series?: unknown }> };
+  annotations?: { points?: Array<{ x?: unknown; point?: unknown; y?: unknown; series?: unknown; position?: unknown; dx?: unknown; dy?: unknown }> };
 }): string[] {
   const errors: string[] = [];
   (spec.annotations?.points ?? []).forEach((p, i) => {
     const at = `annotations.points[${i}]`;
+    if (p.position !== undefined) {
+      const nudges = (["dx", "dy"] as const).filter((k) => p[k] !== undefined);
+      if (nudges.length) {
+        errors.push(`${at}: position ${JSON.stringify(p.position)} places the label itself — remove ${nudges.join(" and ")}, or remove position to nudge it by hand`);
+      }
+    }
     const hasX = p.x !== undefined;
     const hasPoint = p.point !== undefined;
     if (hasX && hasPoint) {

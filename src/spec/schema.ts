@@ -112,6 +112,7 @@ const POINT_CALLOUT_ARRAY = {
       color: { type: "string" },
       dx: { type: "number" },
       dy: { type: "number" },
+      position: { type: "string", enum: ["above", "below", "left", "right"] },
       connector: { type: "boolean" },
       maxWidth: { type: "number", exclusiveMinimum: 0 },
       facet: { type: "string" },

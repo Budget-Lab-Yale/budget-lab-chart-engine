@@ -38,7 +38,7 @@ import {
 } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, calloutDrawnBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -333,6 +333,12 @@ const LABEL_CONNECTOR_DY = 12;
 // type, including those with no marker at the point (a line vertex): there the leader simply
 // stops a hair short of the vertex, which reads the same.
 const LEADER_END_INSET = MARK_POINT_R + 2;
+// A `position` callout's glyphs stop this far from its point's centre: the clearance auto-placement
+// keeps between a label and a callout's marker (the leader's end gap). Its 1.5px halo then ends
+// 5.1px out, clear of a scatter marker's 4.6px radius.
+const POSITION_GAP = LEADER_END_INSET;
+type PositionSide = NonNullable<PointCallout["position"]>;
+const OPPOSITE_SIDE: Record<PositionSide, PositionSide> = { above: "below", below: "above", left: "right", right: "left" };
 
 /** A point callout's label offset (px, SVG-down) when nothing auto-placed it. */
 const defaultDy = (p: PointCallout): number => (p.dy != null ? -p.dy : p.connector ? -LABEL_CONNECTOR_DY : -6);
@@ -1184,7 +1190,7 @@ export function assemblePlot({
   // 6b. Point-callout auto-placement. A callout with NO explicit dx/dy is movable: its label box is
   //     estimated at the default offset (width from the longest line, one LABEL_ROW_H per line,
   //     anchored like the drawn text) and colliding movable boxes are spread apart vertically; a callout with
-  //     an explicit dx or dy is pinned and the others route around it. Same preconditions as the
+  //     an explicit dx or dy, or a `position`, is pinned and the others route around it. Same preconditions as the
   //     connector below (numeric axis domain, known width/height) and the same estimate-based
   //     geometry as the stagger above — getBBox would make live, PNG and SSR disagree. A box that
   //     collides with nothing gets NO entry here, so it takes exactly today's default below and
@@ -1214,6 +1220,51 @@ export function assemblePlot({
         })
       : [0, 0];
   const ROW_OVERHANG = Math.max(0, calloutDrawnBox(["x"], 0, 0, "middle", TBL.size.annotation).y1 - LABEL_ROW_H / 2);
+  // A callout's point in svg px, where 6c can hold its label: a vertical chart (not grouped bars)
+  // with the px geometry. Null otherwise.
+  const calloutPx = (p: ResolvedPointCallout): [number, number] | null => {
+    if (p.x == null || !Number.isFinite(p.y as number) || horizontal || faceted) return null;
+    if (innerHForPx == null || !(innerHForPx > 0) || yDomain[1] === yDomain[0]) return null;
+    const mx = xOpts.markerToX({ x: p.x });
+    if (mx == null) return null;
+    const x =
+      typeof mx === "string"
+        ? (categoryPx?.(mx) ?? null)
+        : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0] && innerWForPx != null
+          ? effMarginLeft + (((typeof mx === "number" ? mx : mx.getTime()) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx
+          : null;
+    return x == null ? null : [x, TBL_MARGIN_TOP + ((yDomain[1] - (p.y as number)) / (yDomain[1] - yDomain[0])) * innerHForPx];
+  };
+  // `position` callouts: the label on one side of its point, its glyphs' near edge POSITION_GAP px
+  // from the point's centre, centred on the point along the other axis (left/right: Plot's middle
+  // line anchor on the point, the text anchored by the edge facing it). Decided once, here, so 6b's
+  // sweep and 6c's drawing use the same offset. Where the frame hold would bring the label onto its
+  // own marker on that side (a point on or near the frame edge it faces), it takes the opposite
+  // side, unless that covers the marker too.
+  const sideOffset = (side: PositionSide, lines: string[]): [number, number] => {
+    if (side === "right") return [POSITION_GAP, 0];
+    if (side === "left") return [-POSITION_GAP, 0];
+    const g = calloutGlyphBox(lines, 0, 0, "middle", TBL.size.annotation);
+    return [0, side === "above" ? -POSITION_GAP - g.y1 : POSITION_GAP - g.y0];
+  };
+  const positioned = new Map<number, [number, number]>();
+  pointsAnn.forEach((p, i) => {
+    if (p.position == null) return;
+    const lines = (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label).split("\n");
+    const at = calloutPx(p);
+    const coversOwnMarker = ([dx, dy]: [number, number]): boolean => {
+      if (at == null) return false;
+      const anchor = dx < 0 ? "end" : dx > 0 ? "start" : "middle";
+      const [sx, sy] = holdShift(lines, at[0] + dx, at[1] + dy, anchor);
+      const b = calloutDrawnBox(lines, at[0] + dx + sx, at[1] + dy + sy, anchor, TBL.size.annotation);
+      const nx = Math.min(Math.max(at[0], b.x0), b.x1);
+      const ny = Math.min(Math.max(at[1], b.y0), b.y1);
+      return Math.hypot(nx - at[0], ny - at[1]) < MARK_POINT_R;
+    };
+    const own = sideOffset(p.position, lines);
+    const other = sideOffset(OPPOSITE_SIDE[p.position], lines);
+    positioned.set(i, coversOwnMarker(own) && !coversOwnMarker(other) ? other : own);
+  });
   const autoDy = new Map<number, number>();
   const autoDx = new Map<number, number>();
   // The callouts the sweep moved off the position it was handed: what earns a leader. `autoDy` also
@@ -1231,7 +1282,9 @@ export function assemblePlot({
       const xn = typeof mx === "number" ? mx : mx.getTime();
       const px = effMarginLeft + ((xn - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx;
       const py = TBL_MARGIN_TOP + ((yDomain[1] - (p.y as number)) / (yDomain[1] - yDomain[0])) * innerHForPx;
-      const fixed = p.dx != null || p.dy != null;
+      const pos = positioned.get(i);
+      const fixed = p.dx != null || p.dy != null || pos != null;
+      const baseDy = pos ? pos[1] : defaultDy(p);
       const text = p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label;
       const lines = text.split("\n");
       const w = Math.max(...lines.map((l) => l.length)) * LABEL_CHAR_PX;
@@ -1242,7 +1295,7 @@ export function assemblePlot({
       // at the right edge lands past the left gutter once flipped). Both keep the centred default.
       const rightLimit = effMarginLeft + innerWForPx + effMarginRight; // the canvas edge (= width)
       const leftLimit = effMarginLeft; // the inner frame edge — the y-tick-label gutter starts here
-      let dx = p.dx ?? 0;
+      let dx = pos ? pos[0] : (p.dx ?? 0);
       if (!fixed) {
         const overRight = px + w / 2 > rightLimit;
         const overLeft = px - w / 2 < leftLimit;
@@ -1256,15 +1309,15 @@ export function assemblePlot({
       // The frame hold (6c), applied here too so the sweep separates the labels where they will be
       // drawn: a label it would move is handed to the sweep already moved, a pinned one included.
       // 6c recomputes the same shift from the same box, so the horizontal one needs no hand-off.
-      const [sx, sy] = holdShift(lines, px + dx, py + defaultDy(p), dx < 0 ? "end" : dx > 0 ? "start" : "middle");
+      const [sx, sy] = holdShift(lines, px + dx, py + baseDy, dx < 0 ? "end" : dx > 0 ? "start" : "middle");
       const left = (dx < 0 ? px + dx - w : dx > 0 ? px + dx : px - w / 2) + sx;
       // `disk` is the callout's own point: no MOVED label may come to rest on any callout's marker.
       // One row's push (LABEL_ROW_H) is more than the 12px connector default, so without this a
       // swept label landed on its own dot and its leader shaft — shorter than the gap — vanished.
-      boxes.push({ x0: left, x1: left + w, y: py + defaultDy(p) + sy, h: lines.length * LABEL_ROW_H, fixed, wantsLeader: p.connector === true, disk: { x: px, y: py, r: LEADER_END_INSET } });
+      boxes.push({ x0: left, x1: left + w, y: py + baseDy + sy, h: lines.length * LABEL_ROW_H, fixed, wantsLeader: p.connector === true, disk: { x: px, y: py, r: LEADER_END_INSET } });
       boxIdx.push(i);
       boxPy.push(py);
-      boxDefault.push(py + defaultDy(p));
+      boxDefault.push(py + baseDy);
     });
     // The FRAME, not pre-inset centre bounds: placePointCallouts insets each label by its own
     // half-height, so a `maxWidth`-wrapped or explicitly line-broken label is held in by its
@@ -1313,17 +1366,18 @@ export function assemblePlot({
     const barLineAnchor = bar ? (bar.dir < 0 ? "bottom" : "top") : undefined;
     // Default offset is slightly larger when a connector is drawn, so the leader has room. dy is
     // + = UP, so negate the user's value for SVG (defaults are already SVG-up: -6 / -12). An
-    // auto-placed label (6b) overrides the default; an explicit dx/dy always wins. `autoDx` carries the frame
+    // auto-placed label (6b) overrides the default; an explicit dx/dy or `position` always wins. `autoDx` carries the frame
     // -edge flip and holds an entry ONLY for a flipped label, so an unflipped one takes the same
     // 0 it always did — and `anchor` reads the flip straight off dx, as it does an author's.
-    const placedDx = bar ? bar.dx : p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
-    const placedDy = bar ? (bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off) : (autoDy.get(pi) ?? defaultDy(p));
+    const pos = positioned.get(pi);
+    const placedDx = bar ? bar.dx : pos ? pos[0] : p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
+    const placedDy = bar ? (bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off) : (autoDy.get(pi) ?? pos?.[1] ?? defaultDy(p));
     const anchor = bar ? "middle" : placedDx < 0 ? "end" : placedDx > 0 ? "start" : "middle";
     // The value the text is drawn at: the bar callout's anchor (its bar's end, or the bar or block it
     // clears), else the point.
     const ty = bar ? bar.anchor : py;
-    // A leader is drawn when the author POSITIONED the label (an explicit dx or dy — they asked for
-    // the connector and said where the label goes) or when the vertical sweep pushed the label off
+    // A leader is drawn when the author POSITIONED the label (an explicit dx, dy or `position` — they
+    // asked for the connector and said where the label goes) or when the vertical sweep pushed the label off
     // its default. A label still sitting 12px above its own point needs no line: at that distance
     // the leader was ~5px of ink between two things already touching, which is what the 1.14.0
     // visual review objected to. `swept` receives an entry ONLY for a callout the sweep actually
@@ -1332,7 +1386,7 @@ export function assemblePlot({
     // it shifts a label 6px sideways and leaves it hugging its point, where a leader is a ~7px stub
     // that reads as noise) nor the frame hold is part of it. A fixed callout is never swept, so the
     // `dx`/`dy` test is not redundant.
-    const leader = p.connector && (p.dx != null || p.dy != null || swept.has(pi));
+    const leader = p.connector && (p.dx != null || p.dy != null || p.position != null || swept.has(pi));
     // Optional word-wrap to a max px width (Plot renders the "\n"s as multiple lines).
     // Hoisted above the leader so the leader can measure the label box it must start clear of.
     const labelText = bar
@@ -1347,17 +1401,9 @@ export function assemblePlot({
     // frame already. Needs the px geometry, as placement does; a block that fits is not touched.
     let dx = placedDx;
     let dy = placedDy;
-    const boxX =
-      bar || horizontal || faceted
-        ? null
-        : typeof px === "string"
-          ? (categoryPx?.(px) ?? null)
-          : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0] && innerWForPx != null
-            ? effMarginLeft + (((typeof px === "number" ? px : px.getTime()) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx
-            : null;
-    if (boxX != null && innerHForPx != null && innerHForPx > 0 && yDomain[1] !== yDomain[0]) {
-      const boxY = TBL_MARGIN_TOP + ((yDomain[1] - ty) / (yDomain[1] - yDomain[0])) * innerHForPx;
-      const [sx, sy] = holdShift(labelText.split("\n"), boxX + dx, boxY + dy, anchor);
+    const at = bar ? null : calloutPx(p);
+    if (at != null) {
+      const [sx, sy] = holdShift(labelText.split("\n"), at[0] + dx, at[1] + dy, anchor);
       dx += sx;
       dy += sy;
     }

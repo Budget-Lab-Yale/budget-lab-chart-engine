@@ -357,6 +357,9 @@ export interface PointCallout {
   dx?: number;
   /** Vertical nudge (px, signed: + = UP) of the label from the point. */
   dy?: number;
+  /** The side of its point the label sits on, at the marker clearance; pinned, like `dx`/`dy`, and
+   *  exclusive of them (validated). */
+  position?: "above" | "below" | "left" | "right";
   connector?: boolean;
   /** Wrap the label to at most this width (px), breaking on spaces into multiple lines. Omit ⇒
    *  the label renders on one line. */

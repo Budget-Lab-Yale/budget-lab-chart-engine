@@ -398,16 +398,17 @@ export function barCalloutBlock(label: string, wrapPx: number, fontSize: number)
  * halo's 1.5px rim is added on every side, so a box that ends on an axis line leaves it unpainted.
  */
 export function calloutDrawnBox(lines: string[], x: number, y: number, textAnchor: "start" | "middle" | "end", fontSize: number): PxBox {
-  const n = lines.length;
+  const g = calloutGlyphBox(lines, x, y, textAnchor, fontSize);
   const rim = CALLOUT_HALO_PX / 2;
+  return { x0: g.x0 - rim, x1: g.x1 + rim, y0: g.y0 - rim, y1: g.y1 + rim };
+}
+
+/** `calloutDrawnBox` without the halo: the glyphs alone. */
+export function calloutGlyphBox(lines: string[], x: number, y: number, textAnchor: "start" | "middle" | "end", fontSize: number): PxBox {
+  const n = lines.length;
   // Plot's middle line anchor: the first baseline (0.82 - n/2) em from `y` ("0.32em" for one line).
   const first = (164 - n * 100) / 200;
   const w = Math.max(...lines.map((l) => measuredLabelWidth(l, fontSize) * CALLOUT_WIDTH_FACTOR));
   const x0 = textAnchor === "start" ? x : textAnchor === "end" ? x - w : x - w / 2;
-  return {
-    x0: x0 - rim,
-    x1: x0 + w + rim,
-    y0: y + (first - CAP_EM) * fontSize - rim,
-    y1: y + (first + n - 1 + DESCENDER_EM) * fontSize + rim,
-  };
+  return { x0, x1: x0 + w, y0: y + (first - CAP_EM) * fontSize, y1: y + (first + n - 1 + DESCENDER_EM) * fontSize };
 }
