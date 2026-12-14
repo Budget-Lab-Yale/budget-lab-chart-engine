@@ -38,6 +38,7 @@ import {
 } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
+import type { MarkerReach } from "./marks/point";
 import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
@@ -236,6 +237,9 @@ export interface ResolvedPointCallout extends PointCallout {
    *  `dx` px across from the bar, its near edge `off` px (svg, + = down) from `anchor`, growing in
    *  `dir`, its label wrapped at `wrapPx`. */
   barSpot?: BarCalloutSpot & { wrapPx: number };
+  /** A `position` callout's marker: how far the marker drawn at its point reaches on each side
+   *  (pane.ts). Absent where nothing marks the point. */
+  markerReach?: MarkerReach;
 }
 
 export interface AssembleOptions {
@@ -333,10 +337,15 @@ const LABEL_CONNECTOR_DY = 12;
 // type, including those with no marker at the point (a line vertex): there the leader simply
 // stops a hair short of the vertex, which reads the same.
 const LEADER_END_INSET = MARK_POINT_R + 2;
-// A `position` callout's glyphs stop this far from its point's centre: the clearance auto-placement
-// keeps between a label and a callout's marker (the leader's end gap). Its 1.5px halo then ends
-// 5.1px out, clear of a scatter marker's 4.6px radius.
-const POSITION_GAP = LEADER_END_INSET;
+// A `position` callout's glyphs stop this far beyond its marker on the side they face: the marker's
+// reach there (its symbol at the radius drawn, never less than the scatter radius, MARK_POINT_R),
+// plus POSITION_AIR. On a round scatter marker, or none, that is 6.6px from the point's centre, the
+// clearance auto-placement keeps between a label and a callout's marker (LEADER_END_INSET); the
+// label's 1.5px halo then ends 0.5px clear of the marker.
+const POSITION_AIR = 2;
+const REACH_KEY = { above: "up", below: "down", left: "left", right: "right" } as const;
+const markerReachOn = (reach: MarkerReach | undefined, side: keyof typeof REACH_KEY): number =>
+  Math.max(MARK_POINT_R, reach ? reach[REACH_KEY[side]] : 0);
 type PositionSide = NonNullable<PointCallout["position"]>;
 const OPPOSITE_SIDE: Record<PositionSide, PositionSide> = { above: "below", below: "above", left: "right", right: "left" };
 
@@ -1235,17 +1244,18 @@ export function assemblePlot({
           : null;
     return x == null ? null : [x, TBL_MARGIN_TOP + ((yDomain[1] - (p.y as number)) / (yDomain[1] - yDomain[0])) * innerHForPx];
   };
-  // `position` callouts: the label on one side of its point, its glyphs' near edge POSITION_GAP px
-  // from the point's centre, centred on the point along the other axis (left/right: Plot's middle
+  // `position` callouts: the label on one side of its point, its glyphs' near edge POSITION_AIR px
+  // beyond the marker's reach on that side, centred on the point along the other axis (left/right: Plot's middle
   // line anchor on the point, the text anchored by the edge facing it). Decided once, here, so 6b's
   // sweep and 6c's drawing use the same offset. Where the frame hold would bring the label onto its
   // own marker on that side (a point on or near the frame edge it faces), it takes the opposite
   // side, unless that covers the marker too.
-  const sideOffset = (side: PositionSide, lines: string[]): [number, number] => {
-    if (side === "right") return [POSITION_GAP, 0];
-    if (side === "left") return [-POSITION_GAP, 0];
+  const sideOffset = (side: PositionSide, lines: string[], reach: MarkerReach | undefined): [number, number] => {
+    const gap = markerReachOn(reach, side) + POSITION_AIR;
+    if (side === "right") return [gap, 0];
+    if (side === "left") return [-gap, 0];
     const g = calloutGlyphBox(lines, 0, 0, "middle", TBL.size.annotation);
-    return [0, side === "above" ? -POSITION_GAP - g.y1 : POSITION_GAP - g.y0];
+    return [0, side === "above" ? -gap - g.y1 : gap - g.y0];
   };
   const positioned = new Map<number, [number, number]>();
   pointsAnn.forEach((p, i) => {
@@ -1257,12 +1267,22 @@ export function assemblePlot({
       const anchor = dx < 0 ? "end" : dx > 0 ? "start" : "middle";
       const [sx, sy] = holdShift(lines, at[0] + dx, at[1] + dy, anchor);
       const b = calloutDrawnBox(lines, at[0] + dx + sx, at[1] + dy + sy, anchor, TBL.size.annotation);
-      const nx = Math.min(Math.max(at[0], b.x0), b.x1);
-      const ny = Math.min(Math.max(at[1], b.y0), b.y1);
-      return Math.hypot(nx - at[0], ny - at[1]) < MARK_POINT_R;
+      const reach = p.markerReach;
+      if (reach == null || reach.round) {
+        const nx = Math.min(Math.max(at[0], b.x0), b.x1);
+        const ny = Math.min(Math.max(at[1], b.y0), b.y1);
+        return Math.hypot(nx - at[0], ny - at[1]) < markerReachOn(reach, "above");
+      }
+      // A symbol: the box its reach spans.
+      return (
+        b.x0 < at[0] + markerReachOn(reach, "right") &&
+        b.x1 > at[0] - markerReachOn(reach, "left") &&
+        b.y0 < at[1] + markerReachOn(reach, "below") &&
+        b.y1 > at[1] - markerReachOn(reach, "above")
+      );
     };
-    const own = sideOffset(p.position, lines);
-    const other = sideOffset(OPPOSITE_SIDE[p.position], lines);
+    const own = sideOffset(p.position, lines, p.markerReach);
+    const other = sideOffset(OPPOSITE_SIDE[p.position], lines, p.markerReach);
     positioned.set(i, coversOwnMarker(own) && !coversOwnMarker(other) ? other : own);
   });
   const autoDy = new Map<number, number>();

@@ -6,7 +6,7 @@
 // off the SVG Plot writes, on the live render and on the PNG export (buildExportSvg re-renders from
 // the spec, so it is checked separately).
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { renderChart } from "../src/engine/index";
+import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { validateChart } from "../src/spec/validate";
 import { measuredLabelWidth } from "../src/engine/axes";
@@ -252,6 +252,160 @@ describe("each position sits on its side of the point at 6.6px, live and in the 
   });
 });
 
+describe("the gap is measured from the marker drawn at the point, whatever its symbol", () => {
+  // Shapes in MARKER_SYMBOLS order: circle, square, triangle, diamond, star.
+  const SHAPED = rowsOf([
+    { x: 0, y: 0, p: "corner0", s: "c", f: "A" },
+    { x: 10, y: 10, p: "corner1", s: "c", f: "A" },
+    { x: 1, y: 1, p: "sq", s: "q", f: "A" },
+    { x: 2, y: 3, p: "tri", s: "t", f: "A" },
+    { x: 4, y: 7, p: "star", s: "s", f: "A" },
+    { x: 6, y: 3, p: "dia", s: "d", f: "A" },
+    { x: 8, y: 7, p: "star2", s: "s", f: "A" },
+    { x: 5, y: 5, p: "round", s: "c", f: "A" },
+  ]);
+  const points = [
+    { point: "tri", label: "tri above", position: "above" },
+    { point: "star", label: "star below", position: "below" },
+    { point: "dia", label: "dia right", position: "right" },
+    { point: "star2", label: "star left", position: "left" },
+    { point: "round", label: "round above", position: "above" },
+  ];
+  const shaped = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    ...scatter(points),
+    columns: { x: "x", value: "y", point_label: "p", shape: "s" },
+    shape_order: ["c", "q", "t", "d", "s"],
+    ...extra,
+  });
+  type Marker = { x: number; y: number; up: number; down: number; left: number; right: number };
+  /** The symbol marker drawn nearest the point (x, y) in data units, with its path's reach. */
+  const symbolAt = (chart: Element, x: number, y: number): Marker => {
+    const f = frameOf(chart);
+    const px = f.left + (x / 10) * (f.right - f.left);
+    const py = f.bottom - (y / 10) * (f.bottom - f.top);
+    const all = [...chart.querySelectorAll('g[aria-label="dot"] path')].map((el) => {
+      const [gx, gy] = offsetOf(el);
+      const pts = [...(el.getAttribute("d") ?? "").matchAll(/(-?[\d.]+(?:e-?\d+)?),(-?[\d.]+(?:e-?\d+)?)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+      return {
+        x: gx, y: gy,
+        up: Math.max(...pts.map((q) => -q[1]!)), down: Math.max(...pts.map((q) => q[1]!)),
+        left: Math.max(...pts.map((q) => -q[0]!)), right: Math.max(...pts.map((q) => q[0]!)),
+      };
+    });
+    const m = all.find((d) => Math.abs(d.x - px) < 2 && Math.abs(d.y - py) < 2);
+    expect(m, `symbol at ${x},${y}`).toBeDefined();
+    return m!;
+  };
+  /** Glyph edge to marker edge on the facing side, for each labelled shape. */
+  const clearances = (chart: Element) => {
+    const box = (re: RegExp) => glyphBox(textsMatching(chart, re)[0]!);
+    const tri = symbolAt(chart, 2, 3);
+    const star = symbolAt(chart, 4, 7);
+    const dia = symbolAt(chart, 6, 3);
+    const star2 = symbolAt(chart, 8, 7);
+    const round = symbolAt(chart, 5, 5);
+    return {
+      tri: { gap: tri.y - tri.up - box(/^tri above$/).y1, m: tri, b: box(/^tri above$/) },
+      star: { gap: box(/^star below$/).y0 - (star.y + star.down), m: star, b: box(/^star below$/) },
+      dia: { gap: box(/^dia right$/).x0 - (dia.x + dia.right), m: dia, b: box(/^dia right$/) },
+      star2: { gap: star2.x - star2.left - box(/^star left$/).x1, m: star2, b: box(/^star left$/) },
+      round: { centre: round.y - box(/^round above$/).y1, m: round },
+    };
+  };
+  const haloClear = (b: Box, m: Marker): boolean =>
+    b.x0 - 1.5 >= m.x + m.right || b.x1 + 1.5 <= m.x - m.left || b.y0 - 1.5 >= m.y + m.down || b.y1 + 1.5 <= m.y - m.up;
+
+  it("a triangle, star and diamond: 2px beyond the tip it faces, live and in the PNG export; a circle keeps 6.6", () => {
+    for (const [chart, where] of both(shaped(), SHAPED)) {
+      const c = clearances(chart);
+      for (const k of ["tri", "star", "dia", "star2"] as const) {
+        near(c[k].gap, 2, 0.8, `${where} ${k} glyphs 2px past its marker`);
+        expect(haloClear(c[k].b, c[k].m), `${where} ${k} halo clear of its marker`).toBe(true);
+      }
+      // The tips reach past the 4.6px circle radius, so these gaps are wider than 6.6.
+      expect(c.tri.m.up, `${where} triangle tip`).toBeGreaterThan(5);
+      expect(c.star.m.down, `${where} star tip`).toBeGreaterThan(5);
+      near(c.round.centre, 6.6, 0.8, `${where} circle`);
+    }
+  });
+
+  it("in a small-multiples pane, at the pane's larger radius", () => {
+    const single = clearances(chartOf(render(shaped(), SHAPED)));
+    const rows = rowsOf([...SHAPED, ...SHAPED].map((r, i) => ({ ...(r as unknown as Record<string, string>), f: i < SHAPED.length ? "A" : "B" })));
+    const spec = shaped({ columns: { x: "x", value: "y", point_label: "p", shape: "s", facet: "f" }, small_multiples: { columns: 2 }, annotations: { points: points.map((p) => ({ ...p, facet: "A" })) } });
+    const pane = renderFigure(spec as unknown as ChartSpec, rows, { document, width: 800, gridWidth: 800, height: 320 }).panes[0]!.svg!;
+    const c = clearances(chartOf(pane));
+    for (const k of ["tri", "star", "dia", "star2"] as const) {
+      near(c[k].gap, 2, 0.8, `pane ${k}`);
+      expect(haloClear(c[k].b, c[k].m), `pane ${k} halo`).toBe(true);
+    }
+    expect(c.tri.m.up, "the pane draws a larger triangle").toBeGreaterThan(single.tri.m.up + 0.5);
+  });
+
+  it("a line's `points` markers and a dumbbell's dots count too", () => {
+    // Series markers in MARKER_SYMBOLS order: a, circle; b, square; c, triangle.
+    const lineRows = rowsOf(["a", "b", "c"].flatMap((s, k) => [2010, 2011, 2012].map((t) => ({ t, v: 10 + k * 10 + (t - 2010), s }))));
+    const line = {
+      chartType: "line", title: "t", xAxisType: "temporal", points: true, columns: { x: "t", value: "v", series: "s" }, yAxisPolicy: { min: 0, max: 50 },
+      annotations: { points: [{ x: "2011", series: "c", label: "on c", position: "above" }, { x: "2011", series: "a", label: "on a", position: "below" }, { x: "2011", y: 11, label: "no series", position: "above" }] },
+    };
+    for (const [chart, where] of both(line, lineRows)) {
+      const tris = [...chart.querySelectorAll('g[aria-label="dot"] path')].map((el) => {
+        const [x, y] = offsetOf(el);
+        const ys = [...(el.getAttribute("d") ?? "").matchAll(/(-?[\d.]+(?:e-?\d+)?),(-?[\d.]+(?:e-?\d+)?)/g)].map((m) => Number(m[2]));
+        return { x, y, up: Math.max(...ys.map((v) => -v)) };
+      });
+      const label = glyphBox(textsMatching(chart, /^on c$/)[0]!);
+      const cx = (label.x0 + label.x1) / 2;
+      const m = tris.filter((d) => Math.abs(d.x - cx) < 1).sort((p, q) => p.y - q.y)[0]!; // series c: the top line
+      expect(m.up, `${where} a triangle`).toBeGreaterThan(4);
+      near(m.y - m.up - label.y1, 2, 0.8, `${where} 2px above the triangle's tip`);
+      // A circle marker smaller than the scatter one keeps 6.6 from its centre.
+      const below = glyphBox(textsMatching(chart, /^on a$/)[0]!);
+      const ma = tris.filter((d) => Math.abs(d.x - cx) < 1).sort((p, q) => q.y - p.y)[0]!;
+      near(below.y0 - ma.y, 6.6, 0.8, `${where} 6.6 below the small circle`);
+      // No row or series named: the widest symbol drawn (the triangle) decides, on series a's circle.
+      const free = glyphBox(textsMatching(chart, /^no series$/)[0]!);
+      const fx = (free.x0 + free.x1) / 2;
+      const under = tris.filter((d) => Math.abs(d.x - fx) < 1).sort((p, q) => q.y - p.y)[0]!;
+      near(under.y - free.y1, m.up + 2, 0.8, `${where} the triangle's reach on a circle`);
+    }
+    const db = rowsOf([{ c: "A", v: 10, s: "x" }, { c: "A", v: 30, s: "y" }, { c: "B", v: 12, s: "x" }, { c: "B", v: 20, s: "y" }]);
+    const dumbbell = {
+      chartType: "dumbbell", orientation: "vertical", title: "t", xAxisType: "categorical", dot_radius: 8, columns: { category: "c", value: "v", series: "s" },
+      annotations: { points: [{ x: "B", y: 20, label: "big dot", position: "above" }] },
+    };
+    for (const [chart, where] of both(dumbbell, db)) {
+      const dots = [...chart.querySelectorAll('g[aria-label="dot"] circle')].map((c) => {
+        const [gx, gy] = offsetOf(c.parentElement);
+        return { x: Number(c.getAttribute("cx")) + gx, y: Number(c.getAttribute("cy")) + gy, r: Number(c.getAttribute("r")) };
+      });
+      const b = glyphBox(textsMatching(chart, /^big dot$/)[0]!);
+      const cx = (b.x0 + b.x1) / 2;
+      const d = dots.filter((q) => Math.abs(q.x - cx) < 1 && q.y > b.y1).sort((p, q) => p.y - q.y)[0]!;
+      expect(d.r).toBe(8);
+      near(d.y - b.y1, 10, 0.8, `${where} 2px beyond the 8px dot`);
+    }
+  });
+
+  it("the opposite-side rule reads the symbol's reach: a star a held label would graze takes the other side", () => {
+    // Put a star just high enough above the frame's bottom edge that its `below` label is held up
+    // 1.5px: the glyphs still clear the tip, the halo does not, though it clears a 4.6px circle.
+    const probe = chartOf(render(shaped(), SHAPED));
+    const f = frameOf(probe);
+    const down = symbolAt(probe, 4, 7).down;
+    const py = f.bottom - (0.71 + 0.21) * 11 - 2 - down;
+    const yv = ((f.bottom - py) / (f.bottom - f.top)) * 10;
+    const rows = rowsOf([...(SHAPED as unknown as Array<Record<string, string>>), { x: "5", y: String(yv), p: "low", s: "s", f: "A" }]);
+    const spec = { ...shaped(), annotations: { points: [{ point: "low", label: "low star", position: "below" }] } };
+    const chart = chartOf(render(spec, rows));
+    const m = symbolAt(chart, 5, yv);
+    const b = glyphBox(textsMatching(chart, /^low star$/)[0]!);
+    near(m.y - m.up - b.y1, 2, 0.8, "above its star instead");
+    expect(haloClear(b, m)).toBe(true);
+  });
+});
+
 describe("a position callout is fixed: auto-placed callouts avoid it", () => {
   it("an auto label that would sit on it moves; the position label stays on its side", () => {
     // pa's auto label sits 6px above (3, 3); a `right` callout on pq, just left of it, lies there.
@@ -349,12 +503,51 @@ describe("leaders follow the pinned rules", () => {
   });
 });
 
-describe("horizontal charts", () => {
-  it("draw no point callout, positioned or pinned, as before", () => {
-    const rows = rowsOf([{ c: "A", v: 10 }, { c: "B", v: 20 }]);
-    for (const p of [{ position: "right" }, { dx: 10, dy: 5 }]) {
-      const spec = { chartType: "bar", orientation: "horizontal", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v" }, annotations: { points: [{ x: "B", y: 20, label: "Callout", ...p }] } };
-      for (const [chart, where] of both(spec, rows)) expect(textsMatching(chart, /^Callout$/), `${where} ${JSON.stringify(p)}`).toHaveLength(0);
+describe("where point callouts are not drawn", () => {
+  const cat = rowsOf([{ c: "A", v: 10, s: "x", f: "p" }, { c: "B", v: 20, s: "x", f: "p" }, { c: "A", v: 5, s: "y", f: "q" }, { c: "B", v: 8, s: "y", f: "q" }]);
+  const one = rowsOf([{ c: "A", v: 10 }, { c: "B", v: 20 }]);
+  const kinds = [{ position: "right" }, { dx: 10, dy: 5 }, {}];
+  const drawn = (spec: Record<string, unknown>, rows: TidyRow[], figure = false): number[] => {
+    if (figure) {
+      return renderFigure(spec as unknown as ChartSpec, rows, { document, width: 600, gridWidth: 600, height: 300 }).panes.map((p) => textsMatching(p.svg!, /^Callout$/).length);
+    }
+    return both(spec, rows).map(([chart]) => textsMatching(chart, /^Callout$/).length);
+  };
+  const withCallout = (s: Record<string, unknown>, k: Record<string, unknown>) => ({ title: "t", xAxisType: "categorical", ...s, annotations: { points: [{ x: "B", y: 20, label: "Callout", ...k }] } });
+
+  it("a horizontal bar, stacked or dumbbell (horizontal panes included) and grouped bars in either orientation draw none, however placed", () => {
+    const none: Array<[string, Record<string, unknown>, TidyRow[], boolean?]> = [
+      ["horizontal bar", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v" } }, one],
+      ["horizontal stacked", { chartType: "stacked", orientation: "horizontal", columns: { x: "c", value: "v", series: "s" } }, cat],
+      ["dumbbell (horizontal by default)", { chartType: "dumbbell", columns: { category: "c", value: "v", series: "s" } }, cat],
+      ["horizontal panes", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v", facet: "f" } }, cat, true],
+      ["grouped bars", { chartType: "bar", columns: { x: "c", value: "v", series: "s" } }, cat],
+      ["horizontal grouped bars", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v", series: "s" } }, cat],
+    ];
+    for (const [name, s, rows, fig] of none) {
+      for (const k of kinds) expect(drawn(withCallout(s, k), rows, fig), `${name} ${JSON.stringify(k)}`).toEqual([0, 0]);
+    }
+    // Control: the vertical forms draw it.
+    for (const [name, s, rows] of [
+      ["bar", { chartType: "bar", columns: { x: "c", value: "v" } }, one],
+      ["stacked", { chartType: "stacked", columns: { x: "c", value: "v", series: "s" } }, cat],
+      ["vertical dumbbell", { chartType: "dumbbell", orientation: "vertical", columns: { category: "c", value: "v", series: "s" } }, cat],
+    ] as Array<[string, Record<string, unknown>, TidyRow[]]>) {
+      for (const k of kinds) expect(drawn(withCallout(s, k), rows), `${name} ${JSON.stringify(k)}`).toEqual([1, 1]);
+    }
+  });
+
+  it("a timeline, treemap or statemap rejects annotations", () => {
+    const ann = { annotations: { points: [{ x: "A", y: 1, label: "Callout" }] } };
+    for (const s of [
+      { chartType: "timeline", title: "T", xAxisType: "temporal", data: "d.csv", columns: { x: "date", label: "title" } },
+      { chartType: "treemap", title: "T", xAxisType: "categorical", data: "d.csv", columns: { x: "category", value: "amount" } },
+      { chartType: "statemap", title: "T", data: "d.csv" },
+    ]) {
+      const r = validateChart({ ...s, ...ann });
+      expect(r.valid, s.chartType).toBe(false);
+      expect(r.valid ? "" : r.errors.join(" "), s.chartType).toMatch(/annotations/);
+      expect(validateChart(s).valid, `${s.chartType} without annotations`).toBe(true);
     }
   });
 });

@@ -30,6 +30,8 @@ import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
 const DEFAULT_CONNECTOR = TBL.color.annotationDim; // subtle stem behind the dots
 const DEFAULT_DOT_R = 5;
+/** The radius a dumbbell draws its dots at. */
+export const dumbbellDotRadius = (spec: ChartSpec): number => spec.dot_radius ?? DEFAULT_DOT_R;
 // classNames so a post-render pass / test can find the connector and gap-label marks precisely
 // (the connector is a rule like a gridline; the gap label is text like the axis ticks).
 const CONNECTOR_CLASS = "tbl-dumbbell-connector";

@@ -31,7 +31,9 @@ import {
 import { barCalloutBlock } from "./annotation-paint";
 import { layoutBarCallouts, barCalloutDomain, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
 import { Plot, d3 } from "./vendor";
-import { TBL_VALUE_LABEL } from "./theme";
+import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
+import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
+import { dumbbellDotRadius } from "./marks/dumbbell";
 import { makeValueFormatter } from "./marks/stacked";
 import { resolveNetMode } from "../spec/bar-stack";
 import { formatAnnotationValue } from "../spec/annotations";
@@ -1583,6 +1585,26 @@ function assemblePaneResult(
     );
     layers.tagging.push(...om.tagging);
   }
+
+  // `position` callouts: how far the marker drawn at each one's point reaches on each side (its
+  // symbol, at the radius this chart or pane draws it), so the label clears a triangle's or star's
+  // tips and not only a circle. Unset where nothing marks the point; only `position` reads it.
+  const markerReachFor = (row: PreparedRow | undefined, series: string | undefined): MarkerReach | undefined => {
+    if (chartType === "scatter" || chartType === "dotplot") {
+      const key = row == null || !hasShape ? undefined : shapeIsSeries ? row.series : (row._shape ?? "");
+      return pointMarkerReach(layers.symbolScaleOpts, key, opts.pane ? MARK_POINT_PANE_R : MARK_POINT_R);
+    }
+    if (chartType === "line" && spec.points) {
+      return pointMarkerReach(layers.symbolScaleOpts, row?.series ?? series, opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R);
+    }
+    if (chartType === "dumbbell") return symbolReach("circle", dumbbellDotRadius(spec));
+    return undefined;
+  };
+  pointsForPlot.forEach((p, i) => {
+    if (p.position == null) return;
+    const markerReach = markerReachFor(pointRows[i], p.series);
+    if (markerReach) pointsForPlot[i] = { ...p, markerReach };
+  });
 
   const { svg, seriesHatches, seriesPainted } = assemblePlot({
     layers,
