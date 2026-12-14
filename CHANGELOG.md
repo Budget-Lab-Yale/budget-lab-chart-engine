@@ -23,11 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `*`, `(D)` and others) prints verbatim but aligns as a figure, not as left-aligned text, in a
   column that holds numbers. An array adds marks; `false` turns them off. In a column with no
   number a mark stays a text cell, so text columns are unchanged.
-- `format.panes` (`{ pane: FormatRule }`, merged over `format.default`) and per-pane `footnotes`
-  (`{ pane: { key: text } }`) on a multi-pane table, so panes in different units share one spec and
-  each pane lists its own notes directly under it, on screen and in the PNG export. Plain entries
-  list once below the last pane; a key that is both a plain entry and in a pane's map is a
-  validation error. Specs without them are unchanged.
+- `format.panes` (`{ pane: FormatRule }`, merged over `format.default`) on a multi-pane table, so
+  panes in different units share one spec. A multi-pane table lists one block of footnotes, below
+  its last pane, on screen and in the PNG export. Specs without it are unchanged.
 - `pane_subtitles` on a multi-pane table (`{ pane: text }`): a line under that pane's title, such
   as its units, in the figure subtitle's weight and colour, on screen and in the PNG export (where
   a long one wraps). Inline math as in other table text. Absent, tables are unchanged.
@@ -55,8 +53,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   and a row naming anything else is skipped. `map.labels` draws up to three callouts (`pick:
   highest` or `lowest`, or a named `state`) around the map, each in a side margin or a row above or
   below it with a leader to its state, in the arrangement that first keeps leaders clear of other
-  callouts (and on the outline of the Atlantic labels), then runs them over the least of the map. A
-  state with no value takes a dashed no-data style.
+  callouts (and on the outline of the Atlantic labels), then runs them over the least of the map;
+  Washington, Oregon, California and Alaska take the left margin where the map stays readable. A
+  state with no value takes a dashed no-data style. Without a caller frame, a tile map's PNG is only
+  as wide as the map, its callouts and its legend need, plus margins.
   Title selectors and `menu` controls filter the rows, each selection with its own breaks and
   legend. Pointing at a state, or reaching it from the keyboard (Tab, or an arrow key to its
   neighbour), shows its name, value and note. Live through `mountChart` and in the PNG export
@@ -69,7 +69,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   scale is stepped, with no smooth scale. Shades are house tonal tiers, and text on a shade is black
   or white, whichever reaches 4.5:1. Its legend, above the map, is one stepped bar, a segment per
   class, labelled under the bar at the breaks (and at its ends with the lowest and highest value,
-  except under a list of breaks) and never wider than the card while 12px segments fit, plus a
+  except under a list of breaks; labels that would collide alternate onto a second row before any
+  is dropped) and never wider than the card while 12px segments fit, plus a
   dashed `No data` swatch when a state has no value; `legend: false` hides it, on screen and in the
   PNG export. On screen, pointing at or focusing a segment (or the `No data` swatch) highlights its
   states and dims the rest, and pointing at a state rings its segment. A validation error on every
@@ -77,15 +78,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 - `annotation_toggles`, with `toggle` on `annotations.xAxis`, `bands` and `points` entries (and the
   legacy `xAxisPolicy.markers` and `bands`): one chip per group in the card's control row
   (`figure-controls`, between the subtitle and the plot), a switch holding the group's legend swatch
-  and label, that shows or hides the group's entries and while checked can add its `note`
+  and label, on its own line in the legend rows' type, that shows or hides the group's entries and while checked can add its `note`
   sentence. On screen a chip stands in for its group's `legend: true` rows, which the legend leaves
   out unless an entry with no `toggle` gives the same row. The axes refit to the annotations left
   drawn. The PNG download draws what the chips leave, with the legend rows of the groups shown and
   without the chips. Absent, charts are unchanged.
-- `controls`, explorer controls in the same row: a `menu` (the title selector's widget, in the row
-  or, with `placement: title`, in the title at its `{<id>}` token; an option can keep only the rows
+- `controls`, explorer controls in the same row. Each menu is an editable combobox: typing filters
+  its options, and Enter or leaving the field picks the match. A `menu` sits in the row
+  or, with `placement: title`, in the title at its `{<id>}` token (as wide as its text there), and an option can keep only the rows
   of its `column` value and, through `patch`, replace `subtitle`, `note`, `value_prefix`,
-  `value_suffix`, `value_format` or `color_scale`), a `range` of x years (**From** and **To** menus;
+  `value_suffix`, `value_format` or `color_scale`; a `range` of x years (**From** and **To** menus;
   the rows, the x-axis and the annotations follow the span) and a `series` picker. The picker's
   panel has **Select all**, **Clear**, a **Presets** menu (with **Default**) and a filter box past 12
   series; there is no cap unless `max` sets one. Picks take the 8 palette colours that are free, in
@@ -108,6 +110,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   screen-reader labels and the `{value}` of its `map.labels` callouts (there in the PNG export too);
   otherwise hover-only. `tooltip_significant_digits` with `tooltip_decimals` is a validation error,
   and so is either field on a treemap or a timeline. Absent, hover values are unchanged.
+- `data_units` (`thousand`, `million`, `billion` or `trillion`): what the data's numbers count. Hover
+  values print with that unit's word (`+$0.21 trillion`), or under `tooltip_units` are scaled from
+  it (`+$210.0 billion`). `axis_units` prints the value-axis ticks, value labels, `{value}` (through
+  the tick format, and an `xAxis` label's where x is the value axis) and a statemap's legend labels
+  in that unit, digits grouped, no word: `$1,500` for 1.5 trillion under `billion`, live and in the
+  PNG export. `axis_decimals` (0 to 10) sets the fewest decimals those print. A validation error on
+  a treemap or a timeline. Absent, nothing changes.
 - `tooltip_pill_names: true`: a hover value pill names what it shows: its category on a horizontal
   `bar` or `stacked`, its series on a `bar` or `stacked` of several series (`Alpha, Apples: 10.00`
   where both apply). A single-series vertical bar's, a waterfall's and the legend-gesture pills stay
@@ -195,8 +204,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   past the chart's right edge now ends at that edge, live and in the PNG export.
 - A categorical axis of years (`2025`, `FY2025`) no longer tilts its labels: once they crowd, they
   stay flat and every k-th is shown, plus the last, so none overlap. Live and in the PNG export.
-- A tick or category label that a callout covers is hidden, on a vertical chart other than grouped
-  bars, live and in the PNG export.
+- An `annotations.points` callout on a vertical chart stays inside the plot frame, never over an
+  axis, its tick labels or its title: one that would leave the frame, pinned or not, moves in by the
+  least shift before callouts are separated, so it stays clear of the others, and its leader starts
+  where the line leaves the label. Bar callouts placed beside their bar are unchanged. Live and in
+  the PNG export.
 - An `annotations.xAxis` marker on a vertical categorical axis draws at its category's centre (its
   bar, its group of bars, or its point); it was silently dropped. An `x` that is not one of the
   categories is a validation error. A marker `x` written as a number (`x: 1996`) is accepted and
@@ -326,7 +338,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   marker link.
 - **Logo hidden:** a host mounting with `screenChrome.logo: false` now gets a title as wide as the
   card (live only). No published spec sets `chrome.logo`.
-- No published figure moves under the categorical markers, bar callouts, hidden tick labels, corner
+- **Callouts held inside the plot:** three published figures move.
+  `trackers/deficit-management-scorecard/scorecard-scatter`, at every size and in the PNG: "2025a"
+  moves 17.7px left out of the right margin, and at widths 300–340 and 500–800 also 19–52px up to
+  clear its neighbours; "2026a" moves about 7px up or down at most sizes; "2025b" and "2025b*" move
+  up to 10px left at 500px and narrower. `ecec-macro` `funding-requirement-universal`, on screen at
+  a 300px height only: the "2030: $80B" callout moves 2.6px down. `funding-requirement-by-policy`,
+  in the PNG only: that callout in the Universal subsidy pane moves 6.8px down. No callout newly
+  overlaps another.
+- No published figure moves under the categorical markers, bar callouts, corner
   wrap, footnote-marker widths, number-cell floor or wrapped number cells in the PNG, nor under the
   upright `xAxis` legend swatch (no published spec keys an `xAxis` marker in the legend) or the row
   per line of a marker label's own `\n` (no published `xAxis` label has one).
