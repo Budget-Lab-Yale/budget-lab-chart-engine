@@ -115,7 +115,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   it (`+$210.0 billion`). `axis_units` prints the value-axis ticks, value labels, `{value}` (through
   the tick format, and an `xAxis` label's where x is the value axis) and a statemap's legend labels
   in that unit, digits grouped, no word: `$1,500` for 1.5 trillion under `billion`, live and in the
-  PNG export. `axis_decimals` (0 to 10) sets the fewest decimals those print. A validation error on
+  PNG export. `axis_decimals` (0 to 10) sets the fewest decimals the ticks and the statemap legend
+  print. A validation error on
   a treemap or a timeline. Absent, nothing changes.
 - `tooltip_pill_names: true`: a hover value pill names what it shows: its category on a horizontal
   `bar` or `stacked`, its series on a `bar` or `stacked` of several series (`Alpha, Apples: 10.00`
@@ -342,9 +343,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `trackers/deficit-management-scorecard/scorecard-scatter`, at every size and in the PNG: "2025a"
   moves 17.7px left out of the right margin, and at widths 300–340 and 500–800 also 19–52px up to
   clear its neighbours; "2026a" moves about 7px up or down at most sizes; "2025b" and "2025b*" move
-  up to 10px left at 500px and narrower. `ecec-macro` `funding-requirement-universal`, on screen at
-  a 300px height only: the "2030: $80B" callout moves 2.6px down. `funding-requirement-by-policy`,
-  in the PNG only: that callout in the Universal subsidy pane moves 6.8px down. No callout newly
+  up to 10px left at 500px and narrower; their leaders follow. `ecec-macro` `funding-requirement-universal`, on screen at
+  a 300px height only: the "2030: $80 billion" callout moves 2.6px down. `funding-requirement-by-policy`,
+  in the PNG only: the "2030: $80B" callout in the Universal subsidy pane moves 6.8px down. Each of
+  the two keeps its leader to its point, shortened by the move. No callout newly
   overlaps another.
 - No published figure moves under the categorical markers, bar callouts, corner
   wrap, footnote-marker widths, number-cell floor or wrapped number cells in the PNG, nor under the
