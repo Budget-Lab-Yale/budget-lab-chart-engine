@@ -351,8 +351,8 @@ export function annualBandSpan(start: Date, end: Date, drawn: [number, number]):
 }
 
 // ---------------------------------------------------------------------------------------------
-// Callouts on a bar chart (O31, D3) and the tick labels under a callout (D10). Estimates, like the
-// fitting above, so live, PNG export and SSR agree.
+// Callout geometry: bar callouts (O31, D3) and the drawn box every other callout is held inside the
+// plot frame by. Estimates, like the fitting above, so live, PNG export and SSR agree.
 // ---------------------------------------------------------------------------------------------
 
 /** Semibold allowance for a bar callout's block: Figtree's 500-weight advances run up to ~2% short
@@ -391,22 +391,23 @@ export function barCalloutBlock(label: string, wrapPx: number, fontSize: number)
 }
 
 /**
- * The estimated svg-px box of a Plot text drawn at (`x`, `y`) with these anchors, `lines` its lines
- * at `fontSize`: each line's baseline where Plot puts it (its lineAnchor offsets, one em apart), the
- * box from the first line's cap height (0.71 em, Plot's own figure) to the last line's descender
- * (0.21 em), as wide as the widest line by Figtree's advances.
+ * The estimated svg-px box a callout's text paints, white halo included: Plot's text drawn at
+ * (`x`, `y`) with this `textAnchor` and its default middle line anchor, `lines` its lines at
+ * `fontSize` one em apart. Vertically from the first line's cap height to the last line's
+ * descender; across, the widest line's 600-weight advances (`calloutLineWidth`'s allowance). The
+ * halo's 1.5px rim is added on every side, so a box that ends on an axis line leaves it unpainted.
  */
-export function textBox(
-  lines: string[],
-  x: number,
-  y: number,
-  textAnchor: "start" | "middle" | "end",
-  lineAnchor: "top" | "middle" | "bottom",
-  fontSize: number,
-): PxBox {
+export function calloutDrawnBox(lines: string[], x: number, y: number, textAnchor: "start" | "middle" | "end", fontSize: number): PxBox {
   const n = lines.length;
-  const first = lineAnchor === "top" ? 0.71 : lineAnchor === "bottom" ? 1 - n : (164 - n * 100) / 200;
-  const w = Math.max(...lines.map((l) => measuredLabelWidth(l, fontSize)));
+  const rim = CALLOUT_HALO_PX / 2;
+  // Plot's middle line anchor: the first baseline (0.82 - n/2) em from `y` ("0.32em" for one line).
+  const first = (164 - n * 100) / 200;
+  const w = Math.max(...lines.map((l) => measuredLabelWidth(l, fontSize) * CALLOUT_WIDTH_FACTOR));
   const x0 = textAnchor === "start" ? x : textAnchor === "end" ? x - w : x - w / 2;
-  return { x0, x1: x0 + w, y0: y + (first - 0.71) * fontSize, y1: y + (first + n - 1 + 0.21) * fontSize };
+  return {
+    x0: x0 - rim,
+    x1: x0 + w + rim,
+    y0: y + (first - CAP_EM) * fontSize - rim,
+    y1: y + (first + n - 1 + DESCENDER_EM) * fontSize + rim,
+  };
 }

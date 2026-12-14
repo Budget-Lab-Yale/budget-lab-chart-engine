@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 //
-// Annotation defects from the IRS Data Book inventory (O28, O31/D3, D10, D2), each pinned on the
+// Annotation defects from the IRS Data Book inventory (O28, O31/D3, D2), and callouts held inside
+// the plot frame (round 3, which replaced D10), each pinned on the
 // live render and on the PNG export (buildExportSvg re-renders from the spec, so it is checked
 // separately). Geometry is read off the SVG Plot writes: a mark's <g> carries its dx/dy (and a band
 // scale's half-bandwidth) as a translate, each <text>/<rect>/<line> its own position.
@@ -10,6 +11,7 @@ import { buildExportSvg } from "../src/embed/export-png";
 import { validateChart } from "../src/spec/validate";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../src/engine/annotation-paint";
 import { measuredLabelWidth } from "../src/engine/axes";
+import { shiftIntoFrame } from "../src/engine/callout-placement";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -453,11 +455,11 @@ describe("O31/D3: a bar callout belongs to its bar", () => {
   });
 
   it("an explicit dx or dy places the callout as written", () => {
-    const s = { ...base, annotations: { points: [{ x: "FY2021", y: 19, label: "Pinned", dy: 20 }, { x: "FY2010", y: -2.1, label: "Nudged", dx: 10 }] } };
+    const s = { ...base, annotations: { points: [{ x: "FY2021", y: 19, label: "Pinned", dy: -20 }, { x: "FY2010", y: -2.1, label: "Nudged", dx: 10 }] } };
     const chart = render(s, rows);
     const pinned = textsMatching(chart, /^Pinned$/)[0]!;
-    // dy 20 (+ = up) with the default middle line anchor: centred 20px above the point.
-    near(barsOf(chart)[11]!.y0 - textPoint(pinned)[1], 20);
+    // dy -20 (+ = up) with the default middle line anchor: centred 20px below the point, on the bar.
+    near(textPoint(pinned)[1] - barsOf(chart)[11]!.y0, 20);
     expect(pinned.getAttribute("y")).toBe("0.32em");
     const nudged = textsMatching(chart, /^Nudged$/)[0]!;
     expect(nudged.parentElement?.getAttribute("text-anchor")).toBe("start");
@@ -472,56 +474,158 @@ describe("O31/D3: a bar callout belongs to its bar", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// D10: a tick label under a callout is hidden
+// Callouts stay inside the plot frame (round 3; replaces D10, which hid the tick labels under one)
 // ---------------------------------------------------------------------------------------------
-describe("D10: tick labels under a callout are hidden", () => {
-  const rows = rowsOf(Array.from({ length: 12 }, (_, i) => ({ time: String(2010 + i), value: i === 8 ? 0 : 50 + i })));
-  const base = { chartType: "line", title: "t", xAxisType: "temporal", columns: { x: "time", value: "value" }, yAxisPolicy: { min: 0 } };
-  const hidden = (svg: Element, re: RegExp) => textsMatching(svg, re).filter((t) => t.getAttribute("fill-opacity") === "0").map((t) => t.textContent);
+describe("a points callout's text stays inside the plot frame", () => {
+  const rows = rowsOf(Array.from({ length: 12 }, (_, i) => ({ time: String(2010 + i), value: i === 8 ? 73519 : 90000 + i * 500 })));
+  const base = { chartType: "line", title: "t", xAxisType: "temporal", columns: { x: "time", value: "value" }, thousands_separator: true, yAxisPolicy: { min: 70000 } };
+  type Box = { x0: number; x1: number; y0: number; y1: number };
+  const chartOf = (svg: Element): Element => svg.querySelector("svg.tblchart") ?? svg;
+  const frameOf = (chart: Element) => {
+    const n = (k: string) => Number(chart.getAttribute(k));
+    return { left: n("data-margin-left"), right: n("width") - n("data-margin-right"), top: n("data-margin-top"), bottom: n("height") - n("data-margin-bottom") };
+  };
+  /** A text's estimated glyph box (Figtree advances, the 600 weight ~3% wider), from where Plot drew it. */
+  const glyphBox = (t: Element): Box => {
+    const fs = Number(t.parentElement?.getAttribute("font-size") ?? 11);
+    const spans = [...t.querySelectorAll("tspan")];
+    const lines = spans.length ? spans.map((s) => s.textContent ?? "") : [t.textContent ?? ""];
+    const ys = lineBaselines(t);
+    const x = textPoint(t)[0];
+    const w = Math.max(...lines.map((l) => measuredLabelWidth(l, fs) * 1.03));
+    const a = t.parentElement?.getAttribute("text-anchor") ?? "middle";
+    const x0 = a === "start" ? x : a === "end" ? x - w : x - w / 2;
+    return { x0, x1: x0 + w, y0: ys[0]! - 0.71 * fs, y1: ys.at(-1)! + 0.21 * fs };
+  };
+  const inside = (b: Box, f: ReturnType<typeof frameOf>, msg: string): void => {
+    expect(b.y0, `${msg} top`).toBeGreaterThanOrEqual(f.top - 0.6);
+    expect(b.y1, `${msg} bottom`).toBeLessThanOrEqual(f.bottom + 0.6);
+    expect(b.x0, `${msg} left`).toBeGreaterThanOrEqual(f.left - 0.6);
+    expect(b.x1, `${msg} right`).toBeLessThanOrEqual(f.right + 0.6);
+  };
+  const calloutIn = (svg: Element, re: RegExp) => {
+    const chart = chartOf(svg);
+    return { chart, frame: frameOf(chart), box: glyphBox(textsMatching(chart, re)[0]!) };
+  };
 
-  it("hides the year labels a low-point callout sits on, and only those", () => {
-    // The Data Book's 6-3 case: a callout placed under the low point lands on the year labels.
-    const spec = { ...base, annotations: { points: [{ x: "2018", y: 0, label: "FY2018: 73,519 (-21,192)", dy: -14 }] } };
-    const live = render(spec, rows);
-    expect(hidden(live, /^20\d\d$/)).toEqual(["2017", "2018", "2019"]);
-    expect(textsMatching(live, /^FY2018/)[0]!.getAttribute("fill-opacity")).toBeNull();
-    // The export draws wider, so the callout spans fewer years; the one under it is hidden there too.
-    expect(hidden(buildExportSvg(spec as unknown as ChartSpec, rows), /^20\d\d$/)).toEqual(["2018"]);
+  it("unit: shifts a box inward by the least distance on each axis, and leaves one that fits alone", () => {
+    const f = { x0: 44, x1: 491, y0: 18, y1: 270 };
+    expect(shiftIntoFrame({ x0: 100, x1: 200, y0: 260, y1: 280 }, f)).toEqual([0, -10]); // past the bottom: up
+    expect(shiftIntoFrame({ x0: 100, x1: 200, y0: 10, y1: 30 }, f)).toEqual([0, 8]); // past the top: down
+    expect(shiftIntoFrame({ x0: 30, x1: 90, y0: 100, y1: 120 }, f)).toEqual([14, 0]); // past the left: right
+    expect(shiftIntoFrame({ x0: 450, x1: 500, y0: 100, y1: 120 }, f)).toEqual([-9, 0]); // past the right: left
+    expect(shiftIntoFrame({ x0: 470, x1: 520, y0: 265, y1: 290 }, f)).toEqual([-29, -20]); // a corner: both
+    expect(shiftIntoFrame({ x0: 44, x1: 491, y0: 18, y1: 270 }, f)).toEqual([0, 0]); // exactly the frame
+    // Too big to fit: start at the top / the left.
+    expect(shiftIntoFrame({ x0: 100, x1: 200, y0: 200, y1: 500 }, f)).toEqual([0, -182]);
+    expect(shiftIntoFrame({ x0: 100, x1: 600, y0: 100, y1: 120 }, f)).toEqual([-56, 0]);
   });
 
-  it("hides a y tick label a callout covers", () => {
-    const spec = { ...base, annotations: { points: [{ x: "2010", y: 30, label: "Starting level, 2010", dx: -40, dy: 0 }] } };
+  it("the gallery case: a callout pinned onto the year row is held above it, inside the plot, live and in the PNG export", () => {
+    // The Data Book's 6-3 placement: `y` at the axis floor and 14px below it, on the year labels.
+    const spec = { ...base, annotations: { points: [{ x: "2018", y: 70000, label: "FY2018: 73,519 (-21,192)", dy: -14 }] } };
+    for (const [svg, where] of [[render(spec, rows), "live"], [buildExportSvg(spec as unknown as ChartSpec, rows), "export"]] as const) {
+      const { chart, frame, box } = calloutIn(svg, /^FY2018/);
+      inside(box, frame, where);
+      // Moved by the least shift: its bottom sits on the frame's bottom edge (the halo's 1.5px rim
+      // above it), not further up.
+      near(frame.bottom - box.y1, 1.5, 1);
+      // Every year label is shown and the callout is clear of all of them.
+      const years = textsMatching(chart, /^20\d\d$/);
+      expect(years.length, where).toBeGreaterThan(0);
+      for (const y of years) {
+        expect(y.getAttribute("fill-opacity"), `${where} ${y.textContent}`).toBeNull();
+        expect(glyphBox(y).y0, `${where} ${y.textContent}`).toBeGreaterThan(box.y1);
+      }
+    }
+  });
+
+  it("a callout pinned into the y tick labels moves right, onto the plot, and every tick label stays", () => {
+    const spec = { ...base, annotations: { points: [{ x: "2010", y: 80000, label: "Starting level, 2010", dx: -40, dy: 0 }] } };
     const svg = render(spec, rows);
-    expect(hidden(svg, /^\d+$/)).toEqual(["30"]);
-  });
-
-  it("hides a rotated category label a callout covers, and not its neighbours", () => {
-    const cats = ["Agriculture and forestry", "Mining and quarrying", "Utilities and power", "Construction trades", "Manufacturing goods", "Wholesale trade", "Retail trade", "Transportation", "Information services", "Finance and insurance"];
-    const r = rowsOf(cats.map((c, i) => ({ c, v: 10 + i })));
-    const spec = {
-      chartType: "bar", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v" },
-      // y 0 is the frame bottom; 30px under it is the rotated labels' band.
-      annotations: { points: [{ x: "Wholesale trade", y: 0, label: "Note", dy: -30 }] },
-    };
-    const svg = render(spec, r, 400);
-    expect(textsMatching(svg, /Manufacturing goods/)[0]!.getAttribute("transform")).toMatch(/rotate\(-45\)/);
-    expect(hidden(svg, /\w \w/)).toEqual(["Manufacturing goods"]);
-  });
-
-  it("leaves every tick label alone when no callout meets one", () => {
-    const spec = { ...base, annotations: { points: [{ x: "2014", y: 54, label: "Clear of the axes" }] } };
-    const svg = render(spec, rows);
+    const { frame, box } = calloutIn(svg, /^Starting level/);
+    inside(box, frame, "live");
+    near(box.x0 - frame.left, 1.5, 1);
     expect(svg.querySelectorAll('text[fill-opacity="0"]')).toHaveLength(0);
+    // Its anchor is kept: still end-anchored, as the author's negative dx says.
+    expect(textsMatching(svg, /^Starting level/)[0]!.parentElement?.getAttribute("text-anchor")).toBe("end");
   });
 
-  it("hides a category label a callout is placed on", () => {
+  it("past the top and past the right edge, a pinned callout moves down and left into the plot", () => {
+    const spec = { ...base, annotations: { points: [{ x: "2021", y: 95500, label: "A long label at the last year", dx: 8, dy: 300 }] } };
+    for (const [svg, where] of [[render(spec, rows), "live"], [buildExportSvg(spec as unknown as ChartSpec, rows), "export"]] as const) {
+      const { frame, box } = calloutIn(svg, /^A long label/);
+      inside(box, frame, where);
+      near(box.y0 - frame.top, 1.5, 1);
+      near(frame.right - box.x1, 1.5, 1);
+    }
+  });
+
+  it("an auto-placed callout on a point at the top of the frame drops inside it", () => {
+    const top = rowsOf(Array.from({ length: 6 }, (_, i) => ({ time: String(2010 + i), value: i === 3 ? 100 : 40 + i })));
+    const spec = { chartType: "line", title: "t", xAxisType: "temporal", columns: { x: "time", value: "value" }, yAxisPolicy: { max: 100 }, annotations: { points: [{ x: "2013", y: 100, label: "Peak" }] } };
+    const { frame, box } = calloutIn(render(spec, top), /^Peak$/);
+    inside(box, frame, "live");
+  });
+
+  it("on a bar chart a pinned callout below the frame moves up off the category labels", () => {
     const barRows = rowsOf(["A", "B", "C", "D"].map((c, i) => ({ c, v: i === 1 ? -50 : 20 + i })));
     const spec = {
       chartType: "bar", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v" },
       annotations: { points: [{ x: "B", y: -60, label: "Deepest", dy: -12 }] }, // -60: the frame bottom
     };
     const svg = render(spec, barRows);
-    expect(hidden(svg, /^[A-D]$/)).toEqual(["B"]);
+    const { chart, frame, box } = calloutIn(svg, /^Deepest$/);
+    inside(box, frame, "live");
+    for (const t of chart.querySelectorAll("g.tbl-cat-label text")) {
+      expect(t.getAttribute("fill-opacity")).toBeNull();
+      expect(glyphBox(t).y0).toBeGreaterThan(box.y1);
+    }
+  });
+
+  it("a moved callout's leader still runs from the label to its point", () => {
+    const spec = { ...base, annotations: { points: [{ x: "2018", y: 73519, label: "FY2018 low", dy: -40, connector: true }] } };
+    const svg = render(spec, rows);
+    const { frame, box } = calloutIn(svg, /^FY2018 low$/);
+    inside(box, frame, "live");
+    const path = svg.querySelector('g[aria-label="arrow"] path');
+    expect(path).not.toBeNull();
+    const nums = (path!.getAttribute("d") ?? "").match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number);
+    const [gx, gy] = offsetOf(path!.parentElement);
+    const [x1, y1, x2, y2] = [nums[0]! + gx, nums[1]! + gy, nums.at(-2)! + gx, nums.at(-1)! + gy];
+    // It leaves the moved label (below the point) and stops 6.6px short of the point, straight up.
+    const pointY = (svg as unknown as { scale: (n: string) => { apply: (v: number) => number } }).scale("y").apply(73519);
+    expect(y1).toBeGreaterThan(y2);
+    expect(y1).toBeLessThanOrEqual(box.y0 + 1);
+    near(y2, pointY + 6.6, 1);
+    near(x1, x2, 0.01);
+  });
+
+  it("a label wider than the frame starts at its left edge, overrunning only the right margin", () => {
+    const label = "An annotation far too long to fit across this narrow plot frame at any offset";
+    const spec = { ...base, annotations: { points: [{ x: "2016", y: 86240, label, dy: -20 }] } };
+    const svg = render(spec, rows, 300, 300);
+    const frame = frameOf(svg);
+    const box = glyphBox(textsMatching(svg, /^An annotation/)[0]!);
+    expect(box.x1 - box.x0).toBeGreaterThan(frame.right - frame.left);
+    near(box.x0 - frame.left, 1.5, 1);
+  });
+
+  it("a column of auto-placed labels taller than the frame is held inside it, its labels overlapping", () => {
+    const labels = Array.from({ length: 12 }, (_, i) => `Note number ${i + 1}`);
+    const spec = { ...base, annotations: { points: labels.map((label) => ({ x: "2014", y: 92000, label })) } };
+    const svg = render(spec, rows, 507, 140);
+    const frame = frameOf(svg);
+    const boxes = labels.map((l) => glyphBox(textsMatching(svg, new RegExp(`^${l}$`))[0]!));
+    expect(boxes.reduce((s, b) => s + (b.y1 - b.y0), 0)).toBeGreaterThan(frame.bottom - frame.top);
+    boxes.forEach((b, i) => inside(b, frame, labels[i]!));
+  });
+
+  it("a callout inside the frame is not moved", () => {
+    const spec = { ...base, annotations: { points: [{ x: "2014", y: 92000, label: "Clear of the axes", dy: -20 }] } };
+    const t = textsMatching(render(spec, rows), /^Clear of the axes$/)[0]!;
+    // dy -20 (+ = up): exactly 20px below the point, as written.
+    expect(t.parentElement?.getAttribute("transform")).toMatch(/translate\(0\.5,20\.5\)/);
   });
 });
 

@@ -2,6 +2,7 @@
 // Deterministic on purpose: the live HTML, the PNG export (which re-renders from the spec) and SSR
 // must put every label in the same place, so boxes are ESTIMATED from label length — the same
 // reasoning as the x-marker stagger in assemble-plot — never measured with getBBox.
+import type { PxBox } from "./axes";
 
 export interface CalloutBox {
   /** Horizontal px extent of the estimated label box at the callout's DEFAULT offset. */
@@ -566,6 +567,20 @@ export function placePointCallouts(boxes: CalloutBox[], o: PlacementOpts): numbe
     if (better) best = got;
   }
   return best ? best.ys : sweepPlace(boxes, o);
+}
+
+/**
+ * The shift `[sx, sy]` (svg px, down = +) that brings a callout's drawn `box` inside `frame`, so its
+ * text never lies over an axis line, the tick labels or the axis titles around the plot. Each axis on
+ * its own, by the least distance: a box past the bottom edge moves up until its bottom is on that
+ * edge, one past the top moves down, past the left moves right, past the right moves left. A box
+ * that fits is not moved (`[0, 0]`). A box taller than the frame starts at its top and one wider than
+ * it at its left, since no shift fits it and the y-axis tick labels sit beyond the left edge.
+ */
+export function shiftIntoFrame(box: PxBox, frame: PxBox): [number, number] {
+  const along = (lo: number, hi: number, fLo: number, fHi: number): number =>
+    hi - lo > fHi - fLo || lo < fLo ? fLo - lo : hi > fHi ? fHi - hi : 0;
+  return [along(box.x0, box.x1, frame.x0, frame.x1), along(box.y0, box.y1, frame.y0, frame.y1)];
 }
 
 // ---------------------------------------------------------------------------------------------

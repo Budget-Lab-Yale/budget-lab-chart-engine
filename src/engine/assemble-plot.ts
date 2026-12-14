@@ -5,7 +5,7 @@
 // crosshair/overlay layers to read.
 import { Plot } from "./vendor";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
-import { tblPlotDefaults, gridAndYLabels, wrapToWidth, fittedSectionGapPx, keepTickLabelsInside, hideTickLabelsUnder, type PxBox } from "./axes";
+import { tblPlotDefaults, gridAndYLabels, wrapToWidth, fittedSectionGapPx, keepTickLabelsInside } from "./axes";
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
@@ -20,7 +20,7 @@ import {
   X_BAND_CLASS,
 } from "./facet-chrome";
 import { annotationValueGrouping, domainBounds, makeTickFormatter } from "./scales";
-import { placePointCallouts, type CalloutBox, type BarCalloutSpot, DESCENDER_EM } from "./callout-placement";
+import { placePointCallouts, shiftIntoFrame, type CalloutBox, type BarCalloutSpot, DESCENDER_EM } from "./callout-placement";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
 import { resolveHatch, isHatchChar, hatchSvgPattern, type SeriesHatch } from "./hatch";
@@ -38,7 +38,7 @@ import {
 } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, textBox, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, calloutDrawnBox, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -416,9 +416,6 @@ export function assemblePlot({
   // after a label would paint over it, and the white halo can't rescue text drawn under a later
   // stroke. "All lines/rects, then all annotation text" keeps every label legible.
   const labelMarks: unknown[] = [];
-  // The tick-label marks a placed callout can hide labels of (D10), and the callouts' boxes.
-  const tickLabelMarks: unknown[] = [];
-  const calloutBoxes: PxBox[] = [];
   // Horizontal bars (layer owns the y band scale): the value axis runs along x, so the
   // chrome flips — vertical gridlines + x value-tick labels + a vertical zero baseline,
   // and the layer supplies its own category labels on the y band via xAxisMarks.
@@ -887,9 +884,6 @@ export function assemblePlot({
     // `fx` group scale) supplies its own axis marks; use those instead of the adapter's.
     const xAxisLabelMarks = layers.xAxisMarks ?? xOpts.axisMarks;
     marks.push(...xAxisLabelMarks);
-    // A tick label a callout covers is hidden (D10, applied once the callouts are placed, in 6c).
-    // Unfaceted only: a faceted chart's chrome is repeated per facet and collapsed after the render.
-    if (!faceted) tickLabelMarks.push(...gridMarks, ...xAxisLabelMarks);
 
     // 4. Zero baseline (darker rule painted over the light gridlines) — ONLY when 0 is within
     //    the y-domain. Drawing it for a domain that excludes 0 (e.g. an index/percent range
@@ -1180,11 +1174,10 @@ export function assemblePlot({
   //     extent and therefore which labels are near enough to collide — one estimate has to feed
   //     both or the sweep separates the wrong pair.
   //
-  //     The two thresholds are deliberately ASYMMETRIC. On the right it is the CANVAS edge: the
-  //     right margin is empty, so a label may overhang the frame harmlessly and only a label past
-  //     the canvas is actually truncated. On the left it is the inner FRAME edge, because the left
-  //     margin is the y-tick-label gutter — an overhang there collides with the tick labels rather
-  //     than merely leaving the frame.
+  //     The two thresholds are deliberately ASYMMETRIC. On the right it is the CANVAS edge: a label
+  //     that would overhang only the empty right margin is not flipped, and the frame hold in 6c
+  //     shifts it inside by the least distance instead. On the left it is the inner FRAME edge,
+  //     because the left margin is the y-tick-label gutter.
   const innerWForPx = width != null ? width - effMarginLeft - effMarginRight : null;
   const innerHForPx = height != null ? height - TBL_MARGIN_TOP - xOpts.marginBottom : null;
   const autoDy = new Map<number, number>();
@@ -1277,9 +1270,9 @@ export function assemblePlot({
     // auto-placed label (6b) overrides the default; an explicit dx/dy always wins. `autoDx` carries the frame
     // -edge flip and holds an entry ONLY for a flipped label, so an unflipped one takes the same
     // 0 it always did — and `anchor` reads the flip straight off dx, as it does an author's.
-    const dx = bar ? bar.dx : p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
-    const dy = bar ? (bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off) : (autoDy.get(pi) ?? defaultDy(p));
-    const anchor = bar ? "middle" : dx < 0 ? "end" : dx > 0 ? "start" : "middle";
+    const placedDx = bar ? bar.dx : p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
+    const placedDy = bar ? (bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off) : (autoDy.get(pi) ?? defaultDy(p));
+    const anchor = bar ? "middle" : placedDx < 0 ? "end" : placedDx > 0 ? "start" : "middle";
     // The value the text is drawn at: the bar callout's anchor (its bar's end, or the bar or block it
     // clears), else the point.
     const ty = bar ? bar.anchor : py;
@@ -1301,13 +1294,37 @@ export function assemblePlot({
       : p.maxWidth != null
         ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation)
         : p.label;
+    // The text block stays inside the plot frame, never over an axis line, the tick labels or the
+    // axis titles around it: a block the placement above (an author's `y`, `dx` or `dy` included)
+    // would put past an edge moves inward by the least shift (shiftIntoFrame), its anchor kept, so a
+    // leader drawn from the moved label still ends at its point. A bar callout is laid out inside the
+    // frame already. Needs the px geometry, as placement does; a block that fits is not touched.
+    let dx = placedDx;
+    let dy = placedDy;
+    const boxX =
+      bar || horizontal || faceted
+        ? null
+        : typeof px === "string"
+          ? (categoryPx?.(px) ?? null)
+          : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0] && innerWForPx != null
+            ? effMarginLeft + (((typeof px === "number" ? px : px.getTime()) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx
+            : null;
+    if (boxX != null && innerWForPx != null && innerHForPx != null && innerHForPx > 0 && yDomain[1] !== yDomain[0]) {
+      const boxY = TBL_MARGIN_TOP + ((yDomain[1] - ty) / (yDomain[1] - yDomain[0])) * innerHForPx;
+      const [sx, sy] = shiftIntoFrame(
+        calloutDrawnBox(labelText.split("\n"), boxX + dx, boxY + dy, anchor, TBL.size.annotation),
+        { x0: effMarginLeft, x1: effMarginLeft + innerWForPx, y0: TBL_MARGIN_TOP, y1: TBL_MARGIN_TOP + innerHForPx },
+      );
+      dx += sx;
+      dy += sy;
+    }
     // Where the leader leaves the LABEL, from the label's anchor. The anchor is the box's
     // vertical CENTRE, so a leader drawn from it ran up through the label's own text — on a
-    // wrapped label, through every row of it. With `dx === 0` the box straddles the anchor and
+    // wrapped label, through every row of it. With no placed `dx` the box straddles the anchor and
     // the leader is vertical, so it owes half the box height; with an explicit or flipped `dx`
     // the box is anchored BY the edge facing the point (`left` in 6b), so it owes nothing
     // horizontally. Plus 2px of air, mirroring the gap left at the marker end.
-    const leaderStartInset = (dx === 0 ? (labelText.split("\n").length * LABEL_ROW_H) / 2 : 0) + 2;
+    const leaderStartInset = (placedDx === 0 ? (labelText.split("\n").length * LABEL_ROW_H) / 2 : 0) + 2;
     // No room between the label's edge and the marker's ⇒ no shaft. Drawn as nothing, NOT as
     // the dot below: that fallback is for an axis with no pixel geometry, where a pinned
     // callout still needs its point marked. Here the label already touches its point, and a
@@ -1344,17 +1361,6 @@ export function assemblePlot({
     } else if (leader) {
       marks.push(Plot.dot([{ x: px, y: py }], { x: "x", y: "y", r: 3, fill: pColor }));
     }
-    // Its estimated box, for the tick labels it hides (D10). Needs the px geometry, as placement does.
-    const boxX =
-      typeof px === "string"
-        ? (categoryPx?.(px) ?? null)
-        : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0] && innerWForPx != null
-          ? effMarginLeft + (((typeof px === "number" ? px : px.getTime()) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx
-          : null;
-    if (boxX != null && innerHForPx != null && innerHForPx > 0 && yDomain[1] !== yDomain[0]) {
-      const boxY = TBL_MARGIN_TOP + ((yDomain[1] - ty) / (yDomain[1] - yDomain[0])) * innerHForPx;
-      calloutBoxes.push(textBox(labelText.split("\n"), boxX + dx, boxY + dy, anchor, barLineAnchor ?? "middle", TBL.size.annotation));
-    }
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the
     // declaration), so a LATER callout's leader cannot paint over an EARLIER callout's text.
     // Pushed inline, callout N+1's shaft was drawn on top of callout N's label and the white
@@ -1379,7 +1385,6 @@ export function assemblePlot({
   // 7. Annotation labels LAST — on top of every band rect, gridline, axis rule, data line and
   //    reference line, so no later stroke paints over them.
   marks.push(...labelMarks);
-  hideTickLabelsUnder(tickLabelMarks, calloutBoxes);
 
   const requestedGaps = layers.fyScaleOpts && layers.sectionGaps?.before.length ? layers.sectionGaps : undefined;
   // A host's explicit height too small for the rows plus full gaps shrinks the gaps
