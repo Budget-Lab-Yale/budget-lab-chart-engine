@@ -162,7 +162,29 @@ describe("statemap legend: hover reveals a segment's bounds", () => {
     const f = (v: number): string => "$" + v.toLocaleString("en-US");
     expect(labels).toEqual([f(m.scale.steps[0]!.from), f(m.scale.steps.at(-1)!.to)]);
     const block = host.querySelector<HTMLElement>(".figure-legend-slot .tbl-scale-legend-bar")!;
-    expect(Number.parseFloat(block.style.width)).toBeGreaterThan(200);
+    const blockW = Number.parseFloat(block.style.width);
+    expect(blockW).toBeGreaterThan(200);
+    // Each segment's revealed bounds stay inside the block, which widens to hold them.
+    for (let k = 0; k < 6; k++) {
+      enter(segment(host, k));
+      const pills = [...host.querySelectorAll<HTMLElement>(".figure-legend-slot [data-scale-reveal]")].filter((p) => p.style.display !== "none");
+      expect(pills).toHaveLength(2);
+      for (const p of pills) {
+        expect(Number.parseFloat(p.style.left)).toBeGreaterThanOrEqual(0);
+        expect(Number.parseFloat(p.style.left) + Number.parseFloat(p.style.width), `${k}`).toBeLessThanOrEqual(blockW);
+      }
+      leave(segment(host, k));
+    }
+  });
+
+  it("a single class's one label is kept on a card narrower than it", () => {
+    const rows = US_STATES.map((s) => ({ state: s.name, tax: "5212200000" })) as unknown as TidyRow[];
+    const host = document.createElement("div");
+    document.body.append(host);
+    mountChart(host, { spec: TAX, rows, width: 60 });
+    expect(allLabels(host)).toEqual(["$5,212,200,000"]);
+    const block = host.querySelector<HTMLElement>(".figure-legend-slot .tbl-scale-legend-bar")!;
+    expect(Number.parseFloat(block.style.width)).toBeGreaterThan(60);
   });
 
   it("the segments' screen-reader names are unchanged by the reveal", () => {

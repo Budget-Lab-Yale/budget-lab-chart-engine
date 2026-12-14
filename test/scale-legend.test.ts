@@ -127,6 +127,16 @@ describe("one stepped bar", () => {
     expect(fills[2]).toBe(tier("grey", 50));
   });
 
+  it("a one-value scale's one label is drawn at every width, reaching past a narrower one", () => {
+    const one = scale({}, [5_212_200_000, 5_212_200_000]);
+    for (const maxWidth of [60, 90, 200]) {
+      const g = scaleLegendSvg(one, fmt, { maxWidth });
+      expect(svgLabels(g)).toEqual(["$5,212,200,000"]);
+      expect(Number(g.getAttribute("data-width"))).toBeGreaterThanOrEqual(Math.floor(textW13("$5,212,200,000")));
+    }
+    expect(Number(scaleLegendSvg(one, fmt, { maxWidth: 60 }).getAttribute("data-width"))).toBeGreaterThan(60);
+  });
+
   it("a one-class scale whose ends coincide has one label, centred on its segment", () => {
     const s = scale({}, [7, 7, 7]);
     expect(s.steps).toHaveLength(1);
@@ -226,16 +236,20 @@ describe("labels never collide", () => {
         expect(sp[0]![0]).toBeGreaterThanOrEqual(0);
         // The two end labels side by side are the one thing that may reach past maxWidth.
         const ends = sc.explicitBreaks ? 0 : textW13(f(sc.steps[0]!.from, 0)) + 8 + textW13(f(sc.steps[sc.steps.length - 1]!.to, 0));
-        if (ends <= maxWidth) {
-          expect(Number(g.getAttribute("data-width")), `${maxWidth}`).toBeLessThanOrEqual(maxWidth);
+        const dataW = Number(g.getAttribute("data-width"));
+        if (!sc.explicitBreaks && ends <= maxWidth) {
+          expect(dataW, `${maxWidth}`).toBeLessThanOrEqual(maxWidth);
           expect(sp[sp.length - 1]![1]).toBeLessThanOrEqual(maxWidth);
-        } else {
+        } else if (!sc.explicitBreaks) {
           expect(svgLabels(g).filter((l) => l !== "No data"), `${maxWidth}`).toHaveLength(2);
-          expect(Number(g.getAttribute("data-width"))).toBe(Math.ceil(Math.max(ends, sp[sp.length - 1]![1])));
+          expect(dataW).toBe(Math.ceil(Math.max(ends, sp[sp.length - 1]![1])));
+        } else if (dataW > maxWidth) {
+          // A list's first and last break, the only labels that may reach past maxWidth, alone.
+          expect(svgLabels(g).filter((l) => l !== "No data"), `${maxWidth}`).toEqual([f(1e6, 0), f(6e6, 0)]);
         }
         expect(apart(spans(g, ["No data"]))).toBe(true);
         const block = scaleLegendHtml(sc, f, opts).querySelector<HTMLElement>(".tbl-scale-legend-bar")!;
-        expect(px(block.style.width)).toBe(Number(g.getAttribute("data-width")));
+        expect(px(block.style.width)).toBeGreaterThanOrEqual(Number(g.getAttribute("data-width")));
         expect(htmlLabels(scaleLegendHtml(sc, f, opts))).toEqual(svgLabels(g));
       }
     }
@@ -261,6 +275,7 @@ describe("interior labels drop as few as possible", () => {
   for (const k of [5, 6, 7]) {
     for (const mult of [37_911, 6_830_000_000, 977, 13]) cases.push([`${k} classes x${mult}`, scale({ classes: k }, range(1, 51).map((v) => v * mult + (v % 3))), mixed]);
     cases.push([`${k} equal`, scale({ classes: k, breaks: "equal" }, [0, 1_234_567, 2_345, 87_654]), mixed]);
+    cases.push([`${k} listed`, scale({ breaks: range(1, k - 1).map((i) => i * 1_234_567 + (i % 2) * 5_000) }, [0, k * 1_234_567]), mixed]);
   }
   cases.push(["diverging", scale({ type: "diverging", classes: 6, breaks: "equal" }, [-123_456, 123_456]), fmt]);
   cases.push(["diverging mixed", scale({ type: "diverging", classes: 7 }, range(-60, 60).map((v) => v * 1_111)), mixed]);
@@ -270,10 +285,11 @@ describe("interior labels drop as few as possible", () => {
   function best(g: SVGGElement, sc: ColorScale, f: ScaleFormatterT, maxWidth: number): { shown: number; most: number } {
     const segs = svgSegments(g);
     const shown = svgLabels(g);
-    const lo = f(sc.steps[0]!.from, 0);
-    const hi = f(sc.steps[sc.steps.length - 1]!.to, 0);
-    // The legend's precision: read it back from the low end's text.
-    const d = [0, 1, 2, 3].find((dd) => f(sc.steps[0]!.from, dd) === shown[0]) ?? 0;
+    // The ends: the first and last label shown (the bar's ends, or a list's first and last break).
+    const lo = shown[0]!;
+    const hi = shown[shown.length - 1]!;
+    // The legend's precision: read it back from the first label's text.
+    const d = [0, 1, 2, 3].find((dd) => [sc.steps[0]!.from, ...sc.breaks].some((v) => f(v, dd) === shown[0])) ?? 0;
     const mid = sc.midpoint != null && sc.breaks.includes(sc.midpoint) ? f(sc.midpoint, d) : null;
     const fixedTexts = new Set([shown[0]!, shown[shown.length - 1]!, ...(mid && shown.includes(mid) ? [mid] : [])]);
     const all = [...g.querySelectorAll("text")].map((t): [string, number, number] => {
@@ -326,16 +342,38 @@ describe("interior labels drop as few as possible", () => {
   });
 });
 
-describe("an explicit list keeps its breaks left to right", () => {
-  it("each break that clears the ones before it, from the left (no ends, so the first is never crowded out)", () => {
-    // 10's label reaches past both 20 and 30, which would fit side by side; left to right keeps 10.
+describe("an explicit list's first and last breaks are its ends", () => {
+  const listed = scale({ breaks: [1e9, 2.5e9, 3e9, 4e9, 5e9, 6e9] }, [5e8, 6.5e9]);
+
+  it.each([720, 400, 300, 250, 200, 120])("at maxWidth %i, the first and last break are always labelled, at their breaks unless they would crowd", (maxWidth) => {
+    const g = scaleLegendSvg(listed, fmt, { maxWidth });
+    const labels = svgLabels(g);
+    expect(labels[0]).toBe(fmt(1e9, 0));
+    expect(labels[labels.length - 1]).toBe(fmt(6e9, 0));
+    expect(apart(spans(g))).toBe(true);
+    const segs = svgSegments(g);
+    const texts = [...g.querySelectorAll("text")];
+    expect(Number(texts[0]!.getAttribute("x"))).toBe(segs[1]![0]);
+    expect(texts[0]!.getAttribute("text-anchor")).toBe("middle");
+    // The last at its break, or run on just right of the first where it would crowd it.
+    const last = texts[texts.length - 1]!;
+    const firstR = spans(g)[0]![1];
+    if (last.getAttribute("text-anchor") === "middle") expect(Number(last.getAttribute("x"))).toBe(segs[6]![0]);
+    else expect([last.getAttribute("text-anchor"), Number(last.getAttribute("x"))]).toEqual(["start", firstR + 8]);
+    if (maxWidth === 120) expect(last.getAttribute("text-anchor")).toBe("start");
+    expect(htmlLabels(scaleLegendHtml(listed, fmt, { maxWidth }))).toEqual(labels);
+  });
+
+  it("the highest break rests where left to right would have crowded it out", () => {
+    // Left to right, 5e9 took the room the highest break needs at 400px.
+    expect(scaleLegendLabels(listed, fmt, { maxWidth: 400 })).toContain(fmt(6e9, 0));
+    // A wide first break no longer decides the rest: it is placed, then the most others that fit.
     const sc = scale({ breaks: [10, 20, 30, 40] }, [5, 45]);
     const text: Record<number, string> = { 10: "ten thousand dollars a year for every single return filed in the state that year", 20: "20,000", 30: "30,000", 40: "40,000" };
     const words = (v: number): string => text[v] ?? String(v);
     const g = scaleLegendSvg(sc, words, {});
     expect(svgLabels(g)).toEqual([text[10], "40,000"]);
     expect(apart(spans(g))).toBe(true);
-    expect(htmlLabels(scaleLegendHtml(sc, words, {}))).toEqual(svgLabels(g));
   });
 });
 
@@ -384,17 +422,23 @@ describe("hover reveals a segment's bounds", () => {
     }
   });
 
-  it("the two bounds never overlap each other and stay inside the legend", () => {
-    for (const maxWidth of [900, 400, 300, 240]) {
+  it("the two bounds never overlap each other and stay inside the legend, both edges, at every width", () => {
+    for (const maxWidth of [900, 400, 300, 240, 200, 150, 100]) {
       const el = scaleLegendHtml(big, fmt, { maxWidth, noData: "No data" });
       const width = px(el.querySelector<HTMLElement>(".tbl-scale-legend-bar")!.style.width);
+      const drawn = Number(scaleLegendSvg(big, fmt, { maxWidth, noData: "No data" }).getAttribute("data-width"));
+      let widest = 0;
       for (let k = 0; k < big.steps.length; k++) {
         markScaleLegend(el, k);
         const [a, b] = shownPills(el).map(pillSpan);
         expect(a![1], `${maxWidth} ${k}`).toBeLessThanOrEqual(b![0]);
         expect(a![0]).toBeGreaterThanOrEqual(0);
-        expect(b![1]).toBeLessThanOrEqual(width + 1e-9);
+        expect(b![1], `${maxWidth} ${k}`).toBeLessThanOrEqual(width + 1e-9);
+        widest = Math.max(widest, b![1] - a![0]);
       }
+      // The live block is the drawn legend's width, or as wide as the widest pair where that is wider.
+      expect(width, `${maxWidth}`).toBe(Math.max(drawn, Math.ceil(widest)));
+      if (maxWidth === 150) expect(width).toBeGreaterThan(drawn);
     }
   });
 
