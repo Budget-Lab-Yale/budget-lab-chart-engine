@@ -474,20 +474,18 @@ describe("marker links", () => {
     expect(nine.querySelector("a")).toBeNull();
   });
 
-  it("links each pane's marker to that pane's own note, and a flat marker to the figure note", () => {
+  it("links every pane's markers to the table's one footnote list", () => {
     const { card } = mount({ spec: PANES, rows: PANES_ROWS });
     const found = links(card);
     expect(found.map((l) => l.a.textContent)).toEqual(["1", "1", "x"]);
-    const panes = Array.from(card.querySelectorAll(".tbl-pane"));
-    expect(found[0]!.target!.closest(".tbl-pane")).toBe(panes[0]);
-    expect(found[0]!.target!.textContent).toContain("Single note.");
-    expect(found[1]!.target!.closest(".tbl-pane")).toBe(panes[1]);
-    expect(found[1]!.target!.textContent).toContain("Joint note.");
-    expect(found[2]!.target!.closest(".tbl-pane")).toBeNull();
+    const list = card.querySelector(".tbl-table-footnotes")!;
+    expect(list.closest(".tbl-pane")).toBeNull();
+    for (const l of found) expect(l.target!.parentElement).toBe(list);
+    expect(found[0]!.target!.textContent).toContain("Revised.");
+    expect(found[1]!.target).toBe(found[0]!.target);
     expect(found[2]!.target!.textContent).toContain("Figure note.");
-    expect(found[0]!.target!.id).toMatch(/^(.+)-p0-note-1$/);
-    const prefix = /^(.+)-p0-note-1$/.exec(found[0]!.target!.id)![1];
-    expect(found[1]!.target!.id).toBe(`${prefix}-p1-note-1`);
+    expect(found[0]!.target!.id).toMatch(/^(.+)-note-1$/);
+    const prefix = /^(.+)-note-1$/.exec(found[0]!.target!.id)![1];
     expect(found[2]!.target!.id).toBe(`${prefix}-note-x`);
   });
 

@@ -118,9 +118,9 @@ export interface TableSpec {
   figure_marks?: boolean | string[];
   /** CSV column name holding per-cell emphasis flag (boolean-like: "yes"/"1"/"true"). */
   emphasis_column?: string;
-  /** Footnote key → text (e.g. { "a": "revised", "b": "estimate" }), or, on a multi-pane table,
-   *  pane value → its own such map (each pane lists only its own notes). */
-  footnotes?: Record<string, string | Record<string, string>>;
+  /** Footnote key → text (e.g. { "a": "revised", "b": "estimate" }); one list per table, below
+   *  the last pane of a multi-pane table. */
+  footnotes?: Record<string, string>;
   /** CSV column name holding footnote keys per cell (comma-separated or space-separated). */
   footnote_column?: string;
   /** Apply color to negative (red) / positive (green) values (applies to all cells; overridable per FormatRule). */

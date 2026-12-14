@@ -6,13 +6,12 @@
 import type { TableSpec } from "../spec/table-types.js";
 import type { TidyRow } from "../data/index.js";
 import type { TableModel, Cell } from "../table/model.js";
-import { buildTableModel, applyCollapse } from "../table/model.js";
+import { buildTableModel, applyCollapse, footnoteEntries } from "../table/model.js";
 import { layoutTable, layoutOptionsFromSpec, footnoteListLines, keyListLines, wrapRichLines, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT } from "../table/layout.js";
 import type { TableLayout } from "../table/layout.js";
 import { renderTableSvg, renderFootnoteLinesSvg, renderKeyLinesSvg } from "../table/render-svg.js";
 import { makeMeasureText } from "../table/measure.js";
 import { layoutPanes, splitPanes } from "../table/panes.js";
-import { paneFootnoteLists, type FootnoteEntry } from "../table/pane-footnotes.js";
 import { keyEntriesDrawn, keyListHeight, modelCells } from "../table/notes-key.js";
 import { noteBreakLines, richWidth, hasMath, renderRichSvgText } from "../table/richtext.js";
 import {
@@ -204,8 +203,8 @@ function exportLayout(
 /**
  * Multi-pane export: one sub-table per pane, stacked vertically, each under its subheading. All
  * panes are stretched to a shared width, at least the frame's content width, so their left/right
- * edges align. Each pane lists its own footnotes under it; the table's one notes key, then the flat
- * footnotes, list once below the panes, above the source line (paneFootnoteLists, as the live figure).
+ * edges align. The table's one notes key, then its one footnote list (footnoteEntries, as the live
+ * figure), list once below the panes, above the source line.
  */
 function buildMultiPaneExportSvg(
   spec: TableSpec,
@@ -220,7 +219,7 @@ function buildMultiPaneExportSvg(
   const measureText = makeMeasureText();
   // Panes laid out with a shared stub width and stretched to a shared total width so their left
   // edges, first columns, and right edges all align. Pane models have footnotes stripped (listed
-  // under each pane and at the figure level below). Collapsed group keys (union across panes,
+  // once below the panes). Collapsed group keys (union across panes,
   // from the live view) are filtered out of each pane model before layout. When the caller passes NO collapsed
   // option, seed from the spec's collapsible defaults — resolved over a model of ALL rows, whose
   // groups superset each pane's (panes partition the rows), so every pane group gets its default.
@@ -234,24 +233,22 @@ function buildMultiPaneExportSvg(
   if (stretched) laid = layoutPanes(spec, rows, measureText, true, collapsedKeys, MIN_TABLE_CONTENT);
   const sharedTableW = Math.max(...laid.map((l) => l.layout.totalWidth));
 
-  const fnLists = paneFootnoteLists(spec, laid.map((l) => l.value));
-
   const width = frameWidth(sharedTableW, stretched);
   const { root, bgRect } = createExportRoot(document, width, 1);
 
   const topCursor = composeTopChrome(document, root, { title, subtitle, width });
   let cursor = topCursor + BODY_TOP_GAP;
 
-  // A footnote list at the cursor, wrapped to the frame (live, the list wraps in the card) and
+  // The footnote list at the cursor, wrapped to the frame (live, the list wraps in the card) and
   // drawn by the same builder as the single-pane list, so math and breaks render as they do there.
-  const drawFootnotes = (list: FootnoteEntry[], cls: string): void => {
+  const drawFootnotes = (list: Array<{ marker: string; text: string }>): void => {
     const lines = footnoteListLines(list, {
       maxWidth: width - MARGIN * 2,
       measure: (s) => richWidth(s, FN_FONT, FOOTNOTE_LIST_WEIGHT, measureText),
       markerWidth: (m) => measureText(m, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT),
     });
     const g = document.createElementNS(SVG_NS, "g");
-    g.setAttribute("class", cls);
+    g.setAttribute("class", "tbl-figure-footnotes");
     for (const t of renderFootnoteLinesSvg(document, lines, {
       x: MARGIN, firstBaselineY: cursor + FN_TOP_GAP + FN_LINE, lineHeight: FN_LINE, measure: measureText,
     })) g.appendChild(t);
@@ -295,7 +292,7 @@ function buildMultiPaneExportSvg(
     root.appendChild(g);
   };
 
-  laid.forEach(({ value, title, subtitle, model, layout }, i) => {
+  laid.forEach(({ title, subtitle, model, layout }, i) => {
     if (i > 0) cursor += PANE_GAP;
     if (title) {
       cursor += PANE_TITLE_RISE;
@@ -312,12 +309,11 @@ function buildMultiPaneExportSvg(
     bodySvg.setAttribute("height", String(layout.totalHeight));
     root.appendChild(bodySvg);
     cursor += layout.totalHeight;
-    const own = fnLists.perPane.get(value);
-    if (own) drawFootnotes(own, "tbl-pane-footnotes");
   });
 
   drawKey();
-  if (fnLists.figure.length) drawFootnotes(fnLists.figure, "tbl-figure-footnotes");
+  const footnotes = footnoteEntries(spec);
+  if (footnotes.length) drawFootnotes(footnotes);
 
   const by = cursor;
   composeBottomChrome(document, root, by, { note, ...noteOpt(note), source, width });

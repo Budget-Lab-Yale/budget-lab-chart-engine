@@ -38,7 +38,7 @@ const rows: TidyRow[] = [
 ];
 
 // Two panes: s shows the mark, italic and the fill; j the underline. The table's one key lists all four.
-const mspec: TableSpec = { ...spec, pane: "pane", footnotes: { s: { a: "Revised." } } };
+const mspec: TableSpec = { ...spec, pane: "pane", footnotes: { a: "Revised." } };
 const mrows: TidyRow[] = rows.map((r) => ({ ...r, pane: (r as unknown as { row: string }).row === "Nontaxable" ? "j" : "s" }) as TidyRow);
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;

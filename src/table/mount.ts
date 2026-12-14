@@ -5,11 +5,10 @@ import type { TableSpec } from "../spec/table-types.js";
 import type { TidyRow } from "../data/index.js";
 import type { TableModel, TreeNode } from "./model.js";
 import type { TableLayout } from "./layout.js";
-import { buildTableModel } from "./model.js";
+import { buildTableModel, footnoteEntries } from "./model.js";
 import { layoutTable, layoutOptionsFromSpec, normalizeMaxLines } from "./layout.js";
 import { renderTableHtml, bodyRowOf, fillFootnoteListHtml, linkFootnoteMarkers, captionTable, noteId, fitMarkedHeaders } from "./render-html.js";
 import { splitPanes, layoutPanes } from "./panes.js";
-import { paneFootnoteLists } from "./pane-footnotes.js";
 import { fillNotesKeyHtml } from "./render-html.js";
 import { keyEntriesDrawn, modelCells } from "./notes-key.js";
 import { buildFigureHeader } from "../engine/live/title-select.js";
@@ -928,9 +927,9 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
 /**
  * Multi-pane variant: one sub-table per pane (split by spec.pane), stacked vertically under the
  * shared figure header, each with its own subheading and independent column headers / interactivity.
- * Each pane lists its own footnotes under it and the flat ones list once below the panes
- * (paneFootnoteLists); one source line + Data/Image download serve the whole figure (the PNG
- * export stacks the panes and lists the same way).
+ * The table's one footnote list follows the last pane, and every pane's markers link to it; one
+ * source line + Data/Image download serve the whole figure (the PNG export stacks the panes and
+ * lists the same way).
  */
 function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): () => void {
   const { spec, rows } = opts;
@@ -944,8 +943,6 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   const prefix = notePrefix(doc);
   // Only a table with hover text listens for taps and focus.
   const tips = spec.cell_hover_column ? attachCellTips(card, doc) : undefined;
-  // A pane's own notes take their pane's prefix, as two panes may number theirs alike.
-  const panePrefix = (i: number): string => `${prefix}-p${i}`;
   let disposed = false;
   const report = (phase: TableRenderCtx["phase"], rebuilt: boolean): void => {
     const tables = paneScrolls.flatMap((s) => Array.from(s.querySelectorAll(":scope > table")) as HTMLTableElement[]);
@@ -953,17 +950,13 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   };
 
   const panes = splitPanes(spec, rows);
-  const fnLists = paneFootnoteLists(spec, panes.map((p) => p.value));
-  const figureListed = new Set(fnLists.figure.map((f) => f.marker));
-  /** Pane `i`'s marker → the id of the note it names: the pane's own, else the figure's. */
-  const idOf = (i: number) => {
-    const own = new Set((fnLists.perPane.get(panes[i]!.value) ?? []).map((f) => f.marker));
-    return (m: string): string | undefined =>
-      own.has(m) ? noteId(panePrefix(i), m) : figureListed.has(m) ? noteId(prefix, m) : undefined;
-  };
+  const footnotes = footnoteEntries(spec);
+  const listed = new Set(footnotes.map((f) => f.marker));
+  /** A marker, in any pane → the id of the note it names in the one list. */
+  const idOf = (m: string): string | undefined => (listed.has(m) ? noteId(prefix, m) : undefined);
 
   // Stable per-pane scroll wrappers; tables are (re)rendered into them on resize.
-  const paneScrolls = panes.map((pane, i) => {
+  const paneScrolls = panes.map((pane) => {
     const paneEl = doc.createElement("div");
     paneEl.className = "tbl-pane";
     if (pane.title) {
@@ -981,27 +974,19 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     const scroll = doc.createElement("div");
     scroll.className = "figure-canvas-scroll";
     paneEl.appendChild(scroll);
-    // The pane's own footnote list, under its table and outside its horizontal scroll.
-    const own = fnLists.perPane.get(pane.value);
-    if (own) {
-      const block = doc.createElement("div");
-      block.className = "tbl-table-footnotes tbl-pane-footnotes";
-      fillFootnoteListHtml(block, own, doc, panePrefix(i));
-      paneEl.appendChild(block);
-    }
     card.appendChild(paneEl);
     return scroll;
   });
 
-  // Figure-level footnote list (the flat entries), placed after the panes, before the source line,
-  // after the table's one notes key: the entries any pane's cells carry (before any collapse).
+  // The footnote list, placed after the panes, before the source line, after the table's one notes
+  // key: the entries any pane's cells carry (before any collapse).
   const key = spec.key?.length
     ? keyEntriesDrawn(spec, panes.flatMap((p) => modelCells(buildTableModel(spec, p.rows))))
     : [];
-  if (fnLists.figure.length > 0 || key.length > 0) {
+  if (footnotes.length > 0 || key.length > 0) {
     const fnBlock = doc.createElement("div");
     fnBlock.className = "tbl-table-footnotes";
-    fillFootnoteListHtml(fnBlock, fnLists.figure, doc, prefix);
+    fillFootnoteListHtml(fnBlock, footnotes, doc, prefix);
     fillNotesKeyHtml(fnBlock, key, doc);
     card.appendChild(fnBlock);
   }
@@ -1081,7 +1066,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
       }
       // After collapse, so a carried-over sort re-applies through this table's applyVis.
       attachTableInteractivity(table, lp.model, spec, paneSort[i]!, () => pc.applyVis?.(), () => report("sort", false));
-      linkFootnoteMarkers(table, idOf(i));
+      linkFootnoteMarkers(table, idOf);
     });
     // Stub-header placement: seat the (stable) whole-figure control in the FIRST pane's corner
     // cell, rebuilt each draw. Footer placement is handled once, below.

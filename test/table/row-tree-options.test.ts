@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Table options: figure_marks (on by default), and the opt-in format.panes, per-pane footnotes and pane_column_width.
+// Table options: figure_marks (on by default), and the opt-in format.panes (with the one flat footnotes map) and pane_column_width.
 // Each test checks the option against the same spec without it, so a test fails if the option
 // does nothing, and the spec without it must keep its existing shape.
 //
@@ -144,7 +144,7 @@ describe("figure_marks", () => {
   });
 });
 
-describe("format.panes and per-pane footnotes", () => {
+describe("format.panes and footnotes on a multi-pane table", () => {
   const paned: TableSpec = { ...base, stub: [{ label: "row" }], pane: "pane", footnote_column: "fn" };
   const rows = [
     { pane: "Counts", row: "A", per: "2026", value: "1234.5", fn: "1" },
@@ -160,30 +160,22 @@ describe("format.panes and per-pane footnotes", () => {
     expect(cell(sharesOnly)).toBe("12.35");
   });
 
-  it("a per-pane footnotes map lists each pane's own notes", () => {
-    const spec: TableSpec = { ...paned, footnotes: { Counts: { "1": "Count note." }, Shares: { "1": "Share note." } } };
-    expect(buildTableModel(spec, countsOnly).footnotes).toEqual([{ marker: "1", text: "Count note." }]);
-    expect(buildTableModel(spec, sharesOnly).footnotes).toEqual([{ marker: "1", text: "Share note." }]);
-    // Rows of several panes: the per-pane maps are dropped, never printed as objects.
-    expect(buildTableModel(spec, rows).footnotes).toEqual([]);
-  });
-
   it("a flat footnotes map is unchanged", () => {
     const spec: TableSpec = { ...paned, footnotes: { "1": "One note." } };
     expect(buildTableModel(spec, countsOnly).footnotes).toEqual([{ marker: "1", text: "One note." }]);
   });
 
-  it("the PNG lists each pane's notes under that pane, with no figure-level union", () => {
-    const spec: TableSpec = { ...paned, footnotes: { Counts: { "1": "Count note." }, Shares: { "2": "Share note." } } };
+  it("the PNG lists the footnotes once, below the panes", () => {
+    const spec: TableSpec = { ...paned, footnotes: { "1": "One note.", "2": "Two." } };
     const root = buildTableExportSvg(spec, rows);
-    const lists = Array.from(root.querySelectorAll("g.tbl-pane-footnotes"), (g) => Array.from(g.querySelectorAll("text"), (t) => t.textContent));
-    expect(lists).toEqual([["1 Count note."], ["2 Share note."]]);
-    expect(root.querySelector("g.tbl-figure-footnotes")).toBeNull();
+    expect(root.querySelector("g.tbl-pane-footnotes")).toBeNull();
+    const lists = Array.from(root.querySelectorAll("g.tbl-figure-footnotes"), (g) => Array.from(g.querySelectorAll("text"), (t) => t.textContent));
+    expect(lists).toEqual([["1 One note.", "2 Two."]]);
   });
 
-  it("validation accepts both shapes and checks the text inside a per-pane map", () => {
-    expect(validateTableSpec({ ...paned, footnotes: { Counts: { "1": "ok" } }, format: { panes: { Counts: { decimals: 1 } } } }).valid).toBe(true);
-    expect(validateTableSpec({ ...paned, footnotes: { Counts: { "1": 5 } } } as unknown).valid).toBe(false);
+  it("validation accepts format.panes with flat footnotes and rejects a per-pane footnotes map", () => {
+    expect(validateTableSpec({ ...paned, footnotes: { "1": "ok" }, format: { panes: { Counts: { decimals: 1 } } } }).valid).toBe(true);
+    expect(validateTableSpec({ ...paned, footnotes: { Counts: { "1": "ok" } } } as unknown).valid).toBe(false);
   });
 });
 

@@ -117,31 +117,22 @@ function figureMarkSet(opt: TableSpec["figure_marks"]): Set<string> {
 }
 
 /** The spec one pane draws with. Where every row shares one `pane` value, `format.panes[pane]`
- *  merges over `format.default`, and the pane's notes are its own `footnotes[pane]` map, then the
- *  flat entries for any other key (a marker resolves to the pane's own text first). Rows of
- *  several panes, or no pane: per-pane maps are dropped, never printed as objects. A spec with
- *  neither returns unchanged. Which notes a multi-pane table LISTS where is paneFootnoteLists'. */
+ *  merges over `format.default`; rows of several panes, or no pane, drop `format.panes`. A spec
+ *  without `format.panes` returns unchanged. */
 function paneSpec(spec: TableSpec, rows: TidyRow[]): TableSpec {
-  const fn = spec.footnotes;
   const fp = spec.format?.panes;
-  const nested = fn != null && Object.values(fn).some((v) => v != null && typeof v === "object");
-  if (!nested && fp == null) return spec;
+  if (fp == null) return spec;
   const vals = spec.pane == null ? [] : [...new Set(rows.map((r) => String(r[spec.pane!] ?? "")))];
   const pane = vals.length === 1 ? vals[0]! : null;
-  const out: TableSpec = { ...spec };
-  if (fp != null) {
-    const own = pane == null ? undefined : ownValue(fp, pane);
-    const { panes: _panes, ...rest } = spec.format!;
-    out.format = own ? { ...rest, default: { ...(rest.default ?? {}), ...own } } : rest;
-  }
-  if (nested) {
-    const own = pane == null ? undefined : ownValue(fn!, pane);
-    const flat: Record<string, string> = {};
-    if (own != null && typeof own === "object") Object.assign(flat, own);
-    for (const [k, v] of Object.entries(fn!)) if (typeof v === "string" && !Object.hasOwn(flat, k)) flat[k] = v;
-    out.footnotes = flat;
-  }
-  return out;
+  const own = pane == null ? undefined : ownValue(fp, pane);
+  const { panes: _panes, ...rest } = spec.format!;
+  return { ...spec, format: own ? { ...rest, default: { ...(rest.default ?? {}), ...own } } : rest };
+}
+
+/** The table's footnote list, in spec order: the one list a table draws (below the last pane of a
+ *  multi-pane table, live and in the PNG). */
+export function footnoteEntries(spec: TableSpec): Array<{ marker: string; text: string }> {
+  return Object.entries(spec.footnotes ?? {}).map(([marker, text]) => ({ marker, text }));
 }
 
 /** Structure of a row tree, rows in display order. A memo is never a parent and is skipped when
@@ -559,10 +550,7 @@ export function buildTableModel(specIn: TableSpec, rows: TidyRow[]): TableModel 
     });
   }
 
-  // paneSpec() leaves only string values.
-  const footnotes = spec.footnotes
-    ? Object.entries(spec.footnotes).map(([marker, text]) => ({ marker, text: text as string }))
-    : [];
+  const footnotes = footnoteEntries(spec);
 
   // Mark a leaf as a text column when all its non-empty cells are text (no numbers) — drives
   // left alignment of both the cells and the column header. A mark aligns as a figure only in a

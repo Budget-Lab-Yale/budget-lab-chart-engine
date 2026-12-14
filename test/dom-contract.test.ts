@@ -570,12 +570,12 @@ describe("DOM contract: table classes", () => {
     expect(tree().get("Wages")!.querySelector(".is-style-bold, .is-style-italic")).toBeNull();
   });
 
-  // Two panes: budget with a subtitle and its own notes, dist with neither.
+  // Two panes: budget with a subtitle, dist without; one footnote list for the table.
   function panes(): HTMLElement {
     const c = host();
     const spec = {
       ...PANE_SPEC, pane_subtitles: { budget: "Billions of dollars" },
-      footnotes: { budget: { a: "Budget note." }, z: "Figure note." },
+      footnotes: { a: "Budget note.", z: "Figure note." },
     } as TableSpec;
     mountTable(c, { spec, rows: PANE_ROWS, width: 700 } as never);
     return c;
@@ -585,16 +585,14 @@ describe("DOM contract: table classes", () => {
     expect(el(budget!, "div", "tbl-table-pane-subtitle")!.textContent).toBe("Billions of dollars");
     expect(el(dist!, "div", "tbl-table-pane-subtitle")).toBeNull();
   });
-  it("a per-pane footnotes map puts div.tbl-pane-footnotes in that pane only; the figure-level list does not carry it", () => {
+  it("a multi-pane table has one div.tbl-table-footnotes, after the last pane and in none", () => {
     const c = panes();
-    const [budget, dist] = Array.from(c.querySelectorAll(".tbl-pane"));
-    const own = el(budget!, "div", "tbl-pane-footnotes")!;
-    expect(own.textContent).toContain("Budget note.");
-    expect(own.classList.contains("tbl-table-footnotes")).toBe(true);
-    expect(el(dist!, "div", "tbl-pane-footnotes")).toBeNull();
-    expect(c.querySelectorAll(".tbl-pane-footnotes").length).toBe(1);
-    const figure = Array.from(c.querySelectorAll(".tbl-table-footnotes")).find((d) => d.textContent!.includes("Figure note."))!;
-    expect(figure.classList.contains("tbl-pane-footnotes")).toBe(false);
+    const lists = Array.from(c.querySelectorAll(".tbl-table-footnotes"));
+    expect(lists.length).toBe(1);
+    expect(lists[0]!.closest(".tbl-pane")).toBeNull();
+    expect(lists[0]!.textContent).toContain("Budget note.");
+    expect(lists[0]!.textContent).toContain("Figure note.");
+    expect(c.querySelector(".tbl-pane-footnotes")).toBeNull();
   });
   it("tbl-table-footnotes is a div with one div per note, carrying the id its markers link to", () => {
     const c = panes();

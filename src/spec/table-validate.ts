@@ -123,35 +123,33 @@ function treeDataErrors(spec: TableSpec, rows: TidyRow[]): string[] {
   return errors;
 }
 
-/** A marker that is both a plain `footnotes` entry and a key in a per-pane map: the pane's cells
- *  would carry one marker with two notes listed for it (the pane's under the pane, the plain one
- *  below the panes). Two panes' maps sharing a marker is the per-pane feature and is fine. */
-function footnoteMarkerErrors(spec: TableSpec): string[] {
-  const fn = spec.footnotes;
-  if (fn == null) return [];
-  const flat = new Set(Object.keys(fn).filter((k) => typeof fn[k] === "string"));
-  const errors: string[] = [];
-  for (const [pane, m] of Object.entries(fn)) {
-    if (m == null || typeof m !== "object") continue;
-    for (const marker of Object.keys(m)) {
-      if (flat.has(marker)) {
-        errors.push(`footnotes: marker "${marker}" is both a plain entry and in the map for pane "${pane}"; `
-          + "a pane's cells would show one marker with two notes listed for it");
-      }
-    }
+/** The removed per-pane `footnotes` form, `{ <paneValue>: { <key>: "text" } }`: each map value's
+ *  JSON pointer (as Ajv reports its type error) and the message that replaces that error. */
+function perPaneFootnoteMaps(spec: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  const fn = spec != null && typeof spec === "object" ? (spec as { footnotes?: unknown }).footnotes : undefined;
+  if (fn == null || typeof fn !== "object" || Array.isArray(fn)) return out;
+  for (const [k, v] of Object.entries(fn)) {
+    if (v == null || typeof v !== "object" || Array.isArray(v)) continue;
+    out.set(`/footnotes/${k.replace(/~/g, "~0").replace(/\//g, "~1")}`,
+      `footnotes.${k}: per-pane footnote maps were removed; a table lists one block of footnotes, so give each note once, as "<key>": "text"`);
   }
-  return errors;
+  return out;
 }
 
 export function validateTableSpec(spec: unknown) {
   const ok = structural(spec);
   if (!ok) {
-    return { valid: false, errors: (structural.errors ?? []).map((e) =>
-      `${e.instancePath || "(root)"}: ${e.keyword === "additionalProperties"
-        ? `unknown property "${(e.params as any).additionalProperty}"` : e.message}`) };
+    const removed = perPaneFootnoteMaps(spec);
+    return { valid: false, errors: [
+      ...removed.values(),
+      ...(structural.errors ?? []).filter((e) => !removed.has(e.instancePath)).map((e) =>
+        `${e.instancePath || "(root)"}: ${e.keyword === "additionalProperties"
+          ? `unknown property "${(e.params as any).additionalProperty}"` : e.message}`),
+    ] };
   }
   // Inline-math markup check on the supported linear subset (rejects \frac, \sqrt, etc.).
-  const errors: string[] = [...treeSpecErrors(spec as TableSpec), ...footnoteMarkerErrors(spec as TableSpec)];
+  const errors: string[] = [...treeSpecErrors(spec as TableSpec)];
   for (const { where, value } of richStrings(spec as TableSpec)) {
     const bad = validateRichText(value);
     if (bad.length) errors.push(richError(where, bad));

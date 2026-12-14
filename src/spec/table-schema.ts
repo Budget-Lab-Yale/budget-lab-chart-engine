@@ -91,13 +91,8 @@ export const TABLE_SPEC_SCHEMA = {
     row_styles: { type: "object", additionalProperties: { type: "string", enum: ["bold", "italic", "bold-italic"] } },
     figure_marks: { anyOf: [{ type: "boolean" }, { type: "array", items: { type: "string" } }] },
     emphasis_column: { type: "string" },
-    // marker -> text, or pane value -> { marker -> text } (that pane's own list).
-    footnotes: {
-      type: "object",
-      additionalProperties: {
-        anyOf: [{ type: "string" }, { type: "object", additionalProperties: { type: "string" } }],
-      },
-    },
+    // marker -> text. A map value (the removed per-pane form) gets its own message (table-validate.ts).
+    footnotes: { type: "object", additionalProperties: { type: "string" } },
     footnote_column: { type: "string" },
     sign_color: { type: "boolean" },
     sort: { type: "boolean" },

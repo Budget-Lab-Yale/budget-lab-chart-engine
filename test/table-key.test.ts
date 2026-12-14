@@ -211,7 +211,7 @@ describe("multi-pane key", () => {
   // Four entries: pane s shows the mark, italic and the fill; pane j the mark, the fill and the
   // underline. Neither pane shows all four; the table's one key lists them all, in key order.
   const KEY4: NonNullable<TableSpec["key"]> = [KEY[0]!, KEY[1]!, { style: "underline", text: "From a note." }, KEY[2]!];
-  const PSPEC: TableSpec = { ...SPEC, key: KEY4, pane: "pane", footnotes: { s: { a: "Revised." }, b: "Flat." } };
+  const PSPEC: TableSpec = { ...SPEC, key: KEY4, pane: "pane", footnotes: { a: "Revised.", b: "Flat." } };
   const PROWS: TidyRow[] = [
     ...ROWS,
     L("All returns", "FY2022", "2000", "", "b", "j"), L("All returns", "FY2023", "\u2014", "", "", "j"),
@@ -224,7 +224,7 @@ describe("multi-pane key", () => {
     expect(panes.map((p) => p.length)).toEqual([3, 3]);
   });
 
-  it("live: exactly one key, under the last pane, listing the union, above the figure's footnotes", () => {
+  it("live: exactly one key, under the last pane, listing the union, above the footnotes", () => {
     const c = live(PSPEC, PROWS);
     const keys = c.querySelectorAll(".tbl-table-key");
     expect(keys.length).toBe(1);
@@ -238,31 +238,29 @@ describe("multi-pane key", () => {
     expect(panes.length).toBe(2);
     expect(panes[1]!.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(block.firstElementChild).toBe(key);
-    expect(block.lastElementChild!.textContent).toBe("b Flat.");
-    // The pane's own footnotes stay in the pane, without a key.
-    const own = c.querySelectorAll(".tbl-pane-footnotes");
-    expect(own.length).toBe(1);
-    expect(own[0]!.textContent).toBe("a Revised.");
+    expect(Array.from(block.children).slice(1).map((d) => d.textContent)).toEqual(["a Revised.", "b Flat."]);
+    // The table's one footnote list: no pane holds one.
+    expect(c.querySelectorAll(".tbl-table-footnotes").length).toBe(1);
   });
 
-  it("live: a key with no figure-level footnotes still gets its block, after the panes", () => {
-    const c = live({ ...PSPEC, footnotes: { s: { a: "Revised." } } }, PROWS);
+  it("live: a key with no footnotes still gets its block, after the panes", () => {
+    const { footnotes: _f, ...noNotes } = PSPEC;
+    const c = live(noNotes, PROWS);
     const key = c.querySelectorAll(".tbl-table-key");
     expect(key.length).toBe(1);
     expect(key[0]!.parentElement!.children.length).toBe(1);
-    expect(key[0]!.parentElement!.classList.contains("tbl-pane-footnotes")).toBe(false);
+    expect(key[0]!.closest(".tbl-pane")).toBeNull();
   });
 
-  it("PNG: exactly one key, listing the union, under the last pane's footnotes and above the figure's", () => {
+  it("PNG: exactly one key, listing the union, under the last pane and above the footnotes", () => {
     const svg = buildTableExportSvg(PSPEC, PROWS);
     const keys = svg.querySelectorAll("g.tbl-table-key");
     expect(keys.length).toBe(1);
     const g = keys[0]!;
     expect(pngKeyTexts(g)).toEqual(ALL);
     const ys = Array.from(g.querySelectorAll("text")).map((t) => num(t, "y"));
-    const paneFn = svg.querySelector("g.tbl-pane-footnotes text")!;
+    expect(svg.querySelectorAll("g.tbl-figure-footnotes").length).toBe(1);
     const figFn = svg.querySelector("g.tbl-figure-footnotes text")!;
-    expect(Math.min(...ys)).toBeGreaterThan(num(paneFn, "y"));
     expect(Math.max(...ys)).toBeLessThan(num(figFn, "y"));
     // Every body drawn above it.
     const bodies = Array.from(svg.querySelectorAll(":scope > svg"));
