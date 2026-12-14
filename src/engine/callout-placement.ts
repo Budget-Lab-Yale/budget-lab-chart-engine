@@ -595,6 +595,10 @@ export function shiftIntoFrame(box: PxBox, frame: PxBox): [number, number] {
 export const BAR_CALLOUT_GAP = 6;
 /** Px between two callout blocks stacked one beyond the other. */
 export const BAR_CALLOUT_STACK_GAP = 4;
+/** The rim the callout's white halo (LABEL_HALO's 3px stroke) paints past its glyphs on each side.
+ *  A block's height runs cap height to descender, glyphs only, so the last-resort clamp holds the
+ *  block this far inside the frame's top and bottom edges for the halo to stay inside too. */
+const BAR_CALLOUT_HALO_RIM = 1.5;
 /** A bar callout without `maxWidth` wraps at this many bar pitches (category steps)... */
 export const BAR_CALLOUT_WRAP_PITCHES = 2;
 /** ...but never narrower than this (px). */
@@ -732,6 +736,8 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
  * bar's far side: its top at the frame top when it grows up). Then, nearest that edge first, a moved
  * block that lands on another block moves inward past it, BAR_CALLOUT_STACK_GAP px clear, as long as
  * it stays inside the frame; where it cannot, it is left overlapping. Blocks inside the frame stay put.
+ * "Inside" counts the halo: each block's extent here is its glyph block plus BAR_CALLOUT_HALO_RIM
+ * above and below.
  */
 function clampBarCallouts(
   callouts: BarCalloutIn[],
@@ -751,12 +757,15 @@ function clampBarCallouts(
     const h = callouts[i]!.h;
     s.off = (s.dir < 0 ? top + h : top) - pxOf(s.anchor, f);
   };
+  // The frame edges the glyph block must stay inside for its halo to stay inside the frame.
+  const top = f.top + BAR_CALLOUT_HALO_RIM;
+  const bottom = f.bottom - BAR_CALLOUT_HALO_RIM;
   const moved: number[] = [];
   out.forEach((_, i) => {
     const [y0, y1] = yOf(i);
     const h = callouts[i]!.h;
-    if (out[i]!.dir < 0 && y0 < f.top) setTop(i, f.top);
-    else if (out[i]!.dir > 0 && y1 > f.bottom) setTop(i, Math.max(f.top, f.bottom - h));
+    if (out[i]!.dir < 0 && y0 < top) setTop(i, top);
+    else if (out[i]!.dir > 0 && y1 > bottom) setTop(i, Math.max(top, bottom - h));
     else return;
     moved.push(i);
   });
@@ -778,12 +787,12 @@ function clampBarCallouts(
       if (j < 0) break;
       const [b0, b1] = yOf(j);
       const h = callouts[i]!.h;
-      const top = out[i]!.dir < 0 ? b1 + BAR_CALLOUT_STACK_GAP : b0 - BAR_CALLOUT_STACK_GAP - h;
-      if (top < f.top - 1e-6 || top + h > f.bottom + 1e-6) {
+      const next = out[i]!.dir < 0 ? b1 + BAR_CALLOUT_STACK_GAP : b0 - BAR_CALLOUT_STACK_GAP - h;
+      if (next < top - 1e-6 || next + h > bottom + 1e-6) {
         setTop(i, home); // no room: overlap, at the edge
         break;
       }
-      setTop(i, top);
+      setTop(i, next);
     }
     settled[i] = true;
   }

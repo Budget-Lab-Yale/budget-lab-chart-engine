@@ -15,6 +15,7 @@ import { renderChart } from "../src/engine/index";
 import { mountChart } from "../src/engine/render-live";
 import { buildExportSvg } from "../src/embed/export-png";
 import { statemapModel } from "../src/engine/marks/statemap";
+import { fallbackSpec } from "../src/engine/horizontal-panes";
 import { scaleLegendLabels } from "../src/engine/scale-legend";
 import { US_STATES } from "../src/engine/us-states";
 import { CROSSHAIR_HIT_SELECTOR } from "../src/engine/crosshair";
@@ -229,6 +230,23 @@ describe("axis_units: the value axis's scale", () => {
     expect(legendItems?.map((i) => i.label)).toContain("Cap 2,550");
   });
 
+  it("the horizontal panes' narrow fallback: a pane line's xAxis {value} prints its x in the unit as it is substituted", () => {
+    const base = {
+      chartType: "bar", xAxisType: "categorical", orientation: "horizontal", value_prefix: "$",
+      columns: { x: "cat", value: "value", series: "pane", facet: "pane" },
+      small_multiples: { columns: 2, pane_titles: { P1: "First" } },
+      annotations: { xAxis: [{ x: 2500000, facet: "P1", label: "Cap {value}" }, { x: 5000000, facet: "P2", label: "At {value}", value_format: { decimals: 0 } }] },
+    };
+    const r = rows(["P1", "P2"].flatMap((pane) => [{ cat: "A", value: "2500000", pane }, { cat: "B", value: "7400000", pane }]));
+    const labels = (s: ChartSpec): Array<string | undefined> => fallbackSpec(s, r, "grouped").spec.annotations!.xAxis!.map((m) => m.label);
+    expect(labels(spec({ ...base, axis_units: "thousand" }))).toEqual(["First: Cap 2,500", "P2: At 5000000"]);
+    expect(labels(spec(base))).toEqual(["First: Cap 2500000", "P2: At 5000000"]);
+    // Drawn as the narrow card draws it.
+    const fb = fallbackSpec(spec({ ...base, axis_units: "thousand" }), r, "grouped");
+    const drawn = texts(renderChart(fb.spec, fb.rows, { width: 400, height: 400, paletteSeries: fb.paletteSeries, document }).svg);
+    expect(drawn).toContain("First: Cap 2,500");
+  });
+
   it("stacked segment and net labels", () => {
     const s = spec({
       chartType: "stacked", xAxisType: "categorical", value_prefix: "$", series_order: ["Up", "Down"],
@@ -358,6 +376,25 @@ describe("statemap", () => {
     const labels = [...host.querySelectorAll(".figure-legend-slot [data-scale-label]")].map((e) => e.textContent);
     expect(labels).toEqual(["$0.000000000001", "$0.000000000002"]);
     expect([...buildExportSvg(s, small).querySelectorAll("g.tbl-scale-legend > text")].map((t) => t.textContent)).toEqual(labels);
+  });
+
+  it("under axis_decimals alone the legend adds as many decimals as two numbers need, past three", () => {
+    const close = rows(US_STATES.map((s, i) => ({ state: s.name, tax: String(1 + (i % 2) * 0.00001) })));
+    const s = { ...MAP, axis_decimals: 0 } as ChartSpec;
+    const host = document.createElement("div");
+    document.body.append(host);
+    mountChart(host, { spec: s, rows: close, width: 720 });
+    const labels = [...host.querySelectorAll(".figure-legend-slot [data-scale-label]")].map((e) => e.textContent);
+    // Five decimals, two past the three the legend adds on its own.
+    expect(labels).toEqual(["$1.00000", "$1.00001"]);
+    expect([...buildExportSvg(s, close).querySelectorAll("g.tbl-scale-legend > text")].map((t) => t.textContent)).toEqual(labels);
+    // Without either field the legend stops at three more: the two numbers read the same.
+    const plain = document.createElement("div");
+    document.body.append(plain);
+    mountChart(plain, { spec: MAP, rows: close, width: 720 });
+    const capped = [...plain.querySelectorAll(".figure-legend-slot [data-scale-label]")].map((e) => e.textContent);
+    expect(capped.length).toBeGreaterThan(0);
+    expect(new Set(capped).size).toBe(1);
   });
 
   it("axis_decimals wins over value_format.decimals", () => {

@@ -365,6 +365,7 @@ describe("O31/D3: a bar callout belongs to its bar", () => {
       [render(many, rows, 430, 300), render(base, rows, 430, 300)],
       [buildExportSvg(many as unknown as ChartSpec, rows, { frame: { width: 430, height: 420 } }), buildExportSvg(base as unknown as ChartSpec, rows, { frame: { width: 430, height: 420 } })],
     ] as const;
+    let atEdge = 0;
     for (const [svg, without] of pairs) {
       const chart = chartOf(svg);
       const frame = frameOf(chart);
@@ -374,10 +375,15 @@ describe("O31/D3: a bar callout belongs to its bar", () => {
       expect(tallestOf(chart)).toBeGreaterThanOrEqual(0.5 * tallestOf(chartOf(without)) - 1);
       for (const [c] of changes) {
         const g = calloutOf(chart, new RegExp(`^${c}:`));
-        expect(g.box.y0, c).toBeGreaterThanOrEqual(frame.top - 0.5);
-        expect(g.box.y1, c).toBeLessThanOrEqual(frame.bottom + 0.5);
+        // Held by its box with the white halo's 1.5px rim included, so the halo stays inside too
+        // (0.5px: Plot's half-pixel offset).
+        expect(g.box.y0 - 1.5, c).toBeGreaterThanOrEqual(frame.top - 0.501);
+        expect(g.box.y1 + 1.5, c).toBeLessThanOrEqual(frame.bottom + 0.501);
+        if (g.box.y0 - 1.5 < frame.top + 1 || g.box.y1 + 1.5 > frame.bottom - 1) atEdge++;
       }
     }
+    // The hold did fire: some callout rests against an edge.
+    expect(atEdge).toBeGreaterThan(0);
   });
 
   it("on a stacked chart a callout clears the net total printed above its stack", () => {

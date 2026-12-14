@@ -52,7 +52,7 @@ const PANE_SUBTITLE_LINE = 17; // baseline to baseline between wrapped subtitle 
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-// Footnote list geometry (figure-level and per-pane lists).
+// Footnote list geometry: the table's one footnote list (FN_TOP_GAP also sets the notes key's top gap).
 const FN_TOP_GAP = 10;
 const FN_LINE = 16;
 const FN_FONT = 11;

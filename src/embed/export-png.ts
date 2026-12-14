@@ -1151,9 +1151,10 @@ function buildStatemapExportSvg(
   // The default frame hugs what the map draws: no wider than the map and its callouts, or the
   // legend where that is wider, plus the margins (a full-size tile grid is 502px, and in the 1000px
   // frame sat in 200px of white either side). The map keeps the 1000px frame's layout, its empty
-  // sides cut away, centred in the frame. A caller-given frame keeps its width.
+  // sides cut away, centred in the frame. A caller-given frame keeps its width, and so does an
+  // `afterRender` hook's: it ran on the 920px svg above, and a crop would cut away what it drew there.
   let frameW = FW;
-  if (!frame) {
+  if (!frame && !hooks?.afterRender) {
     const ext = statemapExtent(layout);
     const legendW = spec.legend !== false ? Number(legendAt(FW - MARGIN * 2).getAttribute("data-width")) : 0;
     frameW = Math.min(FW, Math.max(320, Math.ceil(Math.max(ext.x1 - ext.x0, legendW)) + MARGIN * 2));

@@ -187,6 +187,7 @@ describe("labels never collide", () => {
       // On one row, high end left out only when the two ends do not fit side by side. (On two,
       // the high end is on the second row here, so the low end does not crowd it out.)
       else if (g.getAttribute("data-height") === "32") expect(labels).not.toContain(hi);
+      else expect(labels[labels.length - 1]).toBe(hi);
       // Live and export list the same labels at the same width.
       expect(htmlLabels(scaleLegendHtml(seven, f, { maxWidth }))).toEqual(labels);
       expect(scaleLegendLabels(seven, f, { maxWidth })).toEqual(labels);
@@ -332,6 +333,32 @@ describe("labels stagger onto two rows before any is left out", () => {
       expect(Math.max(...r.map((q) => q.r))).toBeLessThanOrEqual(maxWidth);
       expect(htmlLabels(scaleLegendHtml(big, fmt, { maxWidth }))).toEqual(r.map((q) => q.text));
     }
+  });
+
+  it("rows go by labelled boundary, not by shown label: a label left out does not shift the rest", () => {
+    // Computed breaks: seven classes, boundaries 0 (the low end) to 7 (the high end) carry labels;
+    // the second, fourth, sixth and eighth go on row two whether or not the ones between are shown.
+    const seven = scale({ classes: 7 }, range(1, 51).map((v) => v * 6_830_000_000));
+    const bounds = [seven.steps[0]!.from, ...seven.breaks, seven.steps[6]!.to].map((v) => fmt(v, 0));
+    expect(bounds).toHaveLength(8);
+    let differs = 0;
+    for (const maxWidth of [600, 500, 400, 250]) {
+      const r = rows(scaleLegendSvg(seven, fmt, { maxWidth }));
+      expect(r.length, `${maxWidth}`).toBeLessThan(8);
+      r.forEach((q, i) => {
+        expect(q.y, `${maxWidth} ${q.text}`).toBe(bounds.indexOf(q.text) % 2 ? 44 : 28);
+        // Counting shown labels instead would put this one on the other row.
+        if ((i % 2 ? 44 : 28) !== q.y) differs++;
+      });
+    }
+    expect(differs).toBeGreaterThan(0);
+    // An explicit list labels its breaks only: its first break is the first labelled boundary, on row one.
+    const explicit = scale({ breaks: [1e11, 2e11, 3e11, 4e11] }, range(1, 51).map((v) => v * 1e10));
+    const g = scaleLegendSvg(explicit, fmt, { maxWidth: 720 });
+    expect(g.getAttribute("data-height")).toBe("48");
+    expect(rows(g).map((q) => [q.text, q.y])).toEqual([
+      ["$100,000,000,000", 28], ["$200,000,000,000", 44], ["$300,000,000,000", 28], ["$400,000,000,000", 44],
+    ]);
   });
 });
 

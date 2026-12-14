@@ -123,7 +123,8 @@ export function buildComboBox(
   let typed = false;
   let destroyed = false;
   /** A press is focusing the field: it opens the list, and its mouseup must not undo the selection
-   *  focus made. */
+   *  focus made. Cleared by that mouseup, or on focusout where the mouseup never arrives (a press
+   *  released outside the window), so a later keyboard focus does not open the list. */
   let pointerFocus = false;
 
   const labelOf = (id: string): string => options.find((o) => o.item.id === id)?.item.label ?? "";
@@ -310,6 +311,7 @@ export function buildComboBox(
   // On focusout, after blur: a header listening in the capture phase has then seen where the focus
   // is going (card-shell.ts refreshChrome) before this commit can rebuild it.
   input.addEventListener("focusout", () => {
+    pointerFocus = false;
     if (!destroyed) commit();
   });
   // A press on the chevron or the list keeps the focus in the field.

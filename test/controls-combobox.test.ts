@@ -491,3 +491,22 @@ describe("aria-selected follows the active option (APG list autocomplete)", () =
     expect(selected()).toEqual([]);
   });
 });
+
+describe("a press opens the list as it focuses the field; keyboard focus does not", () => {
+  it("a press whose mouseup never arrives (released outside the window) leaves later keyboard focus closed", () => {
+    const host = mount();
+    const input = field(host, "measure");
+    const other = field(host, "from");
+    // The press focuses the field and opens the list; no mouseup follows.
+    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    input.focus();
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    // The focus leaves (Tab, or the window losing focus) and comes back by keyboard.
+    other.focus();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    input.focus();
+    expect(document.activeElement).toBe(input);
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(listOf(input).hidden).toBe(true);
+  });
+});

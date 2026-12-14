@@ -621,4 +621,33 @@ describe("statemap round 3: west-coast callouts left of the map; the PNG frame h
       expect(e.svg.getAttribute("viewBox")!.startsWith("0 0 ")).toBe(true);
     }
   });
+
+  it("with an afterRender hook the frame keeps its 1000px width, so what the hook draws near the right edge stays in the PNG", () => {
+    let seen = 0;
+    const hooks = {
+      afterRender: (svg: SVGSVGElement) => {
+        seen = Number(svg.getAttribute("width"));
+        const r = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "rect");
+        r.setAttribute("class", "hook-mark");
+        r.setAttribute("x", String(seen - 10));
+        r.setAttribute("y", "0");
+        r.setAttribute("width", "10");
+        r.setAttribute("height", "10");
+        svg.append(r);
+      },
+    };
+    for (const spec of [PLAIN, TILES]) {
+      // Without the hook the frame hugs the map; with it, the map's svg is the 920px the hook saw.
+      expect(exported(spec).width).toBeLessThan(1000);
+      const e = exported(spec, { hooks });
+      expect(seen).toBe(1000 - 2 * MARGIN);
+      expect(e.width).toBe(1000);
+      expect(Number(e.svg.getAttribute("width"))).toBe(seen);
+      expect(e.svg.getAttribute("viewBox")!.startsWith("0 0 ")).toBe(true);
+      // The hook's mark, 10px in from the svg's right edge, is inside the viewBox the PNG shows.
+      const [vx, , vw] = e.svg.getAttribute("viewBox")!.split(" ").map(Number);
+      const mark = e.svg.querySelector("rect.hook-mark")!;
+      expect(Number(mark.getAttribute("x")) + 10).toBeLessThanOrEqual(vx! + vw!);
+    }
+  });
 });

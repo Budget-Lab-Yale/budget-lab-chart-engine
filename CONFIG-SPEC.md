@@ -552,15 +552,16 @@ type, `color_scale` and a menu option's `patch.color_scale` are validation error
   values are all equal has one label, its value. No two labels on a row come within 8px of each
   other: a segment is as wide as its labels need, from 40px to 120px, and narrower (down to 12px)
   where the legend has less room, labels reaching past the bar's ends included. Where one row would
-  leave a label out and two rows label more boundaries, every other label (the second, fourth, and
-  so on from the left) moves to a second row 16px below the first, still at its boundary, and the
+  leave a label out and two rows label more boundaries, every other labelled boundary's label (the
+  second, fourth, and so on of the boundaries that carry a label, counted from the left whether or
+  not the ones between are shown) moves to a second row 16px below the first, still at its boundary, and the
   legend is one row taller, on screen and in the PNG export; labels that fit on one row stay on
   one. Where the labels still do not fit, the two ends come first, then a diverging scale's
   midpoint when it is a break, then as many other breaks as fit on their rows, left to right; end
   labels too long to sit side by side under the bar run on past its right end, and a label that
   would still reach past the legend's width is left out. Where two
   different numbers in the legend would read the same, it shows up to three more decimal places
-  until they differ. A no-data swatch, when the legend has one, sits on the bar's row after it, as
+  (under `axis_units` or `axis_decimals`, as many as they need) until they differ. A no-data swatch, when the legend has one, sits on the bar's row after it, as
   tall as the bar and top-aligned with it, in the no-data style with a dashed outline, its label
   beside it.
 
@@ -1684,7 +1685,9 @@ or scaled to the frame, then the note and source, in an image as tall as its con
 the title selectors keep, as on screen. The image is as wide as the map and its callouts, laid out
 as in a 1000px frame, or as the legend where that is wider, plus the 40px margins, and at most
 1000px: a full-size tile grid with a narrower legend makes a 582px image, and an outline, which
-fills the 1000px frame, a 1000px one. A caller's `frame` keeps its width. `renderChart` and `renderFigure` throw on a statemap; mount
+fills the 1000px frame, a 1000px one. A caller's `frame` keeps its width. An export with an
+`afterRender` hook and no `frame` is 1000px wide: the hook runs on the map's 920px svg, and the
+image keeps all of it, so nothing the hook draws there is cut away. `renderChart` and `renderFigure` throw on a statemap; mount
 it with `mountChart`, and export it with `buildExportSvg`.
 
 ```yaml
