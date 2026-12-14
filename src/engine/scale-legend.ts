@@ -7,11 +7,13 @@
 // (nodes injected into an SVG land in the XHTML namespace and do not rasterise). Both draw from one
 // `legendModel` (every segment's and label's place), so they cannot list or place different things.
 // The live twin's segments (and its no-data swatch) are focusable, each named by its class's range
-// and count, for the linked hover in statemap-hover.ts; `markScaleLegend` rings one of them.
+// and count, for the linked hover in statemap-hover.ts; `markScaleLegend` rings one of them and
+// reveals its two bounds (screen-only: the SVG twin draws the resting labels).
 import type { ColorScale } from "./color-scale";
 import { TBL } from "./theme";
 import { tokens } from "../theme/tokens";
 import { timelineTextWidth } from "./timeline-text";
+import { COORD_LABEL_DARK, COORD_PILL_PAD_X } from "./crosshair/coord-draw";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -26,14 +28,11 @@ const SEG_MAX = 120;
 const SEG_FLOOR = 12;
 /** The least space between two labels under the bar. */
 const LABEL_GAP = 8;
-/** The bar's labels' baseline, and the legend's height with one row of labels. */
+/** The bar's labels' baseline, and the legend's height. */
 const FONT_PX = 13;
 const FONT_WEIGHT = 500;
 const LABEL_BASELINE = BAR_Y + BAR_H + FONT_PX;
 const LEGEND_H = LABEL_BASELINE + 4;
-/** How far the second row of labels sits below the first (a wrapped legend label's line pitch),
- *  and so how much taller the legend is when it uses that row. */
-const ROW_STEP = 16;
 /** The no-data swatch: BAR_GAP right of the bar, the bar's height (square), its label GAP right of
  *  it with its baseline centring the cap height on the bar. */
 const NO_DATA_GAP = 16;
@@ -41,6 +40,14 @@ const GAP = 6;
 const NO_DATA_BASELINE = BAR_Y + BAR_H / 2 + 0.35 * FONT_PX;
 /** The ring a marked segment takes (the state map's hover ring). */
 const MARK_COLOR = tokens.structural.text_heading;
+/** A marked segment's revealed bounds, live only: the crosshair's axis echo (coord-draw.ts
+ *  `addCoordAxisLabel`), a frosted pill with bold dark text, at the live labels' 12px. Each pill
+ *  sits on the label row, from just below the marked segment's 2px ring (BAR_Y + BAR_H + 2) to the
+ *  legend's foot, its text inset COORD_PILL_PAD_X each side. Two pills keep REVEAL_GAP apart. */
+const REVEAL_FONT_PX = 12;
+const REVEAL_WEIGHT = 700;
+const REVEAL_TOP = BAR_Y + BAR_H + 2;
+const REVEAL_GAP = 4;
 
 /** The no-data dash: short enough to read as dashed on a 12px box. A state map's no-data tile takes
  *  the same (marks/statemap.ts), so the swatch keys the tile. */
@@ -69,13 +76,21 @@ export interface ScaleLegendOpts {
 }
 
 type Anchor = "start" | "middle" | "end";
-/** A label under the bar: its text, anchored at `x` px from the legend's left, on the first row of
- *  labels (0) or the second (1). */
+/** A label under the bar: its text, anchored at `x` px from the legend's left. */
 interface BarLabel {
   text: string;
   anchor: Anchor;
   x: number;
-  row: 0 | 1;
+}
+/** A resting label, with the classes whose revealed bounds cover it (it hides while one is marked). */
+interface RestingLabel extends BarLabel {
+  hiddenBy: number[];
+}
+/** A revealed bound: its text in a pill `width` px wide whose left edge is `left` px from the legend's. */
+interface RevealPill {
+  text: string;
+  left: number;
+  width: number;
 }
 
 interface LegendModel {
@@ -83,7 +98,10 @@ interface LegendModel {
   segments: Array<{ x: number; fill: string; range: string; count: number }>;
   segW: number;
   /** The labels drawn under the bar, left to right (some boundaries may go unlabelled). */
-  labels: BarLabel[];
+  labels: RestingLabel[];
+  /** Each class's revealed bounds, lowest class first: its lower and upper boundary values, left
+   *  to right (one where the two read the same or a class is open). */
+  reveal: RevealPill[][];
   /** The no-data swatch's left edge and its label's, when there is one. */
   noData: { x: number; labelX: number; text: string } | null;
   width: number;
@@ -91,6 +109,7 @@ interface LegendModel {
 }
 
 const textW = (s: string): number => timelineTextWidth(s, FONT_PX, FONT_WEIGHT);
+const pillW = (s: string): number => Math.ceil(timelineTextWidth(s, REVEAL_FONT_PX, REVEAL_WEIGHT) + 2 * COORD_PILL_PAD_X);
 
 /** The fewest decimals, from `base` up to `base + MAX_EXTRA_DECIMALS`, at which every two different
  *  values shown read differently; the most when none does. */
@@ -112,22 +131,22 @@ function decimalsFor(values: number[], fmt: ScaleFormatter, base: number): numbe
  *  class holding one value) is labelled at the end only, and a one-class scale whose ends coincide
  *  has one label, centred.
  *
- *  Labels never overlap: the ends are placed first, then a diverging scale's midpoint when it is a
- *  break, then the other breaks left to right; one that would come within LABEL_GAP of a label
- *  already placed on its row is left out. End labels too wide to sit side by side put the high one
- *  just right of the low one, past the bar's end. Anything left of the legend's edge shifts the
- *  whole legend right. Under `maxWidth`, the whole legend (labels reaching past the bar's ends
- *  included) is fitted by narrowing the segments, down to SEG_FLOOR; a label still outside it is
- *  left out.
+ *  Labels never overlap, all on one row. The ends (or a one-class scale's one label) are always
+ *  drawn, at every width; end labels too wide to sit side by side put the high one just right of
+ *  the low one, past the bar's end. Then a diverging scale's midpoint when it is a break and clears
+ *  them, then the other breaks: under computed breaks the most that clear the labels already placed
+ *  and each other by LABEL_GAP (earliest right edge first, which leaves out the fewest), under an
+ *  explicit list each break left to right that clears the ones placed before it. Anything left of
+ *  the legend's edge shifts the whole legend right. Under `maxWidth`, the whole legend (labels
+ *  reaching past the bar's ends included) is fitted by narrowing the segments, down to SEG_FLOOR;
+ *  a break label still outside it is left out. The ends stay even then, so a legend whose two end
+ *  labels are wider side by side than `maxWidth` reaches past it.
  *
- *  All on one row first. When that leaves a label out, every other label (the second, fourth, ...
- *  left to right) moves to a second row ROW_STEP below, and the bar starts again at the width one
- *  row started at; that layout is used when it labels more boundaries than one row did, so the
- *  legend is one row taller only when the second row labels something one row could not. A label
- *  collides only with labels on its own row; where two rows still collide, the rule above leaves
- *  labels out row by row. Row-two labels sit at their boundaries as row-one labels do, with no
- *  tick: a tick would cross the row-one label it passes under, since staggering only helps where
- *  labels on neighbouring boundaries overlap.
+ *  Each class's bounds, revealed on screen while its segment is marked (`markScaleLegend`), are
+ *  pills on the label row: the lower bound at its boundary and the upper at its, placed as resting
+ *  labels are (ends flush, breaks centred); where the two would come within REVEAL_GAP they sit
+ *  side by side centred on the segment instead. Kept inside the legend. A resting label either pill
+ *  covers (1px slack, as the axis echo's `hideAxisLabelsUnder`) hides while the class is marked.
  *
  *  Every number is written at one precision: the base, plus up to three decimals until no two
  *  different numbers shown read the same. */
@@ -165,64 +184,54 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
   const noDataW = noDataText ? NO_DATA_GAP + BAR_H + GAP + textW(noDataText) : 0;
 
   // Place the labels on a bar of `segW` segments: ends, then the midpoint break, then the other
-  // breaks left to right. `pad` shifts everything right of a label reaching left of the bar. With
-  // `twoRows`, the second, fourth, ... candidate (left to right) goes on row 1.
-  type Placed = BarLabel & { l: number; r: number; p: number };
-  let twoRows = false;
+  // breaks. `pad` shifts everything right of a label reaching left of the bar.
+  type Placed = BarLabel & { l: number; r: number };
   const span = (c: Cand, anchor: Anchor, x: number): Placed => {
     const l = anchor === "start" ? x : anchor === "end" ? x - c.w : x - c.w / 2;
-    const row = twoRows && cands.indexOf(c) % 2 === 1 ? 1 : 0;
-    return { text: c.text, anchor, x, row, l, r: l + c.w, p: c.p };
+    return { text: c.text, anchor, x, l, r: l + c.w };
   };
   const loC = cands.find((c) => c.end === "lo");
   const hiC = cands.find((c) => c.end === "hi");
   const inner = cands.filter((c) => !c.end);
   const midIdx = scale.midpoint != null ? breaks.indexOf(scale.midpoint) : -1;
-  const order = midIdx >= 0 ? [...inner.filter((c) => c.p === midIdx + 1), ...inner.filter((c) => c.p !== midIdx + 1)] : inner;
+  const mid = midIdx >= 0 ? inner.find((c) => c.p === midIdx + 1) : undefined;
+  const rest = inner.filter((c) => c !== mid);
   const layout = (segW: number, keep: (q: Placed) => boolean = () => true): { placed: Placed[]; pad: number; width: number } => {
     const barW = segW * n;
     const placed: Placed[] = [];
-    const fits = (s: Placed): boolean =>
-      placed.every((q) => q.row !== s.row || s.r + LABEL_GAP <= q.l || q.r + LABEL_GAP <= s.l);
+    const fits = (s: { l: number; r: number }): boolean => placed.every((q) => s.r + LABEL_GAP <= q.l || q.r + LABEL_GAP <= s.l);
     const add = (s: Placed): void => { if (keep(s) && fits(s)) placed.push(s); };
-    if (single) add(span(single, "middle", barW / 2));
-    if (loC) add(span(loC, "start", 0));
+    // The ends (and a one-class scale's one label) are drawn whatever `keep` says.
+    if (single) placed.push(span(single, "middle", barW / 2));
+    if (loC) placed.push(span(loC, "start", 0));
     if (hiC) {
       const flush = span(hiC, "end", barW);
-      add(fits(flush) ? flush : span(hiC, "start", (loC ? loC.w : 0) + LABEL_GAP));
+      placed.push(fits(flush) ? flush : span(hiC, "start", (loC ? loC.w : 0) + LABEL_GAP));
     }
-    for (const c of order) add(span(c, "middle", c.p * segW));
-    // Left to right by boundary. On one row this is also left to right by extent (no two overlap).
-    placed.sort((a, b) => a.p - b.p);
+    if (mid) add(span(mid, "middle", mid.p * segW));
+    const others = rest.map((c) => span(c, "middle", c.p * segW));
+    // Earliest right edge first keeps the most labels that clear each other (interval scheduling):
+    // a wide break does not crowd out two narrow neighbours that fit side by side.
+    if (!explicit) others.sort((a, b) => a.r - b.r);
+    for (const s of others) add(s);
+    placed.sort((a, b) => a.l - b.l);
     const pad = Math.ceil(Math.max(0, -Math.min(0, ...placed.map((q) => q.l))));
     return { placed, pad, width: Math.ceil(Math.max(pad + barW + noDataW, ...placed.map((q) => pad + q.r))) };
   };
 
   // Fit `maxWidth`, labels reaching past the bar's ends included: narrow the segments while that
-  // narrows the legend (down to SEG_FLOOR), then leave out any label still outside it.
+  // narrows the legend (down to SEG_FLOOR), then leave out any break label still outside it.
   const max = opts.maxWidth;
-  let startW = Math.min(SEG_MAX, Math.max(SEG_MIN, Math.ceil(need)));
-  if (max != null) startW = Math.max(SEG_FLOOR, Math.min(startW, Math.floor((max - noDataW) / n)));
-  const fitRows = (rows2: boolean): { fit: ReturnType<typeof layout>; segW: number } => {
-    twoRows = rows2;
-    let segW = startW;
-    let fit = layout(segW);
-    while (max != null && fit.width > max && segW > SEG_FLOOR) {
-      const next = layout(segW - 1);
-      if (next.width >= fit.width) break;
-      segW -= 1;
-      fit = next;
-    }
-    if (max != null && fit.width > max) fit = layout(segW, (q) => q.l >= 0 && q.r <= max);
-    return { fit, segW };
-  };
-  // One row, then two when one leaves a label out and two label more.
-  let chosen = fitRows(false);
-  if (!single && chosen.fit.placed.length < cands.length) {
-    const two = fitRows(true);
-    if (two.fit.placed.length > chosen.fit.placed.length) chosen = two;
+  let segW = Math.min(SEG_MAX, Math.max(SEG_MIN, Math.ceil(need)));
+  if (max != null) segW = Math.max(SEG_FLOOR, Math.min(segW, Math.floor((max - noDataW) / n)));
+  let fit = layout(segW);
+  while (max != null && fit.width > max && segW > SEG_FLOOR) {
+    const next = layout(segW - 1);
+    if (next.width >= fit.width) break;
+    segW -= 1;
+    fit = next;
   }
-  const { fit, segW } = chosen;
+  if (max != null && fit.width > max) fit = layout(segW, (q) => q.l >= 0 && q.r <= max);
   const { placed, pad } = fit;
   const barW = segW * n;
 
@@ -235,12 +244,54 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
     return f(st.from) === f(st.to) ? f(st.from) : `${f(st.from)} to ${f(st.to)}`;
   };
   const segments = steps.map((st, i) => ({ x: pad + i * segW, fill: st.fill, range: rangeOf(i), count: st.count }));
-  const labels = placed.map(({ text, anchor, x, row }) => ({ text, anchor, x: pad + x, row }));
   const noData = noDataText
     ? { x: pad + barW + NO_DATA_GAP, labelX: pad + barW + NO_DATA_GAP + BAR_H + GAP, text: noDataText }
     : null;
-  const height = LEGEND_H + (labels.some((l) => l.row === 1) ? ROW_STEP : 0);
-  return { segments, segW, labels, noData, width: fit.width, height };
+  const width = fit.width;
+
+  // Each class's revealed bounds. Boundary k (0..n) is the low end, a break, or the high end; an
+  // explicit list's outer boundaries are open and have none.
+  type Bound = { text: string; anchor: Anchor; x: number; end: boolean };
+  const boundAt = (k: number): Bound | null => {
+    if (k === 0) return explicit ? null : { text: f(lo), anchor: "start", x: 0, end: true };
+    if (k === n) return explicit ? null : { text: f(hi), anchor: "end", x: barW, end: true };
+    return { text: f(breaks[k - 1]!), anchor: "middle", x: k * segW, end: false };
+  };
+  const pill = (b: Bound): RevealPill => {
+    const w = pillW(b.text);
+    return { text: b.text, width: w, left: pad + (b.anchor === "start" ? b.x : b.anchor === "end" ? b.x - w : b.x - w / 2) };
+  };
+  const reveal = steps.map((_, i): RevealPill[] => {
+    let pair: Bound[];
+    if (single) pair = [{ text: single.text, anchor: "middle", x: barW / 2, end: true }];
+    else {
+      const [a, b] = [boundAt(i), boundAt(i + 1)];
+      // Two bounds that read the same are shown once, at the end where one is an end.
+      if (a && b && a.text === b.text) pair = [b.end && !a.end ? b : a];
+      else pair = [a, b].filter((q): q is Bound => q != null);
+    }
+    const pills = pair.map(pill);
+    if (pills.length === 2 && pills[0]!.left + pills[0]!.width + REVEAL_GAP > pills[1]!.left) {
+      const [p, q] = pills as [RevealPill, RevealPill];
+      p.left = pad + (i + 0.5) * segW - (p.width + REVEAL_GAP + q.width) / 2;
+      q.left = p.left + p.width + REVEAL_GAP;
+    }
+    // Inside the legend, its left edge first.
+    const l = Math.min(...pills.map((q) => q.left));
+    const r = Math.max(...pills.map((q) => q.left + q.width));
+    const shift = r > width ? width - r : 0;
+    const dx = l + shift < 0 ? -l : shift;
+    for (const q of pills) q.left = Math.round((q.left + dx) * 100) / 100;
+    return pills;
+  });
+
+  // A resting label hides while a class whose pills it overlaps is marked.
+  const labels = placed.map(({ text, anchor, x, l, r }): RestingLabel => ({
+    text, anchor, x: pad + x,
+    hiddenBy: reveal.flatMap((pills, i) =>
+      pills.some((q) => Math.min(q.left + q.width + 1, pad + r) - Math.max(q.left - 1, pad + l) > 0) ? [i] : []),
+  }));
+  return { segments, segW, labels, reveal, noData, width, height: LEGEND_H };
 }
 
 /** The labels the legend draws under its bar, left to right, without the no-data label (see
@@ -319,11 +370,12 @@ export function scaleLegendHtml(scale: ColorScale, fmt: ScaleFormatter, opts: Sc
     focusable(el, nameOf(seg.range, seg.count, noun));
     block.appendChild(el);
   });
-  for (const { text, anchor, x, row } of model.labels) {
+  for (const { text, anchor, x, hiddenBy } of model.labels) {
     const t = doc.createElement("span");
     t.dataset.scaleLabel = "";
+    if (hiddenBy.length) t.dataset.revealHides = hiddenBy.join(" ");
     t.textContent = text;
-    Object.assign(t.style, { position: "absolute", top: `${BAR_Y + BAR_H + 3 + row * ROW_STEP}px`, whiteSpace: "nowrap" });
+    Object.assign(t.style, { position: "absolute", top: `${BAR_Y + BAR_H + 3}px`, whiteSpace: "nowrap" });
     if (anchor === "end") t.style.right = `${model.width - x}px`;
     else t.style.left = `${x}px`;
     if (anchor === "middle") t.style.transform = "translateX(-50%)";
@@ -348,13 +400,40 @@ export function scaleLegendHtml(scale: ColorScale, fmt: ScaleFormatter, opts: Sc
     });
     block.appendChild(t);
   }
+  // Each class's bounds, shown while its segment is marked: not labels (no data-scale-label), out of
+  // the accessibility tree (the segment's name already says its range), and never in the pointer's way.
+  model.reveal.forEach((pills, i) => {
+    for (const p of pills) {
+      const el = doc.createElement("span");
+      el.dataset.scaleReveal = String(i);
+      el.setAttribute("aria-hidden", "true");
+      el.textContent = p.text;
+      Object.assign(el.style, {
+        display: "none", position: "absolute", left: `${p.left}px`, top: `${REVEAL_TOP}px`, width: `${p.width}px`,
+        height: `${LEGEND_H - REVEAL_TOP}px`, lineHeight: `${LEGEND_H - REVEAL_TOP - 2}px`, boxSizing: "border-box",
+        textAlign: "center", whiteSpace: "nowrap", pointerEvents: "none",
+        fontSize: `${REVEAL_FONT_PX}px`, fontWeight: String(REVEAL_WEIGHT), color: COORD_LABEL_DARK,
+        background: "rgba(255, 255, 255, 0.82)", border: "1px solid rgba(200, 205, 215, 0.7)", borderRadius: "3px",
+      });
+      block.appendChild(el);
+    }
+  });
   legend.appendChild(block);
   return legend;
 }
 
 /** Ring one item of a live legend: class `cls`'s segment, the no-data swatch (`"nodata"`), or none
- *  (`null`). The ringed item has `is-marked`; every other loses it. */
+ *  (`null`). The ringed item has `is-marked`; every other loses it. A ringed segment's two bounds
+ *  show (see `legendModel`), and the resting labels they cover hide; the no-data swatch has none.
+ *  `null` restores the resting labels. */
 export function markScaleLegend(legend: HTMLElement, cls: number | "nodata" | null): void {
+  const key = typeof cls === "number" ? String(cls) : null;
+  for (const el of legend.querySelectorAll<HTMLElement>("[data-scale-reveal]")) {
+    el.style.display = key != null && el.dataset.scaleReveal === key ? "" : "none";
+  }
+  for (const el of legend.querySelectorAll<HTMLElement>("[data-reveal-hides]")) {
+    el.style.visibility = key != null && el.dataset.revealHides!.split(" ").includes(key) ? "hidden" : "";
+  }
   const items = legend.querySelectorAll<HTMLElement>("[data-scale-swatch], [data-scale-nodata]");
   for (const el of items) {
     const on = cls === "nodata" ? el.dataset.scaleNodata != null : cls != null && el.dataset.class === String(cls);
@@ -395,7 +474,7 @@ export function scaleLegendSvg(scale: ColorScale, fmt: ScaleFormatter, opts: Sca
       "data-scale-swatch": "", "data-class": i, x: seg.x, y: BAR_Y, width: model.segW, height: BAR_H, fill: seg.fill,
     }));
   });
-  for (const { text: str, anchor, x, row } of model.labels) root.appendChild(text(x, LABEL_BASELINE + row * ROW_STEP, str, anchor));
+  for (const { text: str, anchor, x } of model.labels) root.appendChild(text(x, LABEL_BASELINE, str, anchor));
   if (model.noData) {
     const g = svgEl(doc, "g", { "data-scale-nodata": "", transform: `translate(${model.noData.x},${BAR_Y})` });
     g.appendChild(noDataRect(doc, scale));

@@ -75,6 +75,126 @@ describe("statemap legend: one stepped bar", () => {
   });
 });
 
+describe("statemap legend: hover reveals a segment's bounds", () => {
+  // Long labels ("$341,000,000,000"), so a narrow card drops some.
+  const TAX_ROWS = US_STATES.map((s, i) => ({ state: s.name, tax: s.abbr === "WY" ? "" : String((5 + ((i * 7919) % 51) * 7) * 1_000_000_000) })) as unknown as TidyRow[];
+  const TAX: ChartSpec = {
+    chartType: "statemap", title: "Individual income tax, by state", data: "inline",
+    value_prefix: "$", thousands_separator: true, color_scale: { hue: "violet", classes: 6 },
+    map: { columns: { state: "state", value: "tax" } },
+  } as unknown as ChartSpec;
+  const mountTax = (width: number): HTMLElement => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    mountChart(host, { spec: TAX, rows: TAX_ROWS, width });
+    return host;
+  };
+  const shownPills = (host: HTMLElement): string[] =>
+    [...host.querySelectorAll<HTMLElement>(".figure-legend-slot [data-scale-reveal]")].filter((p) => p.style.display !== "none").map((p) => p.textContent ?? "");
+  const resting = (host: HTMLElement): string[] =>
+    [...host.querySelectorAll<HTMLElement>(".figure-legend-slot [data-scale-label]")].filter((n) => n.style.visibility !== "hidden").map((n) => n.textContent ?? "");
+  const allLabels = (host: HTMLElement): string[] =>
+    [...host.querySelectorAll<HTMLElement>(".figure-legend-slot [data-scale-label]")].map((n) => n.textContent ?? "");
+  const boundsOf = (k: number): string[] => {
+    const m = statemapModel(TAX, TAX_ROWS);
+    const f = (v: number): string => `$${v.toLocaleString("en-US")}`;
+    const b = [m.scale.steps[0]!.from, ...m.scale.breaks, m.scale.steps.at(-1)!.to].map(f);
+    return [b[k]!, b[k + 1]!];
+  };
+
+  it("pointing at or focusing a segment shows its two bounds, even one the narrow legend dropped; leaving restores", () => {
+    const host = mountTax(400);
+    const rest = allLabels(host);
+    // The narrow legend drops break labels but keeps both ends.
+    expect(rest.filter((l) => l !== "No data").length).toBeLessThan(7);
+    expect(rest[0]).toBe(boundsOf(0)[0]);
+    let revealedDropped = false;
+    for (let k = 0; k < 6; k++) {
+      enter(segment(host, k));
+      expect(shownPills(host), `${k}`).toEqual(boundsOf(k));
+      if (boundsOf(k).some((b) => !rest.includes(b))) revealedDropped = true;
+      // A resting label that reads as a shown bound is covered by it, so hidden.
+      for (const b of boundsOf(k)) expect(resting(host)).not.toContain(b);
+      leave(segment(host, k));
+      expect(shownPills(host)).toEqual([]);
+      expect(resting(host)).toEqual(rest);
+    }
+    expect(revealedDropped).toBe(true);
+    segment(host, 3).dispatchEvent(new FocusEvent("focus"));
+    expect(shownPills(host)).toEqual(boundsOf(3));
+    segment(host, 3).dispatchEvent(new FocusEvent("blur"));
+    expect(shownPills(host)).toEqual([]);
+  });
+
+  it("pointing at a state shows its segment's bounds; a no-data state shows none", () => {
+    const host = mountTax(400);
+    const model = statemapModel(TAX, TAX_ROWS);
+    for (const abbr of ["CA", "TX", "VT"]) {
+      const s = model.states.find((x) => x.abbr === abbr)!;
+      const g = svgOf(host).querySelector(`g[data-state="${abbr}"]`)!;
+      enter(g);
+      expect(shownPills(host)).toEqual(boundsOf(model.scale.classOf(s.value!)));
+      leave(g);
+      expect(shownPills(host)).toEqual([]);
+    }
+    const wy = svgOf(host).querySelector('g[data-state="WY"]')!;
+    enter(wy);
+    expect(marked(host)).toEqual(["nodata"]);
+    expect(shownPills(host)).toEqual([]);
+    expect(resting(host)).toEqual(allLabels(host));
+  });
+
+  it("focusing a state from the keyboard shows its segment's bounds too", () => {
+    const host = mountTax(400);
+    const model = statemapModel(TAX, TAX_ROWS);
+    const ca = model.states.find((x) => x.abbr === "CA")!;
+    const g = svgOf(host).querySelector<SVGGElement>('g[data-state="CA"]')!;
+    g.dispatchEvent(new FocusEvent("focus"));
+    expect(shownPills(host)).toEqual(boundsOf(model.scale.classOf(ca.value!)));
+    g.dispatchEvent(new FocusEvent("blur"));
+    expect(shownPills(host)).toEqual([]);
+  });
+
+  it("keeps both end labels on a card too narrow for them side by side, reaching past it", () => {
+    const host = mountTax(200);
+    const labels = allLabels(host).filter((l) => l !== "No data");
+    const m = statemapModel(TAX, TAX_ROWS);
+    const f = (v: number): string => "$" + v.toLocaleString("en-US");
+    expect(labels).toEqual([f(m.scale.steps[0]!.from), f(m.scale.steps.at(-1)!.to)]);
+    const block = host.querySelector<HTMLElement>(".figure-legend-slot .tbl-scale-legend-bar")!;
+    expect(Number.parseFloat(block.style.width)).toBeGreaterThan(200);
+  });
+
+  it("the segments' screen-reader names are unchanged by the reveal", () => {
+    const host = mountTax(400);
+    const names = (): string[] => [...host.querySelectorAll(".figure-legend-slot [role=img]")].map((e) => e.getAttribute("aria-label")!);
+    const before = names();
+    expect(before[0]).toMatch(/^\$[\d,]+ to \$[\d,]+: \d+ states?$/);
+    enter(segment(host, 2));
+    expect(names()).toEqual(before);
+    expect(host.querySelectorAll(".figure-legend-slot [data-scale-reveal]:not([aria-hidden=true])")).toHaveLength(0);
+  });
+
+  it("the PNG shows the resting labels, as the live legend at the frame's inner width, with no reveal even mid-hover", () => {
+    for (const frameW of [480, 640, 1000]) {
+      const host = mountTax(frameW - 80);
+      enter(segment(host, 1));
+      const out = buildExportSvg(TAX, TAX_ROWS, { frame: { width: frameW, height: 800 } });
+      const g = out.querySelector<SVGGElement>("g.tbl-scale-legend")!;
+      expect(g.querySelector("[data-scale-reveal]")).toBeNull();
+      expect([...g.querySelectorAll("text")].map((n) => n.textContent), `${frameW}`).toEqual(allLabels(host));
+      document.body.replaceChildren();
+    }
+    // The default frame, sized from the legend's width: still the same resting labels as live at its inner width.
+    const out = buildExportSvg(TAX, TAX_ROWS);
+    const frameW = Number(out.getAttribute("width"));
+    const g = out.querySelector<SVGGElement>("g.tbl-scale-legend")!;
+    expect(Number(g.getAttribute("data-width"))).toBeLessThanOrEqual(frameW - 80);
+    const host = mountTax(frameW - 80);
+    expect([...g.querySelectorAll("text")].map((n) => n.textContent)).toEqual(allLabels(host));
+  });
+});
+
 describe("statemap legend: linked hover", () => {
   it("pointing at segment k gives exactly class k's states the highlight and dims every other; leaving restores", () => {
     const host = mount(MAP);

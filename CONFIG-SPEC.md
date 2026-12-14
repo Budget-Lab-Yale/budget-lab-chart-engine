@@ -549,17 +549,21 @@ type, `color_scale` and a menu option's `patch.color_scale` are validation error
   break values only, since its lowest and highest classes are open. The end labels sit flush with
   the bar's ends and each break's label is centred on its break. A break that would read the same
   as an end (a top class holding one value) is labelled at the end only, and a single class whose
-  values are all equal has one label, its value. No two labels on a row come within 8px of each
-  other: a segment is as wide as its labels need, from 40px to 120px, and narrower (down to 12px)
-  where the legend has less room, labels reaching past the bar's ends included. Where one row would
-  leave a label out and two rows label more boundaries, every other labelled boundary's label (the
-  second, fourth, and so on of the boundaries that carry a label, counted from the left whether or
-  not the ones between are shown) moves to a second row 16px below the first, still at its boundary, and the
-  legend is one row taller, on screen and in the PNG export; labels that fit on one row stay on
-  one. Where the labels still do not fit, the two ends come first, then a diverging scale's
-  midpoint when it is a break, then as many other breaks as fit on their rows, left to right; end
-  labels too long to sit side by side under the bar run on past its right end, and a label that
-  would still reach past the legend's width is left out. Where two
+  values are all equal has one label, its value. Labels sit on one row and never come within 8px
+  of each other: a segment is as wide as its labels need, from 40px to 120px, and narrower (down to
+  12px) where the legend has less room, labels reaching past the bar's ends included. The two end
+  labels are always shown, at every width, on screen and in the PNG export; end labels too long to
+  sit side by side under the bar run on past its right end. A break's label is left out only where
+  it would come within 8px of an end or of another label: a diverging scale's midpoint, when it is
+  a break, is kept before the other breaks; under `quantile` or `equal` breaks the legend then shows
+  the most other breaks that fit (a wide label is left out rather than two narrow neighbours), and
+  under a list of breaks each break that fits, left to right. A break label that would reach past
+  the legend's width is left out, so the legend is no wider than the width it has unless its two
+  end labels side by side are wider. On screen, pointing at or focusing a segment shows that
+  class's lower and upper bound under the bar, in bold dark type on a pale pill, even where the
+  legend left one out (a list of breaks' lowest and highest classes have
+  one bound each; the no-data swatch has none). A label the pills would cover hides until the
+  pointer or focus leaves; the PNG export shows the labels at rest. Where two
   different numbers in the legend would read the same, it shows up to three more decimal places
   (under `axis_units` or `axis_decimals`, as many as they need) until they differ. A no-data swatch, when the legend has one, sits on the bar's row after it, as
   tall as the bar and top-aligned with it, in the no-data style with a dashed outline, its label
@@ -1643,7 +1647,7 @@ a state, pointing there points at the state. The same on screen and in the PNG e
 selector (a `year` selector with `column: year`), those are the rows its active option keeps, so
 each year has its own breaks and its own legend. The legend sits above the map: the stepped bar
 of the [Colour scale](#colour-scale-color_scale) legend, no wider than the card (in the PNG export,
-the frame's inner width) unless the card is too narrow even for 12px segments plus the `No data` swatch, with a dashed `No data` swatch on its row when some state has no value;
+the frame's inner width) unless the card is too narrow even for 12px segments plus the `No data` swatch, or for the two end labels side by side, with a dashed `No data` swatch on its row when some state has no value;
 the swatch and the no-data tiles share one dash. Its numbers
 take `value_prefix` and `value_suffix`, group thousands under `thousands_separator`, and show
 `axis_decimals` places, else `value_format.decimals` (default 0), with more only where two numbers
@@ -1672,7 +1676,9 @@ segment is a stop in the Tab order), highlights the states in that class and dim
 state, on either layout (on the outline, a state's abbreviation, offshore label and leader dim with
 it; `map.labels` callouts never dim); the `No data` swatch does the same for the states with no
 value. Pointing at or focusing a state rings its segment, or the `No data` swatch for a state with
-no value. Leaving restores the map and the legend. Each segment's screen-reader label is its range
+no value. A pointed or focused segment, and the segment a pointed or focused state rings, shows its
+two bounds under the bar, as the [Colour scale](#colour-scale-color_scale) legend describes, even
+where the legend left one out. Leaving restores the map and the legend. Each segment's screen-reader label is its range
 and how many states fall in it (`701,400 to 1,703,400: 12 states`; with a list of breaks, the
 outer classes read `Under 10` and `20 and over`; under `quantile` or `equal` breaks, a class
 holding one value reads as that value),
