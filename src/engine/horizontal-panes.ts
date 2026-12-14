@@ -18,6 +18,7 @@ import { horizontalLeftGutter, FACETED_CAT_LABEL_PX, SECTION_LABEL_INDENT } from
 import { drawnRowOrder } from "./pane";
 import { normalizeSpec } from "./util";
 import { annotationValueGrouping } from "./scales";
+import { annotationXValue } from "./number-words";
 import { SHARED_LABELLESS_MARGIN_LEFT, TBL } from "./theme";
 import { resolveAccentColor, resolveColor } from "./palette";
 import { xMarkerLabel, type InternalXMarker } from "../spec/annotations";
@@ -266,7 +267,7 @@ export function fallbackSpec(
       } else if (m.label) {
         // Substituted here, before the title joins it; a `{value}` in the title stays as written (the
         // word joiner keeps the render's own substitution off it, and draws nothing).
-        out.label = `${titleOf(v).replaceAll("{value}", "{\u2060value}")}: ${xMarkerLabel(m, annotationValueGrouping(spec, "x"))}`;
+        out.label = `${titleOf(v).replaceAll("{value}", "{\u2060value}")}: ${xMarkerLabel(m, annotationValueGrouping(spec, "x"), annotationXValue(spec))}`;
       }
       return out;
     });

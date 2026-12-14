@@ -14,6 +14,7 @@ import { clampSpanToPinnedX, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks } from "../spec/rug";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import { annotationValueGrouping } from "./scales";
+import { annotationXValue } from "./number-words";
 import { overlayDashed, overlayKind, overlayPerSeries } from "../spec/overlays";
 import { overlayLineColor } from "./overlays";
 import { BAND_FILL_OPACITY, SHADE_FILL_OPACITY, rugBlockColor } from "./annotation-paint";
@@ -258,7 +259,7 @@ export function buildAnnotationLegendItems(
       rows.push(ruleRow(m, m.legend_group, undefined, true));
       return;
     }
-    if (wantsRow(m)) rows.push(ruleRow(m, xMarkerLabel(m, annotationValueGrouping(spec, "x")), undefined, true));
+    if (wantsRow(m)) rows.push(ruleRow(m, xMarkerLabel(m, annotationValueGrouping(spec, "x"), annotationXValue(spec)), undefined, true));
   });
   // On a horizontal bar / stack / dumbbell a yAxis marker sits on the categorical y scale and draws
   // nothing (Ruling 78: validation rejects it, renderPane does not fold it), so it keys no row either

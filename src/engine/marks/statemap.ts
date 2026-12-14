@@ -247,17 +247,36 @@ export function statemapModel(spec: ChartSpec, rows: TidyRow[]): StatemapModel {
     };
   }).sort(layout === "outline" ? byName : (a, b) => a.row - b.row || a.col - b.col);
 
+  const legendFormat: ScaleFormatter = axisFmt
+    ? (v, d) => formatValue(axisFmt.scale(v), affixes, d, group || axisFmt.group)
+    : (v, d) => formatValue(v, affixes, d, group);
+  const baseDecimals = spec.axis_decimals ?? spec.value_format?.decimals ?? 0;
   return {
     layout,
     states,
     labels: statemapLabels(spec.map?.labels ?? [], states, hoverFmt),
     scale,
     hasNoData: states.some((s) => s.noData),
-    legendFormat: axisFmt
-      ? (v, d) => formatValue(axisFmt.scale(v), affixes, d, group || axisFmt.group)
-      : (v, d) => formatValue(v, affixes, d, group),
-    legendDecimals: spec.axis_decimals ?? spec.value_format?.decimals ?? 0,
+    legendFormat,
+    legendDecimals: axisFmt ? distinctLegendDecimals(scale, legendFormat, baseDecimals) : baseDecimals,
   };
+}
+
+/** The fewest decimals, from `base`, at which every two different numbers the legend shows (its
+ *  breaks, and both ends unless the breaks are the spec's own list, as scale-legend.ts labels them)
+ *  read differently. Under `axis_units` the numbers can be far smaller than the data (1 and 2 under
+ *  `trillion`), past the three decimals scale-legend.ts adds on its own, so the base is raised to
+ *  what the scaled numbers need. Where the base already tells them apart it is returned unchanged,
+ *  and scale-legend.ts picks the same precision it would have. */
+function distinctLegendDecimals(scale: ColorScale, fmt: ScaleFormatter, base: number): number {
+  const n = scale.steps.length;
+  if (n === 0) return base;
+  const values = scale.explicitBreaks ? [...scale.breaks] : [scale.steps[0]!.from, ...scale.breaks, scale.steps[n - 1]!.to];
+  const shown = [...new Set(values)].sort((a, b) => a - b);
+  for (let d = base; d <= 100; d++) {
+    if (shown.every((v, i) => i === 0 || fmt(v, d) !== fmt(shown[i - 1]!, d))) return d;
+  }
+  return base;
 }
 
 /** The tile map's height at `width`, with no `map.labels`: the grid's, scaled down with it below its

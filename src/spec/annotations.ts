@@ -74,11 +74,13 @@ export type GroupDigits = (fixed: string) => string;
  * stays as written). Callers pass it only where x is the value axis (a horizontal bar, stack or
  * dumbbell), so a value line never reads `2500` beside `2,500` ticks.
  */
-export function xMarkerLabel(m: XAxisMarker, group?: GroupDigits): string {
+export function xMarkerLabel(m: XAxisMarker, group?: GroupDigits, axisValue?: (x: number) => string): string {
   if (!m.label) return "";
   const xNum = Number(m.x);
   const fmt = m.value_format != null && Number.isFinite(xNum) ? m.value_format : undefined;
-  const raw = group ? () => group(String(m.x)) : () => String(m.x);
+  // `axisValue` (engine number-words.ts annotationXValue, under `axis_units`): a numeric x in the
+  // value axis's unit, in place of the raw string.
+  const raw = axisValue && Number.isFinite(xNum) ? () => axisValue(xNum) : group ? () => group(String(m.x)) : () => String(m.x);
   return substituteValueToken(m.label, xNum, fmt, raw, group);
 }
 

@@ -42,7 +42,7 @@ import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, b
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
-import { valueAxisFormat } from "./number-words";
+import { annotationXValue, valueAxisFormat } from "./number-words";
 import type { ChartSpec, PointCallout, ValueAffixes, XAxisMarker } from "../spec/types";
 import type { RenderHooks, TickLabelHookCtx } from "../spec/hooks";
 import type { XOpts } from "./x-adapter";
@@ -479,7 +479,7 @@ export function assemblePlot({
   const yAxisAnn = ann.yAxis.map((m) =>
     m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt, groupY) } : m,
   );
-  const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX) } : m));
+  const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX, annotationXValue(spec)) } : m));
   const pointsAnn = (points ?? ann.points).map((p: ResolvedPointCallout) => {
     const value =
       Number.isFinite(p.y as number) && p.label.includes("{value}")

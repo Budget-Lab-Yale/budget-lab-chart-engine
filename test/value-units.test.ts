@@ -206,6 +206,29 @@ describe("axis_units: the value axis's scale", () => {
     expect(waterfallPills({ data_units: "trillion", axis_units: "billion" })).toContain("+$0.21 trillion");
   });
 
+  it("a waterfall's pills keep the data's precision while its labels count theirs in the axis unit", () => {
+    const s = spec({ ...WATERFALL, valueLabels: { show: true }, data_units: "trillion", axis_units: "billion" });
+    // Labels: 0 decimals in billions.
+    expect(live(s, BRIDGE)).toEqual(expect.arrayContaining(["$4,700", "$4,910"]));
+    // Pills: 2 decimals, as the data (4.70, 0.21) needs.
+    expect(waterfallPills({ valueLabels: { show: true }, data_units: "trillion", axis_units: "billion" }))
+      .toEqual(expect.arrayContaining(["$4.70 trillion", "+$0.21 trillion"]));
+  });
+
+  it("an xAxis label's {value} on a horizontal bar prints its x in the unit; a value_format keeps its own", () => {
+    const r = rows([{ cat: "A", value: "2500000" }, { cat: "B", value: "7400000" }]);
+    const base = { chartType: "bar", xAxisType: "categorical", orientation: "horizontal", columns: { x: "cat", value: "value" }, value_prefix: "$" };
+    const s = spec({ ...base, axis_units: "thousand", annotations: { xAxis: [{ x: 2500000, label: "Cap {value}" }, { x: 5000000, label: "At {value}", value_format: { decimals: 0 } }] } });
+    for (const t of [live(s, r), png(s, r)]) {
+      expect(t).toContain("Cap 2,500");
+      expect(t).toContain("At 5000000");
+    }
+    expect(live(spec({ ...base, annotations: s.annotations }), r)).toContain("Cap 2500000");
+    const keyed = spec({ ...base, axis_units: "thousand", annotations: { xAxis: [{ x: 2550000, label: "Cap {value}", legend: true }] } });
+    const { legendItems } = renderChart(keyed, r, { width: 640, height: 400, document });
+    expect(legendItems?.map((i) => i.label)).toContain("Cap 2,550");
+  });
+
   it("stacked segment and net labels", () => {
     const s = spec({
       chartType: "stacked", xAxisType: "categorical", value_prefix: "$", series_order: ["Up", "Down"],
@@ -324,6 +347,17 @@ describe("statemap", () => {
   it("legend format under axis_units: $37.2 for 37230000000 at one decimal", () => {
     const model = statemapModel({ ...MAP, axis_units: "billion", axis_decimals: 1 } as ChartSpec, TAX);
     expect(model.legendFormat(37230000000, model.legendDecimals)).toBe("$37.2");
+  });
+
+  it("legend numbers stay distinct however small the unit makes them (1 and 2 under trillion)", () => {
+    const small = rows(US_STATES.map((s, i) => ({ state: s.name, tax: String(1 + (i % 2)) })));
+    const s = { ...MAP, axis_units: "trillion" } as ChartSpec;
+    const host = document.createElement("div");
+    document.body.append(host);
+    mountChart(host, { spec: s, rows: small, width: 720 });
+    const labels = [...host.querySelectorAll(".figure-legend-slot [data-scale-label]")].map((e) => e.textContent);
+    expect(labels).toEqual(["$0.000000000001", "$0.000000000002"]);
+    expect([...buildExportSvg(s, small).querySelectorAll("g.tbl-scale-legend > text")].map((t) => t.textContent)).toEqual(labels);
   });
 
   it("axis_decimals wins over value_format.decimals", () => {

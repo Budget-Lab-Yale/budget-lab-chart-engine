@@ -8,6 +8,8 @@
 // (scales.ts makeTickFormatter, the value labels, a statemap's legend) take from the spec.
 import type { ChartSpec, TooltipUnit, ValueAffixes, ValueUnit } from "../spec/types";
 import { groupThousands } from "./scales";
+import { fractionDigitsNeeded } from "./value-decimals";
+import { valueAxisIsX } from "../spec/dumbbell-orientation";
 
 /** Each count unit's power of ten. */
 const UNIT_EXP: Readonly<Record<ValueUnit, number>> = { thousand: 3, million: 6, billion: 9, trillion: 12 };
@@ -42,6 +44,20 @@ export function valueAxisFormat(spec: ChartSpec): ValueAxisFormat | undefined {
     scale: axis == null ? (v) => v : (v) => rescale(v, data, axis),
     minDecimals: spec.axis_decimals ?? 0,
     group: axis != null,
+  };
+}
+
+/** Under `axis_units`, how an `xAxis` marker's `{value}` prints its numeric `x` where it has no
+ *  `value_format`, on a chart whose value axis is x (a horizontal bar, stack or dumbbell): in the
+ *  axis's unit, at the decimals it needs, grouped (`2500000` under `thousand` reads `2,500`), with no
+ *  affixes, as the raw `x` it replaces has none. Undefined elsewhere (the raw `x` as written). */
+export function annotationXValue(spec: ChartSpec): ((x: number) => string) | undefined {
+  const axis = spec.axis_units;
+  if (axis == null || !valueAxisIsX(spec)) return undefined;
+  const data = spec.data_units;
+  return (x) => {
+    const v = rescale(x, data, axis);
+    return groupThousands(v.toFixed(fractionDigitsNeeded([v])));
   };
 }
 
