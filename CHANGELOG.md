@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+## [1.23.0] - 2026-12-15
+
 ### Added
 - `stub_depth` and `stub_role` on a table: a depth column (and an optional `heading` / `memo` role
   column) turns the stub into a row tree drawn in data order, with no group headings. A heading row
