@@ -515,23 +515,23 @@ describe("where point callouts are not drawn", () => {
   };
   const withCallout = (s: Record<string, unknown>, k: Record<string, unknown>) => ({ title: "t", xAxisType: "categorical", ...s, annotations: { points: [{ x: "B", y: 20, label: "Callout", ...k }] } });
 
-  it("a horizontal bar, stacked or dumbbell (horizontal panes included) and grouped bars in either orientation draw none, however placed", () => {
+  it("a horizontal bar, stacked or dumbbell (horizontal panes included) and horizontal grouped bars draw none, however placed", () => {
     const none: Array<[string, Record<string, unknown>, TidyRow[], boolean?]> = [
       ["horizontal bar", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v" } }, one],
       ["horizontal stacked", { chartType: "stacked", orientation: "horizontal", columns: { x: "c", value: "v", series: "s" } }, cat],
       ["dumbbell (horizontal by default)", { chartType: "dumbbell", columns: { category: "c", value: "v", series: "s" } }, cat],
       ["horizontal panes", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v", facet: "f" } }, cat, true],
-      ["grouped bars", { chartType: "bar", columns: { x: "c", value: "v", series: "s" } }, cat],
       ["horizontal grouped bars", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v", series: "s" } }, cat],
     ];
     for (const [name, s, rows, fig] of none) {
       for (const k of kinds) expect(drawn(withCallout(s, k), rows, fig), `${name} ${JSON.stringify(k)}`).toEqual([0, 0]);
     }
-    // Control: the vertical forms draw it.
+    // Control: the vertical forms draw it, grouped bars included (centred on the group without `series`).
     for (const [name, s, rows] of [
       ["bar", { chartType: "bar", columns: { x: "c", value: "v" } }, one],
       ["stacked", { chartType: "stacked", columns: { x: "c", value: "v", series: "s" } }, cat],
       ["vertical dumbbell", { chartType: "dumbbell", orientation: "vertical", columns: { category: "c", value: "v", series: "s" } }, cat],
+      ["grouped bars", { chartType: "bar", columns: { x: "c", value: "v", series: "s" } }, cat],
     ] as Array<[string, Record<string, unknown>, TidyRow[]]>) {
       for (const k of kinds) expect(drawn(withCallout(s, k), rows), `${name} ${JSON.stringify(k)}`).toEqual([1, 1]);
     }

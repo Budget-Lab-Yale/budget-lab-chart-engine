@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+### Added
+- Callouts on vertical grouped bars. A callout's `x` names the group (the `fx` facet). With
+  `series` and no `dx`, `dy` or `position`, it is laid out against that series' bar as on a
+  single-series bar: centred on it, 6px beyond its end, away from the baseline, and the value axis
+  grows to hold it. Without `series` it centres on the whole group at its `y`. They drew nothing.
+  No published figure changes: no archived grouped bar chart carries a callout.
+
 ## [1.23.0] - 2026-12-15
 
 ### Added

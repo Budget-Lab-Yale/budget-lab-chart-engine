@@ -1292,12 +1292,15 @@ function assemblePaneResult(
   // step at a time until every block sits inside the plot frame (barCalloutDomain): never over the
   // title, legend or logo above the svg, nor the category labels under the frame. Only the axis ends
   // the engine chose move: not one pinned by `yAxisPolicy`, nor a shared small-multiples pane's
-  // (`opts.yDomain`), whose figure builds the shared domain from probe panes that grow here. Grouped
-  // bars draw no callouts and a waterfall keeps its own placement. A callout with its own `dx`,
+  // (`opts.yDomain`), whose figure builds the shared domain from probe panes that grow here. On
+  // vertical grouped bars each series' bar is its own slot: the group band (`fx`) split evenly by
+  // series, as marks/bar.ts draws it, and a callout takes part only with a `series`, which names
+  // its bar. A waterfall keeps its own placement. A callout with its own `dx`,
   // `dy` or `position` is placed as written and takes no part. A `{value}` token is measured as written.
   const barSpotFor = new Map<number, BarCalloutSpot & { wrapPx: number }>();
+  const groupedBars = chartType === "bar" && seriesNames.length > 1;
   if (
-    (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) &&
+    (chartType === "stacked" || chartType === "bar") &&
     !valueAxisIsX(spec) &&
     spec.xAxisType === "categorical" &&
     opts.width != null &&
@@ -1328,25 +1331,40 @@ function assemblePaneResult(
         }) as { apply: (v: unknown) => number; bandwidth?: number; step?: number })
       : null;
     const fs = TBL.size.annotation;
+    const groupBw = band?.bandwidth ?? 0;
+    // Grouped bars: the series band inside each group, padding 0 (marks/bar.ts innerBandOpts).
+    const inner = band && groupedBars
+      ? (Plot.scale({ x: { type: "band", domain: seriesNames, padding: 0, range: [0, groupBw] } }) as { apply: (v: unknown) => number; bandwidth?: number })
+      : null;
+    // One bar's left edge (px): its category's band, plus its series' slot on grouped bars.
+    const barX0 = (cat: string, series: string | undefined): number => {
+      if (!band) return NaN;
+      if (!inner) return band.apply(cat);
+      return series == null ? NaN : band.apply(cat) + inner.apply(series);
+    };
     const entries = band
       ? resolvedPoints.flatMap((p, i) => {
           if (p.dx != null || p.dy != null || p.position != null || p.x == null || !Number.isFinite(p.y as number)) return [];
           const cat = xOpts.markerToX({ x: p.x });
-          const x0 = typeof cat === "string" ? band.apply(cat) : NaN;
+          const x0 = typeof cat === "string" ? barX0(cat, p.series) : NaN;
           return Number.isFinite(x0) ? [{ i, x0 }] : [];
         })
       : [];
     if (band && entries.length) {
-      const bw = band.bandwidth ?? 0;
-      const step = band.step ?? bw / (1 - VBAND_PADDING_INNER);
+      const bw = inner ? (inner.bandwidth ?? 0) : groupBw;
+      const step = inner ? bw : (band.step ?? bw / (1 - VBAND_PADDING_INNER));
       const autoWrap = Math.max(BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES * step);
       // Each category's bar as drawn: [min(0, v), max(0, v)], or a stack's [negative sum, positive sum]
       // ([0, 100] on a normalized stack).
+      // Grouped bars key each bar by category and series.
       const ext = new Map<string, [number, number]>();
+      const slotOf = new Map<string, [string, string | undefined]>();
       for (const r of dataInScope) {
-        const c = r._xc;
+        const c0 = r._xc;
         const v = r._y;
-        if (c == null || v == null || !Number.isFinite(v)) continue;
+        if (c0 == null || v == null || !Number.isFinite(v)) continue;
+        const c = inner ? `${c0}\u0000${r.series}` : c0;
+        slotOf.set(c, [c0, r.series]);
         const e = ext.get(c) ?? [0, 0];
         if (chartType === "stacked") {
           if (spec.barStack?.normalize === true) e[1] = 100;
@@ -1360,7 +1378,8 @@ function assemblePaneResult(
       }
       const bars: BarSlot[] = [];
       for (const [c, [lo, hi]] of ext) {
-        const x0 = band.apply(c);
+        const [cat, series] = slotOf.get(c)!;
+        const x0 = barX0(cat, series);
         if (Number.isFinite(x0)) bars.push({ x0, x1: x0 + bw, lo, hi });
       }
       // A stack's net total printed above it (stacked.ts, `netDisplay` resolving to text, outside a

@@ -1472,13 +1472,37 @@ export function assemblePlot({
           }),
         );
       }
-    } else if (leader) {
+    } else if (leader && !(faceted && typeof px === "string")) {
       marks.push(Plot.dot([{ x: px, y: py }], { x: "x", y: "y", r: 3, fill: pColor }));
     }
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the
     // declaration), so a LATER callout's leader cannot paint over an EARLIER callout's text.
     // Pushed inline, callout N+1's shaft was drawn on top of callout N's label and the white
     // halo could not rescue it — the module's own rule, which point callouts were not using.
+    // Vertical grouped bars: the category is the `fx` facet and the series sits on `x` inside it.
+    // The callout's x is the category, so it goes on `fx`. With a `series` it lands over that
+    // series' bar, where pane.ts laid it out like any bar callout; without one it has no `x`
+    // channel, and Plot centres it on the whole group at its `y`.
+    if (faceted && typeof px === "string") {
+      const datum = p.series != null ? { fx: px, x: p.series, y: ty, t: labelText } : { fx: px, y: ty, t: labelText };
+      labelMarks.push(
+        Plot.text([datum], {
+          fx: "fx",
+          ...(p.series != null ? { x: "x" } : {}),
+          y: "y",
+          text: "t",
+          dx,
+          dy,
+          textAnchor: anchor,
+          ...(barLineAnchor ? { lineAnchor: barLineAnchor } : {}),
+          fill: pColor,
+          fontSize: TBL.size.annotation,
+          fontWeight: 600,
+          ...LABEL_HALO,
+        }),
+      );
+      continue;
+    }
     labelMarks.push(
       Plot.text([{ x: px, y: ty, t: labelText }], {
         x: "x",
