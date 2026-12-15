@@ -13,7 +13,7 @@ import type { ColorScale } from "./color-scale";
 import { TBL } from "./theme";
 import { tokens } from "../theme/tokens";
 import { timelineTextWidth } from "./timeline-text";
-import { COORD_LABEL_DARK, COORD_PILL_PAD_X } from "./crosshair/coord-draw";
+import { COORD_LABEL_DARK } from "./crosshair/coord-draw";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -40,14 +40,12 @@ const GAP = 6;
 const NO_DATA_BASELINE = BAR_Y + BAR_H / 2 + 0.35 * FONT_PX;
 /** The ring a marked segment takes (the state map's hover ring). */
 const MARK_COLOR = tokens.structural.text_heading;
-/** A marked segment's revealed bounds, live only: the crosshair's axis echo (coord-draw.ts
- *  `addCoordAxisLabel`), a frosted pill with bold dark text, at the live labels' 12px. Each pill
- *  sits on the label row, from just below the marked segment's 2px ring (BAR_Y + BAR_H + 2) to the
- *  legend's foot, its text inset COORD_PILL_PAD_X each side. Two pills keep REVEAL_GAP apart. */
+/** A marked segment's revealed bounds, live only: bold dark text (the axis echo's weight and colour,
+ *  coord-draw.ts, without its pill) at the live labels' 12px, on the resting labels' row and top.
+ *  Two bounds keep LABEL_GAP apart, as resting labels do. */
 const REVEAL_FONT_PX = 12;
 const REVEAL_WEIGHT = 700;
-const REVEAL_TOP = BAR_Y + BAR_H + 2;
-const REVEAL_GAP = 4;
+const REVEAL_TOP = BAR_Y + BAR_H + 3;
 
 /** The no-data dash: short enough to read as dashed on a 12px box. A state map's no-data tile takes
  *  the same (marks/statemap.ts), so the swatch keys the tile. */
@@ -86,8 +84,8 @@ interface BarLabel {
 interface RestingLabel extends BarLabel {
   hiddenBy: number[];
 }
-/** A revealed bound: its text in a pill `width` px wide whose left edge is `left` px from the legend's. */
-interface RevealPill {
+/** A revealed bound: its text, `width` px wide, whose left edge is `left` px from the legend's. */
+interface RevealBound {
   text: string;
   left: number;
   width: number;
@@ -101,7 +99,7 @@ interface LegendModel {
   labels: RestingLabel[];
   /** Each class's revealed bounds, lowest class first: its lower and upper boundary values, left
    *  to right (one where the two read the same or a class is open). */
-  reveal: RevealPill[][];
+  reveal: RevealBound[][];
   /** The no-data swatch's left edge and its label's, when there is one. */
   noData: { x: number; labelX: number; text: string } | null;
   width: number;
@@ -111,7 +109,7 @@ interface LegendModel {
 }
 
 const textW = (s: string): number => timelineTextWidth(s, FONT_PX, FONT_WEIGHT);
-const pillW = (s: string): number => Math.ceil(timelineTextWidth(s, REVEAL_FONT_PX, REVEAL_WEIGHT) + 2 * COORD_PILL_PAD_X);
+const revealW = (s: string): number => Math.ceil(timelineTextWidth(s, REVEAL_FONT_PX, REVEAL_WEIGHT));
 
 /** The fewest decimals, from `base` up to `base + MAX_EXTRA_DECIMALS`, at which every two different
  *  values shown read differently; the most when none does. */
@@ -145,12 +143,12 @@ function decimalsFor(values: number[], fmt: ScaleFormatter, base: number): numbe
  *  label, are wider than `maxWidth` reaches past it.
  *
  *  Each class's bounds, revealed on screen while its segment is marked (`markScaleLegend`), are
- *  pills on the label row: the lower bound at its boundary and the upper at its, placed as resting
- *  labels are (ends flush, breaks centred); where the two would come within REVEAL_GAP they sit
+ *  bold text on the label row: the lower bound at its boundary and the upper at its, placed as resting
+ *  labels are (ends flush, breaks centred); where the two would come within LABEL_GAP they sit
  *  side by side centred on the segment instead. Kept inside the legend, both edges; a pair wider
- *  than it widens the live block (`liveWidth`; the SVG twin draws no pills and keeps `width`). A
- *  resting label either pill covers (1px slack, as the axis echo's `hideAxisLabelsUnder`) hides
- *  while the class is marked.
+ *  than it widens the live block (`liveWidth`; the SVG twin draws no bounds and keeps `width`). A
+ *  resting label either bound covers, or comes within LABEL_GAP / 2 of, hides while the class is
+ *  marked.
  *
  *  Every number is written at one precision: the base, plus up to three decimals until no two
  *  different numbers shown read the same. */
@@ -267,11 +265,11 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
     if (k === n) return explicit ? null : { text: f(hi), anchor: "end", x: barW, end: true };
     return { text: f(breaks[k - 1]!), anchor: "middle", x: k * segW, end: false };
   };
-  const pill = (b: Bound): RevealPill => {
-    const w = pillW(b.text);
+  const place = (b: Bound): RevealBound => {
+    const w = revealW(b.text);
     return { text: b.text, width: w, left: pad + (b.anchor === "start" ? b.x : b.anchor === "end" ? b.x - w : b.x - w / 2) };
   };
-  const reveal = steps.map((_, i): RevealPill[] => {
+  const reveal = steps.map((_, i): RevealBound[] => {
     let pair: Bound[];
     if (single) pair = [{ text: single.text, anchor: "middle", x: barW / 2, end: true }];
     else {
@@ -280,28 +278,28 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
       if (a && b && a.text === b.text) pair = [b.end && !a.end ? b : a];
       else pair = [a, b].filter((q): q is Bound => q != null);
     }
-    const pills = pair.map(pill);
-    if (pills.length === 2 && pills[0]!.left + pills[0]!.width + REVEAL_GAP > pills[1]!.left) {
-      const [p, q] = pills as [RevealPill, RevealPill];
-      p.left = pad + (i + 0.5) * segW - (p.width + REVEAL_GAP + q.width) / 2;
-      q.left = p.left + p.width + REVEAL_GAP;
+    const shown = pair.map(place);
+    if (shown.length === 2 && shown[0]!.left + shown[0]!.width + LABEL_GAP > shown[1]!.left) {
+      const [p, q] = shown as [RevealBound, RevealBound];
+      p.left = pad + (i + 0.5) * segW - (p.width + LABEL_GAP + q.width) / 2;
+      q.left = p.left + p.width + LABEL_GAP;
     }
     // Inside the legend, both edges; a pair wider than the legend starts at its left edge and widens
     // the live block to fit (`liveWidth`).
-    const l = Math.min(...pills.map((q) => q.left));
-    const r = Math.max(...pills.map((q) => q.left + q.width));
+    const l = Math.min(...shown.map((q) => q.left));
+    const r = Math.max(...shown.map((q) => q.left + q.width));
     const room = Math.max(width, r - l);
     const shift = r > room ? room - r : 0;
     const dx = l + shift < 0 ? -l : shift;
-    for (const q of pills) q.left = Math.round((q.left + dx) * 100) / 100;
-    return pills;
+    for (const q of shown) q.left = Math.round((q.left + dx) * 100) / 100;
+    return shown;
   });
 
-  // A resting label hides while a class whose pills it overlaps is marked.
+  // A resting label hides while a class whose bounds it covers or crowds is marked.
   const labels = placed.map(({ text, anchor, x, l, r }): RestingLabel => ({
     text, anchor, x: pad + x,
-    hiddenBy: reveal.flatMap((pills, i) =>
-      pills.some((q) => Math.min(q.left + q.width + 1, pad + r) - Math.max(q.left - 1, pad + l) > 0) ? [i] : []),
+    hiddenBy: reveal.flatMap((shown, i) =>
+      shown.some((q) => Math.min(q.left + q.width + LABEL_GAP / 2, pad + r) - Math.max(q.left - LABEL_GAP / 2, pad + l) > 0) ? [i] : []),
   }));
   const liveWidth = Math.ceil(Math.max(width, ...reveal.flat().map((q) => q.left + q.width)));
   return { segments, segW, labels, reveal, noData, width, liveWidth, height: LEGEND_H };
@@ -415,18 +413,16 @@ export function scaleLegendHtml(scale: ColorScale, fmt: ScaleFormatter, opts: Sc
   }
   // Each class's bounds, shown while its segment is marked: not labels (no data-scale-label), out of
   // the accessibility tree (the segment's name already says its range), and never in the pointer's way.
-  model.reveal.forEach((pills, i) => {
-    for (const p of pills) {
+  model.reveal.forEach((shown, i) => {
+    for (const p of shown) {
       const el = doc.createElement("span");
       el.dataset.scaleReveal = String(i);
       el.setAttribute("aria-hidden", "true");
       el.textContent = p.text;
       Object.assign(el.style, {
         display: "none", position: "absolute", left: `${p.left}px`, top: `${REVEAL_TOP}px`, width: `${p.width}px`,
-        height: `${LEGEND_H - REVEAL_TOP}px`, lineHeight: `${LEGEND_H - REVEAL_TOP - 2}px`, boxSizing: "border-box",
         textAlign: "center", whiteSpace: "nowrap", pointerEvents: "none",
         fontSize: `${REVEAL_FONT_PX}px`, fontWeight: String(REVEAL_WEIGHT), color: COORD_LABEL_DARK,
-        background: "rgba(255, 255, 255, 0.82)", border: "1px solid rgba(200, 205, 215, 0.7)", borderRadius: "3px",
       });
       block.appendChild(el);
     }

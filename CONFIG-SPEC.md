@@ -561,10 +561,10 @@ type, `color_scale` and a menu option's `patch.color_scale` are validation error
   reach past the legend's width is left out, so the legend is no wider than the width it has
   unless its two end labels side by side, or a single class's one label, are wider. On screen,
   pointing at or focusing a segment shows that class's lower and upper bound under the bar, in
-  bold dark type on a pale pill, even where the legend left one out (a list of breaks' lowest and
-  highest classes have one bound each; the no-data swatch has none). The two pills stay inside the
-  legend, which on screen widens where they are wider side by side. A label the pills would cover
-  hides until the pointer or focus leaves; the PNG export shows the labels at rest. Where two
+  bold dark type, even where the legend left one out (a list of breaks' lowest and
+  highest classes have one bound each; the no-data swatch has none). The two bounds stay inside the
+  legend, which on screen widens where they are wider side by side. A label the bounds would cover
+  or crowd hides until the pointer or focus leaves; the PNG export shows the labels at rest. Where two
   different numbers in the legend would read the same, it shows up to three more decimal places
   (under `axis_units` or `axis_decimals`, as many as they need) until they differ. A no-data swatch, when the legend has one, sits on the bar's row after it, as
   tall as the bar and top-aligned with it, in the no-data style with a dashed outline, its label

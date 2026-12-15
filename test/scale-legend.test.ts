@@ -488,15 +488,17 @@ describe("hover reveals a segment's bounds", () => {
     expect(shownTexts(one)).toEqual(["$7"]);
   });
 
-  it("is drawn as the crosshair's axis echo: a frosted pill, bold dark text", () => {
+  it("is bold dark text on the resting labels' row, with no pill behind it", () => {
     const el = scaleLegendHtml(big, fmt, {});
     markScaleLegend(el, 1);
     const p = shownPills(el)[0]!;
     expect(p.style.fontWeight).toBe("700");
     expect(p.style.color).toBe(rgb(COORD_LABEL_DARK));
-    expect(p.style.background).toBe("rgba(255, 255, 255, 0.82)");
-    expect(p.style.border).toContain("1px solid");
-    expect(p.style.borderRadius).toBe("3px");
+    expect(p.style.background).toBe("");
+    expect(p.style.border).toBe("");
+    expect(p.style.borderRadius).toBe("");
+    const resting = el.querySelector<HTMLElement>("[data-scale-label]")!;
+    expect(p.style.top).toBe(resting.style.top);
   });
 
   it("is screen-only: the SVG twin draws no reveal", () => {

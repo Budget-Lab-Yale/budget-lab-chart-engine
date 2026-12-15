@@ -74,7 +74,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   dashed `No data` swatch when a state has no value; `legend: false` hides it, on screen and in the
   PNG export. On screen, pointing at or focusing a segment (or the `No data` swatch) highlights its
   states and dims the rest, and pointing at a state rings its segment; either way the segment's two
-  bounds show in pills, as a crowded axis shows the hovered year, over any label they cover. A validation error on every
+  bounds show in bold under the bar, in place of any label they cover. A validation error on every
   other chart type.
 - `annotation_toggles`, with `toggle` on `annotations.xAxis`, `bands` and `points` entries (and the
   legacy `xAxisPolicy.markers` and `bands`): one chip per group in the card's control row

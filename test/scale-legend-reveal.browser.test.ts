@@ -79,6 +79,7 @@ describe.skipIf(!HAS_BROWSER)("stepped-bar legend labels and revealed bounds in 
 
   it("pointing at each segment reveals its two bounds, clear of each other and of every label still showing", async () => {
     const n = await page.$$eval("#m [data-scale-swatch]", (els) => els.length);
+    const labelTop = (await read()).labels[0]!.t;
     for (let k = 0; k < n; k++) {
       await page.hover(`#m [data-scale-swatch][data-class="${k}"]`);
       const got = await read();
@@ -91,13 +92,15 @@ describe.skipIf(!HAS_BROWSER)("stepped-bar legend labels and revealed bounds in 
         // Below the bar (and the marked segment's 2px ring), inside the legend block.
         expect(p.t).toBeGreaterThanOrEqual(got.seg.b + 2 - 0.5);
         expect(p.b).toBeLessThanOrEqual(got.bar.b + 0.5);
+        // On the resting labels' row: the same top, so a bound reads as that label in bold.
+        expect(p.t).toBeCloseTo(labelTop, 0);
         for (const q of got.labels) expect(overlaps(p, q), `${k}: ${p.text} over ${q.text}`).toBe(false);
       }
       const look = await page.$eval(`#m [data-scale-reveal="${k}"]`, (el) => {
         const cs = getComputedStyle(el);
-        return { weight: cs.fontWeight, color: cs.color };
+        return { weight: cs.fontWeight, color: cs.color, background: cs.backgroundColor, border: cs.borderTopWidth };
       });
-      expect(look).toEqual({ weight: "700", color: "rgb(26, 26, 46)" });
+      expect(look).toEqual({ weight: "700", color: "rgb(26, 26, 46)", background: "rgba(0, 0, 0, 0)", border: "0px" });
     }
     await page.mouse.move(0, 0);
     const rest = await read();
