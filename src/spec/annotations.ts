@@ -11,8 +11,12 @@ import type { ChartSpec, XAxisMarker, XAxisBand, YAxisMarker, PointCallout, Valu
  *  file: it is not on ChartSpec, and the schema rejects it. */
 export type InternalXMarker = XAxisMarker & { _block?: string };
 
+/** An xAxis marker as resolved: `x` always a string. A spec may write a number (`x: 5`);
+ *  resolveAnnotations turns it into `String(x)`, so every reader downstream sees one form. */
+export type ResolvedXMarker = XAxisMarker & { x: string };
+
 export interface ResolvedAnnotations {
-  xAxis: XAxisMarker[];
+  xAxis: ResolvedXMarker[];
   yAxis: YAxisMarker[];
   bands: XAxisBand[];
   points: PointCallout[];
@@ -20,8 +24,13 @@ export interface ResolvedAnnotations {
 
 export function resolveAnnotations(spec: ChartSpec): ResolvedAnnotations {
   const a = spec.annotations;
+  const xAxis = a?.xAxis ?? spec.xAxisPolicy?.markers ?? [];
   return {
-    xAxis: a?.xAxis ?? spec.xAxisPolicy?.markers ?? [],
+    // A list with no numeric `x` is returned as is (same array), so a spec written before numeric
+    // `x` was accepted resolves exactly as it did.
+    xAxis: xAxis.every((m): m is ResolvedXMarker => typeof m.x === "string")
+      ? xAxis
+      : xAxis.map((m) => ({ ...m, x: String(m.x) })),
     yAxis: a?.yAxis ?? spec.yAxisPolicy?.markers ?? [],
     bands: a?.bands ?? spec.xAxisPolicy?.bands ?? [],
     points: a?.points ?? [],
@@ -52,26 +61,37 @@ export function filterAnnotationsByFacet(
 // Decimal places used when a `value_format` is given but omits `decimals`.
 const VALUE_FORMAT_DEFAULT_DECIMALS = 2;
 
+/** Groups the integer digits of a `toFixed` string (the engine's `groupThousands`, handed in by a
+ *  caller whose spec sets `thousands_separator`, because this module must not know the engine). */
+export type GroupDigits = (fixed: string) => string;
+
 /**
  * An xAxis marker's label with its `{value}` token resolved. The marker's own `x` is substituted —
  * numerically when `value_format` is given AND `x` parses as a number, else as the raw string.
  * Shared by the in-frame label (assemble-plot) and the keyed legend row (annotation-legend) so one
- * marker can never read two ways.
+ * marker can never read two ways. `group` reaches both paths — the formatted number and the raw
+ * string, whose digits it groups when they are a plain decimal (`"2500"` → `"2,500"`; anything else
+ * stays as written). Callers pass it only where x is the value axis (a horizontal bar, stack or
+ * dumbbell), so a value line never reads `2500` beside `2,500` ticks.
  */
-export function xMarkerLabel(m: XAxisMarker): string {
+export function xMarkerLabel(m: XAxisMarker, group?: GroupDigits, axisValue?: (x: number) => string): string {
   if (!m.label) return "";
   const xNum = Number(m.x);
   const fmt = m.value_format != null && Number.isFinite(xNum) ? m.value_format : undefined;
-  return substituteValueToken(m.label, xNum, fmt, () => m.x);
+  // `axisValue` (engine number-words.ts annotationXValue, under `axis_units`): a numeric x in the
+  // value axis's unit, in place of the raw string.
+  const raw = axisValue && Number.isFinite(xNum) ? () => axisValue(xNum) : group ? () => group(String(m.x)) : () => String(m.x);
+  return substituteValueToken(m.label, xNum, fmt, raw, group);
 }
 
 /**
  * A yAxis marker's label with its `{value}` token resolved from the marker's own `y` — via
- * `value_format` when given, else `fallbackFormat` (the chart's value-axis tick formatter).
+ * `value_format` when given (grouped by `group`), else `fallbackFormat` (the chart's value-axis
+ * tick formatter, which does its own grouping).
  */
-export function yMarkerLabel(m: YAxisMarker, fallbackFormat: (v: number) => string): string {
+export function yMarkerLabel(m: YAxisMarker, fallbackFormat: (v: number) => string, group?: GroupDigits): string {
   if (!m.label) return "";
-  return substituteValueToken(m.label, m.y, m.value_format, fallbackFormat);
+  return substituteValueToken(m.label, m.y, m.value_format, fallbackFormat, group);
 }
 
 /** The values a point callout's `label` tokens read, already DISPLAY strings: the caller formats
@@ -98,17 +118,18 @@ export function substituteRowTokens(label: string, tokens: RowTokenValues): stri
   return label.replace(/\{(point_label|x|series|value)\}/g, (token, key: keyof RowTokenValues) => tokens[key] ?? token);
 }
 
-/** `value` as an annotation label shows it: via `fmt` when given, else `fallbackFormat` (the
- *  chart's value-axis tick formatter). Shared by the `{value}` token of every annotation kind so a
- *  marker and a callout never format the same number two ways. */
+/** `value` as an annotation label shows it: via `fmt` when given (its digits grouped by `group`),
+ *  else `fallbackFormat` (the chart's value-axis tick formatter). Shared by the `{value}` token of
+ *  every annotation kind so a marker and a callout never format the same number two ways. */
 export function formatAnnotationValue(
   value: number,
   fmt: ValueFormat | undefined,
   fallbackFormat: (v: number) => string,
+  group?: GroupDigits,
 ): string {
-  return fmt
-    ? `${fmt.prefix ?? ""}${value.toFixed(fmt.decimals ?? VALUE_FORMAT_DEFAULT_DECIMALS)}${fmt.suffix ?? ""}`
-    : fallbackFormat(value);
+  if (!fmt) return fallbackFormat(value);
+  const s = value.toFixed(fmt.decimals ?? VALUE_FORMAT_DEFAULT_DECIMALS);
+  return `${fmt.prefix ?? ""}${group ? group(s) : s}${fmt.suffix ?? ""}`;
 }
 
 /** Substitute a literal `{value}` token in an annotation `label` with `value`, formatted via
@@ -121,7 +142,8 @@ export function substituteValueToken(
   value: number,
   fmt: ValueFormat | undefined,
   fallbackFormat: (v: number) => string,
+  group?: GroupDigits,
 ): string {
   if (!label.includes("{value}")) return label;
-  return label.replaceAll("{value}", formatAnnotationValue(value, fmt, fallbackFormat));
+  return label.replaceAll("{value}", formatAnnotationValue(value, fmt, fallbackFormat, group));
 }

@@ -686,6 +686,21 @@ describe("CONFIG-SPEC Handle: on a small-multiples figure setHover drives every 
     expect(m.hovers).toEqual([]);
   });
 
+  it("x_range: per-pane: a pane whose own range does not reach the x draws nothing", () => {
+    // P2 starts in April, so February is past its own range.
+    const rows = [...temporalRows("P1"), ...temporalRows("P2", MONTHS.slice(3))];
+    for (const extra of [{}, { coordinated_cursor: false }]) {
+      document.body.innerHTML = "";
+      const m = mount(FIG({ x_range: "per-pane", ...extra }), rows);
+      const [p1, p2] = m.svgs() as [SVGSVGElement, SVGSVGElement];
+      m.handle.setHover("2025-02-01");
+      expect(anyHoverDrawn(p1)).toBe(true);
+      expect(anyHoverDrawn(p2)).toBe(false);
+      m.handle.setHover("2025-05-01");
+      expect(anyHoverDrawn(p1) && anyHoverDrawn(p2)).toBe(true);
+    }
+  });
+
   it("an x outside every pane's domain is a no-op", () => {
     const m = mount(FIG(), FIG_ROWS);
     m.handle.setHover("2031-01-01");

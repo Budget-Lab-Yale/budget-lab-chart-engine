@@ -92,6 +92,9 @@ export interface CategoricalLineOptions {
   /** Dot plots: derive category centers from the data markers (data-category) rather than the
    *  x-axis labels — robust to rotated labels (whose bbox centers are offset / uneven). */
   centersFromMarks?: boolean;
+  /** `end_labels`: the right margin is the gutter the line names sit in, so a pointer past the
+   *  frame's right edge hovers nothing (rather than snapping to the last category). Vertical only. */
+  stopAtFrameRight?: boolean;
   /** "horizontal" puts categories on the Y axis (dumbbell rows): the cursor resolves a category by
    *  its screen-Y, and the band highlight is a full-width horizontal strip. Default "vertical". */
   orientation?: "vertical" | "horizontal";
@@ -107,6 +110,12 @@ export interface CategoricalLineOptions {
   /** `tooltip_section: true` (a sectioned chart): the card header reads "<section> · <category>",
    *  the section being the hovered category's `_section` row value through `sectionLabels`. */
   tooltipSection?: boolean;
+  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, so the card's
+   *  Total row is the drawn stack's. */
+  totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
+  /** `tooltip_hide_empty`: a category whose every value is blank shows no card (the guide and
+   *  highlight still draw). Unset: its card shows the header alone. Read by the primary only. */
+  hideEmptyCard?: boolean;
   /** `spec.section_labels` — raw section value → its header text, for `tooltipSection`. */
   sectionLabels?: Record<string, string>;
   /** Series → resolved swatch fill (e.g. ink→ink token) so the tooltip marker matches the legend.
@@ -234,6 +243,7 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     const svgCoord = horizontal
       ? (evt.clientY - rect.top) * (H / rect.height)
       : (evt.clientX - rect.left) * (W / rect.width);
+    if (opts.stopAtFrameRight && !horizontal && svgCoord > plotRight) { hide(); return; }
     const category = nearestCategory(centers, svgCoord);
     if (!category) { hide(); return; }
     active = true;
@@ -283,7 +293,11 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
     }
 
     if (!tip) return; // chrome.tooltip: false — guide/highlight shown, no card.
-    if (!withCard) { card.release(); return; }
+    // `hideEmptyCard`: a card with no rows (every value at the category blank) is a bare header.
+    if (!withCard || (opts.hideEmptyCard && !resolveCategorySeriesValues(category, opts.rows, opts.seriesOrder).series.length)) {
+      card.release();
+      return;
+    }
 
     const html = buildBandTooltipHtml(category, opts.rows, {
       seriesLabels: opts.seriesLabels,
@@ -296,6 +310,7 @@ export function attachCategoricalLineCrosshair(svgEl: SVGSVGElement, opts: Categ
       kind: "catline",
       ...(tooltipIcons ? { icons: tooltipIcons } : {}),
       ...(opts.showTotal ? { isStacked: true, totalRow: "text" as const } : {}),
+      ...(opts.totalRows ? { totalRows: opts.totalRows } : {}),
       ...(opts.tooltipSection ? { tooltipSection: true, sectionLabels: opts.sectionLabels } : {}),
     });
     if (detached) return; // hooks.tooltip tore the chart down

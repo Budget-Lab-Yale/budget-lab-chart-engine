@@ -777,4 +777,20 @@ describe("continuous-x line and area, histogram, scatter and treemap — the hoo
     expect(cardShown()).toBe(false);
     expect(m.calls()).toBe(0);
   });
+
+  // A state map has no small-multiples form either, so standalone only.
+  const MAP_ROWS = [{ state: "CA", value: "6" }, { state: "TX", value: "4" }] as unknown as TidyRow[];
+  it("statemap, standalone: card at defaults, hooks.tooltip fires", () => {
+    const m = mount(spec({ chartType: "statemap" }), MAP_ROWS);
+    m.svgs[0]!.querySelector('g[data-state="CA"]')!.dispatchEvent(new PointerEvent("pointerenter", { clientX: 10, clientY: 10 }));
+    expect(cardShown()).toBe(true);
+    expect(m.calls()).toBeGreaterThan(0);
+  });
+
+  it("statemap, chrome.tooltip: false: no card, so hooks.tooltip never fires", () => {
+    const m = mount(spec({ chartType: "statemap", chrome: { tooltip: false } }), MAP_ROWS);
+    m.svgs[0]!.querySelector('g[data-state="CA"]')!.dispatchEvent(new PointerEvent("pointerenter", { clientX: 10, clientY: 10 }));
+    expect(cardShown()).toBe(false);
+    expect(m.calls()).toBe(0);
+  });
 });

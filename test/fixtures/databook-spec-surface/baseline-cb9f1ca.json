@@ -1,0 +1,3986 @@
+{
+ "files": [
+  {
+   "file": "sample-chart/chart.yaml",
+   "errors": []
+  },
+  {
+   "file": "sot-consumer-prices-2026072409/spec.json",
+   "errors": []
+  },
+  {
+   "file": "timeline-dense/chart.yaml",
+   "errors": []
+  },
+  {
+   "file": "timeline-right-legend/chart.yaml",
+   "errors": []
+  },
+  {
+   "file": "timeline-small/chart.yaml",
+   "errors": []
+  },
+  {
+   "file": "timeline-top-legend/chart.yaml",
+   "errors": []
+  }
+ ],
+ "goldens": [
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Revenue effect by proposal",
+    "data": "budget.csv",
+    "stub": [
+     "proposal",
+     {
+      "label": "method"
+     }
+    ],
+    "header": [
+     "period"
+    ],
+    "value": "value",
+    "format": {
+     "default": {
+      "decimals": 1
+     }
+    },
+    "sign_color": true
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Key parameters by scenario",
+    "data": "keyparams.csv",
+    "stub": [
+     "group",
+     {
+      "label": "parameter"
+     }
+    ],
+    "header": [
+     "scenario_group",
+     "scenario"
+    ],
+    "value": "value",
+    "header_labels": {
+     "Baseline static": "Static",
+     "Baseline moderate": "Moderate",
+     "Reform static": "Static"
+    },
+    "sublabels": {
+     "Baseline static": "(S)",
+     "Baseline moderate": "(M)",
+     "Reform static": "(R)"
+    },
+    "format": {
+     "default": {
+      "type": "percent",
+      "decimals": 0
+     },
+     "groups": {
+      "Elasticities": {
+       "type": "number",
+       "decimals": 2
+      }
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Tariff impacts",
+    "data": "tariff.csv",
+    "stub": [
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "tier1",
+     "tier2",
+     "metric"
+    ],
+    "value": "value",
+    "format": {
+     "default": {
+      "decimals": 1
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Revenue effect by proposal",
+    "data": "budget.csv",
+    "stub": [
+     "proposal",
+     {
+      "label": "method"
+     }
+    ],
+    "header": [
+     "period"
+    ],
+    "value": "value",
+    "format": {
+     "default": {
+      "decimals": 1
+     }
+    },
+    "sign_color": true,
+    "footnote_column": "fn",
+    "footnotes": {
+     "a": "Provisional estimate."
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "T",
+    "data": "d",
+    "value": "value",
+    "stub": [
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "metric"
+    ],
+    "column_labels": {
+     "m": "A very long header label that needs wrapping across lines"
+    },
+    "column_width": {
+     "m": 60
+    },
+    "header_max_lines": 3,
+    "format": {
+     "default": {
+      "type": "number",
+      "decimals": 1
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "T",
+    "data": "d",
+    "value": "value",
+    "stub": [
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "metric"
+    ],
+    "format": {
+     "default": {
+      "type": "number",
+      "decimals": 1
+     }
+    },
+    "emphasis_rows": [
+     "Total"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "T",
+    "data": "d",
+    "value": "value",
+    "stub": [
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "metric"
+    ],
+    "format": {
+     "default": {
+      "type": "number",
+      "decimals": 1
+     }
+    },
+    "emphasis_column": "flag"
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "T",
+    "data": "d",
+    "value": "value",
+    "stub": [
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "metric"
+    ],
+    "format": {
+     "default": {
+      "type": "number",
+      "decimals": 0
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "histogram",
+    "title": "Distribution of scores",
+    "subtitle": "Count",
+    "xAxisType": "numeric",
+    "data": "synthetic",
+    "histogram": {
+     "binWidth": 10,
+     "domain": [
+      0,
+      50
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "treemap",
+    "xAxisType": "categorical",
+    "data": "d.csv",
+    "value_format": {
+     "prefix": "$"
+    },
+    "title": "Share of total annual expenditures, 2024",
+    "columns": {
+     "x": "category",
+     "value": "amount"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Projected line",
+    "xAxisType": "numeric",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series"
+    },
+    "projected_field": "projected",
+    "data": "line-projected.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Provisions",
+    "source": "The Budget Lab",
+    "data": "d.csv",
+    "stub": [
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "col"
+    ],
+    "value": "value",
+    "format": {
+     "default": {
+      "decimals": 1
+     }
+    },
+    "footnote_column": "fn",
+    "footnotes": {
+     "a": "Phased in over two years.",
+     "b": "Estimate."
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Prices by category",
+    "subtitle": "Percent change",
+    "source": "BLS, The Budget Lab analysis",
+    "note": "Seasonally adjusted.",
+    "xAxisType": "temporal",
+    "value_suffix": "%",
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "treemap",
+    "xAxisType": "categorical",
+    "data": "d.csv",
+    "value_format": {
+     "prefix": "$"
+    },
+    "title": "Federal outlays",
+    "columns": {
+     "x": "category",
+     "value": "amount",
+     "series": "group"
+    },
+    "series_order": [
+     "Mandatory",
+     "Discretionary",
+     "Net interest",
+     "Other spending"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Three-tier header",
+    "data": "d.csv",
+    "stub": [
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "t0",
+     "t1",
+     "leaf"
+    ],
+    "value": "value",
+    "format": {
+     "default": {
+      "decimals": 1
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Grouped",
+    "data": "d.csv",
+    "stub": [
+     "grp",
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "per"
+    ],
+    "value": "value",
+    "group_labels": {
+     "One": "Group one \\\\ second line"
+    },
+    "format": {
+     "default": {
+      "decimals": 0
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "histogram",
+    "title": "Two overlaid distributions",
+    "subtitle": "Count",
+    "xAxisType": "numeric",
+    "data": "synthetic",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "histogram": {
+     "binWidth": 10,
+     "domain": [
+      0,
+      50
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Collapsible",
+    "data": "d.csv",
+    "stub": [
+     "grp",
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "per"
+    ],
+    "value": "value",
+    "collapsible": {
+     "default": "expanded",
+     "collapsed": [
+      "Two"
+     ]
+    },
+    "format": {
+     "default": {
+      "decimals": 0
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Rounding",
+    "data": "d.csv",
+    "stub": [
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "per"
+    ],
+    "value": "value",
+    "sign_color": true,
+    "format": {
+     "default": {
+      "decimals": 1
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Projected line",
+    "xAxisType": "numeric",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series"
+    },
+    "projected_field": "projected",
+    "data": "line-projected.csv",
+    "series_styles": {
+     "A": {
+      "dashed": true
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "histogram",
+    "title": "Distribution by region",
+    "subtitle": "Count",
+    "xAxisType": "numeric",
+    "data": "synthetic",
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "facet": "region"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "pane_order": [
+      "East",
+      "West"
+     ]
+    },
+    "histogram": {
+     "binWidth": 10,
+     "domain": [
+      0,
+      50
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "table",
+   "spec": {
+    "title": "Ten-year revenue effects",
+    "subtitle": "Billions of dollars, by fiscal year",
+    "source": "The Budget Lab",
+    "notes": "Positive values are revenue increases.",
+    "data": "d.csv",
+    "stub": [
+     "grp",
+     {
+      "label": "row"
+     }
+    ],
+    "header": [
+     "window",
+     "year"
+    ],
+    "value": "value",
+    "header_labels": {
+     "first": "First five years",
+     "second": "Second five years"
+    },
+    "format": {
+     "default": {
+      "decimals": 1
+     }
+    },
+    "sign_color": true
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "t",
+    "xAxisType": "numeric",
+    "projected_field": "projected",
+    "data": "x"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Projected line",
+    "xAxisType": "numeric",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series"
+    },
+    "data": "line-projected.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Effective rate by quintile",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "q",
+     "series": "s",
+     "value": "v"
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "histogram",
+    "title": "Events per month",
+    "subtitle": "Count",
+    "xAxisType": "temporal",
+    "data": "synthetic",
+    "histogram": {
+     "binWidth": "month"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "histogram",
+    "title": "Pre-binned distribution",
+    "subtitle": "Share",
+    "xAxisType": "numeric",
+    "data": "synthetic",
+    "columns": {
+     "x0": "lo",
+     "x1": "hi",
+     "value": "count"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "area",
+    "title": "Spending by category",
+    "subtitle": "Billions of dollars",
+    "xAxisType": "temporal",
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Change by sector",
+    "xAxisType": "categorical",
+    "orientation": "vertical",
+    "columns": {
+     "x": "cat",
+     "value": "v"
+    },
+    "source": "The Budget Lab",
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Tariff rate by partner",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "x": "partner",
+     "series": "period",
+     "value": "rate"
+    },
+    "value_suffix": "%",
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Revenue by source",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "yr",
+     "series": "src",
+     "value": "v"
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate"
+    },
+    "series_order": [
+     "current_law",
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "current_law": "ink",
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "waterfall",
+    "title": "Price decomposition",
+    "xAxisType": "categorical",
+    "y_axis_title": "Short-run price effect (%)",
+    "columns": {
+     "x": "step",
+     "value": "value",
+     "kind": "kind"
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "histogram",
+    "title": "Distribution of scores",
+    "subtitle": "Count",
+    "xAxisType": "numeric",
+    "histogram": {
+     "binWidth": 10,
+     "domain": [
+      0,
+      50
+     ]
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Projected line",
+    "xAxisType": "numeric",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series"
+    },
+    "projected_field": "not_a_column",
+    "data": "line-projected.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "area",
+    "title": "Projected area",
+    "xAxisType": "numeric",
+    "series_order": [
+     "X",
+     "Y"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series"
+    },
+    "projected_field": "projected",
+    "data": "area-projected.csv",
+    "annotations": {
+     "yAxis": [
+      {
+       "y": 7,
+       "label": "TARGET"
+      }
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "area",
+    "title": "Projected area",
+    "xAxisType": "numeric",
+    "series_order": [
+     "X",
+     "Y"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series"
+    },
+    "projected_field": "projected",
+    "data": "area-projected.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "treemap",
+    "title": "Shares",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "cat",
+     "value": "v"
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "area",
+    "title": "Projected area",
+    "xAxisType": "numeric",
+    "series_order": [
+     "X",
+     "Y"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series"
+    },
+    "projected_field": "projected",
+    "data": "area-projected.csv",
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "5",
+       "label": "Forecast begins"
+      }
+     ],
+     "yAxis": [
+      {
+       "y": 7,
+       "label": "TARGET"
+      }
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "area",
+    "title": "Plain area",
+    "xAxisType": "numeric",
+    "series_order": [
+     "X",
+     "Y"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series"
+    },
+    "data": "area-projected.csv",
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "5",
+       "label": "MARK"
+      }
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "scatter",
+    "title": "Rate vs revenue",
+    "xAxisType": "numeric",
+    "columns": {
+     "x": "x",
+     "value": "v",
+     "series": "s"
+    },
+    "x_axis_title": "Rate (%)",
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dotplot",
+    "title": "Rate by state",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "st",
+     "value": "v",
+     "series": "s"
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Employment by region",
+    "subtitle": "Index, January 2024 = 100",
+    "xAxisType": "temporal",
+    "columns": {
+     "x": "time",
+     "series": "series",
+     "value": "value",
+     "facet": "region"
+    },
+    "small_multiples": {
+     "mode": "shared",
+     "columns": 2,
+     "pane_titles": {
+      "ne": "Northeast",
+      "s": "South",
+      "w": "West"
+     }
+    },
+    "source": "BLS",
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Dissimilarity in the Occupational Mix Between Recent College Graduates (Ages 20-24) and Older College Graduates (Ages 25-34)",
+    "subtitle": "Dissimilarity index (percentage points)",
+    "source": "CPS, The Budget Lab analysis",
+    "note": "Dissimilarity index is calculated using a 3-month moving average of employment data",
+    "xAxisType": "temporal",
+    "data": "grads-recent.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "line",
+    "xAxisType": "temporal",
+    "series_order": [
+     "A",
+     "B"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Real GDP by {dimension}",
+    "xAxisType": "temporal",
+    "series_styles": {
+     "A": {
+      "dashed": true
+     }
+    },
+    "title_selectors": {
+     "dimension": {
+      "options": [
+       {
+        "id": "sector",
+        "label": "Sector",
+        "color": "blue"
+       },
+       {
+        "id": "country",
+        "label": "Country",
+        "color": "amber"
+       }
+      ],
+      "default": "sector"
+     }
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v",
+     "section": "sec"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Income growth",
+    "xAxisType": "temporal",
+    "legendPosition": "right",
+    "series_order": [
+     "Cash income including employer-sponsored health insurance and retirement contributions",
+     "Market income"
+    ],
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Revenue by source",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "yr",
+     "series": "src",
+     "value": "v"
+    },
+    "series_order": [
+     "Income",
+     "Gains"
+    ],
+    "barStack": {
+     "stackOrder": [
+      "Gains",
+      "Income"
+     ]
+    },
+    "valueLabels": {
+     "show": true
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "data": "data.csv",
+    "title": "Consumer Price Effects by Spending Category",
+    "subtitle": "Percent change in consumer prices, pre- and post-substitution.",
+    "value_suffix": "%",
+    "source": "GTAP v7 [Corong et al. (2017)], The Budget Lab analysis.",
+    "orientation": "horizontal",
+    "xAxisType": "categorical",
+    "yAxisPolicy": {
+     "max": 4
+    },
+    "columns": {
+     "x": "category",
+     "facet": "substitution",
+     "series": "substitution",
+     "value": "value"
+    },
+    "series_colors": {
+     "presub": "blue",
+     "postsub": "amber"
+    },
+    "x_order": [
+     "Total",
+     "Motor vehicles and parts",
+     "Furnishings and durable household equipment",
+     "Recreational goods and vehicles",
+     "Other durable goods",
+     "Other nondurable goods",
+     "Food and beverages purchased for off-premises consumption",
+     "Gasoline and other energy goods",
+     "Clothing and footwear",
+     "Net foreign travel",
+     "Transportation services",
+     "Communication",
+     "Household utilities",
+     "Recreation services",
+     "Other services",
+     "Final consumption expenditures of NPISH",
+     "Food services and accommodations",
+     "Health care",
+     "Education",
+     "Financial services and insurance",
+     "Housing"
+    ],
+    "small_multiples": {
+     "mode": "shared",
+     "columns": 2,
+     "pane_order": [
+      "presub",
+      "postsub"
+     ],
+     "pane_titles": {
+      "presub": "Pre-substitution",
+      "postsub": "Post-substitution"
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Proportion of Workers in Occupations Augmented by AI by Duration of Unemployment",
+    "subtitle": "Percent. Three-month moving average.",
+    "value_suffix": "%",
+    "source": "CPS, Anthropic, The Budget Lab analysis",
+    "xAxisType": "temporal",
+    "series_order": [
+     "<5 Weeks",
+     "5-14 Weeks",
+     "15-26 Weeks",
+     "27+ Weeks"
+    ],
+    "data": "augmented-occ-observed.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "vertical",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate"
+    },
+    "series_order": [
+     "current_law",
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "current_law": "ink",
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate",
+     "section": "pane"
+    },
+    "series_order": [
+     "current_law",
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "current_law": "ink",
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Proportion of Workers in Occupations Augmented by AI by Duration of Unemployment",
+    "subtitle": "Percent. Three-month moving average.",
+    "value_suffix": "%",
+    "source": "CPS, Anthropic, The Budget Lab analysis",
+    "xAxisType": "temporal",
+    "series_order": [
+     "<5 Weeks",
+     "5-14 Weeks",
+     "15-26 Weeks",
+     "27+ Weeks"
+    ],
+    "data": "augmented-occ-observed.csv",
+    "legend": false
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Proportion of Workers in Occupations Augmented by AI by Duration of Unemployment",
+    "subtitle": "Percent. Three-month moving average.",
+    "value_suffix": "%",
+    "source": "CPS, Anthropic, The Budget Lab analysis",
+    "xAxisType": "temporal",
+    "series_order": [
+     "<5 Weeks",
+     "5-14 Weeks",
+     "15-26 Weeks",
+     "27+ Weeks"
+    ],
+    "data": "augmented-occ-observed.csv",
+    "legend": true
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "line",
+    "xAxisType": "temporal",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "vertical",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate",
+     "facet": "pane"
+    },
+    "series_order": [
+     "current_law",
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "current_law": "ink",
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv",
+    "small_multiples": {
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "title": "Consumer prices by scenario",
+    "xAxisType": "categorical",
+    "data": "data.csv",
+    "columns": {
+     "x": "category",
+     "facet": "substitution",
+     "series": "scenario",
+     "value": "value"
+    },
+    "small_multiples": {
+     "pane_titles": {
+      "presub": "Pre-substitution",
+      "postsub": "Post-substitution"
+     },
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Dissimilarity in the Occupational Mix Between Recent College Graduates (Ages 20-24) and Older College Graduates (Ages 25-34)",
+    "subtitle": "Dissimilarity index (percentage points)",
+    "source": "CPS, The Budget Lab analysis",
+    "note": "Dissimilarity index is calculated using a 3-month moving average of employment data",
+    "xAxisType": "temporal",
+    "data": "grads-recent.csv",
+    "series_styles": {
+     "Dissimilarity": {
+      "dashed": true
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Dissimilarity in the Occupational Mix Between Recent College Graduates (Ages 20-24) and Older College Graduates (Ages 25-34)",
+    "subtitle": "Dissimilarity index (percentage points)",
+    "source": "CPS, The Budget Lab analysis",
+    "note": "Dissimilarity index is calculated using a 3-month moving average of employment data",
+    "xAxisType": "temporal",
+    "data": "grads-recent.csv",
+    "series_styles": {
+     "Dissimilarity": {
+      "dashed": true
+     }
+    },
+    "legend": false
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "vertical",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate",
+     "facet": "pane"
+    },
+    "series_order": [
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv",
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single.csv",
+    "x_order": [
+     "West",
+     "South",
+     "Northeast",
+     "Midwest"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single.csv",
+    "x_order": [
+     "West",
+     "South"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "line",
+    "xAxisType": "temporal",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "coordinated_cursor": false
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region over time",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "series_order": [
+     "2019",
+     "2022",
+     "2025"
+    ],
+    "data": "bar-multi.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate"
+    },
+    "series_order": [
+     "current_law",
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "current_law": "ink",
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv",
+    "gap_annotation": {
+     "series_a": "static",
+     "series_b": "collected"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate",
+     "section": "pane"
+    },
+    "series_order": [
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Three plans",
+    "xAxisType": "categorical",
+    "data": "data.csv",
+    "columns": {
+     "x": "category",
+     "facet": "plan",
+     "series": "part",
+     "value": "value"
+    },
+    "small_multiples": {
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "line",
+    "xAxisType": "categorical",
+    "series_order": [
+     "A",
+     "B"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate",
+     "section": "band"
+    },
+    "series_order": [
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv",
+    "section_order": [
+     "Quintiles",
+     "Top decile"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region over time",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "series_order": [
+     "2019",
+     "2022",
+     "2025"
+    ],
+    "data": "bar-multi.csv",
+    "yAxisPolicy": {
+     "markers": [
+      {
+       "y": 1.5,
+       "label": "Target"
+      }
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate",
+     "section": "band"
+    },
+    "series_order": [
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "current_law": "ink",
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv",
+    "section_order": [
+     "Quintiles",
+     "Top decile"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Change by sector",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-negative.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Many thin bars",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-thin.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "line",
+    "xAxisType": "categorical",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "vertical",
+    "columns": {
+     "category": "group",
+     "series": "measure",
+     "value": "rate",
+     "facet": "pane"
+    },
+    "series_order": [
+     "static",
+     "collected"
+    ],
+    "series_marker": {
+     "current_law": "ink",
+     "static": "hollow",
+     "collected": "filled"
+    },
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv",
+    "small_multiples": {
+     "columns": 2,
+     "mode": "per-pane"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Share by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "data": "bar-horizontal.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v",
+     "section": "sec"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv",
+    "barStack": {
+     "netDisplay": "text"
+    },
+    "valueLabels": {
+     "show": true
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Share by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "data": "bar-horizontal.csv",
+    "x_axis_ticks": "both"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region over time",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "series_order": [
+     "2019",
+     "2022",
+     "2025"
+    ],
+    "data": "bar-multi.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "dumbbell",
+    "title": "Effective rate by group",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "category": "group",
+     "series": "income_measure",
+     "value": "effective_rate",
+     "section": "ranking"
+    },
+    "series_order": [
+     "Cash income",
+     "Accrual income"
+    ],
+    "value_format": {
+     "decimals": 1,
+     "suffix": "%"
+    },
+    "data": "d.csv",
+    "yAxisPolicy": {
+     "min": 0
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "title": "Prices by sector",
+    "xAxisType": "categorical",
+    "data": "data.csv",
+    "columns": {
+     "x": "category",
+     "facet": "substitution",
+     "series": "substitution",
+     "section": "sector",
+     "value": "value"
+    },
+    "series_colors": {
+     "presub": "blue",
+     "postsub": "amber"
+    },
+    "section_labels": {
+     "Goods": "Goods (all)"
+    },
+    "small_multiples": {
+     "pane_titles": {
+      "presub": "Pre-substitution",
+      "postsub": "Post-substitution"
+     },
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "line",
+    "xAxisType": "categorical",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "coordinated_cursor": false
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by quarter",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-category-colors.csv",
+    "category_colors": {
+     "Total": "navy"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v",
+     "section": "sec"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv",
+    "x_axis_ticks": "bottom"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by quarter",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-category-colors.csv",
+    "orientation": "horizontal",
+    "category_colors": {
+     "Total": "navy"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single-noseries.csv",
+    "bar_color": "amber"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "area",
+    "xAxisType": "temporal",
+    "series_order": [
+     "A",
+     "B"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single-noseries.csv",
+    "series_colors": {
+     "": "amber"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v",
+     "section": "sec"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv",
+    "x_axis_ticks": "bottom"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single-noseries.csv",
+    "bar_color": "amber",
+    "series_colors": {
+     "": "navy"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by quarter",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-category-colors.csv",
+    "bar_color": "amber",
+    "category_colors": {
+     "Total": "navy"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v",
+     "section": "sec"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv",
+    "x_axis_ticks": "top"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v",
+     "section": "sec"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv",
+    "x_axis_ticks": "top"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "area",
+    "xAxisType": "temporal",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region over time",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "series_order": [
+     "2019",
+     "2022",
+     "2025"
+    ],
+    "data": "bar-multi.csv",
+    "category_colors": {
+     "Northeast": "navy"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v",
+     "section": "sec"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv",
+    "x_axis_ticks": "both"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region over time",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "series_order": [
+     "2019",
+     "2022",
+     "2025"
+    ],
+    "data": "bar-multi.csv",
+    "bar_color": "amber"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v",
+     "section": "sec"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv",
+    "x_axis_ticks": "both"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single-noseries.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single-noseries.csv",
+    "bar_color": "navy"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "area",
+    "xAxisType": "temporal",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "coordinated_cursor": false
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single.csv",
+    "highlightSeries": [
+     "Effect"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "title": "Prices by sector and scenario",
+    "xAxisType": "categorical",
+    "data": "data.csv",
+    "columns": {
+     "x": "category",
+     "facet": "substitution",
+     "series": "scenario",
+     "section": "sector",
+     "value": "value"
+    },
+    "small_multiples": {
+     "pane_titles": {
+      "presub": "Pre-substitution",
+      "postsub": "Post-substitution"
+     },
+     "mode": "shared"
+    },
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "1.9",
+       "label": "Total {value}%",
+       "facet": "presub",
+       "color": "grey"
+      },
+      {
+       "x": "2.4",
+       "label": "Total {value}%",
+       "facet": "postsub",
+       "color": "grey"
+      }
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "title": "Prices by sector and scenario",
+    "xAxisType": "categorical",
+    "data": "data.csv",
+    "columns": {
+     "x": "category",
+     "series": "scenario",
+     "section": "__hpane_block",
+     "value": "value"
+    },
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "1.9",
+       "label": "Total {value}%",
+       "color": "grey",
+       "_block": "[\"presub\",\"Durables\"]"
+      },
+      {
+       "x": "1.9",
+       "color": "grey",
+       "_block": "[\"presub\",\"Services\"]"
+      },
+      {
+       "x": "2.4",
+       "label": "Total {value}%",
+       "color": "grey",
+       "_block": "[\"postsub\",\"Durables\"]"
+      },
+      {
+       "x": "2.4",
+       "color": "grey",
+       "_block": "[\"postsub\",\"Services\"]"
+      }
+     ]
+    },
+    "section_order": [
+     "[\"presub\",\"Durables\"]",
+     "[\"presub\",\"Services\"]",
+     "[\"postsub\",\"Durables\"]",
+     "[\"postsub\",\"Services\"]"
+    ],
+    "section_labels": {
+     "[\"presub\",\"Durables\"]": "Pre-substitution · Durables",
+     "[\"presub\",\"Services\"]": "Pre-substitution · Services",
+     "[\"postsub\",\"Durables\"]": "Post-substitution · Durables",
+     "[\"postsub\",\"Services\"]": "Post-substitution · Services"
+    },
+    "legendPosition": "top",
+    "series_order": [
+     "Low",
+     "High"
+    ]
+   },
+   "errors": [
+    "/annotations/xAxis/0: unknown property \"_block\" (check for a typo)",
+    "/annotations/xAxis/1: unknown property \"_block\" (check for a typo)",
+    "/annotations/xAxis/2: unknown property \"_block\" (check for a typo)",
+    "/annotations/xAxis/3: unknown property \"_block\" (check for a typo)"
+   ]
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single.csv",
+    "bar_color": "amber",
+    "highlightSeries": [
+     "Effect"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "bar-single.csv",
+    "bar_color": "amber",
+    "highlightSeries": [
+     "Other"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "t",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "x": "time",
+     "value": "value"
+    },
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "1",
+       "label": "All items"
+      }
+     ]
+    },
+    "data": "bar-horizontal.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "bar",
+    "xAxisType": "categorical"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "t",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "x": "time",
+     "value": "value"
+    },
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "1",
+       "label": "All items",
+       "labelDy": 5
+      }
+     ]
+    },
+    "data": "bar-horizontal.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Consumer Price Effects by PCE Spending Category",
+    "subtitle": "Percent change in consumer prices",
+    "value_suffix": "%",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "series_order": [
+     "Pre-Substitution",
+     "Post-Substitution"
+    ],
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "series": "series",
+     "section": "facet"
+    },
+    "section_order": [
+     "Section 122 Expires",
+     "Section 122 Extended"
+    ],
+    "data": "figure7-tariff.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "bar",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "bar",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "coordinated_cursor": false
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "bar",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Up",
+     "Down"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Consumer Price Effects by PCE Spending Category",
+    "subtitle": "Percent change in consumer prices",
+    "value_suffix": "%",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "series_order": [
+     "Pre-Substitution",
+     "Post-Substitution"
+    ],
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "series": "series",
+     "section": "facet"
+    },
+    "section_order": [
+     "Section 122 Expires",
+     "Section 122 Extended"
+    ],
+    "data": "figure7-tariff.csv",
+    "x_axis_ticks": "both"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "bar",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Up",
+     "Down"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "bar",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Up",
+     "Down"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "coordinated_cursor": false
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "stacked",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Up",
+     "Down"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "stacked",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Up",
+     "Down"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "t",
+    "subtitle": "Percent change in consumer prices",
+    "value_suffix": "%",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "series_order": [
+     "Pre-Substitution",
+     "Post-Substitution"
+    ],
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "series": "series",
+     "section": "toplevel"
+    },
+    "section_order": [
+     "Durable goods",
+     "Nondurable goods",
+     "Services"
+    ],
+    "data": "figure7-tariff.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "stacked",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Up",
+     "Down"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "coordinated_cursor": false
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "t",
+    "subtitle": "Percent change in consumer prices",
+    "value_suffix": "%",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "series_order": [
+     "Pre-Substitution",
+     "Post-Substitution"
+    ],
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "series": "series",
+     "section": "toplevel"
+    },
+    "section_order": [
+     "Durable goods",
+     "Nondurable goods",
+     "Services"
+    ],
+    "data": "figure7-tariff.csv",
+    "section_labels": {
+     "Durable goods": "Durables"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "t",
+    "subtitle": "Percent change in consumer prices",
+    "value_suffix": "%",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "series_order": [
+     "Pre-Substitution",
+     "Post-Substitution"
+    ],
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "series": "series",
+     "section": "toplevel"
+    },
+    "section_order": [
+     "Durable goods",
+     "Nondurable goods",
+     "Services"
+    ],
+    "data": "figure7-tariff.csv",
+    "x_axis_ticks": "both"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "t",
+    "subtitle": "Percent change in consumer prices",
+    "value_suffix": "%",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "series_order": [
+     "Pre-Substitution",
+     "Post-Substitution"
+    ],
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "series": "series",
+     "section": "toplevel"
+    },
+    "section_order": [
+     "Durable goods",
+     "Nondurable goods",
+     "Services"
+    ],
+    "data": "figure7-tariff.csv",
+    "x_order": [
+     "Other durable goods",
+     "Recreational goods and vehicles",
+     "Furnishings and durable household equipment",
+     "Motor vehicles and parts"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "dumbbell",
+    "xAxisType": "categorical",
+    "series_order": [
+     "A",
+     "B"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "section": "panel"
+    },
+    "xAxisType": "categorical",
+    "section_order": [
+     "Group A",
+     "Group B"
+    ],
+    "data": "sectioned-dense.csv"
+   },
+   "errors": [
+    "(root): missing required property \"title\""
+   ]
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "dumbbell",
+    "orientation": "vertical",
+    "xAxisType": "categorical",
+    "series_order": [
+     "A",
+     "B"
+    ]
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "t",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "section": "toplevel"
+    },
+    "section_order": [
+     "Durable goods",
+     "Nondurable goods",
+     "Services"
+    ],
+    "data": "figure7-tariff.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "dumbbell",
+    "orientation": "vertical",
+    "xAxisType": "categorical",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "dumbbell",
+    "orientation": "vertical",
+    "xAxisType": "categorical",
+    "series_order": [
+     "A",
+     "B"
+    ],
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "coordinated_cursor": false
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv",
+    "barStack": {
+     "netDisplay": "text"
+    },
+    "valueLabels": {
+     "show": true
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "waterfall",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "kind": "kind"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "waterfall",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "kind": "kind",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "waterfall",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "kind": "kind",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "coordinated_cursor": false
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "inline",
+    "chartType": "histogram",
+    "xAxisType": "numeric",
+    "histogram": {
+     "bins": 4,
+     "domain": [
+      0,
+      20
+     ]
+    },
+    "columns": {
+     "x": "amount"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Variable widths",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "facet": "facet"
+    },
+    "data": "facet-varwidth.csv",
+    "small_multiples": {
+     "mode": "shared",
+     "pane_order": [
+      "Durable goods",
+      "Services"
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "histogram",
+    "xAxisType": "numeric",
+    "histogram": {
+     "bins": 4,
+     "domain": [
+      0,
+      20
+     ]
+    },
+    "columns": {
+     "x": "amount",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Revenue by provision",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "bar",
+     "series": "tax",
+     "value": "v",
+     "section": "sec"
+    },
+    "series_order": [
+     "Income",
+     "Gains",
+     "Corporate"
+    ],
+    "data": "d.csv",
+    "barStack": {
+     "netDisplay": "text"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Variable widths",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "facet": "facet"
+    },
+    "data": "facet-varwidth.csv",
+    "small_multiples": {
+     "mode": "shared",
+     "pane_order": [
+      "Durable goods",
+      "Services"
+     ],
+     "pane_widths": "equal-bar"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "t",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "facet": "facet"
+    },
+    "data": "x",
+    "small_multiples": {
+     "mode": "shared",
+     "pane_order": [
+      "A",
+      "B"
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "histogram",
+    "xAxisType": "numeric",
+    "histogram": {
+     "bins": 4,
+     "domain": [
+      0,
+      20
+     ]
+    },
+    "columns": {
+     "x": "amount",
+     "facet": "pane"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "coordinated_cursor": false
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Variable widths",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "facet": "facet"
+    },
+    "data": "facet-varwidth.csv",
+    "small_multiples": {
+     "mode": "shared",
+     "pane_order": [
+      "Durable goods",
+      "Services"
+     ],
+     "pane_widths": [
+      2,
+      1
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Compensation by component",
+    "subtitle": "Thousands of dollars",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Wages",
+     "Benefits",
+     "Taxes"
+    ],
+    "data": "stacked-cumulative.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Compensation by component",
+    "subtitle": "Thousands of dollars",
+    "xAxisType": "categorical",
+    "orientation": "horizontal",
+    "series_order": [
+     "Wages",
+     "Benefits",
+     "Taxes"
+    ],
+    "data": "stacked-cumulative.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Compensation by component",
+    "subtitle": "Thousands of dollars",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Wages",
+     "Benefits",
+     "Taxes"
+    ],
+    "data": "stacked-cumulative.csv",
+    "barStack": {
+     "stackOrder": [
+      "Taxes"
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "title": "t",
+    "data": "d.csv",
+    "chartType": "treemap",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "category",
+     "value": "amount",
+     "series": "group"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Contributions to the net effect",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Lower rates",
+     "Wider brackets",
+     "Limit deductions",
+     "Repeal credit"
+    ],
+    "data": "stacked-diverging.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Tiered composition",
+    "subtitle": "Units",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Tier A",
+     "Tier B",
+     "Tier C",
+     "Tier D"
+    ],
+    "barStack": {
+     "mono": {
+      "base": "blue"
+     }
+    },
+    "data": "stacked-mono.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Share of spending by level of government",
+    "subtitle": "Percent",
+    "value_suffix": "%",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Federal",
+     "State",
+     "Local"
+    ],
+    "barStack": {
+     "normalize": true
+    },
+    "data": "stacked-100.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Net markers suppressed",
+    "subtitle": "Units",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Positive A",
+     "Positive B",
+     "Negative A"
+    ],
+    "barStack": {
+     "netDisplay": "none"
+    },
+    "data": "stacked-none.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Trend by region",
+    "subtitle": "Index",
+    "xAxisType": "temporal",
+    "data": "facet-regions.csv",
+    "columns": {
+     "facet": "facet"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "pane_titles": {
+      "Northeast": "Northeast",
+      "Midwest": "Midwest",
+      "South": "South",
+      "West": "West"
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by year, by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "figure-bar-perpane.csv",
+    "columns": {
+     "facet": "facet"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "shared",
+     "pane_order": [
+      "Northeast",
+      "Midwest",
+      "South",
+      "West"
+     ],
+     "pane_titles": {
+      "Northeast": "Northeast",
+      "Midwest": "Midwest",
+      "South": "South",
+      "West": "West"
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Contributions to the net effect, by plan",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Lower rates",
+     "Wider brackets",
+     "Limit deductions",
+     "Repeal credit"
+    ],
+    "data": "figure-stacked-perpane.csv",
+    "columns": {
+     "facet": "facet"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "pane_order": [
+      "Plan A",
+      "Plan B"
+     ],
+     "pane_titles": {
+      "Plan A": "Plan A",
+      "Plan B": "Plan B"
+     },
+     "mode": "shared"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Contributions to the net effect, by plan",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Lower rates",
+     "Wider brackets",
+     "Limit deductions",
+     "Repeal credit"
+    ],
+    "data": "figure-stacked-perpane.csv",
+    "columns": {
+     "facet": "facet"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "pane_order": [
+      "Plan A",
+      "Plan B"
+     ],
+     "pane_titles": {
+      "Plan A": "Plan A",
+      "Plan B": "Plan B"
+     },
+     "mode": "per-pane"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "line",
+    "title": "Trend by magnitude",
+    "subtitle": "Index",
+    "xAxisType": "temporal",
+    "data": "facet-perpane.csv",
+    "columns": {
+     "facet": "facet"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "per-pane",
+     "pane_order": [
+      "Small",
+      "Medium",
+      "Large",
+      "Huge"
+     ],
+     "pane_titles": {
+      "Small": "Small",
+      "Medium": "Medium",
+      "Large": "Large",
+      "Huge": "Huge"
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Effect by year, by region",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "data": "figure-bar-perpane.csv",
+    "columns": {
+     "facet": "facet"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "per-pane",
+     "pane_order": [
+      "Northeast",
+      "Midwest",
+      "South",
+      "West"
+     ],
+     "pane_titles": {
+      "Northeast": "Northeast",
+      "Midwest": "Midwest",
+      "South": "South",
+      "West": "West"
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Contributions to the net effect, by plan",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Lower rates",
+     "Wider brackets",
+     "Limit deductions",
+     "Repeal credit"
+    ],
+    "data": "figure-stacked-perpane.csv",
+    "columns": {
+     "facet": "facet"
+    },
+    "small_multiples": {
+     "columns": 2,
+     "mode": "per-pane",
+     "pane_order": [
+      "Plan A",
+      "Plan B"
+     ],
+     "pane_titles": {
+      "Plan A": "Plan A",
+      "Plan B": "Plan B"
+     }
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "orientation": "horizontal",
+    "title": "Contributions to the net effect, by plan",
+    "subtitle": "Percentage points",
+    "xAxisType": "categorical",
+    "series_order": [
+     "Lower rates",
+     "Wider brackets",
+     "Limit deductions",
+     "Repeal credit"
+    ],
+    "data": "figure-stacked-perpane.csv",
+    "columns": {
+     "x": "time",
+     "section": "facet"
+    },
+    "section_order": [
+     "Plan A",
+     "Plan B"
+    ],
+    "section_labels": {
+     "Plan A": "Plan A",
+     "Plan B": "Plan B"
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Per-pane widths",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "facet": "facet"
+    },
+    "small_multiples": {
+     "mode": "per-pane",
+     "pane_order": [
+      "All positive",
+      "Signed"
+     ],
+     "pane_widths": [
+      3,
+      1
+     ]
+    },
+    "data": "x"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "title": "Coordinated rotation",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "category",
+     "value": "value",
+     "facet": "facet"
+    },
+    "small_multiples": {
+     "mode": "per-pane",
+     "pane_order": [
+      "Short",
+      "Long"
+     ],
+     "pane_widths": [
+      1,
+      1
+     ]
+    },
+    "data": "x"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "stacked",
+    "title": "Where a dollar of new tax goes",
+    "xAxisType": "categorical",
+    "columns": {
+     "x": "time",
+     "value": "value",
+     "series": "series"
+    },
+    "series_order": [
+     "afterTaxIncome",
+     "currentLawTax",
+     "collectedNew",
+     "lostToBehavior"
+    ],
+    "series_labels": {
+     "afterTaxIncome": "Income kept",
+     "currentLawTax": "Tax paid today",
+     "collectedNew": "New tax collected",
+     "lostToBehavior": "Lost to behavior"
+    },
+    "series_colors": {
+     "afterTaxIncome": "grey",
+     "currentLawTax": "navy",
+     "collectedNew": "blue",
+     "lostToBehavior": "#58A3E7"
+    },
+    "series_patterns": {
+     "lostToBehavior": "/"
+    },
+    "barStack": {
+     "segmentGap": 1,
+     "netDisplay": "none"
+    },
+    "data": "stack-textured-gapped.csv"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "data": "data.csv",
+    "title": "Consumer Price Effects by Spending Category",
+    "subtitle": "Percent change in consumer prices, pre- and post-substitution.",
+    "value_suffix": "%",
+    "source": "GTAP v7 [Corong et al. (2017)], The Budget Lab analysis.",
+    "orientation": "horizontal",
+    "xAxisType": "categorical",
+    "yAxisPolicy": {
+     "max": 4
+    },
+    "columns": {
+     "x": "category",
+     "facet": "substitution",
+     "series": "substitution",
+     "value": "value"
+    },
+    "series_colors": {
+     "presub": "blue",
+     "postsub": "amber"
+    },
+    "x_order": [
+     "Total",
+     "Motor vehicles and parts",
+     "Furnishings and durable household equipment",
+     "Recreational goods and vehicles",
+     "Other durable goods",
+     "Other nondurable goods",
+     "Food and beverages purchased for off-premises consumption",
+     "Gasoline and other energy goods",
+     "Clothing and footwear",
+     "Net foreign travel",
+     "Transportation services",
+     "Communication",
+     "Household utilities",
+     "Recreation services",
+     "Other services",
+     "Final consumption expenditures of NPISH",
+     "Food services and accommodations",
+     "Health care",
+     "Education",
+     "Financial services and insurance",
+     "Housing"
+    ],
+    "small_multiples": {
+     "mode": "shared",
+     "columns": 2,
+     "pane_order": [
+      "presub",
+      "postsub"
+     ],
+     "pane_titles": {
+      "presub": "Pre-substitution",
+      "postsub": "Post-substitution"
+     }
+    },
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "0.79",
+       "label": "Total {value}%",
+       "facet": "presub",
+       "color": "grey"
+      },
+      {
+       "x": "0.67",
+       "label": "Total {value}%",
+       "facet": "postsub",
+       "color": "grey"
+      }
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "data": "data.csv",
+    "title": "Consumer Price Effects by Spending Category",
+    "subtitle": "Percent change in consumer prices, pre- and post-substitution.",
+    "value_suffix": "%",
+    "source": "GTAP v7 [Corong et al. (2017)], The Budget Lab analysis.",
+    "orientation": "horizontal",
+    "xAxisType": "categorical",
+    "yAxisPolicy": {
+     "max": 4
+    },
+    "columns": {
+     "x": "category",
+     "series": "substitution",
+     "value": "value"
+    },
+    "series_colors": {
+     "presub": "blue",
+     "postsub": "amber"
+    },
+    "x_order": [
+     "Total",
+     "Motor vehicles and parts",
+     "Furnishings and durable household equipment",
+     "Recreational goods and vehicles",
+     "Other durable goods",
+     "Other nondurable goods",
+     "Food and beverages purchased for off-premises consumption",
+     "Gasoline and other energy goods",
+     "Clothing and footwear",
+     "Net foreign travel",
+     "Transportation services",
+     "Communication",
+     "Household utilities",
+     "Recreation services",
+     "Other services",
+     "Final consumption expenditures of NPISH",
+     "Food services and accommodations",
+     "Health care",
+     "Education",
+     "Financial services and insurance",
+     "Housing"
+    ],
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "0.79",
+       "label": "Pre-substitution: Total 0.79%",
+       "color": "#0072B2"
+      },
+      {
+       "x": "0.67",
+       "label": "Post-substitution: Total 0.67%",
+       "color": "#E69F00"
+      }
+     ]
+    },
+    "series_order": [
+     "presub",
+     "postsub"
+    ],
+    "series_labels": {
+     "presub": "Pre-substitution",
+     "postsub": "Post-substitution"
+    },
+    "legendPosition": "top"
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "title": "Consumer prices by scenario",
+    "xAxisType": "categorical",
+    "data": "data.csv",
+    "value_suffix": "%",
+    "columns": {
+     "x": "category",
+     "facet": "substitution",
+     "series": "scenario",
+     "value": "value"
+    },
+    "small_multiples": {
+     "pane_titles": {
+      "presub": "Pre-substitution",
+      "postsub": "Post-substitution"
+     },
+     "mode": "shared"
+    },
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "1.9",
+       "label": "Total {value}%",
+       "facet": "presub",
+       "color": "grey"
+      },
+      {
+       "x": "2.4",
+       "label": "Total {value}%",
+       "facet": "postsub",
+       "color": "grey"
+      },
+      {
+       "x": "3.5",
+       "label": "Target"
+      }
+     ]
+    }
+   },
+   "errors": []
+  },
+  {
+   "kind": "chart",
+   "spec": {
+    "chartType": "bar",
+    "orientation": "horizontal",
+    "title": "Consumer prices by scenario",
+    "xAxisType": "categorical",
+    "data": "data.csv",
+    "value_suffix": "%",
+    "columns": {
+     "x": "category",
+     "series": "scenario",
+     "value": "value",
+     "section": "substitution"
+    },
+    "annotations": {
+     "xAxis": [
+      {
+       "x": "1.9",
+       "label": "Total {value}%",
+       "color": "grey",
+       "_block": "presub"
+      },
+      {
+       "x": "2.4",
+       "label": "Total {value}%",
+       "color": "grey",
+       "_block": "postsub"
+      },
+      {
+       "x": "3.5",
+       "label": "Target"
+      }
+     ]
+    },
+    "section_order": [
+     "presub",
+     "postsub"
+    ],
+    "section_labels": {
+     "presub": "Pre-substitution",
+     "postsub": "Post-substitution"
+    },
+    "legendPosition": "top",
+    "series_order": [
+     "Low",
+     "High"
+    ]
+   },
+   "errors": [
+    "/annotations/xAxis/0: unknown property \"_block\" (check for a typo)",
+    "/annotations/xAxis/1: unknown property \"_block\" (check for a typo)"
+   ]
+  }
+ ]
+}

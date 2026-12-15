@@ -5,7 +5,7 @@
 // (scripts/build-manifest.py + data/CONFIG-REFERENCE.md), which supported `line` only. `chartType`
 // is a union so each new type is additive; it now carries eleven — see below, and CONFIG-SPEC.md.
 
-export type ChartType = "line" | "area" | "bar" | "stacked" | "scatter" | "dotplot" | "waterfall" | "histogram" | "dumbbell" | "timeline" | "treemap";
+export type ChartType = "line" | "area" | "bar" | "stacked" | "scatter" | "dotplot" | "waterfall" | "histogram" | "dumbbell" | "timeline" | "treemap" | "statemap";
 
 export type XAxisType = "numeric" | "temporal" | "quarterly" | "categorical";
 
@@ -73,6 +73,113 @@ export interface TreemapConfig {
 /** A named palette color (resolved via the Style-Guide tokens) or a raw "#hex". */
 export type ColorRef = string;
 
+/** A hue with a tonal scale (a categorical hue or grey, or a Style-Guide alias): the `series_ramp`
+ *  list, which `color_scale.hue` / `hues` share. */
+export type RampHue = "blue" | "amber" | "violet" | "green" | "red" | "rose" | "russet" | "purple" | "pink" | "yellow" | "brown" | "grey" | "gray";
+
+/** A colour scale mapping a value to a tonal shade (`color_scale`, top level or inside `map`).
+ *  Behaviour and defaults belong to spec/color-scale-spec.ts and the engine's colour scale. */
+export interface ColorScaleSpec {
+  /** `sequential`: one hue, light to dark. `diverging`: two hues either side of `midpoint`. */
+  type?: "sequential" | "diverging";
+  /** Sequential hue. */
+  hue?: RampHue;
+  /** Diverging hues: [below the midpoint, above it]. */
+  hues?: [RampHue, RampHue];
+  /** Diverging centre. Default 0. */
+  midpoint?: number;
+  /** Class count, an integer 3-7. Default 5. Every scale is stepped. */
+  classes?: number;
+  /** How class breaks are placed: `quantile` (default), `equal`, or explicit break values. */
+  breaks?: "quantile" | "equal" | number[];
+}
+
+/** One `map.labels` entry: the state with the highest or lowest value, or a named state. */
+export type MapLabel = { pick: "highest" | "lowest"; text?: string } | { state: string; text: string };
+
+/** `chartType: statemap` options. */
+export interface MapConfig {
+  /** `tiles` (default): one equal tile per state. `outline`: state outlines. */
+  layout?: "tiles" | "outline";
+  /** Data columns: `state` (default "state"), `value` (default "value"), and an optional
+   *  per-state `note`. */
+  columns?: { state?: string; value?: string; note?: string };
+  /** Up to 3 labelled states. */
+  labels?: MapLabel[];
+  /** The map's colour scale; wins over a top-level `color_scale`. */
+  color_scale?: ColorScaleSpec;
+}
+
+/** One `annotation_toggles` group: a checkbox that shows or hides every `bands[]`, `xAxis[]` and
+ *  `points[]` entry whose `toggle` is its `id`. */
+export interface AnnotationToggle {
+  id: string;
+  label: string;
+  /** Checked at first draw. Default true. */
+  default?: boolean;
+  /** A sentence added to the note while the group is checked. */
+  note?: string;
+}
+
+/** Explorer control: pick up to `max` series. */
+export interface SeriesControl {
+  kind: "series";
+  id: string;
+  label: string;
+  /** Most series drawn at once, at least 1. Default: no cap. */
+  max?: number;
+  /** The series drawn at first. */
+  default: string[];
+  /** Named series sets. */
+  presets?: Array<{ label: string; series: string[] }>;
+}
+
+/** Explorer control: a from/to x range. A bound may be written as a number (`1995`). */
+export interface RangeControl {
+  kind: "range";
+  id: string;
+  label: string;
+  default?: [string | number, string | number];
+}
+
+/** The spec keys a `menu` option may replace. */
+export interface MenuPatch {
+  subtitle?: string;
+  note?: string;
+  value_prefix?: string;
+  value_suffix?: string;
+  value_format?: ValueFormat;
+  color_scale?: ColorScaleSpec;
+}
+
+/** One `menu` option. */
+export interface MenuOption {
+  id: string;
+  label: string;
+  /** The `column` cell this option keeps. Default: the option's `id`. */
+  column_value?: string;
+  /** Spec keys this option replaces while chosen. */
+  patch?: MenuPatch;
+}
+
+/** Explorer control: a single-choice menu. */
+export interface MenuControl {
+  kind: "menu";
+  id: string;
+  label: string;
+  /** The option chosen at first (an option `id`). */
+  default?: string;
+  options: MenuOption[];
+  /** A data column the menu filters rows by. */
+  column?: string;
+  /** Where the live card draws the menu: in the control row (default), or in the title at its
+   *  `{<id>}` token, as an inline title selector looks. */
+  placement?: "row" | "title";
+}
+
+/** One `controls` entry. */
+export type Control = SeriesControl | RangeControl | MenuControl;
+
 /** A series fill texture: matplotlib's hatch characters, where the character is a picture of the
  *  result. See `series_patterns`, and `engine/hatch.ts` for the geometry. */
 export type HatchChar = "/" | "\\" | "|" | "-" | "+" | "x";
@@ -98,8 +205,16 @@ export interface ValueAffixes {
   suffix: string;
 }
 
+/** A count unit: what `data_units` says the data's numbers count, and what `axis_units` divides by. */
+export type ValueUnit = "thousand" | "million" | "billion" | "trillion";
+
+/** `tooltip_units`: the unit word hover values print in; `auto` picks million, billion or trillion. */
+export type TooltipUnit = "auto" | ValueUnit;
+
 export interface XAxisMarker {
-  x: string;
+  /** A number is accepted as well as a string (YAML writes `x: 5` as a number); it reads as
+   *  `String(x)`. */
+  x: string | number;
   /** May contain a literal `{value}` token, replaced with this marker's own `x` — formatted
    *  numerically via `value_format` when present AND `x` parses as a number, else the raw
    *  string. */
@@ -127,6 +242,10 @@ export interface XAxisMarker {
   /** Small multiples only: scope this marker to the pane whose facet value equals `facet`.
    *  Omit to render in every pane (unchanged default). Ignored on a non-faceted chart. */
   facet?: string;
+  /** The `annotation_toggles` id this marker belongs to. */
+  toggle?: string;
+  /** Markers sharing one `legend_group` share one legend row and keep their own frame labels. */
+  legend_group?: string;
 }
 
 /** A shaded vertical region of the x-axis (e.g. a recession band). `start`/`end` are x values
@@ -145,6 +264,8 @@ export interface XAxisBand {
   /** Also draw this band's interval as a solid block on the x-axis rug — the thin timeline strip
    *  under the axis (see `ChartSpec.rug`). Bands sharing one `label` form one rug track. */
   rug?: boolean;
+  /** The `annotation_toggles` id this band belongs to. */
+  toggle?: string;
 }
 
 export interface XAxisPolicy {
@@ -236,6 +357,9 @@ export interface PointCallout {
   dx?: number;
   /** Vertical nudge (px, signed: + = UP) of the label from the point. */
   dy?: number;
+  /** The side of its point the label sits on, at the marker clearance; pinned, like `dx`/`dy`, and
+   *  exclusive of them (validated). */
+  position?: "above" | "below" | "left" | "right";
   connector?: boolean;
   /** Wrap the label to at most this width (px), breaking on spaces into multiple lines. Omit ⇒
    *  the label renders on one line. */
@@ -243,6 +367,8 @@ export interface PointCallout {
   /** Small multiples only: scope this callout to the pane whose facet value equals `facet`. Omit
    *  ⇒ render in every pane. Ignored on a non-faceted chart. */
   facet?: string;
+  /** The `annotation_toggles` id this callout belongs to. */
+  toggle?: string;
 }
 
 /** Unified annotation block: vertical reference lines (xAxis), horizontal reference lines (yAxis),
@@ -485,6 +611,9 @@ export interface SmallMultiplesConfig {
   /** Coordinated cursor: hovering one pane echoes a secondary cursor (guide + compact value
    *  labels) on every other pane at the same x. Default true; set false to disable. */
   coordinated_cursor?: boolean;
+  /** "shared" (default): panes on a continuous x-axis draw over the union of their x ranges.
+   *  "per-pane": each pane draws over its own x range only. */
+  x_range?: "shared" | "per-pane";
   /** How a row's width is split among its columns (shared across all rows; vertical bar facets).
    *  - "equal" (default): every column the same data width.
    *  - "equal-bar": each column's data width ∝ its bars' band span (n + 2·paddingOuter − paddingInner
@@ -655,8 +784,12 @@ export interface ChartSpec {
   x_value_prefix?: string;
   /** Text placed AFTER every numeric x value; the counterpart of `x_value_prefix`. */
   x_value_suffix?: string;
+  /** When true, the value-axis tick labels group thousands with a comma (`2,000`). Default false. */
+  thousands_separator?: boolean;
 
   // Axes
+  /** Required on every chart type except `statemap`, which has no x axis and may omit it
+   *  (validate.ts schemaInput). */
   xAxisType: XAxisType;
   xAxisPolicy?: XAxisPolicy;
   yAxisPolicy?: YAxisPolicy;
@@ -680,7 +813,7 @@ export interface ChartSpec {
   /** A hue with a tonal scale (a categorical hue or grey, or a Style-Guide alias): the series take evenly spaced shades of it, lightest
    *  first (engine/palette.ts `rampScale`), in palette order, less any with a `series_colors` entry.
    *  Not with `palette: extended` or `barStack.mono`; not on a treemap. */
-  series_ramp?: "blue" | "amber" | "violet" | "green" | "red" | "rose" | "russet" | "purple" | "pink" | "yellow" | "brown" | "grey" | "gray";
+  series_ramp?: RampHue;
   /** Line and scatter charts only: each group's members draw in one colour beneath every ungrouped
    *  series and share ONE legend row (spec/series-groups.ts). */
   series_groups?: SeriesGroup[];
@@ -864,7 +997,7 @@ export interface ChartSpec {
    *  whose bars float on a running cumulative (see `columns.kind`). Ignored by other chart types. */
   waterfall?: {
     /** Semantic bar colors, resolved through the palette. Any subset overrides the defaults
-     *  (increase = blue, decrease = red, total = navy). `category_colors` still wins per bar. */
+     *  (increase = blue, decrease = red, total = grey). `category_colors` still wins per bar. */
     colors?: { increase?: ColorRef; decrease?: ColorRef; total?: ColorRef };
     /** Draw dotted connector lines linking each bar's end level to the next bar's start level.
      *  Default true. */
@@ -967,7 +1100,43 @@ export interface ChartSpec {
     tooltip?: boolean;
     /** The per-segment value pills on the hovered band. Default true. */
     valuePills?: boolean;
+    /** The live figure's logo. */
+    logo?: boolean;
   };
+
+  // v1.23 (IRS Data Book) fields. Accepted by the schema; each feature's behaviour and rules live
+  // in its own module (spec/statemap.ts, spec/color-scale-spec.ts, spec/annotation-toggles.ts,
+  // spec/controls.ts, and the engine).
+  /** `chartType: statemap` options. */
+  map?: MapConfig;
+  /** A colour scale. On a map, `map.color_scale` wins. */
+  color_scale?: ColorScaleSpec;
+  /** Checkbox groups showing or hiding annotations tagged with their `id` (`toggle`). */
+  annotation_toggles?: AnnotationToggle[];
+  /** Explorer controls: series picker, x range, menus. */
+  controls?: Control[];
+  /** `{ <series>: sentence }`: added to the note while that series is drawn. */
+  series_notes?: Record<string, string>;
+  /** Hover values with a unit word ("$641.7 billion"): `auto` picks million/billion/trillion. */
+  tooltip_units?: TooltipUnit;
+  /** Hover values rounded to this many significant digits (1-6). Not with `tooltip_decimals`. */
+  tooltip_significant_digits?: number;
+  /** What the data's numbers count (`0.21` with `trillion` is 0.21 trillion). Hover only. */
+  data_units?: ValueUnit;
+  /** Value-axis tick labels (and value labels, a statemap's legend) in this unit, digits grouped. */
+  axis_units?: ValueUnit;
+  /** At least this many decimals on the value-axis tick labels and a statemap's legend (0-10). */
+  axis_decimals?: number;
+  /** Hover value pills name their category (horizontal bar/stack) or series (several series). */
+  tooltip_pill_names?: boolean;
+  /** A hover card with no rows is not shown (the guide or highlight still is). */
+  tooltip_hide_empty?: boolean;
+  /** Series drawn but never hovered. */
+  no_hover_series?: string[];
+  /** Series named at their line ends instead of in a legend. */
+  end_labels?: boolean;
+  /** A legend row per `category_colors` colour. */
+  category_legend?: boolean;
 
   // Small multiples (multi-panel); per-pane base chart type stays `chartType`.
   small_multiples?: SmallMultiplesConfig;

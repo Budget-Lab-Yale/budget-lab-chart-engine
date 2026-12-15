@@ -6,6 +6,7 @@ import { parseTitleTokens } from "../../spec/title.js";
 import { resolveColor } from "../palette.js";
 import { LOGO_SVG } from "../../embed/assets.js";
 import { notify } from "./lifecycle.js";
+import { buildComboBox } from "./combobox.js";
 
 /** Live wiring for the inline title selector(s): the spec's `title_selectors`, the mount's
  *  SHARED mutable selections object (updated in place on change, so later reads — e.g. the PNG
@@ -29,6 +30,22 @@ export interface TitleSelectorWiring {
   /** The owning mount's disposal state. Read on every change, because teardown can re-enter the
    *  widget before it closes the header (its own `onHover(null)` may pick an option). */
   isDisposed?: () => boolean;
+  /** Explorer `menu` controls with `placement: "title"`, by control id: each `{id}` token in the
+   *  title draws its menu as an editable combobox (combobox.ts) in the title's type, as wide as the
+   *  text it shows, so the title runs on without a gap. A committed pick
+   *  calls the menu's `onSelect`, which changes the mount's view state (the selections, the callback
+   *  and the event above are the selectors'). */
+  menus?: Record<string, TitleMenu>;
+}
+
+/** A `placement: "title"` menu as the title draws it (TitleSelectorWiring.menus). */
+export interface TitleMenu {
+  /** The menu's `label`, naming its list of options for a screen reader. */
+  label: string;
+  items: InlineSelectItem[];
+  /** The id of the option shown. */
+  active: string;
+  onSelect: (id: string) => void;
 }
 
 /** The selection change `TitleSelectorWiring.afterChange` reports: the selector key, and whether
@@ -40,7 +57,7 @@ export interface SelectorChange {
 
 /** One option's DATA for the inline-select widget below: display label + the RAW (unresolved)
  *  color, if any, that tints the trigger label while this option is active. */
-interface InlineSelectItem {
+export interface InlineSelectItem {
   id: string;
   label: string;
   color?: string;
@@ -64,12 +81,12 @@ interface InlineSelectItem {
  * draw() loop can't clobber the user's open popover / focus — so this instance updates its own
  * label/aria state in place on selection, rather than relying on a future rebuild.
  */
-function buildInlineSelect(
+export function buildInlineSelect(
   doc: Document,
   items: InlineSelectItem[],
   initialActiveId: string,
   onSelect: (id: string) => void,
-): { el: HTMLElement; destroy: () => void } {
+): { el: HTMLElement; destroy: () => void; setActive: (id: string) => void } {
   const btn = doc.createElement("button");
   btn.type = "button";
   btn.className = "inline-select";
@@ -236,7 +253,12 @@ function buildInlineSelect(
   wrap.appendChild(btn);
   wrap.appendChild(popover);
   wrap.addEventListener("keydown", keyHandler);
-  return { el: wrap, destroy };
+  // Show `id` as active without a pick (no onSelect): another widget for the same control picked it.
+  const setActive = (id: string): void => {
+    activeId = id;
+    refresh();
+  };
+  return { el: wrap, destroy, setActive };
 }
 
 /** Render a title with inline-selector tokens into `h`: text segments become text nodes; each
@@ -258,14 +280,30 @@ function buildSelectorTitle(
   // before the header is closed. The close stays last so it still cleans up a popover opened then.
   let closed = false;
   const cleanups: Array<() => void> = [() => { closed = true; }];
-  const { selectors, selections, onSelect, seriesColors, afterChange, isDisposed } = wiring;
+  const { selectors, selections, onSelect, seriesColors, afterChange, isDisposed, menus } = wiring;
   const off = (): boolean => closed || (isDisposed?.() ?? false);
-  for (const seg of parseTitleTokens(title, selectors)) {
+  const keys = menus ? { ...selectors, ...menus } : selectors;
+  // Every widget drawn for a menu, by control id: a title may hold a menu's token more than once,
+  // and a pick in one shows in the others.
+  const menuWidgets = new Map<string, Array<(id: string) => void>>();
+  for (const seg of parseTitleTokens(title, keys)) {
     if (seg.kind === "text") {
       h.appendChild(doc.createTextNode(seg.text));
       continue;
     }
     const key = seg.key;
+    const menu = menus && Object.hasOwn(menus, key) ? menus[key]! : undefined;
+    if (menu) {
+      const { el, destroy, setActive } = buildComboBox(doc, menu.items, menu.active, (value) => {
+        for (const set of menuWidgets.get(key) ?? []) if (set !== setActive) set(value);
+        if (!off()) menu.onSelect(value);
+      }, menu.label, "text");
+      menuWidgets.set(key, [...(menuWidgets.get(key) ?? []), setActive]);
+      el.dataset.control = key;
+      h.appendChild(el);
+      cleanups.push(destroy);
+      continue;
+    }
     const selector = selectors[key]!;
     const items: InlineSelectItem[] = selector.options.map((opt) => ({
       id: opt.id,
@@ -333,7 +371,7 @@ export function buildFigureHeader(
   if (spec.title) {
     const h = doc.createElement("h3");
     h.className = "figure-title";
-    if (titleWiring && Object.keys(titleWiring.selectors).length) {
+    if (titleWiring && (Object.keys(titleWiring.selectors).length || Object.keys(titleWiring.menus ?? {}).length)) {
       cleanups = buildSelectorTitle(h, doc, spec.title, card, titleWiring);
     } else {
       h.textContent = spec.title;
@@ -347,14 +385,28 @@ export function buildFigureHeader(
     titlebar.appendChild(logoWrapper);
   }
   header.appendChild(titlebar);
-  if (spec.subtitle) {
-    const s = doc.createElement("p");
-    s.className = "figure-subtitle";
-    s.textContent = spec.subtitle;
-    header.appendChild(s);
-  }
+  setHeaderSubtitle(header, doc, spec.subtitle);
   card.appendChild(header);
   return () => {
     for (const cleanup of cleanups) cleanup();
   };
+}
+
+/** Give `header` (a buildFigureHeader header) the subtitle `subtitle`, in place: the header's last
+ *  child, `p.figure-subtitle`, is added, rewritten or removed. Used when only the subtitle changes, so
+ *  the title's widgets (and the focus or a press in one) are left alone. */
+export function setHeaderSubtitle(header: Element, doc: Document, subtitle: string | undefined): void {
+  const old = [...header.children].find((c) => c.classList.contains("figure-subtitle"));
+  if (!subtitle) {
+    old?.remove();
+    return;
+  }
+  if (old) {
+    old.textContent = subtitle;
+    return;
+  }
+  const s = doc.createElement("p");
+  s.className = "figure-subtitle";
+  s.textContent = subtitle;
+  header.appendChild(s);
 }

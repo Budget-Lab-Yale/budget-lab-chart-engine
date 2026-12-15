@@ -9,6 +9,10 @@ import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { splitProjectedRuns } from "./projected";
 import { stackSequence } from "./stack-order";
 import { clampSpanToPinnedX } from "../../spec/x-bounds";
+import { MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
+
+/** Stamped on the dots an area with a single x draws under `points` (see buildAreaMarks). */
+export const AREA_POINT_CLASS = "tbl-area-point";
 
 export function buildAreaMarks(
   data: PreparedRow[],
@@ -134,7 +138,35 @@ export function buildAreaMarks(
   // Plot emits one <path> per z group in STACK order; tag each with its series so legend
   // hover/pin/dim maps correctly even after a restack.
   const present = stackSeq.filter((s) => sorted.some((r) => r.series === s));
-  const tagging = [{ selector: 'g[aria-label="area"] path', seriesOrder: present, fill: true as const }];
+  const tagging: MarkLayers["tagging"] = [{ selector: 'g[aria-label="area"] path', seriesOrder: present, fill: true as const }];
+
+  // `points` on an area whose rows all share one x (an explorer range of one year sets it,
+  // spec/controls.ts): the bands have no width there, so each series' stack top draws as a dot of
+  // its colour, emitted in stack order. Any other area draws no dots, `points` or not.
+  const drawn = sorted.filter((r) => Number.isFinite(r._y));
+  const xKey = (r: PreparedRow): unknown => {
+    const v = (r as unknown as Record<string, unknown>)[xField];
+    return v instanceof Date ? v.getTime() : v;
+  };
+  if (spec.points === true && drawn.length && drawn.every((r) => xKey(r) === xKey(drawn[0]!))) {
+    overlay.push(
+      Plot.dot(
+        drawn,
+        Plot.stackY2({
+          x: xField,
+          y: "_y",
+          z: "series",
+          fill: "series",
+          r: ctx.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R,
+          stroke: "#ffffff",
+          strokeWidth: 1,
+          className: AREA_POINT_CLASS,
+          ...(ctx.clipMarks ? { clip: true as const } : {}),
+        }),
+      ),
+    );
+    tagging.push({ selector: `.${AREA_POINT_CLASS} circle`, seriesOrder: drawn.map((r) => r.series) });
+  }
 
   // Categorical x: areas span a point scale (small edge inset) rather than the bar band scale,
   // matching the line builder so the first/last point sit near the edges.

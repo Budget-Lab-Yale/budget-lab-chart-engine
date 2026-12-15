@@ -22,6 +22,9 @@ const FORMAT_RULE = {
 
 const COLUMN_ALIGN = { type: "string", enum: ["left", "center", "right"] } as const;
 
+/** The named cell styles (table-types.ts CellStyle). */
+const CELL_STYLE = { type: "string", enum: ["italic", "underline", "fill-1", "fill-2", "fill-3"] } as const;
+
 const STUB_ITEM = {
   anyOf: [
     { type: "string" },
@@ -44,12 +47,15 @@ export const TABLE_SPEC_SCHEMA = {
     subtitle: { type: "string" },
     data: { type: "string", minLength: 1 },
     stub: { type: "array", items: STUB_ITEM },
+    stub_depth: { type: "string" },
+    stub_role: { type: "string" },
     stub_header: { anyOf: [{ type: "string" }, { type: "object", additionalProperties: { type: "string" } }] },
     header: { type: "array", items: { type: "string" } },
     value: { type: "string" },
     pane: { type: "string" },
     pane_order: { type: "array", items: { type: "string" } },
     pane_titles: { type: "object", additionalProperties: { type: "string" } },
+    pane_subtitles: { type: "object", additionalProperties: { type: "string" } },
     row_order: { type: "array", items: { type: "string" } },
     group_order: {
       anyOf: [
@@ -77,11 +83,15 @@ export const TABLE_SPEC_SCHEMA = {
         columns: { type: "object", additionalProperties: FORMAT_RULE },
         groups: { type: "object", additionalProperties: FORMAT_RULE },
         rows: { type: "object", additionalProperties: FORMAT_RULE },
+        panes: { type: "object", additionalProperties: FORMAT_RULE },
       },
     },
     group_notes: { type: "object", additionalProperties: { type: "string" } },
     emphasis_rows: { type: "array", items: { type: "string" } },
+    row_styles: { type: "object", additionalProperties: { type: "string", enum: ["bold", "italic", "bold-italic"] } },
+    figure_marks: { anyOf: [{ type: "boolean" }, { type: "array", items: { type: "string" } }] },
     emphasis_column: { type: "string" },
+    // marker -> text. A map value (the removed per-pane form) gets its own message (table-validate.ts).
     footnotes: { type: "object", additionalProperties: { type: "string" } },
     footnote_column: { type: "string" },
     sign_color: { type: "boolean" },
@@ -115,6 +125,7 @@ export const TABLE_SPEC_SCHEMA = {
         { type: "object", additionalProperties: { type: "number" } },
       ],
     },
+    pane_column_width: { type: "boolean" },
     column_wrap: {
       anyOf: [
         { type: "boolean" },
@@ -134,6 +145,37 @@ export const TABLE_SPEC_SCHEMA = {
         { type: "string" },
         { type: "array", items: { type: "string" } },
       ],
+    },
+    // v1.23 (IRS Data Book). Shape only: the value and data rules live in table/cell-styles.ts.
+    cell_style_column: { type: "string", minLength: 1 },
+    cell_hover_column: { type: "string", minLength: 1 },
+    cell_decimals_column: { type: "string", minLength: 1 },
+    key: {
+      type: "array",
+      items: {
+        anyOf: [
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["mark", "text"],
+            properties: { mark: { type: "string", minLength: 1 }, text: { type: "string" } },
+          },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["style", "text"],
+            properties: { style: CELL_STYLE, text: { type: "string" } },
+          },
+        ],
+      },
+    },
+    header_footnotes: { type: "object", additionalProperties: { type: "string" } },
+    row_footnotes: { type: "object", additionalProperties: { type: "string" } },
+    corner_footnote: { type: "string" },
+    chrome: {
+      type: "object",
+      additionalProperties: false,
+      properties: { logo: { type: "boolean" } },
     },
   },
 } as const;

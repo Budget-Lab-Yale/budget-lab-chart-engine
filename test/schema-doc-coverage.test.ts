@@ -46,6 +46,19 @@ const DOC = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "CO
 /** Fields deliberately absent from CONFIG-SPEC, each with its reason. Keep it empty if possible. */
 const UNDOCUMENTED = new Map<string, string>();
 
+/** v1.23 (IRS Data Book): fields the schemas accept ahead of their behaviour. Each is allowlisted
+ *  with everything under it; the lane that implements one documents it in CONFIG-SPEC and deletes
+ *  its root here. */
+const V123_PENDING_CHART: string[] = [];
+const V123_PENDING_TABLE: string[] = [];
+for (const [schema, roots] of [[CHART_SPEC_SCHEMA, V123_PENDING_CHART], [TABLE_SPEC_SCHEMA, V123_PENDING_TABLE]] as const) {
+  for (const p of walkSchema(schema).fields.keys()) {
+    if (roots.some((r) => p === r || p.startsWith(`${r}.`) || p.startsWith(`${r}[]`))) {
+      UNDOCUMENTED.set(p, "v1.23: accepted ahead of its behaviour; documented by the lane that implements it");
+    }
+  }
+}
+
 /** [schema path of the reuse, schema path it is documented at]. Each pair is one schema object. */
 const CHART_ALIASES: Array<[reuse: string, documented: string]> = [
   ["xAxisPolicy.markers", "annotations.xAxis"],

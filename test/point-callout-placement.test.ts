@@ -615,10 +615,12 @@ describe("annotations.points — rendered auto-placement", () => {
   });
 
   it("is gated off on a categorical x-axis: colliding callouts keep their default offsets", () => {
-    // The band scale has no numeric domain to estimate px from, so — like the stagger and the
-    // connector leader — placement does not run and both labels sit at the default 6px up.
+    // The categorical scale has no numeric domain to estimate px from, so — like the stagger and the
+    // connector leader — placement does not run and both labels sit at the default 6px up. (A
+    // vertical bar or stacked chart lays its callouts out against its bars instead, and stacks two
+    // that collide: annotations-defects.test.ts.)
     const spec = {
-      title: "T", chartType: "bar", xAxisType: "categorical", data: "d.csv",
+      title: "T", chartType: "line", xAxisType: "categorical", data: "d.csv",
       annotations: { points: [{ x: "a", y: 1, label: "One" }, { x: "a", y: 1, label: "Two" }] },
     } as unknown as ChartSpec;
     const rows = rowsOf([{ time: "a", series: "s", value: "1" }, { time: "b", series: "s", value: "2" }]);
@@ -656,8 +658,9 @@ describe("annotations.points — rendered auto-placement", () => {
 
 // The inner plot frame at 720x400 (TBL_MARGIN_LEFT 44, TBL_MARGIN_RIGHT 16). Plot adds a half-pixel
 // crisp-edge offset to text, so the edge assertions carry a 1px tolerance. The two thresholds are
-// asymmetric: CANVAS_RIGHT on the right (the empty right margin is fair game; past the canvas the
-// label is truncated), FRAME_LEFT on the left (that margin holds the y-tick labels).
+// asymmetric: CANVAS_RIGHT on the right (a label overhanging only the empty right margin does not
+// flip; the frame hold shifts it inside instead), FRAME_LEFT on the left (that margin holds the
+// y-tick labels).
 const FRAME_LEFT = 44;
 const FRAME_RIGHT = 720 - 16;
 const CANVAS_RIGHT = 720;
@@ -677,6 +680,14 @@ function anchoredBox(svg: SVGSVGElement, label: string): { anchor: string | null
   return { anchor, x, y, x0, x1: x0 + w };
 }
 
+/** A row's point px (plus Plot's half-pixel text offset, as `anchoredBox` reads it): a one-letter
+ *  label pinned end-anchored 3px left of the point lies inside the frame (its 1.5px halo rim
+ *  included), so it is drawn as written. */
+function pointX(period: string): number {
+  const { svg } = renderChart(withPoints([{ point: period, label: "x", dx: -3, dy: -20 }]), ROWS, { width: 720, height: 400, document });
+  return anchoredBox(svg as SVGSVGElement, "x").x + 3;
+}
+
 /** The start point of the first arrow's path — the end the label is anchored at. */
 function arrowStart(svg: SVGSVGElement): { x: number; y: number } {
   const d = svg.querySelector('g[aria-label="arrow"] path')!.getAttribute("d") ?? "";
@@ -688,13 +699,10 @@ function arrowStart(svg: SVGSVGElement): { x: number; y: number } {
 describe("annotations.points — labels that would leave the frame flip to the inside", () => {
   it("a long auto-placed label at the right edge is anchored end and drawn 6px LEFT of its point", () => {
     const { svg } = renderChart(withPoints([{ point: "2009", label: LONG }]), ROWS, { width: 720, height: 400, document });
-    // The pinned render carries dx: 0, so its x IS the point's px — the flip's own offset is the
-    // difference between the two.
-    const pinned = renderChart(withPoints([{ point: "2009", label: LONG, dy: 6 }]), ROWS, { width: 720, height: 400, document });
     const b = anchoredBox(svg as SVGSVGElement, LONG);
     expect(b.anchor).toBe("end");
     expect(b.x1).toBeLessThanOrEqual(FRAME_RIGHT + 1);
-    expect(b.x).toBeCloseTo(anchoredBox(pinned.svg as SVGSVGElement, LONG).x - 6, 6);
+    expect(b.x).toBeCloseTo(pointX("2009") - 6, 6);
   });
 
   it("runs on a temporal axis too, where the last point also sits on the inner right edge", () => {
@@ -724,24 +732,23 @@ describe("annotations.points — labels that would leave the frame flip to the i
   });
 
   it("the same label centred would have run off the CANVAS (the test above is not vacuous)", () => {
-    // Pinned by an explicit dy, so the flip never looks at it: it keeps the middle anchor and
-    // hangs off the canvas exactly as it did before this change.
-    const { svg } = renderChart(withPoints([{ point: "2009", label: LONG, dy: 6 }]), ROWS, { width: 720, height: 400, document });
-    const b = anchoredBox(svg as SVGSVGElement, LONG);
-    expect(b.anchor).toBeNull();
-    expect(b.x1).toBeGreaterThan(CANVAS_RIGHT);
+    // The centred box the flip is decided on, from the point's px (a pinned label is held inside the
+    // frame, so a pinned render no longer shows it hanging off).
+    expect(pointX("2009") + (LONG.length * LABEL_CHAR_PX) / 2).toBeGreaterThan(CANVAS_RIGHT);
   });
 
-  it("a right-side label that overhangs the FRAME but stays on the canvas does NOT flip", () => {
-    // The asymmetry, and a byte-identity win: the right margin is empty, so this label was never
-    // truncated and must render exactly where it always did.
+  it("a right-side label that overhangs the FRAME but stays on the canvas does NOT flip; it is shifted inside", () => {
+    // The asymmetry: centred, it would overhang only the empty right margin, so it keeps the middle
+    // anchor, and the frame hold moves it left by the least shift (less than half its width), where
+    // a flip would have put it wholly left of its point.
     const auto = renderChart(withPoints([{ point: "2009", label: "Right" }]), ROWS, { width: 720, height: 400, document });
-    const pinned = renderChart(withPoints([{ point: "2009", label: "Right", dx: 0 }]), ROWS, { width: 720, height: 400, document });
     const a = anchoredBox(auto.svg as SVGSVGElement, "Right");
+    const px = pointX("2009");
+    expect(px + ("Right".length * LABEL_CHAR_PX) / 2).toBeGreaterThan(FRAME_RIGHT);
+    expect(px + ("Right".length * LABEL_CHAR_PX) / 2).toBeLessThanOrEqual(CANVAS_RIGHT);
     expect(a.anchor).toBeNull();
-    expect(a.x1).toBeGreaterThan(FRAME_RIGHT);
-    expect(a.x1).toBeLessThanOrEqual(CANVAS_RIGHT);
-    expect(a.x).toBe(anchoredBox(pinned.svg as SVGSVGElement, "Right").x);
+    expect(a.x).toBeLessThan(px);
+    expect(a.x).toBeGreaterThan(px - ("Right".length * LABEL_CHAR_PX) / 2);
   });
 
   it("a right-side label whose flip would overrun the LEFT gutter stays centred", () => {
@@ -818,16 +825,11 @@ describe("annotations.points — labels that would leave the frame flip to the i
     expect(Math.abs(long.y - mid.y)).toBeGreaterThanOrEqual(LABEL_ROW_H - 1e-6);
   });
 
-  it("without the flip those two labels share a row (the collision is the flip's own doing)", () => {
-    const { svg } = renderChart(
-      withPoints([{ point: "2009", label: LONG, dy: 6 }, { point: "MID", label: "Mid", dy: 6 }]),
-      ROWS,
-      { width: 720, height: 400, document },
-    );
-    const long = anchoredBox(svg as SVGSVGElement, LONG);
-    const mid = anchoredBox(svg as SVGSVGElement, "Mid");
-    expect(long.x0).toBeGreaterThan(mid.x1);
-    expect(long.y).toBe(mid.y);
+  it("without the flip those two labels would not collide (the collision is the flip's own doing)", () => {
+    // The centred LONG box, from its point's px, starts right of the centred Mid box's end.
+    const longX0 = pointX("2009") - (LONG.length * LABEL_CHAR_PX) / 2;
+    const midX1 = pointX("MID") + ("Mid".length * LABEL_CHAR_PX) / 2;
+    expect(longX0).toBeGreaterThan(midX1);
   });
 
   it("the connector's label coordinate follows the flip", () => {
@@ -1042,7 +1044,7 @@ describe("annotations.points — connector leader defaults", () => {
   it("a PINNED label is never swept, so it may sit over another callout's marker", () => {
     // The marker-clearance rule reaches auto-placed labels only: a `dx`/`dy` box is `fixed` and is
     // excluded from every placement column, so it is never tested against a disk. That is the same
-    // exemption pinning already carries for the frame-edge flip and the frame clamp, and CONFIG-SPEC
+    // exemption pinning already carries for the frame-edge flip and the placement clamp, and CONFIG-SPEC
     // says so — this gates it. Pinned straight down onto the neighbouring callout's point.
     const pinned = withPoints([
       { point: "2025b", label: "2025b", dy: -12 },

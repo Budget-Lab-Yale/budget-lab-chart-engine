@@ -5,15 +5,15 @@
 <g class="tbl-hl-pills" opacity="0" style="pointer-events: none;"/>
 <g class="tbl-coord" opacity="1" style="pointer-events: none;">
   <rect class="tbl-coord-region" x="61.5" y="18" width="169" height="280" fill="#BBBBBB" opacity="0.12"/>
-  <rect class="tbl-coord-axis-label" x="138.745" y="303.25" width="14.51" height="14.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-axis-label" x="138.2515" y="303.25" width="15.497" height="14.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-axis-label-text" x="146" y="310.5" dy="0.32em" text-anchor="middle" fill="#1A1A2E" font-size="10.5" font-weight="700">
     "A"
   </text>
-  <rect class="tbl-coord-pill" x="95.48" y="41.250000000000014" width="34.04" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-pill" x="97.349" y="41.250000000000014" width="30.302" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-pill-text" x="112.5" y="49.000000000000014" dy="0.32em" text-anchor="middle" fill="#0072B2" font-size="10.5" font-weight="700">
     "6.00"
   </text>
-  <rect class="tbl-coord-pill" x="162.48" y="121.25" width="34.04" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-pill" x="164.07075" y="121.25" width="30.8585" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-pill-text" x="179.5" y="129" dy="0.32em" text-anchor="middle" fill="#E69F00" font-size="10.5" font-weight="700">
     "4.00"
   </text>
@@ -23,11 +23,11 @@
 <g class="tbl-hl-pills" opacity="0" style="pointer-events: none;"/>
 <g class="tbl-coord" opacity="1" style="pointer-events: none;">
   <rect class="tbl-coord-region" x="19.5" y="18" width="169" height="280" fill="#BBBBBB" opacity="0.12"/>
-  <rect class="tbl-coord-pill" x="53.480000000000004" y="161.25" width="34.04" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-pill" x="55.475" y="161.25" width="30.05" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-pill-text" x="70.5" y="169" dy="0.32em" text-anchor="middle" fill="#0072B2" font-size="10.5" font-weight="600">
     "3.00"
   </text>
-  <rect class="tbl-coord-pill" x="120.48" y="201.25" width="34.04" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
+  <rect class="tbl-coord-pill" x="122.35425000000001" y="201.25" width="30.2915" height="15.5" rx="3" fill="#ffffff" fill-opacity="0.82" stroke="#c8cdd7" stroke-opacity="0.7"/>
   <text class="tbl-coord-pill-text" x="137.5" y="209" dy="0.32em" text-anchor="middle" fill="#E69F00" font-size="10.5" font-weight="600">
     "2.00"
   </text>

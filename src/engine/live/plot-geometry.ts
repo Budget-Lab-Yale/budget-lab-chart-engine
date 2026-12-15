@@ -106,15 +106,15 @@ function axisToPx(svg: SVGSVGElement, axis: "x" | "y", parse: (v: string) => num
   return isOrdinal(s) ? categoryToPx(svg, s, false) : continuousToPx(s, parse);
 }
 
-/** The `plot` / `xToPx` / `yToPx` of the onRender context for `svg`. A timeline or treemap is not
- *  drawn on Plot scales and has none. `xParse` reads a string x on a temporal, quarterly or numeric
+/** The `plot` / `xToPx` / `yToPx` of the onRender context for `svg`. A timeline, treemap or state
+ *  map is not drawn on Plot scales and has none. `xParse` reads a string x on a temporal, quarterly or numeric
  *  x-axis (the render's `tooltipXParse`); absent, a string x is read as a number. */
 export function readPlotGeometry(
   svg: SVGSVGElement,
   chartType: ChartType,
   xParse?: (v: string) => number,
 ): PlotGeometry {
-  if (chartType === "timeline" || chartType === "treemap") return NONE;
+  if (chartType === "timeline" || chartType === "treemap" || chartType === "statemap") return NONE;
   const { W, H, ml, mr, mt, mb } = readFrame(svg);
   const toNumber = (v: string): number => Number(v);
   return {

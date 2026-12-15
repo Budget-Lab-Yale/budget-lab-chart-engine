@@ -2,6 +2,7 @@
 // Deterministic on purpose: the live HTML, the PNG export (which re-renders from the spec) and SSR
 // must put every label in the same place, so boxes are ESTIMATED from label length — the same
 // reasoning as the x-marker stagger in assemble-plot — never measured with getBBox.
+import type { PxBox } from "./axes";
 
 export interface CalloutBox {
   /** Horizontal px extent of the estimated label box at the callout's DEFAULT offset. */
@@ -566,4 +567,270 @@ export function placePointCallouts(boxes: CalloutBox[], o: PlacementOpts): numbe
     if (better) best = got;
   }
   return best ? best.ys : sweepPlace(boxes, o);
+}
+
+/**
+ * The shift `[sx, sy]` (svg px, down = +) that brings a callout's drawn `box` inside `frame`, so its
+ * text never lies over an axis line, the tick labels or the axis titles around the plot. Each axis on
+ * its own, by the least distance: a box past the bottom edge moves up until its bottom is on that
+ * edge, one past the top moves down, past the left moves right, past the right moves left. A box
+ * that fits is not moved (`[0, 0]`). A box taller than the frame starts at its top and one wider than
+ * it at its left, since no shift fits it and the y-axis tick labels sit beyond the left edge.
+ */
+export function shiftIntoFrame(box: PxBox, frame: PxBox): [number, number] {
+  const along = (lo: number, hi: number, fLo: number, fHi: number): number =>
+    hi - lo > fHi - fLo || lo < fLo ? fLo - lo : hi > fHi ? fHi - hi : 0;
+  return [along(box.x0, box.x1, frame.x0, frame.x1), along(box.y0, box.y1, frame.y0, frame.y1)];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Callouts on a vertical bar chart (O31/D3). A callout belongs to its bar: its block of lines is
+// centred on the bar, a fixed gap beyond the bar's end, clear of every other bar and callout, and
+// inside the plot frame, which the value axis grows to make room for. Estimated geometry, like
+// everything above, so the live chart, the PNG export and SSR agree.
+// ---------------------------------------------------------------------------------------------
+
+/** Px from a bar's end to the near edge of its callout's block (the last line's descender above a
+ *  bar that grows up, the first line's cap height below one that grows down). */
+export const BAR_CALLOUT_GAP = 6;
+/** Px between two callout blocks stacked one beyond the other. */
+export const BAR_CALLOUT_STACK_GAP = 4;
+/** The rim the callout's white halo (LABEL_HALO's 3px stroke) paints past its glyphs on each side.
+ *  A block's height runs cap height to descender, glyphs only, so the last-resort clamp holds the
+ *  block this far inside the frame's top and bottom edges for the halo to stay inside too. */
+const BAR_CALLOUT_HALO_RIM = 1.5;
+/** A bar callout without `maxWidth` wraps at this many bar pitches (category steps)... */
+export const BAR_CALLOUT_WRAP_PITCHES = 2;
+/** ...but never narrower than this (px). */
+export const BAR_CALLOUT_MIN_WRAP = 100;
+/** Plot's line metrics, in em: a line's cap height above its baseline and descender below it. */
+export const CAP_EM = 0.71;
+export const DESCENDER_EM = 0.21;
+
+/** One category's bar: its px extent across, and the value range it covers (`lo` <= `hi`; a
+ *  positive bar is [0, v], a stack is [negative sum, positive sum]). A label drawn past a bar's end
+ *  (a stack's net total) is a slot of its own: `lo` = `hi` = the end it labels, reaching `pad` px
+ *  past it in svg direction `padDir`. */
+export interface BarSlot {
+  x0: number;
+  x1: number;
+  lo: number;
+  hi: number;
+  pad?: number;
+  padDir?: 1 | -1;
+}
+
+/** A bar callout to place: `cx` is its bar's centre (px), `y` its point's value, `w`/`h` its
+ *  block's estimated px size (`h` from the first line's cap height to the last line's descender). */
+export interface BarCalloutIn {
+  cx: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The plot frame in svg px and the value domain drawn in it (as given to Plot: [bottom, top] end). */
+export interface BarFrame {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  domain: [number, number];
+}
+
+/** Where a bar callout draws. Its block is centred `dx` px across from its bar's centre. Its near
+ *  edge (the edge facing the bar) is `off` px (signed, svg: + = down) from the px of the value
+ *  `anchor`, and the block grows away from it in `dir` (-1 up the screen, +1 down). */
+export interface BarCalloutSpot {
+  dx: number;
+  anchor: number;
+  off: number;
+  dir: 1 | -1;
+}
+
+/** `v` held inside the frame's domain: a bar past a pinned end is drawn to the frame's edge. */
+const inDomain = (v: number, f: BarFrame): number =>
+  Math.min(Math.max(f.domain[0], f.domain[1]), Math.max(Math.min(f.domain[0], f.domain[1]), v));
+const pxOf = (v: number, f: BarFrame): number => {
+  const [d0, d1] = f.domain;
+  return f.top + ((d1 - inDomain(v, f)) / (d1 - d0)) * (f.bottom - f.top);
+};
+
+/**
+ * Lays out the callouts on a vertical bar chart. Each block is centred on its bar, shifted inward
+ * only as far as keeps it inside the frame's left and right edges. It sits BAR_CALLOUT_GAP px
+ * beyond the end of its bar (up from a bar growing up, down from one growing down), or beyond the
+ * end of any other bar under the block's width that reaches further, so it never overlaps a bar.
+ * Blocks are then placed nearest the baseline first, and one that would overlap a block already
+ * placed moves past it, BAR_CALLOUT_STACK_GAP px beyond. Nothing here keeps a block inside the
+ * frame's top and bottom: barCalloutDomain says how far the value axis must grow for that.
+ */
+export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: BarFrame, clamp = false): BarCalloutSpot[] {
+  const ascending = f.domain[1] >= f.domain[0];
+  type Placed = { x0: number; x1: number; y0: number; y1: number; spot: BarCalloutSpot; h: number };
+  const start = callouts.map((c) => {
+    const half = c.w / 2;
+    const bx = f.right - f.left <= c.w ? (f.left + f.right) / 2 : Math.min(f.right - half, Math.max(f.left + half, c.cx));
+    const dir: 1 | -1 = (c.y >= 0) === ascending ? -1 : 1;
+    const x0 = bx - half;
+    const x1 = bx + half;
+    // The bar end reaching furthest in `dir` under the block, the point's own value included, held
+    // inside the domain (the label draws at the anchor, and Plot does not clamp it).
+    let anchor = inDomain(c.y, f);
+    let edge = pxOf(c.y, f);
+    let pad = 0;
+    for (const b of bars) {
+      if (!(b.x0 < x1 && b.x1 > x0)) continue;
+      const extra = b.pad != null && b.padDir === dir ? b.pad : 0;
+      for (const v of [b.lo, b.hi]) {
+        const p = pxOf(v, f) + dir * extra;
+        if (dir * p > dir * edge) {
+          edge = p;
+          anchor = inDomain(v, f);
+          pad = extra;
+        }
+      }
+    }
+    return { x0, x1, dx: bx - c.cx, dir, anchor, pad, near: edge + dir * BAR_CALLOUT_GAP };
+  });
+  const order = start.map((_, i) => i).sort((a, b) => start[a]!.dir * start[a]!.near - start[b]!.dir * start[b]!.near || a - b);
+  const placed: Placed[] = [];
+  const spots: BarCalloutSpot[] = new Array(callouts.length);
+  for (const i of order) {
+    const s = start[i]!;
+    const h = callouts[i]!.h;
+    let anchor = s.anchor;
+    let off = s.dir * (BAR_CALLOUT_GAP + s.pad);
+    const box = (): [number, number] => {
+      const near = pxOf(anchor, f) + off;
+      return s.dir < 0 ? [near - h, near] : [near, near + h];
+    };
+    for (let k = 0; k <= placed.length; k++) {
+      const [y0, y1] = box();
+      // Closer than the stack gap, less a hair, so a block just moved past one does not hit it again
+      // by a rounding error.
+      const g = BAR_CALLOUT_STACK_GAP - 1e-6;
+      const hit = placed.find((p) => p.x0 < s.x1 + g && s.x0 < p.x1 + g && p.y0 < y1 + g && y0 < p.y1 + g);
+      if (!hit) break;
+      // Past the block it hit, measured from that block's own anchor so the two stay together when
+      // the axis is rescaled.
+      const o = hit.spot;
+      const nearOff = o.off;
+      const farOff = o.off + o.dir * hit.h;
+      const topOff = Math.min(nearOff, farOff);
+      const bottomOff = Math.max(nearOff, farOff);
+      anchor = o.anchor;
+      off = s.dir < 0 ? topOff - BAR_CALLOUT_STACK_GAP : bottomOff + BAR_CALLOUT_STACK_GAP;
+    }
+    const spot: BarCalloutSpot = { dx: s.dx, anchor, off, dir: s.dir };
+    const [y0, y1] = box();
+    placed.push({ x0: s.x0, x1: s.x1, y0, y1, spot, h });
+    spots[i] = spot;
+  }
+  return clamp ? clampBarCallouts(callouts, spots, start, f) : spots;
+}
+
+/**
+ * The last resort, for an axis that may grow no further: every block still past the frame's top or
+ * bottom edge is moved back inside it (a block taller than the frame keeps its edge nearest its
+ * bar's far side: its top at the frame top when it grows up). Then, nearest that edge first, a moved
+ * block that lands on another block moves inward past it, BAR_CALLOUT_STACK_GAP px clear, as long as
+ * it stays inside the frame; where it cannot, it is left overlapping. Blocks inside the frame stay put.
+ * "Inside" counts the halo: each block's extent here is its glyph block plus BAR_CALLOUT_HALO_RIM
+ * above and below.
+ */
+function clampBarCallouts(
+  callouts: BarCalloutIn[],
+  spots: BarCalloutSpot[],
+  start: Array<{ x0: number; x1: number }>,
+  f: BarFrame,
+): BarCalloutSpot[] {
+  const out = spots.map((s) => ({ ...s }));
+  const yOf = (i: number): [number, number] => {
+    const s = out[i]!;
+    const near = pxOf(s.anchor, f) + s.off;
+    return s.dir < 0 ? [near - callouts[i]!.h, near] : [near, near + callouts[i]!.h];
+  };
+  // Moves block i so its top (svg) is at `top`.
+  const setTop = (i: number, top: number): void => {
+    const s = out[i]!;
+    const h = callouts[i]!.h;
+    s.off = (s.dir < 0 ? top + h : top) - pxOf(s.anchor, f);
+  };
+  // The frame edges the glyph block must stay inside for its halo to stay inside the frame.
+  const top = f.top + BAR_CALLOUT_HALO_RIM;
+  const bottom = f.bottom - BAR_CALLOUT_HALO_RIM;
+  const moved: number[] = [];
+  out.forEach((_, i) => {
+    const [y0, y1] = yOf(i);
+    const h = callouts[i]!.h;
+    if (out[i]!.dir < 0 && y0 < top) setTop(i, top);
+    else if (out[i]!.dir > 0 && y1 > bottom) setTop(i, Math.max(top, bottom - h));
+    else return;
+    moved.push(i);
+  });
+  if (!moved.length) return out;
+  const g = BAR_CALLOUT_STACK_GAP - 1e-6;
+  const hits = (i: number, j: number): boolean => {
+    const [a0, a1] = yOf(i);
+    const [b0, b1] = yOf(j);
+    return start[i]!.x0 < start[j]!.x1 + g && start[j]!.x0 < start[i]!.x1 + g && a0 < b1 + g && b0 < a1 + g;
+  };
+  const settled = out.map((_, i) => !moved.includes(i));
+  // Nearest the edge each was pushed back from first: the top edge's in order down the frame, the
+  // bottom edge's up it.
+  const order = [...moved].sort((a, b) => out[a]!.dir - out[b]!.dir || (out[a]!.dir < 0 ? yOf(a)[0] - yOf(b)[0] : yOf(b)[1] - yOf(a)[1]) || a - b);
+  for (const i of order) {
+    const home = yOf(i)[0];
+    for (let k = 0; k <= out.length; k++) {
+      const j = out.findIndex((_, j) => j !== i && settled[j] && hits(i, j));
+      if (j < 0) break;
+      const [b0, b1] = yOf(j);
+      const h = callouts[i]!.h;
+      const next = out[i]!.dir < 0 ? b1 + BAR_CALLOUT_STACK_GAP : b0 - BAR_CALLOUT_STACK_GAP - h;
+      if (next < top - 1e-6 || next + h > bottom + 1e-6) {
+        setTop(i, home); // no room: overlap, at the edge
+        break;
+      }
+      setTop(i, next);
+    }
+    settled[i] = true;
+  }
+  return out;
+}
+
+/**
+ * The value domain a bar chart needs so every callout block in `spots` is inside the frame's top
+ * and bottom edges, given the frame `f` its layout was made in: the top raised for a block that
+ * would cross the frame's top, the bottom lowered for one that would cross its bottom. Each block
+ * keeps its px distance from its anchor value, so the needed end is solved exactly for the layout
+ * given; a caller re-lays-out at the new (niced) domain and asks again, since a rescale can change
+ * which blocks stack. Null when every block fits, on a reversed axis, or when no domain could fit
+ * a block (taller than the frame). `raise`/`lower` say which ends may move.
+ */
+export function barCalloutDomain(
+  callouts: BarCalloutIn[],
+  spots: BarCalloutSpot[],
+  f: BarFrame,
+  can: { raise: boolean; lower: boolean },
+): [number, number] | null {
+  const [lo, hi] = f.domain;
+  const H = f.bottom - f.top;
+  if (!(hi > lo) || !(H > 0)) return null;
+  let needHi = hi;
+  let needLo = lo;
+  spots.forEach((s, i) => {
+    const h = callouts[i]!.h;
+    const far = s.off + s.dir * h; // px from the anchor's px to the block's far edge
+    const a = inDomain(s.anchor, f);
+    if (s.dir < 0 && can.raise) {
+      // px(a) + far >= top, px(a) = top + (hi - a) / (hi - lo) * H.
+      const fr = -far / H;
+      if (fr > 0 && fr < 1 && pxOf(a, f) + far < f.top - 1e-9) needHi = Math.max(needHi, (a - fr * lo) / (1 - fr));
+    } else if (s.dir > 0 && can.lower) {
+      const fr = far / H;
+      if (fr > 0 && fr < 1 && pxOf(a, f) + far > f.bottom + 1e-9) needLo = Math.min(needLo, (a - fr * hi) / (1 - fr));
+    }
+  });
+  return needHi > hi || needLo < lo ? [needLo, needHi] : null;
 }

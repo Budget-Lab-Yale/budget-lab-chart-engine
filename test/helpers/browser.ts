@@ -12,8 +12,14 @@ export const HAS_BROWSER: boolean = (() => {
   }
 })();
 
+/** Linux Chromium hints glyphs to whole-pixel advances by default (a 95.0 px run where Windows and
+ *  macOS lay out 92.6 px), so a suite measuring text against the engine's fractional font metrics
+ *  fails only in the Linux CI image. Unhinted layout gives the fractional advances those platforms
+ *  use. */
+const FONT_ARGS = ["--font-render-hinting=none"];
+
 export function launchBrowser(options?: LaunchOptions): Promise<Browser> {
-  return chromium.launch(options);
+  return chromium.launch({ ...options, args: [...FONT_ARGS, ...(options?.args ?? [])] });
 }
 
 /** How long `closeBrowser` waits. `browser.close()` has no timeout of its own and has hung under

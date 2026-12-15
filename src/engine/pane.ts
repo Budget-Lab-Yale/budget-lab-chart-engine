@@ -6,7 +6,7 @@ import type { ChartSpec, PointCallout, ValueAffixes } from "../spec/types";
 import type { RenderHooks } from "../spec/hooks";
 import { resolveColumns, isPreBinned, SINGLE_SERIES_KEY, categoryOrderFor } from "../spec/columns";
 import type { ResolvedColumns } from "../spec/columns";
-import { resolveAnnotations, filterAnnotationsByFacet } from "../spec/annotations";
+import { resolveAnnotations, filterAnnotationsByFacet, substituteRowTokens } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
@@ -26,8 +26,19 @@ import {
   areaStackKey,
   domainBounds,
   makeTickFormatter,
+  annotationValueGrouping,
 } from "./scales";
-import { bandLabelMode } from "./axes";
+import { barCalloutBlock } from "./annotation-paint";
+import { layoutBarCallouts, barCalloutDomain, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
+import { Plot, d3 } from "./vendor";
+import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
+import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
+import { dumbbellDotRadius } from "./marks/dumbbell";
+import { makeValueFormatter } from "./marks/stacked";
+import { resolveNetMode } from "../spec/bar-stack";
+import { formatAnnotationValue } from "../spec/annotations";
+import { bandLabelMode, measuredLabelWidth } from "./axes";
+import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { BandLabelMode } from "./axes";
 import { makeXAdapter, numericAxisDomain, drawnDateDomain, type SidewaysLeader } from "./x-adapter";
 import type { XAdapter, SharedXDomain } from "./x-adapter";
@@ -37,7 +48,7 @@ import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
 import { assemblePlot, withTickLabelHook, sidewaysLeaderDx, type ResolvedPointCallout } from "./assemble-plot";
-import { TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
+import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { type SeriesHatch } from "./hatch";
 import { rugAllowance } from "../spec/rug";
@@ -49,7 +60,11 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
+import { endLabelsMarginRight } from "./marks/line";
 import { netDotsDrawn } from "./marks/stacked";
+import { emptyPickerMessage } from "../spec/controls";
+import { renderEmptyPane } from "./empty-pane";
+import { valueAxisFormat } from "./number-words";
 import { stackRank, drawnStackOrder } from "./marks/stack-order";
 import { areaVisibleExtent, lineBoundaryYs } from "./pinned-x-extent";
 
@@ -329,13 +344,22 @@ export function applyMinPlotHeight(height: number, marginTop: number, marginBott
  *  bar y-extent pre-pass) → x-adapter/xOpts → markBuilder → assemblePlot. No legend or
  *  RenderResult assembly — that stays in renderChart. `classNameSuffix` is threaded into
  *  assemblePlot for unique-but-deterministic clip-path ids per pane (absent → "tblchart"). */
+/** renderPane's (and so renderChart's and renderFigure's) error for a `statemap` spec. */
+export const STATEMAP_NOT_A_PANE =
+  'chartType "statemap" is not drawn by renderChart or renderFigure: mount it with mountChart, and export it with buildExportSvg';
+
 export function renderPane(
   spec: ChartSpec,
   rows: TidyRow[],
   opts: RenderOptions = {},
   classNameSuffix?: string,
 ): PaneResult {
+  const emptyMessage = emptyPickerMessage(spec);
+  if (emptyMessage) return renderEmptyPane(spec, rows, opts, classNameSuffix, emptyMessage, renderPane);
   spec = normalizeSpec(spec);
+  // A state map is no pane: it has no axes, and draws through renderStatemap (marks/statemap.ts),
+  // which mountChart and buildExportSvg call for it.
+  if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const xType = spec.xAxisType;
   if (!xType) throw new Error("No xAxisType.");
   const cols = resolveColumns(spec, rows);
@@ -856,6 +880,11 @@ function assemblePaneResult(
 
   sortByCategoryOrder(spec, dataInScope);
   if (opts.sharedRowOrder) sortToSharedRows(dataInScope, opts.sharedRowOrder, opts.sharedSeries);
+  // `end_labels`: the right margin holds the widest line-end name, over every series the chart can
+  // draw (`paletteSeries`: a filtering selector's every option, a figure's every pane), so the frame
+  // does not move between options. Undefined (every other chart) leaves the caller's margin as it was.
+  const marginRight =
+    endLabelsMarginRight(spec, opts.paletteSeries ?? seriesNames, opts.marginRight ?? TBL_MARGIN_RIGHT) ?? opts.marginRight;
 
   // Y-axis: fold CI band bounds into the computed range when present, plus any horizontal
   // reference-line (yAxisPolicy.markers) values so a marker at/beyond the data extent gets a
@@ -1156,7 +1185,7 @@ function assemblePaneResult(
   // Shared-mode small multiples: opts.yDomain is the ONE domain the orchestrator computed over
   // all in-scope rows. It overrides both the line auto-domain and the bar extent so every pane
   // shares one scale; ticks are computed against it.
-  const { domain: yDomain, ticks: yTicks } = computeYAxis(yForAxis, {
+  let { domain: yDomain, ticks: yTicks } = computeYAxis(yForAxis, {
     includeZero,
     domain: opts.yDomain ?? hardDomain,
     tickCount,
@@ -1171,7 +1200,7 @@ function assemblePaneResult(
       ? Array.from(new Set(dataInScope.map((r) => r._xc).filter((c): c is string => !!c)))
       : [];
   const dataWidthForX =
-    (opts.width ?? 720) - (opts.marginLeft ?? TBL_MARGIN_LEFT) - (opts.marginRight ?? TBL_MARGIN_RIGHT);
+    (opts.width ?? 720) - (opts.marginLeft ?? TBL_MARGIN_LEFT) - (marginRight ?? TBL_MARGIN_RIGHT);
   // A figure-forced mode (worst case across panes) wins, so every pane reserves the same bottom
   // margin and their baselines align; otherwise decide per-pane from this pane's width + categories.
   const xLabelMode = opts.xLabelMode ?? bandLabelMode(catsForX, dataWidthForX);
@@ -1257,6 +1286,168 @@ function assemblePaneResult(
       },
     };
   });
+
+  // Callouts on a vertical bar or stacked chart (O31/D3): each is laid out against its bar here,
+  // where the rows and the value domain are (layoutBarCallouts), and the value axis grows a nice
+  // step at a time until every block sits inside the plot frame (barCalloutDomain): never over the
+  // title, legend or logo above the svg, nor the category labels under the frame. Only the axis ends
+  // the engine chose move: not one pinned by `yAxisPolicy`, nor a shared small-multiples pane's
+  // (`opts.yDomain`), whose figure builds the shared domain from probe panes that grow here. Grouped
+  // bars draw no callouts and a waterfall keeps its own placement. A callout with its own `dx`,
+  // `dy` or `position` is placed as written and takes no part. A `{value}` token is measured as written.
+  const barSpotFor = new Map<number, BarCalloutSpot & { wrapPx: number }>();
+  if (
+    (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) &&
+    !valueAxisIsX(spec) &&
+    spec.xAxisType === "categorical" &&
+    opts.width != null &&
+    height != null &&
+    yDomain[1] !== yDomain[0]
+  ) {
+    const mLeft = opts.marginLeft ?? TBL_MARGIN_LEFT;
+    const mRight = marginRight ?? TBL_MARGIN_RIGHT;
+    const { axis: _axis, label: _label, ...bandOpts } = (xOpts.xPlotOpts ?? {}) as Record<string, unknown>;
+    // The band the bars draw on, rounded to whole px where Plot's render rounds it (its
+    // autoScaleRound: when flooring the step loses at most 30px over the band).
+    const nCats = Array.isArray(bandOpts.domain) ? bandOpts.domain.length : 0;
+    const roundLoss = ((): number => {
+      const m = nCats - VBAND_PADDING_INNER;
+      const s = (opts.width - mRight - mLeft) / Math.max(1, m + 2 * VBAND_PADDING_OUTER);
+      return (s - Math.floor(s)) * m;
+    })();
+    const band = nCats > 0
+      ? (Plot.scale({
+          x: {
+            type: "band",
+            ...bandOpts,
+            paddingInner: VBAND_PADDING_INNER,
+            paddingOuter: VBAND_PADDING_OUTER,
+            ...(bandOpts.round === undefined && roundLoss <= 30 ? { round: true } : {}),
+            range: [mLeft, opts.width - mRight],
+          },
+        }) as { apply: (v: unknown) => number; bandwidth?: number; step?: number })
+      : null;
+    const fs = TBL.size.annotation;
+    const entries = band
+      ? resolvedPoints.flatMap((p, i) => {
+          if (p.dx != null || p.dy != null || p.position != null || p.x == null || !Number.isFinite(p.y as number)) return [];
+          const cat = xOpts.markerToX({ x: p.x });
+          const x0 = typeof cat === "string" ? band.apply(cat) : NaN;
+          return Number.isFinite(x0) ? [{ i, x0 }] : [];
+        })
+      : [];
+    if (band && entries.length) {
+      const bw = band.bandwidth ?? 0;
+      const step = band.step ?? bw / (1 - VBAND_PADDING_INNER);
+      const autoWrap = Math.max(BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES * step);
+      // Each category's bar as drawn: [min(0, v), max(0, v)], or a stack's [negative sum, positive sum]
+      // ([0, 100] on a normalized stack).
+      const ext = new Map<string, [number, number]>();
+      for (const r of dataInScope) {
+        const c = r._xc;
+        const v = r._y;
+        if (c == null || v == null || !Number.isFinite(v)) continue;
+        const e = ext.get(c) ?? [0, 0];
+        if (chartType === "stacked") {
+          if (spec.barStack?.normalize === true) e[1] = 100;
+          else if (v >= 0) e[1] += v;
+          else e[0] += v;
+        } else {
+          e[0] = Math.min(e[0], v);
+          e[1] = Math.max(e[1], v);
+        }
+        ext.set(c, e);
+      }
+      const bars: BarSlot[] = [];
+      for (const [c, [lo, hi]] of ext) {
+        const x0 = band.apply(c);
+        if (Number.isFinite(x0)) bars.push({ x0, x1: x0 + bw, lo, hi });
+      }
+      // A stack's net total printed above it (stacked.ts, `netDisplay` resolving to text, outside a
+      // figure pane) is an obstacle too: 12px bold text centred `TBL_VALUE_LABEL.gap` px past the
+      // stack's end, or `gapBelow` px on a reversed axis.
+      const ascending = yDomain[1] >= yDomain[0];
+      if (chartType === "stacked" && !opts.pane && resolveNetMode(spec, dataInScope.some((r) => (r._y ?? 0) < 0)) === "text") {
+        const netByCat = new Map<string, number>();
+        for (const r of dataInScope) if (r._xc != null && Number.isFinite(r._y as number)) netByCat.set(r._xc, (netByCat.get(r._xc) ?? 0) + (r._y as number));
+        const netFmt = makeValueFormatter([...netByCat.values()], resolveValueAffixes(spec), true, spec.valueLabels?.decimals, spec.thousands_separator === true, valueAxisFormat(spec));
+        const nfs = TBL_VALUE_LABEL.fontSize;
+        // From the stack's end to the text's far edge: its cap height above, its descender below.
+        const pad = ascending ? TBL_VALUE_LABEL.gap + (0.71 - 0.32) * nfs : TBL_VALUE_LABEL.gapBelow + (0.32 + 0.21) * nfs;
+        for (const [c, net] of netByCat) {
+          const x0 = band.apply(c);
+          if (!Number.isFinite(x0)) continue;
+          const top = ext.get(c)?.[1] ?? 0;
+          const w = measuredLabelWidth(netFmt(net), nfs) * 1.08;
+          bars.push({ x0: x0 + bw / 2 - w / 2, x1: x0 + bw / 2 + w / 2, lo: top, hi: top, pad, padDir: ascending ? -1 : 1 });
+        }
+      }
+      // Each block is measured from the label as drawn, `{value}` included, which formats through
+      // the value-axis ticks when it has no `value_format`, so it is measured again when they change.
+      const groupY = annotationValueGrouping(spec, "y");
+      const affixes = resolveValueAffixes(spec);
+      const sizeCallouts = (ticks: number[]): BarCalloutIn[] => {
+        const tickFmt = withTickLabelHook(makeTickFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec)), opts.hooks, { axis: "y", ticks, affixes });
+        return entries.map(({ i, x0 }) => {
+          const p = pointsForPlot[i]!;
+          const value = p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, groupY) : undefined;
+          const { w, h } = barCalloutBlock(substituteRowTokens(p.label, { ...p.rowTokens, value }), p.maxWidth ?? autoWrap, fs);
+          return { cx: x0 + bw / 2, y: p.y as number, w, h };
+        });
+      };
+      const frameAt = (domain: [number, number]): BarFrame => ({
+        left: mLeft,
+        right: opts.width! - mRight,
+        top: TBL_MARGIN_TOP,
+        bottom: height - xOpts.marginBottom,
+        domain,
+      });
+      // The axis grows only at an end the engine chose, and to at most twice the span it had: past
+      // that the bars would flatten. Callouts that still do not fit are clamped inside the frame.
+      const can = { raise: policy.max == null && opts.yDomain == null, lower: policy.min == null && opts.yDomain == null };
+      const [lo0, hi0] = yDomain;
+      const span0 = hi0 - lo0;
+      const step0 = d3.tickStep(lo0, hi0, tickCount);
+      const grown = (need: [number, number]): { domain: [number, number]; ticks: number[] } => {
+        let [lo, hi] = [can.lower ? Math.min(need[0], lo0) : lo0, can.raise ? Math.max(need[1], hi0) : hi0];
+        const extra = lo0 - lo + (hi - hi0);
+        if (extra > span0) {
+          // Shared out in proportion, each end's share rounded in to the axis' own tick step.
+          const k = span0 / extra;
+          lo = lo0 - Math.floor(((lo0 - lo) * k) / step0 + 1e-9) * step0;
+          hi = hi0 + Math.floor(((hi - hi0) * k) / step0 + 1e-9) * step0;
+        } else if (can.lower && can.raise) {
+          [lo, hi] = niceDomain([lo, hi], tickCount);
+        } else {
+          // One free end: nice it alone, so the pinned one stays exactly where it was.
+          const s = d3.tickStep(lo, hi, tickCount);
+          if (can.lower) lo = Math.floor(lo / s) * s;
+          else hi = Math.ceil(hi / s) * s;
+        }
+        if (hi - lo > 2 * span0 + 1e-9) [lo, hi] = [lo0 - (can.lower ? span0 / (can.raise ? 2 : 1) : 0), hi0 + (can.raise ? span0 / (can.lower ? 2 : 1) : 0)];
+        return { domain: [lo, hi], ticks: d3.scaleLinear().domain([lo, hi]).ticks(tickCount) };
+      };
+      let callouts = sizeCallouts(yTicks);
+      let spots = layoutBarCallouts(callouts, bars, frameAt(yDomain));
+      if (ascending && span0 > 0 && (can.raise || can.lower)) {
+        for (let k = 0; k < 6; k++) {
+          const need = barCalloutDomain(callouts, spots, frameAt(yDomain), can);
+          if (need == null) break;
+          const next = grown(need);
+          if (next.domain[0] === yDomain[0] && next.domain[1] === yDomain[1]) break;
+          ({ domain: yDomain, ticks: yTicks } = next);
+          callouts = sizeCallouts(yTicks);
+          spots = layoutBarCallouts(callouts, bars, frameAt(yDomain));
+        }
+      }
+      spots = layoutBarCallouts(callouts, bars, frameAt(yDomain), true);
+      entries.forEach(({ i }, k) => {
+        const p = pointsForPlot[i]!;
+        barSpotFor.set(i, { ...spots[k]!, wrapPx: p.maxWidth ?? autoWrap });
+      });
+    }
+  }
+  for (const [i, spot] of barSpotFor) pointsForPlot[i] = { ...pointsForPlot[i]!, barSpot: spot };
 
   // The resolved x-axis domain as a numeric span, for anything that maps px <-> data against the
   // DRAWN axis: annotation-label stagger geometry and point-callout connectors (assemblePlot), and
@@ -1395,6 +1586,26 @@ function assemblePaneResult(
     layers.tagging.push(...om.tagging);
   }
 
+  // `position` callouts: how far the marker drawn at each one's point reaches on each side (its
+  // symbol, at the radius this chart or pane draws it), so the label clears a triangle's or star's
+  // tips and not only a circle. Unset where nothing marks the point; only `position` reads it.
+  const markerReachFor = (row: PreparedRow | undefined, series: string | undefined): MarkerReach | undefined => {
+    if (chartType === "scatter" || chartType === "dotplot") {
+      const key = row == null || !hasShape ? undefined : shapeIsSeries ? row.series : (row._shape ?? "");
+      return pointMarkerReach(layers.symbolScaleOpts, key, opts.pane ? MARK_POINT_PANE_R : MARK_POINT_R);
+    }
+    if (chartType === "line" && spec.points) {
+      return pointMarkerReach(layers.symbolScaleOpts, row?.series ?? series, opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R);
+    }
+    if (chartType === "dumbbell") return symbolReach("circle", dumbbellDotRadius(spec));
+    return undefined;
+  };
+  pointsForPlot.forEach((p, i) => {
+    if (p.position == null) return;
+    const markerReach = markerReachFor(pointRows[i], p.series);
+    if (markerReach) pointsForPlot[i] = { ...p, markerReach };
+  });
+
   const { svg, seriesHatches, seriesPainted } = assemblePlot({
     layers,
     yDomain,
@@ -1409,7 +1620,7 @@ function assemblePaneResult(
     width: opts.width,
     height,
     ...(opts.heightFromModel ? { heightFromModel: true } : {}),
-    marginRight: opts.marginRight,
+    marginRight,
     document: opts.document,
     classNameSuffix,
     hooks: opts.hooks,
@@ -1434,7 +1645,7 @@ function assemblePaneResult(
     // pane.formatValue for a keyed annotation's LEGEND row token. Left un-wrapped, the two would
     // resolve `{value}` differently under a `tickLabel` hook: see annotation-legend.ts's invariant
     // comment on why that can never be allowed to happen.
-    formatValue: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes), opts.hooks, {
+    formatValue: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), opts.hooks, {
       axis: "y",
       ticks: yTicks,
       affixes: valueAffixes,

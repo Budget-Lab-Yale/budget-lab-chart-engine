@@ -3,7 +3,9 @@ import { d3 } from "./vendor";
 import type { ChartSpec, ChartType, ValueAffixes } from "../spec/types";
 import type { PreparedRow } from "./marks/index";
 import { applyValueAffixes, minMax } from "./util";
+import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import { tickFractionDigits, valueLabelDecimals } from "./value-decimals";
+import type { ValueAxisFormat } from "./number-words";
 
 export interface YAxisResult {
   domain: [number, number];
@@ -479,26 +481,65 @@ export function computeDrawnValueExtent(
 /** Decimal places for a waterfall's value text: an explicit `valueLabels.decimals` wins; else the
  *  minimum precision the data needs (capped at 2), computed across BOTH the step deltas AND the
  *  running totals so the hover delta and the always-on running-total label always agree. */
-export function waterfallValueDecimals(data: PreparedRow[], explicit?: number): number {
+export function waterfallValueDecimals(data: PreparedRow[], explicit?: number, scale?: (v: number) => number): number {
   if (explicit != null) return explicit;
   const vals: number[] = [];
   for (const s of computeWaterfallSteps(data)) {
     if (s.kind === "skip") continue;
-    vals.push(s.delta, s.level);
+    // `scale`: the labels print in `axis_units` (number-words.ts valueAxisFormat), so their
+    // precision is counted in it.
+    vals.push(scale ? scale(s.delta) : s.delta, scale ? scale(s.level) : s.level);
   }
   return valueLabelDecimals(vals);
 }
 
 /** A tick formatter that uses the minimum decimal precision needed across the whole
  * tick array — no ".0" when every tick is an integer; one decimal when ticks step by
- * 0.5; etc. Wraps each tick in the chart's value affixes (e.g. "%", "$"). */
+ * 0.5; etc. Wraps each tick in the chart's value affixes (e.g. "%", "$"). `group` (the spec's
+ * `thousands_separator`) puts a comma between each three integer digits: `2,000`, not `2000`.
+ * `axis` (number-words.ts valueAxisFormat: `axis_units`, `axis_decimals`) prints each tick in the
+ * axis's unit, counts the precision there, at least `axis_decimals` places, grouped under
+ * `axis_units`; absent, the formatter is as it was. */
 export function makeTickFormatter(
   ticks: number[],
   affixes: ValueAffixes = { prefix: "", suffix: "" },
+  group = false,
+  axis?: ValueAxisFormat,
 ): (d: number) => string {
+  if (axis) {
+    const frac = Math.max(axis.minDecimals, tickFractionDigits(ticks.map(axis.scale)));
+    const grouped = group || axis.group;
+    return (d: number) => {
+      if (!Number.isFinite(d)) return "";
+      const s = axis.scale(d).toFixed(frac);
+      return applyValueAffixes(grouped ? groupThousands(s) : s, affixes);
+    };
+  }
   const maxFrac = tickFractionDigits(ticks);
   return (d: number) => {
     if (!Number.isFinite(d)) return "";
-    return applyValueAffixes(d.toFixed(maxFrac), affixes);
+    const s = d.toFixed(maxFrac);
+    return applyValueAffixes(group ? groupThousands(s) : s, affixes);
   };
+}
+
+/** `"-12345.6"` → `"-12,345.6"`: commas in the integer digits of a `toFixed` string. Pure string
+ *  work, not `toLocaleString`, so the output never depends on the host's locale. */
+export function groupThousands(fixed: string): string {
+  const m = /^(-?)(\d+)(\.\d+)?$/.exec(fixed);
+  if (!m) return fixed;
+  return `${m[1]}${m[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${m[3] ?? ""}`;
+}
+
+/** The grouping an annotation `{value}` takes where the tick formatter does not print it
+ *  (spec/annotations.ts): `groupThousands` under `thousands_separator`, else none. `"y"` is a
+ *  `yAxis` or `points` value through its `value_format`; `"x"` an `xAxis` marker's (its `value_format` number and, with none,
+ *  its raw `x`), grouped only where x is the value axis (a horizontal bar, stack or dumbbell). A
+ *  numeric x is not a value. */
+export function annotationValueGrouping(
+  spec: ChartSpec,
+  axis: "x" | "y",
+): ((fixed: string) => string) | undefined {
+  if (spec.thousands_separator !== true) return undefined;
+  return axis === "y" || valueAxisIsX(spec) ? groupThousands : undefined;
 }

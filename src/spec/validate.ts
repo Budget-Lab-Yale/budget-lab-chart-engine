@@ -40,6 +40,11 @@ import type { RefDomains } from "./data-refs";
 import { ownValue } from "./own-key";
 import { GROUP_KEY_PATTERN } from "./series-groups";
 import { filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "./title";
+import { validateColorScale } from "./color-scale-spec";
+import { validateStatemap, statemapDataErrors, statemapColumns, statemapGateErrors } from "./statemap";
+import { validateAnnotationToggles } from "./annotation-toggles";
+import { validateControls } from "./controls";
+import { hoverRoundingErrors } from "./hover-rounding";
 
 export interface ValidationResult {
   valid: boolean;
@@ -115,11 +120,17 @@ function pointLabelChartTypeError(spec: {
 function pointCalloutSpecErrors(spec: {
   chartType?: unknown;
   columns?: { point_label?: unknown };
-  annotations?: { points?: Array<{ x?: unknown; point?: unknown; y?: unknown; series?: unknown }> };
+  annotations?: { points?: Array<{ x?: unknown; point?: unknown; y?: unknown; series?: unknown; position?: unknown; dx?: unknown; dy?: unknown }> };
 }): string[] {
   const errors: string[] = [];
   (spec.annotations?.points ?? []).forEach((p, i) => {
     const at = `annotations.points[${i}]`;
+    if (p.position !== undefined) {
+      const nudges = (["dx", "dy"] as const).filter((k) => p[k] !== undefined);
+      if (nudges.length) {
+        errors.push(`${at}: position ${JSON.stringify(p.position)} places the label itself — remove ${nudges.join(" and ")}, or remove position to nudge it by hand`);
+      }
+    }
     const hasX = p.x !== undefined;
     const hasPoint = p.point !== undefined;
     if (hasX && hasPoint) {
@@ -169,6 +180,37 @@ function highlightSeriesChartTypeError(spec: { chartType?: unknown; highlightSer
   if (spec.highlightSeries === undefined) return null;
   if (spec.chartType === "bar" || spec.chartType === "histogram") return null;
   return `highlightSeries is supported on chartType "bar" and "histogram" only (got ${JSON.stringify(spec.chartType)})`;
+}
+
+/** `end_labels: true` names a line chart's lines at their ends; on any other chart type it would do
+ *  nothing, so it is an error there. `false` is accepted anywhere. */
+function endLabelsChartTypeError(spec: ChartSpec): string | null {
+  if (spec.end_labels !== true || spec.chartType === "line") return null;
+  return `end_labels names lines at their ends and is supported on chartType "line" only (got ${JSON.stringify(spec.chartType)})`;
+}
+
+/** `category_legend: true` keys the bars `category_colors` colours, which needs `category_colors` and
+ *  a chart that paints it: a `bar` (single-series: see categoryLegendDataErrors) or a `waterfall`. */
+function categoryLegendSpecError(spec: ChartSpec): string | null {
+  if (spec.category_legend !== true) return null;
+  if (spec.chartType !== "bar" && spec.chartType !== "waterfall") {
+    return `category_legend keys category_colors, which colours bars on chartType "bar" and "waterfall" only (got ${JSON.stringify(spec.chartType)})`;
+  }
+  if (!spec.category_colors || !Object.keys(spec.category_colors).length) {
+    return "category_legend keys the category_colors entries, and this chart has none: add category_colors or remove category_legend";
+  }
+  return null;
+}
+
+/** A `bar` drawing two or more series ignores `category_colors`, so `category_legend` would key
+ *  nothing. The series counted are the ones drawn: `series_order` filters them. */
+function categoryLegendDataErrors(spec: ChartSpec, rows: TidyRow[], seriesColumn: string | undefined): string[] {
+  if (spec.category_legend !== true || spec.chartType !== "bar" || !seriesColumn) return [];
+  const order = spec.series_order?.length ? new Set(spec.series_order) : null;
+  const drawn = new Set(rows.map((r) => (r[seriesColumn] as string | undefined) ?? "").filter((s) => !order || order.has(s)));
+  return drawn.size > 1
+    ? [`category_legend: a bar chart of ${drawn.size} series ignores category_colors, so there is nothing to key; remove category_legend`]
+    : [];
 }
 
 /** `tooltip_section` puts the section in the hover CARD's header, so it needs sections: rejected
@@ -650,6 +692,23 @@ function xValueAffixErrors(spec: {
     return set.map((f) => `${f} is not supported on a histogram — give the bin header a unit with histogram.bin_label`);
   }
   return [];
+}
+
+/** `small_multiples.x_range` chooses between the shared x range and each pane's own, which exists
+ *  only on a continuous x-axis (temporal, quarterly or numeric). A categorical axis always keeps
+ *  each pane's categories and a histogram its own binning rules, so the field is rejected there. */
+function smallMultiplesXRangeError(spec: {
+  xAxisType?: unknown;
+  chartType?: unknown;
+  small_multiples?: { x_range?: unknown };
+}): string | null {
+  if (spec.small_multiples?.x_range === undefined) return null;
+  const axis = spec.xAxisType;
+  if (axis !== "temporal" && axis !== "quarterly" && axis !== "numeric") {
+    return `small_multiples.x_range applies only to xAxisType "temporal", "quarterly" or "numeric" (got ${JSON.stringify(axis)})`;
+  }
+  if (spec.chartType === "histogram") return "small_multiples.x_range is not supported on a histogram";
+  return null;
 }
 
 /** `x_ticks` places ticks on a continuous axis, so it needs one: temporal, quarterly or numeric. Not
@@ -1138,7 +1197,7 @@ export const TIMELINE_ALLOWED_FIELDS: readonly string[] = [
 ];
 
 export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
-  "title_selectors", "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "x_axis_ticks", "y_axis_title",
+  "title_selectors", "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "thousands_separator", "x_axis_ticks", "y_axis_title",
   "tooltip_decimals", "tooltip_series_name", "tooltip_section", "tooltip_x_format", "tooltip_x_label", "tooltip_y_label",
   "xAxisPolicy", "yAxisPolicy", "annotations", "series_patterns", "bar_color", "category_colors",
   "series_styles", "section_order", "section_labels", "x_order", "x_ticks", "category_order", "x_labels",
@@ -1150,7 +1209,17 @@ export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   "min_plot_height",
   // Drawn only as a heading in the shape-legend layout, and a timeline has no shape legend.
   "color_legend_title",
+  // v1.23 (IRS Data Book) fields: no timeline behaviour.
+  "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_units",
+  "tooltip_significant_digits", "tooltip_pill_names", "tooltip_hide_empty", "no_hover_series", "end_labels",
+  "data_units", "axis_units", "axis_decimals",
+  "category_legend",
 ];
+
+/** A `chrome` whose only key is `logo` (the one chrome switch every chart type honours). An empty
+ *  `chrome` is not one, so a timeline rejects it as it did before `logo` existed. */
+const onlyChromeLogo = (chrome: unknown): boolean =>
+  chrome != null && typeof chrome === "object" && Object.keys(chrome).length > 0 && Object.keys(chrome).every((k) => k === "logo");
 
 const TIMELINE_ONLY_COLUMNS = ["end", "label", "description", "date_label"] as const;
 const TIMELINE_REJECTED_COLUMNS = ["value", "facet", "shape", "point_label", "section", "kind", "x0", "x1", "category"] as const;
@@ -1174,6 +1243,8 @@ function timelineSpecErrors(chartSpec: ChartSpec): string[] {
     errors.push(`chartType "timeline" requires xAxisType "temporal" (got ${JSON.stringify(spec.xAxisType)})`);
   }
   for (const f of TIMELINE_REJECTED_FIELDS) {
+    // The logo is on every card: a `chrome` holding only `logo` is accepted.
+    if (f === "chrome" && onlyChromeLogo(spec.chrome)) continue;
     if (spec[f] !== undefined) errors.push(`${f} is not supported on chartType "timeline"`);
   }
   for (const c of TIMELINE_REJECTED_COLUMNS) {
@@ -1192,7 +1263,8 @@ function timelineSpecErrors(chartSpec: ChartSpec): string[] {
 }
 
 /** Top-level fields a treemap honours. Every CHART_SPEC_SCHEMA property is in exactly one of
- *  these two lists — test/treemap-spec.test.ts enforces it. Inside `chrome`, only `tooltip`. */
+ *  these two lists — test/treemap-spec.test.ts enforces it. Inside `chrome`, only `tooltip` and
+ *  `logo`. */
 export const TREEMAP_ALLOWED_FIELDS: readonly string[] = [
   "chartType", "title", "subtitle", "note", "source", "xAxisType", "data", "tags", "columns",
   "series_order", "series_colors", "series_labels", "palette", "value_format", "tooltip_decimals", "chrome", "treemap",
@@ -1200,7 +1272,7 @@ export const TREEMAP_ALLOWED_FIELDS: readonly string[] = [
 ];
 
 export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
-  "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "annotations", "overlays",
+  "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "thousands_separator", "annotations", "overlays",
   "title_selectors", "x_axis_title", "x_axis_ticks", "y_axis_title", "tooltip_series_name", "tooltip_section",
   "tooltip_x_format", "tooltip_x_label", "tooltip_y_label", "xAxisPolicy", "yAxisPolicy",
   "series_patterns", "bar_color", "category_colors", "series_styles", "section_order", "section_labels",
@@ -1214,6 +1286,11 @@ export const TREEMAP_REJECTED_FIELDS: readonly string[] = [
   // A treemap shades each group's tiles within a band around the group's colour, so groups on
   // adjacent ramp tiers would share shades.
   "series_ramp",
+  // v1.23 (IRS Data Book) fields: no treemap behaviour.
+  "map", "color_scale", "annotation_toggles", "controls", "series_notes", "tooltip_units",
+  "tooltip_significant_digits", "tooltip_pill_names", "tooltip_hide_empty", "no_hover_series", "end_labels",
+  "data_units", "axis_units", "axis_decimals",
+  "category_legend",
 ];
 
 const TREEMAP_ALLOWED_COLUMNS: readonly string[] = ["x", "value", "series"];
@@ -1243,7 +1320,7 @@ function treemapSpecErrors(chartSpec: ChartSpec): string[] {
   }
   const chrome = (spec.chrome ?? {}) as Record<string, unknown>;
   for (const k of Object.keys(chrome)) {
-    if (k !== "tooltip") errors.push(`chrome.${k} is not supported on chartType "treemap"`);
+    if (k !== "tooltip" && k !== "logo") errors.push(`chrome.${k} is not supported on chartType "treemap"`);
   }
   return errors;
 }
@@ -1264,8 +1341,8 @@ const single =
  *  honour, and every rule below would only re-describe that same field with a less specific message
  *  (e.g. tooltip_x_format's axis check). The treemap gate goes before the timeline's so a treemap
  *  carrying a timeline-only column or the timeline block reports as unsupported on a treemap, not as
- *  "only valid on a timeline". */
-const SPEC_GATES: readonly SpecRule[] = [treemapSpecErrors, timelineSpecErrors];
+ *  "only valid on a timeline". The statemap gate goes first, so a statemap's errors are its own. */
+const SPEC_GATES: readonly SpecRule[] = [statemapGateErrors, treemapSpecErrors, timelineSpecErrors];
 
 /** The cross-field rules, run in this order and ALL reported: errors[0] is the first failing rule's
  *  first error, and tests and downstream CI read it, so the order is a contract — a new rule goes at
@@ -1304,13 +1381,32 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(boldSeriesChartTypeError),
   seriesRampConflictErrors,
   seriesGroupErrors,
+  single(smallMultiplesXRangeError),
+  // v1.23 (IRS Data Book): each feature's rules, in its own module.
+  validateColorScale,
+  validateStatemap,
+  validateAnnotationToggles,
+  validateControls,
+  hoverRoundingErrors,
+  single(endLabelsChartTypeError),
+  single(categoryLegendSpecError),
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>
   (validateStructural.errors ?? []).map((e) => formatAjvError(e, spec));
 
+/** What the schema checks. `chartType: statemap` has no x axis, so it may omit `xAxisType`, which
+ *  the schema requires of every chart type: for a statemap without one, the schema checks a copy
+ *  carrying a placeholder. Every other spec is checked as written, so its errors are unchanged. The
+ *  gates and rules still see the spec as written (no `xAxisType`). */
+function schemaInput(spec: unknown): unknown {
+  if (spec == null || typeof spec !== "object" || Array.isArray(spec)) return spec;
+  const s = spec as Record<string, unknown>;
+  return s.chartType === "statemap" && !Object.hasOwn(s, "xAxisType") ? { ...s, xAxisType: "categorical" } : spec;
+}
+
 /** The schema check as a type guard (the generated validator's declaration is schema-agnostic). */
-const isStructurallyValid = (spec: unknown): spec is ChartSpec => validateStructural(spec);
+const isStructurallyValid = (spec: unknown): spec is ChartSpec => validateStructural(schemaInput(spec));
 
 /** Layer 1: structural validation against the JSON schema (every schema error), then the
  *  chart-type gates (the first failing one), then every cross-field rule's errors. */
@@ -1378,6 +1474,7 @@ function refDomains(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns, col
       ? { column: facet, values: facetValues, rendered: new Set(figurePaneValues(spec, rows, facet)) }
       : undefined,
     faceted: spec.small_multiples != null,
+    columns: { names: columns, values },
   };
 }
 
@@ -1551,6 +1648,17 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
     return validateTimelineKeys(spec, rows);
   }
 
+  // State map: one row per state (`map.columns`), and no x axis to parse. A filtering title
+  // selector's rules read the map's value column as the value a row draws.
+  if (spec.chartType === "statemap") {
+    const mapCols = resolveColumns({ ...spec, columns: { value: statemapColumns(spec).value } }, rows);
+    const smErrors = [
+      ...statemapDataErrors(spec, rows, columns),
+      ...titleSelectorDataErrors(spec, rows, mapCols, columns),
+    ];
+    return { valid: smErrors.length === 0, errors: smErrors };
+  }
+
   // Treemap: one row per tile (name / value / optional group); its own row contract.
   if (spec.chartType === "treemap") {
     const tmErrors = treemapDataErrors(spec, rows);
@@ -1584,6 +1692,7 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   }
   errors.push(...missingColumnErrors(requiredRoles, columns));
   errors.push(...titleSelectorDataErrors(spec, rows, cols, columns));
+  errors.push(...categoryLegendDataErrors(spec, rows, cols.series && columns.has(cols.series) ? cols.series : undefined));
 
   // A `point:` callout must match EXACTLY one row's raw `columns.point_label` cell, across every row
   // (a faceted chart's match lives in one pane; the pane drop happens at render). Zero matches is a

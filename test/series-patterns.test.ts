@@ -226,7 +226,7 @@ describe("series_patterns across chart types", () => {
     const grounds = [...svg.querySelectorAll("pattern")].map((p) =>
       (p.querySelector("rect")!.getAttribute("style") ?? "").replace("fill:", "").toUpperCase(),
     );
-    // navy total, blue increase, red decrease — three distinct grounds, three distinct patterns.
+    // grey total, blue increase, red decrease — three distinct grounds, three distinct patterns.
     expect(new Set(grounds).size).toBe(3);
     const bars = svg.querySelectorAll<SVGElement>('g[aria-label="bar"] rect[data-series]');
     expect(bars.length).toBeGreaterThan(0);

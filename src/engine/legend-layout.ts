@@ -35,11 +35,12 @@ export const LEGEND_RIGHT_MIN_CARD_WIDTH = MIN_CHART_WIDTH + LEGEND_COLUMN_WIDTH
  *
  * `nonInteractive` rows (the neutral shape legend) and `isExtra` rows (the interactive stacked
  * Total pseudo-series) are chrome, not series: counting them would tip a four-series stack into the
- * right-legend layout on the strength of a row that names no series. Both call sites must use this,
+ * right-legend layout on the strength of a row that names no series. `category_legend` rows name
+ * categories, not series, and are not counted either. Both call sites must use this,
  * or the live card and the download can still disagree about the position.
  */
 export function legendSeriesCount(items: readonly LegendItem[]): number {
-  return items.filter((i) => !i.nonInteractive && !i.isExtra).length;
+  return items.filter((i) => !i.nonInteractive && !i.isExtra && !i.category).length;
 }
 
 /**
@@ -114,8 +115,8 @@ export function resolveLegendPosition(
  *     is [positives reversed] ++ [negatives in declaration order]; a treemap's is its groups in hue
  *     order, the same order as its top legend.
  *   - Otherwise fall back to REVERSED declaration order (top-of-stack first).
- *   - Extra rows (the interactive Total pseudo-series, the neutral shape legend) are appended at
- *     the END in their original relative order.
+ *   - Extra rows (the interactive Total pseudo-series, the neutral shape legend, `category_legend`
+ *     rows) are appended at the END in their original relative order.
  *
  * A top legend keeps declaration order: it flows left-to-right and has no stack to mirror.
  */
@@ -123,8 +124,8 @@ export function orderForRightLegend(
   items: readonly LegendItem[],
   visualOrder?: readonly string[],
 ): LegendItem[] {
-  const series = items.filter((i) => !i.nonInteractive && !i.isExtra);
-  const extras = items.filter((i) => i.nonInteractive || i.isExtra);
+  const series = items.filter((i) => !i.nonInteractive && !i.isExtra && !i.category);
+  const extras = items.filter((i) => i.nonInteractive || i.isExtra || i.category);
   let orderedSeries: LegendItem[];
   if (visualOrder && visualOrder.length) {
     const bySeries = new Map(series.map((i) => [i.series, i]));

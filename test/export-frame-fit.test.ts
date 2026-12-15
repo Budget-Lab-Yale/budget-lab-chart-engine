@@ -174,7 +174,7 @@ describe("frame-less output is unchanged", () => {
   it.each([
     ["a 40-row horizontal bar chart", BARS, barRows(40), "37ae2b5f803e13c38efb9469ff37315f8d2b6c2cf4f2cf078228ca04450582a3"],
     ["a 3-row horizontal bar chart", BARS, barRows(3), "57109ae2b32f69a5925a3915b7820ae5e41c37cca6c03e61c1910c1dd59e2fef"],
-    ["a two-column waterfall figure", WF, wfRows, "bda91822342fbd8818dea067b451e9bbc842f8c5d18a83ebce9ab3087a548f38"],
+    ["a two-column waterfall figure", WF, wfRows, "7764056c64ac755f33a386eb9788113e7aacaada95181b8a1ea7a04dd7462bb6"],
   ])("%s", (_name, spec, rows, hash) => {
     expect(sha(ser(buildExportSvg(spec as ChartSpec, rows as TidyRow[])))).toBe(hash);
   });

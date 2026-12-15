@@ -9,7 +9,7 @@ what differs**.
 Two figure types, one file each:
 
 - **`chart.yaml`** — a `ChartSpec`: line, area, bar, stacked-bar, scatter, dot-plot, waterfall,
-  histogram, dumbbell, timeline, and treemap charts.
+  histogram, dumbbell, timeline, and treemap charts, and state maps.
 - **`table.yaml`** — a `TableSpec`: a formatted, interactive data table.
 
 Validate with `tbl-chart validate <file>` (schema + data cross-reference). Consuming repos
@@ -24,9 +24,9 @@ figure-number maps, catalog — which is **not** part of the engine and is docum
 
 | field | type | notes |
 |---|---|---|
-| `chartType` | enum | `line` \| `area` \| `bar` \| `stacked` \| `scatter` \| `dotplot` \| `waterfall` \| `histogram` \| `dumbbell` \| `timeline` \| `treemap`. |
+| `chartType` | enum | `line` \| `area` \| `bar` \| `stacked` \| `scatter` \| `dotplot` \| `waterfall` \| `histogram` \| `dumbbell` \| `timeline` \| `treemap` \| `statemap`. |
 | `title` | string | Card title above the chart. Rendered verbatim. |
-| `xAxisType` | enum | `numeric` \| `temporal` \| `quarterly` \| `categorical`. Determines how the x column is parsed (see [CSV format](#csv-format)). A `temporal` or `quarterly` axis picks its tick spacing from the span of the data, then steps it up — quarterly, half-yearly, then 1, 2, 5, 10, 20, 50, 100 years and so on — while adjacent labels would overlap at the width the chart is drawn, down to a single tick, so a narrow pane or a phone-width card thins its ticks rather than overprinting them. In small multiples every pane fits its ticks to the narrowest pane's width, so panes over the same range draw the same ticks whatever their `pane_widths`. |
+| `xAxisType` | enum | `numeric` \| `temporal` \| `quarterly` \| `categorical`. Not required on `chartType: statemap`. Determines how the x column is parsed (see [CSV format](#csv-format)). A `temporal` or `quarterly` axis picks its tick spacing from the span of the data, then steps it up — quarterly, half-yearly, then 1, 2, 5, 10, 20, 50, 100 years and so on — while adjacent labels would overlap at the width the chart is drawn, down to a single tick, so a narrow pane or a phone-width card thins its ticks rather than overprinting them. In small multiples every pane fits its ticks to the narrowest pane's width, so panes over the same range draw the same ticks whatever their `pane_widths`. A `numeric` axis' last tick label, when it would run past the chart's right edge centred on its tick, ends at that edge instead. A `categorical` axis whose categories are all years, a bare `YYYY` or `FY` and a year (`FY2025`), never tilts its labels: once the widest label plus 4px no longer fits the distance between adjacent categories as drawn (a bar's band step; a categorical line's points, which span the axis, sit further apart), they stay flat and every k-th label is shown, counting from the first, with k the smallest step at which the shown labels clear by 4px; the last label is shown too, in place of the one before it, unless only the first would be left beside it. The same on screen and in the PNG export. |
 | `data` | string \| object | Usually just `data.csv` (see [Data](#data)). |
 
 > There is **no `eyebrow`** field — the figure number is a property of the article a chart is
@@ -47,10 +47,11 @@ histogram bins a continuous axis — it has no categorical or quarterly form); `
 `waterfall` requires `xAxisType: categorical` **and** is vertical only — `orientation: horizontal`
 is a validation error there (the running cumulative reads down the value axis); `timeline` requires
 `xAxisType: temporal` and has no value axis — see [Timeline options](#timeline-options); `treemap`
-requires `xAxisType: categorical` and has no axes at all — see [Treemap options](#treemap-options).
+requires `xAxisType: categorical` and has no axes at all — see [Treemap options](#treemap-options);
+`statemap` has no axes and needs no `xAxisType` — see [State map](#state-map-charttype-statemap).
 [`overlays`](#overlay-lines) additionally requires a non-categorical x-axis and a **vertical**
-chart, which together leave it unavailable on `bar` and `stacked`; a `timeline` or a `treemap`
-rejects it outright.
+chart, which together leave it unavailable on `bar` and `stacked`; a `timeline`, a `treemap` or a
+`statemap` rejects it outright.
 
 ### Column mapping
 
@@ -61,7 +62,7 @@ it defaults to `x: time`, `value: value`, `series: series` (a timeline has no va
 | field | type | notes |
 |---|---|---|
 | `columns.x` | string | Column holding the x value. Default `"time"`. On a treemap, the tile's name, shown as written. |
-| `columns.category` | string | A synonym for `columns.x`, named for the dumbbell's categorical axis but read on every chart type except `timeline` and `treemap`, which reject it. Wins when both are set. |
+| `columns.category` | string | A synonym for `columns.x`, named for the dumbbell's categorical axis but read on every chart type except `timeline` and `treemap`, which reject it (a `statemap` rejects `columns` altogether). Wins when both are set. |
 | `columns.value` | string | Column holding the numeric y value. Default `"value"`. On a treemap, the tile's size: a number ≥ 0 in every row. |
 | `columns.series` | string | Column identifying series. **Omit for a single-series chart.** Default `"series"` if present. On a treemap, the tile's group (optional, one level). |
 | `columns.facet` | string | Column whose distinct values split small-multiples panes. On a horizontal `bar` or `stacked` chart it makes [horizontal panes](#horizontal-panes), with or without `small_multiples`. Rejected on a horizontal `dumbbell`, which has no panes: group its rows with `columns.section` instead (see [Small multiples](#small-multiples)). |
@@ -79,16 +80,21 @@ it defaults to `x: time`, `value: value`, `series: series` (a timeline has no va
 
 | field | type | notes |
 |---|---|---|
-| `subtitle` | string | Below the title (conventionally naming the units). **Display text only** — it does not affect number formatting; use `value_prefix`/`value_suffix` for that (`value_format` on a treemap). |
+| `subtitle` | string | Below the title (conventionally naming the units). **Display text only** — it does not affect number formatting; use `value_prefix`/`value_suffix` for that (`value_format` on a treemap). `axis_units` prints the value axis in a unit without its word, so name the unit here (`Billions of dollars`); the hover values print their own unit word (`data_units`, `tooltip_units`). |
 | `source` | string | Source line below the chart. Supports inline links: `[text](url)` renders the text as a link on screen. **The URL needs an explicit `http://`, `https://` or `mailto:` scheme** — anything else (including a bare `www.` or a relative path) is not a link and renders as the literal characters you typed, silently. Nothing else from Markdown is supported, there is no escape syntax, and any incomplete construct is literal text, so existing lines are untouched. A URL longer than 2048 characters is not a link either — the parser stops looking there, which is what keeps a malformed line from being expensive to parse. In a **PNG export** the link text is underlined but not clickable and the URL is not shown — a raster image cannot carry a link target. |
 | `note` | string | Note line below the chart, above the source. Supports inline links: `[text](url)` renders the text as a link on screen. **The URL needs an explicit `http://`, `https://` or `mailto:` scheme** — anything else (including a bare `www.` or a relative path) is not a link and renders as the literal characters you typed, silently. Nothing else from Markdown is supported, there is no escape syntax, and any incomplete construct is literal text, so existing lines are untouched. A URL longer than 2048 characters is not a link either — the parser stops looking there, which is what keeps a malformed line from being expensive to parse. In a **PNG export** the link text is underlined but not clickable and the URL is not shown — a raster image cannot carry a link target. |
 | `x_axis_title` | string | Caption below the x-axis. |
 | `y_axis_title` | string | Short caption above the y-axis (left-aligned, horizontal). |
-| `tooltip_decimals` | integer | Decimal places for every hover **value**, independent of the axis ticks — the tooltip card where one is drawn, and the coordinated cursor's value pills where those replace it, so a multi-pane figure honours it too. Default 2. Two exceptions. A **waterfall** ignores it wherever its hover is the value pill — a standalone waterfall, and each pane of a coordinated small-multiples figure: the pill takes the precision of the running-total labels (`valueLabels.decimals`, else the fewest decimals the data needs, at most 2), so the two never disagree. A waterfall pane that hovers with a card instead (`small_multiples.coordinated_cursor: false`, or a figure that resolves to a single pane) formats the card with `tooltip_decimals` as usual. On a **treemap** it sets the hover card's Value row and defaults to `value_format.decimals`, else 0. |
+| `tooltip_decimals` | integer | Decimal places for every hover **value**, independent of the axis ticks — the tooltip card where one is drawn, and the coordinated cursor's value pills where those replace it, so a multi-pane figure honours it too. Default 2, with three exceptions: a waterfall, `tooltip_units` and a treemap. A **waterfall** ignores it wherever its hover is the value pill — a standalone waterfall, and each pane of a coordinated small-multiples figure: the pill takes the precision of the running-total labels (`valueLabels.decimals`, else the fewest decimals the data needs, at most 2), counted in the data's own units, so the two agree. Under `axis_units` the labels count theirs in the axis unit instead while the pill keeps the data's, so the two can differ: with `data_units: trillion` and `axis_units: billion`, a running total of `4.70` is labelled `$4,700` and its pill reads `$4.70 trillion`. A waterfall pane that hovers with a card instead (`small_multiples.coordinated_cursor: false`, or a figure that resolves to a single pane) formats the card with `tooltip_decimals` as usual. Under `tooltip_units` it sets the decimals of a value printed with a unit word (default 1 there), on a waterfall's pills too, and under `tooltip_units: auto` those of a value below a million, printed without a word (default 0 there: `95226.4` reads `95,226`); a waterfall's pills keep the running-total precision there, counted in the data's own units. Under `data_units` without `tooltip_units` the value keeps these decimals, default 2, and is followed by the unit word: `1.5` reads `$1.50 billion` under `data_units: billion`, `$1.5 billion` at `tooltip_decimals: 1`. A validation error together with `tooltip_significant_digits`. On a **treemap** it sets the hover card's Value row and defaults to `value_format.decimals`, else 0. |
 | `tooltip_series_name` | boolean | **`scatter` only** (validation rejects it elsewhere): set `false` to drop the **series token** from the hover card's header, leaving the shape and `columns.point_label` tokens — so `Observed · 2004` reads `2004`. Use it where the series exists to colour the marks and `point_label` already says which observation the reader is on. Rejected on other chart types because their cards use the series name as a ROW label against a value: suppressing it there would leave a list of unlabelled numbers, which is a different thing entirely. Pairs with `series_legend` but is independent of it — either surface can name the series without the other. Default true. |
 | `tooltip_section` | boolean | **Sectioned charts only** (`columns.section`; validation rejects it on a chart without sections): set `true` to put the hovered row's section in the hover card's header, before the category: `+ Corporate · Before response`, each half through `section_labels` / `x_labels`. Use it where a category label repeats across sections and the card alone would not say which one it is. Applies wherever the chart hovers with a card: a horizontal dumbbell, and a horizontal stack that hovers with its card (`barStack.hover: tooltip`, or a net dot). Where the chart hovers with value pills instead (a horizontal `bar`, and a stack in pills mode) it is accepted and does nothing. Card header only: the pills, the coordinated cursor's echo and the `onHover` payload (which already carries `section`) are unchanged. Live only, like every hover. Default false. |
 | `tooltip_x_label` / `tooltip_y_label` | string | **`scatter` only** (validation rejects them elsewhere): the row labels for the x and y value rows in the hover card, defaulting to `x_axis_title` / `y_axis_title` (and, absent those, the literal `"x"` / `"Value"`). Use them when the axis has room for a full title and the card does not — the card is read repeatedly in a narrow floating box, so a long axis title wraps onto two or three lines there and the card grows taller than the region it is describing. (Before 1.14.0 it did not wrap: the line ran out through the card's right border and the value was clipped, which is what these fields were introduced to work around.) The axis title itself is untouched. Hover-only, like every tooltip field, so absent from a PNG export. Rejected on other chart types because their cards label rows by SERIES, not by axis. |
 | `tooltip_x_format` | string | d3 `timeFormat` pattern for the tooltip's **x** value. `xAxisType: temporal` or `quarterly` only — rejected on `numeric`/`categorical`. Default (absent): `"%b %Y"` on temporal, `YYYYQ#` on quarterly, matching the axis ticks — except that an **annual** temporal series (every x cell on 1 January, the natural spelling being a bare `YYYY`) defaults to `"%Y"`, because the year alone identifies the point and the axis prints it bare for a year-cadence span. That test is on the DATA, not the tick cadence: a monthly series across eighty years also gets decade (or coarser) ticks, and there the month is the only thing telling adjacent points apart. Set it when the data is finer than the ticks: on a **daily** series every point in a month otherwise shares one tooltip label, so hovering cannot tell you which day you are on. `"%b %-d, %Y"` → `Jul 23, 2026`. **Faceted figures too:** a multi-pane figure's coordinated cursor replaces each pane's card, and its x echo is drawn with this pattern on one line, on the hovered pane. It is drawn there even where the pane has no x-axis tick to annotate — a temporal axis ticks on whole months, so a **daily** multi-pane line draws none (unless `x_ticks` places some), and the echo is anchored just below the plot instead. Where there ARE tick rows the echo sits on them, and since your format can be wider than the tick it lands on, the tick labels its pill covers are hidden for as long as it shows and restored when the cursor leaves — ticks the pill does not reach stay put, so the axis keeps its context. Absent the field that echo keeps its axis-matching form instead: `%b` over `%Y`, one line per tick row — or, on an **annual** series, the bare year on one line, by the same every-point-on-1-January rule as the card — and nothing at all on a sub-month span without `x_ticks`, since there is no tick row to mirror. `test/hover-claims-defaults.test.ts` gates each of these cases at default settings, the annual one in both spellings (`YYYY` and `YYYY-01-01`). |
+| `tooltip_units` | enum | `auto` \| `thousand` \| `million` \| `billion` \| `trillion`: print hover values with a unit word. `auto` prints a value of a million or more in the largest of `million`, `billion` and `trillion` it reaches: with `value_prefix: "$"`, `641732000000` reads `$641.7 billion` and `-1200000000000` reads `-$1.2 trillion` (the minus sign before the prefix). An amount that rounds up to the next word reads in it: `999999999` is `1.0 billion`. Below a million `auto` prints the value's digits, grouped with commas, at `tooltip_decimals` decimals, else none: `95226.4` reads `$95,226` (`$95,226.40` at `tooltip_decimals: 2`). A fixed unit divides every value by it and appends the word, grouping the integer part: under `million`, `1717857000000` reads `$1,717,857.0 million`. A value printed with a unit word takes `tooltip_decimals` decimals, else 1; `tooltip_significant_digits` replaces either. With `data_units` the value is first scaled to base units: `0.21` under `data_units: trillion` reads `$210.0 billion` under `auto` and `$210,000.0 million` under `million`. Under this field the digits are grouped whether or not `thousands_separator` is set. `value_prefix` and `value_suffix` wrap the result as they wrap a number (`$1.0 million total`), so drop a unit word such as `" billion"` from the suffix. Reaches every hover value: the hover card of a `line`, `area`, `bar`, `stacked` (its Total row included), `waterfall`, `dotplot`, `dumbbell` and `histogram`, and its `overlays[].tooltip` rows; the scatter card's y row; the value pills (a bar's, a stack's segments, a waterfall's signed delta or total, a legend-highlighted series'); the coordinated cursor's values on each small-multiples pane; and a `statemap`'s hover card, tile labels for screen readers and the `{value}` of its `map.labels` callouts. A waterfall's pills take the unit decimals from a million up, not the running-total labels' precision; below a million under `auto` they keep that precision, counted in the data's own units whatever `axis_units` says. Otherwise hover-only: axis ticks and value labels are unchanged (`axis_units` sets their unit), and so is the PNG export, except a `statemap`'s `map.labels` callouts, which print the same on screen and in the PNG export. Absent: values print as numbers. A validation error on a `treemap` (which formats with `value_format`) and a `timeline`. |
+| `tooltip_significant_digits` | integer | 1 to 6: round every hover value to this many significant digits, after any `tooltip_units` scaling. With `tooltip_units: auto` and `value_prefix: "$"`, `641732000000` reads `$642 billion` at 3 and `1500000000` reads `$1.50 billion`. No decimal zero is added past them, and integer digits past them print as zeros: `1234.5678` reads `1230` at 3. Without `tooltip_units` the value is grouped only under `thousands_separator` (`1,230`), and under `data_units` is followed by the unit word (`0.21` under `data_units: trillion` reads `$0.2 trillion` at 1). It reaches every value `tooltip_units` reaches, and on a waterfall's pills it replaces the running-total labels' precision. A validation error together with `tooltip_decimals`, and on a `treemap` and a `timeline`. Hover-only, as `tooltip_units` is. |
+| `tooltip_pill_names` | boolean | Set `true` to have a hover value pill name what it shows: on a horizontal `bar` or `stacked` it names its category (`Alpha: 10.00`), on a `bar` or `stacked` of more than one series its series, through `series_labels` (`Apples: 10.00`), and on a horizontal one of several series both (`Alpha, Apples: 10.00`), on a standalone chart and on every small-multiples pane. A single-series vertical bar's pill, a `waterfall`'s pills and the legend-gesture pills stay the value alone. Default false: every pill is the value alone. Accepted, and does nothing, on any other chart type; a validation error on a `treemap`, a `timeline` and a `statemap`. Hover-only. |
+| `tooltip_hide_empty` | boolean | Set `true` to leave out a hover card that would have no row: hovering an x or category where every series' value is blank (a break row under a dashed marker, say) then draws the guide or band highlight and no card, and the `tooltip` hook is not called for it. On a `line` or `area` an `overlays[].tooltip` row with a value there is a row, and the card shows. Default false: such a card shows its header (the x or category) alone. Reaches the card of a `line` or `area` (temporal or categorical x), and of a `bar`, `stacked` or `waterfall` that hovers with one. A validation error on a `treemap`, a `timeline` and a `statemap`. Hover-only. |
+| `no_hover_series` | string[] | Series that are drawn as usual but never hovered: no row in the hover card, no value pill (the hover's or a legend-highlighted series'), no dot or pill from the coordinated cursor on a small-multiples pane, and no entry in what `onHover` reports. A `scatter` point of a listed series shows no card. A Total is still the drawn stack's, listed series included: a stack's or a stacked `area`'s card Total row (shown wherever two or more series are drawn there, even if only one row is listed above it) and the `total` the `tooltip` hook receives, and a net-dot stack's legend Total pill. Where every value at an x or category is in listed series, a temporal `line` or `area`, and a `bar` or `stacked` that hovers with a card, still hover it: the guide or highlight draws there and the card has no row, so it shows its header alone (under `tooltip_hide_empty`, no card). A `bar` or `stacked` that hovers with value pills draws no shade, category echo or pill there. Each name is a series value in the data, as in `series_order`; a name the data lacks is a validation error. A validation error on a `treemap` and a `timeline`. Hover-only: the PNG export is unchanged. |
 
 ### Value units
 
@@ -96,6 +102,10 @@ it defaults to `x: time`, `value: value`, `series: series` (a timeline has no va
 |---|---|---|
 | `value_prefix` | string | Text placed **before** every rendered value — axis ticks, value labels, tooltips. Concatenated literally, so include any space you want (`"$"` vs `"USD "`). On a negative value it sits **after** the minus sign: `-$5`. A validation error on a treemap, which formats values with `value_format` instead. |
 | `value_suffix` | string | Text placed **after** every rendered value. Concatenated literally, so include any leading space you want (`" pp"`, `" billion"`); `"%"` normally wants none. A validation error on a treemap, as `value_prefix` is. |
+| `thousands_separator` | boolean | Group every value the chart prints with a comma every three integer digits: `2,000`, `-$1,234.5`, `1,000.5` (decimals and affixes as without it), on screen and in the PNG export. That is the **value-axis tick labels**, on a vertical value axis and on a horizontal chart's value axis; the **hover values**: the hover card, the value pills (a bar's, a waterfall's delta or total), the coordinated cursor's values on a small-multiples figure, and the scatter card's y row; the **value labels**: stacked segment and net labels, a waterfall's running totals, and a dumbbell's `gap_annotation`; and the `{value}` token of a `yAxis` or `points` label, through its `value_format` or, with none, the tick format (see the `{value}` token below), on the frame and on a `yAxis` label's legend row, and of an `xAxis` label on a horizontal `bar`, `stacked` or `dumbbell`, where x is the value axis, through its `value_format` or, with none, its raw `x` (`2500` reads `2,500`); and a `statemap`'s legend and hover values. Numeric x values are not affected: the x-axis ticks and the scatter card's x row group already, and an `xAxis` label's `{value}` on a vertical chart prints as without the option. A `tickLabel` hook still replaces the tick text. Default false, where these values print `2000`, except hover values under `tooltip_units`, and under `axis_units` the value-axis tick labels, the stacked and waterfall value labels, the `{value}` token through the tick format and a `statemap`'s legend, which are grouped either way. A validation error on a `timeline` and a `treemap`, which have no value axis. |
+| `data_units` | enum | `thousand` \| `million` \| `billion` \| `trillion`: what the data's numbers count, so `0.21` under `data_units: trillion` is 0.21 trillion. It changes hover values only. Without `tooltip_units` each prints as it would without this field (its decimals, `tooltip_significant_digits`, `thousands_separator`) followed by the unit word, inside `value_prefix` and `value_suffix`: with `value_prefix: "$"` a waterfall's pills read `$4.70 trillion` and `+$0.21 trillion`. With `tooltip_units` the value is first scaled to base units, and `tooltip_units` applies to that: `+$210.0 billion` under `auto`, `+$210,000.0 million` under `million`. It reaches every value `tooltip_units` reaches, a `statemap`'s hover card, tile labels for screen readers and `{value}` callouts included. Axis ticks, value labels and a `statemap`'s legend are unchanged by it alone, on screen and in the PNG export; under `axis_units` they are divided from the base units it gives. Absent: the numbers count ones. A validation error on a `treemap` and a `timeline`. |
+| `axis_units` | enum | `thousand` \| `million` \| `billion` \| `trillion`: print the value axis in this unit. Each value-axis tick label (on a vertical value axis and on a horizontal chart's value axis) is the value in base units, after `data_units`, divided by the unit, its digits grouped with commas whether or not `thousands_separator` is set, and no unit word; `value_prefix` and `value_suffix` still wrap it. With `value_prefix: "$"`, a chart in dollars reads its 1.5 and 2 trillion ticks as `$1,500` and `$2,000` under `billion`. The ticks show the fewest decimals they need in the unit, at least `axis_decimals`. It also reaches the value labels: stacked segment and net labels and a waterfall's running totals, at `valueLabels.decimals`, else the fewest they need in the unit (at most 2), so with `data_units: trillion` and `axis_units: billion` a running total of `4.70` reads `$4,700`; the `{value}` token of a `yAxis` or `points` label without a `value_format`, which formats through the tick format, on the frame and on a `yAxis` label's legend row; the `{value}` token of an `xAxis` label without a `value_format` on a horizontal `bar`, `stacked` or `dumbbell`, where x is the value axis, which prints its `x` in the unit at the decimals it needs, grouped and with no affixes, as the raw `x` it replaces has none (`2500000` reads `2,500` under `thousand`), on the frame and on its legend row; and a `statemap`'s legend labels (a statemap has no axis: its legend is its scale). A label with its own `value_format` and a dumbbell's `gap_annotation` keep their format. On screen and in the PNG export. Hover values do not change: they print their own unit through `data_units` and `tooltip_units` (under `tooltip_units: auto`, `1717857000000` reads `$1.7 trillion`). Name the unit in the `subtitle`. Absent: the value axis prints the values as they are. A validation error on a `treemap` and a `timeline`. |
+| `axis_decimals` | integer | 0 to 10: the fewest decimal places the value-axis tick labels print, where they otherwise print the fewest the ticks need: at `1` with `axis_units: billion` the `$1,500` tick above reads `$1,500.0`, and at `2` a `$2000` tick reads `$2000.00`. A tick that needs more decimals still prints them: at `0`, ticks 0, 0.5 and 1 read `0.0`, `0.5` and `1.0`. It reaches the `{value}` token through the tick format (`Cap $2500.00` at `2`), not the value labels (`valueLabels.decimals`) or hover values (`tooltip_decimals`). On a `statemap` it sets the legend labels' places in place of `value_format.decimals`, with more only where two labels would otherwise read the same. On screen and in the PNG export. A validation error on a `treemap` and a `timeline`. |
 | `x_value_prefix` | string | Text placed **before** a **numeric x-axis**' numbers in five places: the x-axis tick labels and a `points` callout's `{x}` token, on screen and in the PNG, and on hover the crosshair header of a `line` or `area` chart, the x reading a small-multiples `line` or `area` figure's coordinated cursor draws at the hovered pane's axis, and the scatter hover card's x row. Concatenated literally and placed after a minus sign, as `value_prefix` is, and the thousands separator stays: `"$"` reads `$1,500` at 1500 and `-$1,500` at -1500. A separate pair from `value_prefix`/`value_suffix`, which format the values and never reach the x-axis. An `annotations.xAxis` label's `{value}` does not take them (it keeps `value_format`, else the raw `x`). `xAxisType: numeric` only: a validation error on any other x-axis type, and on a `histogram`, whose hover header is the bin range (give it a unit with `histogram.bin_label.unit`). |
 | `x_value_suffix` | string | Text placed **after** a numeric x-axis' numbers: the counterpart of `x_value_prefix`, with the same surfaces and rules. `"%"` puts `20%` on the tick at 20. |
 
@@ -115,7 +125,8 @@ No spacing is inserted for you, because `%` wants none and ` pp` does — only t
 `value_format` (on an `annotations.xAxis`/`yAxis`/`points` marker) formats that annotation's
 `{value}`, and a dumbbell's `gap_annotation.format` — else its chart-level `value_format` — formats
 the gap label. On a treemap, `value_format` formats every value (see
-[Treemap options](#treemap-options)).
+[Treemap options](#treemap-options)). On a statemap, `value_format.decimals` sets the legend's
+precision where `axis_decimals` is not set (see [State map](#state-map-charttype-statemap)).
 Everything else uses `value_prefix`/`value_suffix`.
 
 > **Changed in 1.8.0.** Units used to be **guessed from the subtitle** by substring-matching
@@ -168,16 +179,19 @@ every option, beside the one industry chosen, and an `all: true` option draws ev
   the rows it draws, so a stack's or an area's totals, a waterfall's running path and a histogram's
   bar heights (`histogram.normalize` included) count only rows drawn together. The axis therefore
   fits every option and does not move when the selection changes; an explicit
-  `yAxisPolicy.min`/`max` still sets its end. A numeric or date x-axis spans every row, a histogram
-  bins every option at the same edges, and `x_ticks: data` puts ticks on every row's x values. A
-  categorical axis shows only the categories of the rows drawn.
+  `yAxisPolicy.min`/`max` still sets its end. A chart with explorer `controls` measures the active
+  selection only (see [Explorer controls](#explorer-controls-controls)). A numeric or date x-axis spans every row, a histogram
+  bins every option at the same edges, and `x_ticks: data` puts ticks on every row's x values; under
+  `small_multiples.x_range: per-pane`, each pane's x-axis spans, and `x_ticks: data` ticks, every row
+  of that pane under any option. A categorical axis shows only the categories of the rows drawn.
 - **Colours and legend.** Palette positions, `series_ramp` shades, a `barStack.mono` stack's shades
   and a point chart's `columns.shape` markers are assigned over every row, so a series keeps its
   colour (and a shape its marker) under every option. `series_order` still filters and orders. The legend lists only the
   series drawn.
 - **Small multiples.** Each pane draws the rows kept in it, and a pane with none is left out. The
   shared value axis is the union over every selection and pane; in `mode: per-pane`, each pane's
-  axis is the union of that pane's axes under every selection.
+  axis is the union of that pane's axes under every selection. With explorer `controls`, both are
+  measured over the active selection only (see [Explorer controls](#explorer-controls-controls)).
 - **Live.** A mounted chart draws the active option's rows from the start (`MountOptions.selections`,
   else the defaults), and changing the selection redraws it with the new option's rows, every pane of
   a small-multiples figure included. Moving a filtering selector to another option clears every
@@ -188,7 +202,8 @@ every option, beside the one industry chosen, and an `all: true` option draws ev
   page as in the PNG.
 - **Export and download.** The PNG export draws the rows of the selection it is given (else the
   defaults); the card's **Download image** hands it the selection on screen. **Download data** (CSV)
-  returns every row, whatever the selection.
+  returns every row, whatever the selection (on a chart with explorer `controls`, every row the
+  controls leave).
 
 `column` must name a column at least one row has (rows without it count as blank). Every option
 without `all: true` must match at least one row's `column` cell exactly. At most one option per
@@ -201,15 +216,118 @@ on a `scatter` or `dotplot` with its own `columns.shape`, whose shape `shape_ord
 on small multiples, such a row in a pane the figure draws. The error names the first selection that keeps none. With more than 10,000
 combinations the spec is a validation error rather than left unchecked.
 
+### Explorer controls (`controls`)
+
+Controls drawn in the card's control row, between the subtitle and the plot, that change what the
+chart draws. A menu with `placement: "title"` is drawn in the title instead. Each pick redraws the chart, and the card's **Download image** hands the PNG export the
+picks on screen; the export draws the chart under them but no control row. A scripted export
+(`buildExportSvg`) draws each control at its default unless given the picks.
+
+| field | type | notes |
+|---|---|---|
+| `controls` | array | Each `{kind, id, label, default?}`. `kind` is `series`, `menu` or `range`; a chart takes at most one `series` and one `range`. `id` (letters, digits, `_` and `-`) must differ from every other control's id and from every `title_selectors` key. `label` is the text in front of the control (on a `series` picker, the start of its button's text; on a menu placed in the title, the name a screen reader gives its list of options). |
+| `controls[].max` | integer | `series` only: the most series drawn at once, a whole number of at least 1. Default: no cap. |
+| `controls[].presets` | array | `series` only. Each `{label, series}`: an item in the picker's **Presets** menu that draws the `series` listed, which must name at least one and at most `max` series. A series the data lacks is skipped; a preset naming no series in the data at all is a validation error (validated with the data). |
+| `controls[].options` | array | `menu` only, at least one. Each `{id, label, column_value?, patch?}`. Option ids must be unique within the menu, and `column_value` may not be empty. |
+| `controls[].options[].patch` | object | `{subtitle?, note?, value_prefix?, value_suffix?, value_format?, color_scale?}`: the spec fields this option replaces while it is chosen. No other key is accepted. `value_format` takes `{decimals?, prefix?, suffix?}`. `color_scale` takes `{type?, hue?, hues?, midpoint?, classes?, breaks?}` (see [Colour scale](#colour-scale-color_scale)) and replaces the chart's `color_scale`, or `map.color_scale` when the map has one. |
+| `controls[].placement` | enum | `menu` only. `row` (the default) draws the menu in the control row. `title` draws it in the title at its `{<id>}` token, which the title must have (validated), and leaves it out of the row; a chart whose only controls are menus placed in the title has no control row. A menu in the title filters the rows, applies its option's `patch` and refits the axes as a menu in the row does, and the PNG export prints the chosen option's `label` at the token. |
+| `controls[].column` | string | `menu` only. A data column. The chart draws only the rows whose cell in it is exactly the chosen option's `column_value`, else its `id`. A blank cell matches no option. The data must have the column, and each option's `column_value` (else `id`) must be a cell in it (validated with the data). |
+| `controls[].default` | string or array | `series` (required): the series drawn at first, at least one and at most `max`, each a series in the data (validated with the data). `menu`: the id of the option chosen at first, which must be one of the options; by default the first option. `range`: `[from, to]`, two whole years written as numbers or strings, with `from` not after `to`; by default the span of the data's x years. A bound that is not a year in the data takes the nearest one (see **Range**). |
+| `series_notes` | object | `{ <series>: "sentence" }`: a sentence added to `note` while that series is drawn, after the note's own text (or a menu option's `patch.note`, which replaces it) and before any [annotation toggle](#annotation-toggles-annotation_toggles) sentences, in the order `series_notes` lists them. A series counts as drawn when the rows the explorer controls leave include it and `series_order`, when set, lists it, with or without `controls`; a title selector's filter is not counted. Each key must be a series in the data (validated with the data). |
+
+**Series picker.** `kind: series` picks the series drawn. Its button reads `<label>: <drawn> of
+<offered>` ("Series: 3 of 51") and opens a panel. The panel's first line holds **Select all**,
+**Clear** and, when the control has `presets`, a **Presets** menu; below it is a checkbox per series,
+named by `series_labels`. With more than 12 series the panel also has a box that filters the list by
+name. Escape, a press outside the panel, or the focus leaving the picker closes it.
+- **Series offered.** The series of the rows the `menu` and `range` controls leave, each once, in
+  `series_order` when it is set (which also filters them), else in the order of the rows.
+- **Rows.** The chart draws only the rows of the series picked. A picked series that is not offered
+  is not drawn; when none of the picks is offered, `default`'s are, and when none of those is, the
+  first series offered. A series a menu or the range hides stays picked, and is drawn again, room
+  under `max` permitting, when the rows offer it once more; unchecking the last box drawn leaves no
+  picks, hidden ones included.
+- **Select all** draws every series offered (the first `max` of them, with `max` set). **Clear**
+  draws none.
+- **No picks.** With nothing picked (Clear, or the last box unchecked) the plot keeps the axes and
+  frame that `default`'s series give it, draws no series, keys none in the legend, shows no hover
+  card, prints no net or value labels, and shows "Pick series to show" at the centre of the plot;
+  each pane of a `small_multiples` figure does the same. The title token reads `0 of <offered>`, the
+  **Download image** PNG draws the same, and **Download data** serves the CSV header line alone. A `timeline` or `treemap` may not have a series picker (validated).
+- **At most `max`.** With `max` set and `max` series drawn, the other boxes are disabled and the
+  panel says "Up to `max` series". Without `max` there is no cap.
+- **Presets.** The **Presets** menu lists **Default**, which returns to `default` and its colours (as
+  the chart first drew them), then each preset in order. A preset draws those of its series that
+  are offered, up to `max`, and is disabled when it offers none. The item whose series are exactly
+  those drawn is marked.
+- **Colours.** A picked series takes the first palette colour (blue, amber, violet, green, red, rose,
+  russet, then `blue-light`: 8 in all) that no other series holds: no other drawn series, and no
+  `series_colors` entry or coloured `series_groups` group of a series offered, picked or not. When
+  none is free it draws in the house grey (`grey`), with a legend row like any other; on a `line`,
+  `scatter` or `dotplot` chart its marks paint beneath the coloured series'. Grey picks leave the
+  order of a categorical axis as the rows give it. A series keeps its colour while it is drawn, so adding or removing a series
+  repaints no other coloured series. Unpicking a series frees its colour: the first grey series in
+  pick order takes it, else the next pick does. Before any pick, and after **Default**,
+  `default`'s series take the free colours in `default` order. A series with its own
+  `series_colors` entry, or in a `series_groups` group, keeps that colour. The **Download image** PNG
+  draws the colours on screen. A chart with a series picker may not set `series_ramp` (validated):
+  the picker's colours would replace its shades.
+- **Title token.** A `{<id>}` token in `title` prints `<drawn> of <offered>`.
+
+**Menu.** A menu is an editable combobox: a box holding the chosen option's `label` as text, and a
+chevron. A click on it, or ArrowDown or Alt+ArrowDown while it has the focus, opens the list of the
+options' labels; typing filters the list to the labels that contain the text, ignoring case. A click
+on an option, or Enter on the one the arrow keys reach, chooses that option. Otherwise Enter, or
+leaving the box, chooses the option whose label is the text (ignoring case and outer spaces; of
+several with that label, the one chosen, else the first), else the one option the text still
+matches; any other text goes back to the option chosen before, and so does Escape. In the control row
+it takes the row's type; placed in the title, it takes the title's, as a title selector does, and is
+as wide as the text it shows. A `{<id>}` token in
+`title` prints the chosen option's `label`; on screen, the token of a menu placed in the title is the
+menu itself.
+
+**Range.** `kind: range` picks a span of x years with two menus, **From** and **To** (typing `20` in
+one lists the years that contain 20). A row's x year
+is a date's calendar year or, on a numeric x-axis, its x value rounded down (`2020.5` is in 2020).
+Each lists every x year of the rows the `menu` controls leave, once. **To** lists only the years from
+**From** on, and choosing a **From** later than **To** moves **To** to it. A range needs a numeric,
+temporal or quarterly x-axis (validated).
+- **Bounds.** The range drawn is the one picked, else `default`, else every year. A bound that is not
+  one of the listed years moves to the nearest one (on a tie, **From** moves later and **To**
+  earlier), and **To** is never before **From**; a range wholly before or after the data's years
+  gives every year. The menus show exactly the bounds drawn.
+- **Rows.** The chart draws the rows whose x year lies within `[from, to]`.
+- **x-axis.** The x-axis spans the rows drawn. An `annotations.xAxis` marker or an
+  `annotations.points` callout outside that span is dropped. A band wholly outside it is dropped, and a
+  band that crosses its edge is cut there. So no annotation widens the axis past the rows drawn.
+- **Numeric line, area or scatter.** The range also sets `xAxisPolicy.min` to `from` and `max` to
+  `to`, or to the last x drawn when that is later (`2020.5` in a range ending 2020), kept within any
+  bounds the spec sets itself, and the x-axis spans exactly that. Nothing is set when that leaves
+  `min` equal to `max`.
+- **A single x.** A line chart's lone point is drawn as a dot. An area chart left with a single x
+  value draws a dot at the top of each series' band.
+- **Title token.** A `{<id>}` token in `title` prints `<from>-<to>`, or the year once when `from` equals
+  `to`. When the spec's `tooltip_x_format` uses no directives other than `%Y`, `%y` and `%%`, each year
+  is printed in that format, and the second year drops the text the first one has before its digits:
+  `FY%Y` prints `FY1995-2025`. Any other format prints the bare years.
+
+**Value axis.** With `controls`, the value axis fits the rows drawn and changes with the picks. With
+a filtering title selector as well, it fits the rows of the active selection, not every selection
+(see **Filtering rows** under [Inline title selector](#inline-title-selector)).
+
+**Download data** serves the rows the controls leave.
+
+`test/controls-menu-range.test.ts` and `test/controls-series.test.ts` gate this section.
+
 ### Axes
 
 | field | type | notes |
 |---|---|---|
 | `xAxisPolicy.anchorAtZero` | boolean | Numeric x-axis only: extend the visible domain to include 0. **Default `false`** (the axis fits its data range — anchoring at zero squishes a year axis to the right). With `xAxisPolicy.min` or `max` set, the pinned end stays where it is and only an end left open extends to 0: `min: 5` over data from 3 to 72 gives 5 to 72, `max: 60` alone gives 0 to 60. |
-| `xAxisPolicy.min` | number | Hard left end for a numeric x-axis, on `line`, `area` and `scatter` charts; a validation error on any other x-axis type and on a `histogram`. Between -1e300 and 1e300 (validation rejects anything beyond). **Exact, not nice'd** (unlike `yAxisPolicy.min`): `min: 0, max: 60` draws exactly 0 to 60. Set alone, it pins only the left end, and the right end still fits the data. Data left of it is clipped at the frame, on screen and in the PNG, and the y-axis fits only what the bound leaves visible: data left of it does not stretch the y-axis, and where a `line`, a confidence band, an `area`'s stack or a `column` overlay runs across the bound, its value at the bound, where it meets the frame, is fitted instead, so no visible part of it is cut off. A pinned `yAxisPolicy.min` or `max` still wins, an `annotations.yAxis` line still widens the y-axis as it does without a bound, and on a small-multiples figure that shares its y-axis every pane is fitted this way, and a pane with nothing left visible does not widen the shared y-axis (nor, under a filtering title selector, does a selection with nothing left visible). The bound is hard, and nothing is drawn or hovered past it: an `annotations.xAxis` marker left of it does not widen the axis and is neither drawn nor keyed in the legend; an `annotations.points` callout left of it is not drawn; an `annotations.bands` band is cut at it, and one wholly left of it is neither drawn nor keyed; an [x-axis rug](#x-axis-rug) interval is cut at it, and one wholly left of it is not drawn; an `area`'s `projected_field` fade stops at it; and the hover crosshair of a `line` or `area` chart, small-multiples echo included, does not snap to an x left of it. The x-axis is never reversed: `min` greater than or equal to `max` is a validation error. A lone `min` right of all of the data still gives an ascending axis, with the left end at `min` and the right end past it; `tbl-chart validate` does not warn about it (its lone-bound warning covers `yAxisPolicy` only). On a small-multiples figure every pane draws the one x range, which keeps the bound. |
+| `xAxisPolicy.min` | number | Hard left end for a numeric x-axis, on `line`, `area` and `scatter` charts; a validation error on any other x-axis type and on a `histogram`. Between -1e300 and 1e300 (validation rejects anything beyond). **Exact, not nice'd** (unlike `yAxisPolicy.min`): `min: 0, max: 60` draws exactly 0 to 60. Set alone, it pins only the left end, and the right end still fits the data. Data left of it is clipped at the frame, on screen and in the PNG, and the y-axis fits only what the bound leaves visible: data left of it does not stretch the y-axis, and where a `line`, a confidence band, an `area`'s stack or a `column` overlay runs across the bound, its value at the bound, where it meets the frame, is fitted instead, so no visible part of it is cut off. A pinned `yAxisPolicy.min` or `max` still wins, an `annotations.yAxis` line still widens the y-axis as it does without a bound, and on a small-multiples figure that shares its y-axis every pane is fitted this way, and a pane with nothing left visible does not widen the shared y-axis (nor, under a filtering title selector, does a selection with nothing left visible). The bound is hard, and nothing is drawn or hovered past it: an `annotations.xAxis` marker left of it does not widen the axis and is neither drawn nor keyed in the legend; an `annotations.points` callout left of it is not drawn; an `annotations.bands` band is cut at it, and one wholly left of it is neither drawn nor keyed; an [x-axis rug](#x-axis-rug) interval is cut at it, and one wholly left of it is not drawn; an `area`'s `projected_field` fade stops at it; and the hover crosshair of a `line` or `area` chart, small-multiples echo included, does not snap to an x left of it. The x-axis is never reversed: `min` greater than or equal to `max` is a validation error. A lone `min` right of all of the data still gives an ascending axis, with the left end at `min` and the right end past it; `tbl-chart validate` does not warn about it (its lone-bound warning covers `yAxisPolicy` only). On a small-multiples figure every pane draws the one x range, which keeps the bound; under `small_multiples.x_range: per-pane` every pane still keeps the bound, and an end with no bound fits that pane's own data. |
 | `xAxisPolicy.max` | number | Hard right end for a numeric x-axis: the counterpart of `xAxisPolicy.min`, with the same rules. Set alone, the left end still fits the data, so `max: 60` over data from 3 to 72 gives 3 to 60, and the point at 72 is clipped and does not stretch the y-axis. A lone `max` left of all of the data gives an ascending axis with the right end at `max` and the left end below it. |
 | `xAxisPolicy.tickCount` | integer | Numeric x-axis on `line`, `area` and `scatter` charts (a validation error elsewhere, as `min`): approximate target number of x-ticks, at least 1. Default: chosen from the chart's width. A validation error together with `x_ticks`, which places the ticks itself. |
-| `x_ticks` | `data` \| array | `temporal`, `quarterly` or `numeric` x-axis: where the ticks go, in place of the ones the axis picks. **`data`** puts one on each x value in the data — on a figure, every pane's values, so all panes draw the same ticks, including where a pane has no data of its own. **A list** puts them on the values given, in the axis' own grammar: `"2001"` or `"2001-01-01"` (a bare number is a year) on `temporal`, `"2001Q1"` on `quarterly`, a number on `numeric`; a value outside the drawn range is dropped. Either way, while the labels would overlap at the drawn width the axis keeps every 2nd, 3rd, … value counting from the first, so the ticks that remain still sit on data or listed values (one, at worst). Labels follow the axis' own rule, applied to the ticks that remain: when every one falls in January (on any day of it) they read as bare years; otherwise each reads as its month, with the year beneath any January one — labels carry no day, so a tick inside a month reads as that month alone, and ticks finer than a month repeat its name (in January, its year). A validation error on a `categorical` axis, a `histogram` and a `timeline`. |
+| `x_ticks` | `data` \| array | `temporal`, `quarterly` or `numeric` x-axis: where the ticks go, in place of the ones the axis picks. **`data`** puts one on each x value in the data — on a figure, every pane's values, so all panes draw the same ticks, including where a pane has no data of its own — except under `small_multiples.x_range: per-pane`, where each pane, in either `mode`, takes only its own values. **A list** puts them on the values given, in the axis' own grammar: `"2001"` or `"2001-01-01"` (a bare number is a year) on `temporal`, `"2001Q1"` on `quarterly`, a number on `numeric`; a value outside the drawn range is dropped. Either way, while the labels would overlap at the drawn width the axis keeps every 2nd, 3rd, … value counting from the first, so the ticks that remain still sit on data or listed values (one, at worst). Labels follow the axis' own rule, applied to the ticks that remain: when every one falls in January (on any day of it) they read as bare years; otherwise each reads as its month, with the year beneath any January one — labels carry no day, so a tick inside a month reads as that month alone, and ticks finer than a month repeat its name (in January, its year). A validation error on a `categorical` axis, a `histogram` and a `timeline`. |
 | `x_order` | array | Categorical x-axis only: render order for the x-axis categories. Listed categories come first in this order; any unlisted ones follow in data-encounter order. **Order-only** — unlike `series_order`, it does *not* filter. Ignored off a categorical x-axis. |
 | `category_order` | array | The same as `x_order`, under the name the dumbbell uses, and read wherever `x_order` is. When both are set, `category_order` is used and `x_order` ignored. A category it names that the x column lacks is a validation error naming `category_order`. |
 | `x_labels` | object | Categorical x-axis: `{ <category>: "Display label" }` for the hover-tooltip header (lets the tooltip read more verbosely than the compact axis ticks). **It heads every hover CARD, and only a card** — so check which surface your chart hovers with. Cards that carry it: `dumbbell`, `dotplot`, and categorical-x `line` and `area` (standalone, and faceted wherever the card survives coordination — a dumbbell always does); the *band* card of a **stacked** bar, drawn at default settings where `barStack.netDisplay` resolves to a dot (by default, a stack with a negative value, a single-series one included though it draws no dot) and under an explicit `barStack.hover: "tooltip"`; and the band card of a plain/grouped `bar` or `waterfall` pane that is not coordinated — under `coordinated_cursor: false`, or a waterfall figure that resolves to a single pane. Where a chart draws no card there is no header to put it in: plain/grouped `bar` and `waterfall` hover with value pills standalone and in a coordinated pane, and a coordinated small-multiples pane replaces its card with the in-place cursor — except the two panes whose card IS the hover treatment: a `dumbbell`, and a **stacked** pane in tooltip mode, which keep their cards and coordinate a band echo only. That cursor's own category echo stays the **raw** category by design — it overlays the rendered axis tick, taking that tick's box, wrapping and rotation, and this field exists to read more verbosely than the tick. `test/hover-claims-defaults.test.ts` gates every case above, each at default settings apart from the one dial it names (`coordinated_cursor: false`, `barStack.hover: "tooltip"`). |
@@ -218,10 +336,10 @@ combinations the spec is a validation error rather than left unchecked.
 | `yAxisPolicy.includeZero` | boolean | When `true`, extend the fitted y-domain to 0. A pinned `min` or `max` still sets its own end, so only an end left unpinned extends; with both pinned it has no effect. |
 | `yAxisPolicy.tickCount` | integer | Approximate target number of y-ticks. Default 5. |
 | `yAxisPolicy.autoWiden.step` | number | `line`, `scatter` and `dotplot` only; every other chart type ignores it. When the data, an `annotations.yAxis` marker or an `annotations.points` callout lies past `max` (above it on an ascending axis, below it on a reversed one, where `max` is the numeric floor), move `max` out to the next multiple of `step`; where the value divided by `step` is too large to represent (a `step` tiny beside the value, e.g. `1e-320`), `max` moves to the value itself. `step` must be greater than 0 (validation rejects 0 and below). `min` is never widened. |
-| `min_plot_height` | integer | A floor, in px, on the height of the **plot area**: the chart's height less its top and bottom margins, so the title, legend, note and source and the x-axis tick labels below the plot do not count toward it. At least 1. Wherever the engine picks the height (a live chart mounted without `height`, each pane of a small-multiples figure, and the PNG export), the chart is drawn taller until its plot area reaches the floor; a plot already that tall is unchanged, so it never shrinks a chart. On a horizontal `bar`, `stacked` or `dumbbell` chart it raises the height the rows give (a two-row stack can keep a 320px plot). In the PNG export, a floor taller than the plot the frame leaves grows the image past the frame, a `frame` with `fitRows` or `fillPanes` included. An explicit `MountOptions.height` wins: the chart is drawn at that height (see [`height`](#height)). So does `MountOptions.cardHeight`, on a live chart or figure (see [`cardHeight`](#cardheight)). A validation error on `timeline` and `treemap`, which size to their content. |
+| `min_plot_height` | integer | A floor, in px, on the height of the **plot area**: the chart's height less its top and bottom margins, so the title, legend, note and source and the x-axis tick labels below the plot do not count toward it. At least 1. Wherever the engine picks the height (a live chart mounted without `height`, each pane of a small-multiples figure, and the PNG export), the chart is drawn taller until its plot area reaches the floor; a plot already that tall is unchanged, so it never shrinks a chart. On a horizontal `bar`, `stacked` or `dumbbell` chart it raises the height the rows give (a two-row stack can keep a 320px plot). In the PNG export, a floor taller than the plot the frame leaves grows the image past the frame, a `frame` with `fitRows` or `fillPanes` included. An explicit `MountOptions.height` wins: the chart is drawn at that height (see [`height`](#height)). So does `MountOptions.cardHeight`, on a live chart or figure (see [`cardHeight`](#cardheight)). A validation error on `timeline`, `treemap` and `statemap`, which size to their content. |
 
 **Truncating the axis below the data.** When `min`/`max` cut into the data, **every chart type**
-with a value axis (all but `timeline` and `treemap`, which reject `yAxisPolicy`) clips its marks to the plot frame: the geometry runs to its true crossing with the axis edge and
+with a value axis (all but `timeline`, `treemap` and `statemap`, which reject `yAxisPolicy`) clips its marks to the plot frame: the geometry runs to its true crossing with the axis edge and
 stops there. Nothing is dropped or clamped, so the shape resumes at the correct x when a series
 re-enters the range — do *not* pre-clip the source data (that either fakes a plateau or reads as
 missing data, and the chart's CSV download would ship the altered values). Value labels, gap
@@ -308,6 +426,7 @@ The series **column** is set via `columns.series`. These options reference the s
 | `series_labels` | object | `{ <seriesKey>: "Display name" }`. Lets the CSV use short keys while the legend/tooltip show full names. |
 | `bar_color` | color | **Single-series bar charts only.** The one series' bar fill, resolved through the palette. A first-class replacement for the `series_colors: {"": color}` idiom — that idiom still works; `bar_color` wins when both are set. Ignored on multi-series (grouped) bar charts. With `highlightSeries`, `bar_color` replaces the base color only — a non-highlighted series still dims. |
 | `category_colors` | object | **Single-series bar charts** (both orientations) **and waterfalls**. `{ <xCategory>: color }` — per-category fill override, e.g. a distinct color for one "Total" category while the rest keep the base fill (`bar_color` or series color; on a waterfall, its step color — see [Waterfall options](#waterfall-options)). Unlisted categories are unaffected. Ignored on multi-series (grouped) bar charts. Validation flags any key not found in the x column. |
+| `category_legend` | boolean | Where `category_colors` paints, a single-series `bar` and a `waterfall` (`true` on any other chart type, or without `category_colors`, is a validation error, and so is a `bar` whose data draws two or more series, which ignores `category_colors`): a legend row for each `category_colors` entry whose category the chart draws a bar for, in the order the categories are drawn (`x_order` included), named by the category and keyed by a chip of its colour. An entry for a category the data lacks, a bar with no value, a waterfall `skip` step, or a waterfall step with a blank value (a bar of no height; a blank `total` draws the running total, and keys it) draws no row. On screen the rows hover and pin like series rows: hovering or focusing a row lights the bars of its category and dims every other bar (also when it is the only row), and clicking it pins that until it is clicked again; pins combine. The PNG export draws the rows as plain keys. `legend: false` hides them with the rest of the legend. Default false. |
 
 ### Series groups
 
@@ -363,6 +482,100 @@ must exist in the data; each is a validation error. A listed series may not also
 keyed `group:<index>` (the group's position in `series_groups`, counting from 0), so while
 `series_groups` is set a data series key of that form, such as `group:0`, is a validation error.
 
+### Colour scale (`color_scale`)
+
+`color_scale` maps each value to a shade of one or two house hues. It is used by
+`chartType: statemap`. The same fields are accepted as `map.color_scale` and in a menu option's
+`patch.color_scale`, and every rule below applies wherever the scale appears. On any other chart
+type, `color_scale` and a menu option's `patch.color_scale` are validation errors.
+
+| field | type | notes |
+|---|---|---|
+| `color_scale` | object | `{ type?, hue?, hues?, midpoint?, classes?, breaks? }`. Every field is optional. |
+| `color_scale.type` | string | `sequential` (default): one hue, light to dark. `diverging`: two hues either side of `midpoint`. |
+| `color_scale.hue` | string | Sequential only. A hue from the `series_ramp` list: `blue` (default), `amber`, `violet`, `green`, `red`, `rose`, `russet` or `grey`, or an alias (`purple`, `pink`, `yellow`, `brown`, `gray`). |
+| `color_scale.hues` | array | Diverging only. `[below, above]`: the hue for values below the midpoint, then the hue for values above it, from the same list. Default `[amber, blue]`. |
+| `color_scale.midpoint` | number | Diverging only. The value the two hues meet at. Default `0`. |
+| `color_scale.classes` | integer | The number of classes, from `3` to `7` (default `5`). Every scale is stepped: there is no smooth (continuous) scale. |
+| `color_scale.breaks` | string or array | `quantile` (default), `equal`, or a list of 2 to 6 break values in ascending order. |
+
+- **Classes.** A value falls in the class that runs from its lower break (inclusive) to the next
+  break (exclusive). `quantile` aims at an equal share of the values in each class: 51 different
+  values in 5 classes give classes of 10 or 11. Equal values always share a class, so ties can make
+  the shares unequal. On a sequential scale, `equal` splits the range from the lowest value to the
+  highest into classes of equal width. A list sets the breaks itself: `[0, 10, 20]` gives four classes
+  (below 0, 0 to 10, 10 to 20, 20 and above). With a list, `classes` may be left out; when given, it
+  must be one more than the number of breaks.
+- **Shades.** A sequential scale of n classes takes the shades `series_ramp` gives n series,
+  lightest for the lowest values, so every shade is a tonal tier: 3 classes are tiers `100`, `400`
+  and `700`; 5 are `100`, `300`, `400`, `600` and `700`.
+- **Few distinct values.** On a sequential scale under `quantile`, when there are no more distinct
+  values than classes, each distinct value is a class of its own: three distinct values in 5
+  classes give 3 classes, one per value, and values that are all equal give a single class in tier
+  `400`. With more distinct values than classes, breaks that coincide (many equal values) are
+  merged, so the scale can have fewer classes than `classes` asks for. On a sequential scale under
+  `equal`, every class of the split is kept, even one no value falls in, unless all values are
+  equal, which gives a single class in tier `400`. On a diverging scale under `quantile` or
+  `equal`, breaks that coincide are merged on both sides alike, so the two sides keep the same
+  number of classes. A list of breaks keeps every class, even one no value falls in.
+- **Diverging.** A class wholly below the midpoint takes a shade of `hues[0]`, a class wholly above
+  it a shade of `hues[1]`, darkest farthest from the midpoint, and a class with the midpoint
+  strictly inside it is neutral grey (tier `grey-50`). A value on a break belongs to the class
+  above it, so a class whose lower break is the midpoint is wholly above it. Each side takes the
+  shades a sequential scale with that side's class count takes. A list of breaks follows this rule
+  as written: around a midpoint of 0, `[-5, 5, 10]` makes the class from -5 to 5 neutral, and
+  `[0, 5, 10, 20]` has no neutral class. Under `quantile` or `equal` the breaks are symmetric about
+  the midpoint. With an odd class count the middle class is neutral and holds every value equal to
+  the midpoint: 5 classes are `hues[0]` `700` and `100`, grey, `hues[1]` `100` and `700`. With an
+  even count the midpoint is a break, no class is neutral, and a value equal to the midpoint takes
+  the lightest `hues[1]` shade. With `quantile` or `equal` breaks, when every value equals the
+  midpoint, or there are no values, the scale is instead a single neutral class, whatever the count;
+  a list of breaks keeps every class. `quantile` places the breaks at
+  quantiles of the values' distance from the midpoint; with
+  an odd count, if so many values sit at the midpoint that the middle class's quantile is 0, the
+  middle class instead reaches half way to the nearest value off the midpoint, and an outer break
+  that would not lie beyond it is dropped. `equal` gives every class the same width, across the
+  range that reaches as far either side of the midpoint as the value farthest from it.
+- **Text on a shade** is black or white, whichever contrasts more with it; either reaches at least
+  4.5:1.
+- **No value.** A value that is not a finite number takes no shade and does not count toward the
+  breaks. Such a shape is drawn in the no-data style: fill `#F6F7F9` with a dashed `#767676` outline
+  (at least 3:1 on white).
+- **Legend.** The legend is one stepped bar: a segment per class in the class's shade, lowest
+  first, all of one width and side by side, a class no value falls in included. Labels sit under
+  the bar at the class boundaries. Under `quantile` or `equal` breaks every break is labelled, and
+  so are the bar's two ends, with the lowest and highest value (on a diverging scale the ends sit
+  as far either side of the midpoint as the value farthest from it). A list of breaks labels its
+  break values only, since its lowest and highest classes are open. The end labels sit flush with
+  the bar's ends and each break's label is centred on its break. A break that would read the same
+  as an end (a top class holding one value) is labelled at the end only, and a single class whose
+  values are all equal has one label, its value. Labels sit on one row and never come within 8px
+  of each other: a segment is as wide as its labels need, from 40px to 120px, and narrower (down to
+  12px) where the legend has less room, labels reaching past the bar's ends included. The legend's
+  two end labels (the bar's ends; with a list of breaks, its first and last break) and a single
+  class's one label are always shown, at every width, on screen and in the PNG export; end labels
+  too long to sit side by side run on, the higher just right of the lower. Any other break's label
+  is left out only where it would come within 8px of an end or of another label: a diverging
+  scale's midpoint, when it is a break, is kept first, then the legend shows the most other breaks
+  that fit (a wide label is left out rather than two narrow neighbours). A break label that would
+  reach past the legend's width is left out, so the legend is no wider than the width it has
+  unless its two end labels side by side, or a single class's one label, are wider. On screen,
+  pointing at or focusing a segment shows that class's lower and upper bound under the bar, in
+  bold dark type, even where the legend left one out (a list of breaks' lowest and
+  highest classes have one bound each; the no-data swatch has none). The two bounds stay inside the
+  legend, which on screen widens where they are wider side by side. A label the bounds would cover
+  or crowd hides until the pointer or focus leaves; the PNG export shows the labels at rest. Where two
+  different numbers in the legend would read the same, it shows up to three more decimal places
+  (under `axis_units` or `axis_decimals`, as many as they need) until they differ. A no-data swatch, when the legend has one, sits on the bar's row after it, as
+  tall as the bar and top-aligned with it, in the no-data style with a dashed outline, its label
+  beside it.
+
+Each of these is a validation error: `classes` that is not a whole number from 3 to 7 (`continuous`
+included); a list of breaks that is not in strictly ascending order, has fewer than 2 or more than
+6 values, or disagrees with `classes`; `hue` on a diverging scale; `hues` or `midpoint` on a
+sequential one (the default type); `hues` naming the same hue twice (an alias counts as its hue) or
+naming `grey`/`gray`, since the midpoint is grey; and a hue off the list.
+
 ### Annotations
 
 A single `annotations:` block holds all four annotation kinds. (The legacy `xAxisPolicy.markers`,
@@ -372,10 +585,10 @@ A single `annotations:` block holds all four annotation kinds. (The legacy `xAxi
 
 | field | type | notes |
 |---|---|---|
-| `annotations.xAxis` | array | **Vertical** reference lines. Each `{x, label?, value_format?, style?, color?, strokeWidth?, labelSide?, labelPosition?, labelDx?, labelDy?, legend?, facet?}`; `x` required. `style` is `dashed` (default) \| `solid`. Two label controls: **`labelSide`** = which *side of the line* (`left`\|`middle`\|`right`, default right); **`labelPosition`** = *where along the line* relative to the x-axis (`top` default, auto-staggered \| `middle` \| `bottom`). `labelDx`/`labelDy` are px nudges — **`+labelDx` = right, `+labelDy` = up**. On a **horizontal** `bar`, `stacked` or `dumbbell` chart (a dumbbell with `orientation` omitted is horizontal), whose value axis runs along x, an `xAxis` marker with a numeric `x` renders as a vertical rule on the value axis; a non-numeric `x` draws nothing there. |
+| `annotations.xAxis` | array | **Vertical** reference lines. Each `{x, label?, value_format?, style?, color?, strokeWidth?, labelSide?, labelPosition?, labelDx?, labelDy?, legend?, legend_group?, facet?}`; `x` required. `style` is `dashed` (default) \| `solid`. Two label controls: **`labelSide`** = which *side of the line* (`left`\|`middle`\|`right`, default right); **`labelPosition`** = *where along the line* relative to the x-axis (`top` default, auto-staggered \| `middle` \| `bottom`). `labelDx`/`labelDy` are px nudges — **`+labelDx` = right, `+labelDy` = up**. On a vertical chart the label is fitted to the svg, at every `labelPosition`, on screen and in the PNG export. A label outside a cluster (below) that fits on one line inside the svg (judged by Figtree's glyph advances at the label's size) stays on one line, drawn as written, unless (at `labelPosition: top`) the auto-stagger would push it below the top row and its two-line form can sit on a higher one: then it wraps. A label outside a cluster that would run past either edge of the svg on one line wraps too and, if it still would, moves to the other side of its line; one too wide for either side is pinned just inside the edge it would cross (the right one if both). Wrapping applies only to a label estimated wider than 120 px: it breaks at a word boundary into two lines, the first up to 120 px and the second the rest, and the stagger reserves both rows. A label with its own `\n` is not re-wrapped; the stagger reserves one row per line, as wide as its widest line. **Nearby labels are placed as a set.** At `labelPosition: top`, labels with no `labelSide` or `labelDx` of their own that would collide on one line on the same side of their lines, or that collide as placed one by one, form a cluster, and every cluster of two or more is laid out as a set: every label on the same side of its own line, on one line or wrapped, in rows in the order of the lines, each label on the first free row at or below the earlier labels it would collide with. Of the layouts that stay inside the plot's left edge and the svg's right edge it takes the cheapest, the criteria **weighed** together, not ranked: each row the cluster takes costs 10, each wrapped label 6, each other marker line a label crosses 3, and the left side of the lines 1, so enough crossed lines outweigh a row. Of layouts of equal cost it takes the one whose labels sit higher. It puts labels on both sides only when no one-side layout fits, each change of side between neighbours costing 25. A cluster of more than six labels is tried only all on one line or all wrapped, and never on both sides. When no layout fits, the cluster's labels are placed one by one as above, so they may end up on both sides. Like the stagger, the fitting needs the rendered width; a horizontal chart's value-axis marker label is drawn as written. `legend_group` gives several markers one legend row and keeps their labels in the frame (see [Keying annotations in the legend](#keying-annotations-in-the-legend-legend-true)). On a **horizontal** `bar`, `stacked` or `dumbbell` chart (a dumbbell with `orientation` omitted is horizontal), whose value axis runs along x, an `xAxis` marker with a numeric `x` renders as a vertical rule on the value axis; a non-numeric `x` draws nothing there. On a vertical chart with `xAxisType: categorical`, `x` names a category and the line draws at that category's centre: the middle of its bar, of its group on grouped bars, or at its point on a categorical line. There the line and its label draw over the bars and lines, not under them. There an `x` that is not one of the x column's values is a validation error (an unquoted number such as `x: 1996` reads as `"1996"`). |
 | `annotations.yAxis` | array | **Horizontal** reference lines. Each `{y, label?, value_format?, style?, color?, strokeWidth?, labelSide?, labelPosition?, labelDx?, labelDy?, legend?, facet?}`; `y` required. Two label controls (the axes swap vs. xAxis): **`labelSide`** = which *side of the line* (`top` default \| `middle` \| `bottom`); **`labelPosition`** = *where along the line* (`left` \| `middle` \| `right`, default right). `labelDx`/`labelDy` are px nudges — **`+labelDx` = right, `+labelDy` = up**. Rejected by validation on a horizontal `bar`, `stacked` or `dumbbell` chart (a dumbbell with `orientation` omitted is horizontal), as is `yAxisPolicy.markers`: there the value axis runs along x, so a value-axis reference line is an `annotations.xAxis` marker. |
-| `annotations.bands` | array | **Shaded** vertical x-regions. Each `{start, end, label?, color?, legend?, rug?}`. |
-| `annotations.points` | array | **Callouts** at a data coordinate. Each `{x \| point, label, y?, series?, value_format?, color?, dx?, dy?, connector?, maxWidth?, facet?}`; `label` plus exactly one of `x` / `point` required. `point` (scatter only) names the `columns.point_label` cell of exactly **one** row, which supplies the callout's `x` and `y` — zero or several matching rows are validation errors, never a silent first match — and excludes `y` and `series`. Omit `y` and give `series` to snap to that series' value at `x` (the cumulative stack top on area charts). `series` must name a series in the data, with or without `y` (a chart with no series column has the one series `""`); any other value is a validation error. `label` may carry `{value}` and the row tokens `{point_label}` / `{x}` / `{series}` (below). `connector: true` draws a **leader** from the label to the point: a plain line in the callout's colour with **no arrowhead**, stopping 6.6px from the point's centre — the scatter marker's radius plus 2 — so it ends just outside the marker instead of underneath it. The default label offset is **12px above the point with a connector** and 6px without one. The leader is drawn when the callout is **pinned** (it carries an explicit `dx` or `dy`: the author asked for the connector and said where the label goes) or when placement **moved** the label off that default. An auto-placed label still sitting at its default draws **no** leader: 12px from its own point, its proximity already says which point it belongs to. A purely lateral frame-edge flip earns no leader either — it shifts the label 6px sideways and leaves it hugging its point, where a leader would be a ~7px stub that reads as noise. The leader starts at the label's **edge**, not at its centre: with no `dx` it gives up half the label's height plus 2px, and with an explicit or flipped `dx` the box is anchored by the edge facing the point so it gives up only the 2px. A leader with no room left between those two insets is **not drawn at all** — the label is already touching its point, and drawing it anyway ran the line up through the label's own text. The threshold is the two insets added together: **15.1px** for a one-row label (half a 13px row, plus 2, plus the marker's 6.6px), so a `connector: true` callout pinned closer than that shows no line at all, and one pinned just past it shows a hairline. Clearing the marker and earning a leader are therefore different thresholds; placement accounts for both, moving a label far enough for a drawable shaft rather than merely clear of the dot. Where a leader cannot be drawn — a categorical x-axis, or a render with no width/height — a pinned connector callout falls back to a small dot on the point, and an auto-placed one (which is necessarily at its default there) draws nothing. `color` defaults to the **colour of the series the callout belongs to** — the row a `point:` matched, or the series a `series:` callout snapped to — so the label reads as part of the data it names; give `color` explicitly to differ from it. A plain `x` + `y` callout has no series to inherit from and stays the neutral annotation colour. `dx`/`dy` nudge the label — **`+dx` = right, `+dy` = up**. Callouts **without** `dx`/`dy` are auto-placed, and placement chooses one of three treatments for each: keep it at its default, **lift** it above its point, or **drop** it below. It picks the arrangement that draws the fewest leaders through other labels, then the fewest **connectors** (a displaced label with no `connector` costs no line, so it is the one moved by preference), then the fewest labels moved at all, then the least total movement — so a label that can sit beside its point does, and needs no line. A tie lifts the label so its leader runs downward. Beyond nine auto-placed callouts on one chart, or where no arrangement satisfies the constraints, placement falls back to a simple downward sweep, which resolves overlaps but does not guarantee a displaced label room for a visible shaft. An explicit `dx` or `dy` pins that label exactly where it says, and the auto-placed ones avoid it. A label that collides with nothing, and sits on no other callout's marker, keeps the default offset exactly. Every **auto-placed** label clears every other callout's marker, whether or not anything else moved it: it never comes to rest within 6.6px of another callout's point, because a label parked on a different labelled point cannot be read. A **pinned** label (one carrying `dx`/`dy`) is exempt from this as it is from the flip and the frame clamp — it is placed exactly as written, over another marker if that is what the author asked for. A label's OWN marker is exempt while the label still sits at its default — a one-row box centred on the 12px connector default grazes its own marker by about a pixel, and enforcing the rule there would move every lone callout — and binds as soon as anything pushes it. A lone callout therefore never moves: it has no other marker to clear. Pushed labels are clamped to the frame by their FULL height, so a `maxWidth`-wrapped or `\n`-broken label reserves every one of its rows rather than just the first — except that a column of labels taller than the frame overflows the bottom, where the top of the column wins. The fallback sweep has a second exception: where the markers a column must clear leave it too little room inside the frame, a label can be placed outside the frame even though the labels alone would fit. An auto-placed label that would run off one side also **flips**, anchored away from that side and offset 6px to the inside of its point. The two thresholds are deliberately asymmetric: on the RIGHT it is the canvas edge (the right margin is empty, so a label may overhang the plot frame — only one past the canvas is truncated), and on the LEFT it is the frame edge (that margin holds the y-axis tick labels, which an overhanging label would collide with). Leaders are painted **beneath every callout label**, so where a shaft cannot avoid crossing another label the label's halo keeps the text readable rather than the line cutting through it. The flip is declined, and the label left centred, when the label overruns both limits at once or when flipping it would overrun the opposite limit — in either case no side fits and flipping would only trade which end is cut off. A **pinned** label never flips: `dx`/`dy` place it exactly as written, outside the frame if that is what they say. Like the connector leaders, placement (and the flip) needs a numeric or temporal x-axis and both the rendered width and height (the annotation stagger needs only the width). `maxWidth` word-wraps the label at word boundaries to that many px; a `\n` in `label` is a hard line break and survives that wrapping (each line wraps on its own). **It has to reach the engine as a real newline**, so in YAML write it double-quoted (`"a\nb"`) or use a block scalar — single quotes keep `\n` as two literal characters, which render as the text `\n` rather than breaking the line. |
+| `annotations.bands` | array | **Shaded** vertical x-regions. Each `{start, end, label?, color?, legend?, rug?}`. The label sits at the top of the band, starting 6px inside its left edge; one that would run past the svg's right edge moves left until it ends inside it, on screen and in the PNG export (this needs the rendered width). On a `temporal` axis whose data is annual (every point on 1 January), a band covers its years whole: it runs from six months before `start` to six months after `end`, so `start: "2020"`, `end: "2020"` is one year wide and centred on the 2020 point, and `"2016"` to `"2017"` covers both years. The padding stops at the ends of the drawn axis and never widens it. On any other axis a band runs from `start` to `end` exactly. A band's x-axis rug block (`rug: true`) covers the same span as the band. |
+| `annotations.points` | array | **Callouts** at a data coordinate. Each `{x \| point, label, y?, series?, value_format?, color?, dx?, dy?, position?, connector?, maxWidth?, facet?}`; `label` plus exactly one of `x` / `point` required. Callouts are not drawn, however placed, on a horizontal `bar`, `stacked` or `dumbbell` (a `dumbbell` without `orientation` is horizontal), horizontal panes included, nor on grouped bars (a `bar` with more than one series) in either orientation; a `timeline`, `treemap` or `statemap` rejects `annotations`. `point` (scatter only) names the `columns.point_label` cell of exactly **one** row, which supplies the callout's `x` and `y` — zero or several matching rows are validation errors, never a silent first match — and excludes `y` and `series`. Omit `y` and give `series` to snap to that series' value at `x` (the cumulative stack top on area charts). `series` must name a series in the data, with or without `y` (a chart with no series column has the one series `""`); any other value is a validation error. `label` may carry `{value}` and the row tokens `{point_label}` / `{x}` / `{series}` (below). `connector: true` draws a **leader** from the label to the point: a plain line in the callout's colour with **no arrowhead**, stopping 6.6px from the point's centre — the scatter marker's radius plus 2 — so it ends just outside the marker instead of underneath it. The default label offset is **12px above the point with a connector** and 6px without one. The leader is drawn when the callout is **pinned** (it carries an explicit `dx`, `dy` or `position`: the author asked for the connector and said where the label goes) or when placement **moved** the label off that default; the frame hold below does not count as a move, so a label only the hold moved draws no leader. An auto-placed label still sitting at its default draws **no** leader: 12px from its own point, its proximity already says which point it belongs to. A purely lateral frame-edge flip earns no leader either — it shifts the label 6px sideways and leaves it hugging its point, where a leader would be a ~7px stub that reads as noise. The leader starts at the label's **edge**, not at its centre: where the line toward the point leaves the label's box (one 13px row per line, as wide as its text), plus 2px. A label centred straight above or below its point gives up half its height plus 2px; one anchored by the edge facing its point (an explicit or flipped `dx`) gives up only the 2px; one the frame hold below moved sideways starts wherever the line leaves its moved box, so the line never crosses its own text. A leader with no room left between those two insets is **not drawn at all** — the label is already touching its point, and drawing it anyway ran the line up through the label's own text. The threshold is the two insets added together: **15.1px** for a one-row label (half a 13px row, plus 2, plus the marker's 6.6px), so a `connector: true` callout pinned closer than that shows no line at all, and one pinned just past it shows a hairline. Clearing the marker and earning a leader are therefore different thresholds; placement accounts for both, moving a label far enough for a drawable shaft rather than merely clear of the dot. Where a leader cannot be drawn — a categorical x-axis, or a render with no width/height — a pinned connector callout falls back to a small dot on the point, and an auto-placed one (which is necessarily at its default there) draws nothing. `color` defaults to the **colour of the series the callout belongs to** — the row a `point:` matched, or the series a `series:` callout snapped to — so the label reads as part of the data it names; give `color` explicitly to differ from it. A plain `x` + `y` callout has no series to inherit from and stays the neutral annotation colour. `dx`/`dy` nudge the label — **`+dx` = right, `+dy` = up**. **`position`** (`above` \| `below` \| `left` \| `right`) puts it on that side of its point instead, its text's near edge 2px beyond the marker drawn there on that side (a `scatter` or `dotplot` marker, a `line`'s `points` marker or a `dumbbell` dot: its symbol at the radius the chart or pane draws, the widest symbol the chart draws when the callout names no row or series), and never less than 6.6px from the point's centre (the clearance placement keeps from a marker, which a round scatter marker gives exactly), so the text clears a triangle's, diamond's or star's tip as it does a circle: centred on the point for `above`/`below` (a label of several lines keeps the gap at its near edge), on the point's line for `left`/`right`, anchored by the edge facing the point. `position` with `dx` or `dy` is a validation error. At that gap a connector has no room for a shaft, so none is drawn unless the frame hold below moves the label away. Callouts **without** `dx`, `dy` or `position` are auto-placed, and placement chooses one of three treatments for each: keep it at its default, **lift** it above its point, or **drop** it below. It picks the arrangement that draws the fewest leaders through other labels, then the fewest **connectors** (a displaced label with no `connector` costs no line, so it is the one moved by preference), then the fewest labels moved at all, then the least total movement — so a label that can sit beside its point does, and needs no line. A tie lifts the label so its leader runs downward. Beyond nine auto-placed callouts on one chart, or where no arrangement satisfies the constraints, placement falls back to a simple downward sweep, which resolves overlaps but does not guarantee a displaced label room for a visible shaft. An explicit `dx`, `dy` or `position` pins that label where it says, moved only by the frame hold below, and the auto-placed ones avoid it where it ends up. A label that collides with nothing, and sits on no other callout's marker, keeps the default offset exactly unless the frame hold moves it. Every **auto-placed** label clears every other callout's marker, whether or not anything else moved it: it never comes to rest within 6.6px of another callout's point, because a label parked on a different labelled point cannot be read. A **pinned** label (one carrying `dx`, `dy` or `position`) is exempt from this as it is from the flip and from placement's clamp — it is placed as written, over another marker if that is what the author asked for, and only the frame hold below can move it. A label's OWN marker is exempt while the label still sits at its default — a one-row box centred on the 12px connector default grazes its own marker by about a pixel, and enforcing the rule there would move every lone callout — and binds as soon as anything pushes it. A lone callout therefore never moves except by the frame hold: it has no other marker to clear. Pushed labels are clamped to the frame by their FULL height, so a `maxWidth`-wrapped or `\n`-broken label reserves every one of its rows rather than just the first — except that a column of labels taller than the frame overflows the bottom, where the top of the column wins. The fallback sweep has a second exception: where the markers a column must clear leave it too little room inside the frame, a label can be placed outside the frame even though the labels alone would fit. In both cases the frame hold below then moves each label that ends past an edge back inside, where it can overlap another label. An auto-placed label that would run off one side also **flips**, anchored away from that side and offset 6px to the inside of its point. The two thresholds are deliberately asymmetric: on the RIGHT it is the canvas edge (a label that would overhang only the empty right margin does not flip; the frame hold below shifts it inside instead), and on the LEFT it is the frame edge (that margin holds the y-axis tick labels, which an overhanging label would collide with). Leaders are painted **beneath every callout label**, so where a shaft cannot avoid crossing another label the label's halo keeps the text readable rather than the line cutting through it. The flip is declined, and the label left centred, when the label overruns both limits at once or when flipping it would overrun the opposite limit — in either case no side fits and flipping would only trade which end is cut off. A **pinned** label never flips; where holding a `position` label inside the frame on its side would put it over its own marker (a point at the frame edge it faces), it takes the opposite side, unless that covers the marker too. Like the connector leaders, placement (and the flip) needs a numeric or temporal x-axis and both the rendered width and height (the annotation stagger needs only the width). A vertical `bar` or `stacked` chart, whose x-axis is categorical, gets no such placement and lays its callouts out against their bars instead, on screen and in the PNG export alike (grouped bars draw no callouts). A callout there without `dx`, `dy` or `position` is centred on its bar, every line centred, and sits 6px beyond the end of its bar, away from the baseline, growing away from the bar: above a bar that grows up the screen (`y` zero or more on an ascending axis, `y` negative on a reversed one), 6px from the bar to its last line's descender, and below one that grows down, 6px to its first line's top (cap height). Where its lines span another bar that reaches further, it sits 6px beyond that bar instead, so it never covers a bar; on a `stacked` chart that includes its own whole stack, and the net total printed above a stack (`barStack.netDisplay` resolving to `text`) counts as part of it. A callout that would overlap another moves beyond it, 4px clear. Near the frame's left or right edge the block moves inward just far enough to sit inside the frame, its lines still centred on it. Without `maxWidth` its label wraps at word boundaries to twice the distance between adjacent bars, never narrower than 100px; `maxWidth` sets that width instead. The value axis grows a nice step at a time, at either end, until every such callout sits inside the plot frame, so it never reaches the title, legend or logo above the chart or the category labels below it; an end pinned by `yAxisPolicy.min` or `max` stays exactly where it is. The axis grows to at most twice the span it has without callouts, so the bars keep at least half their height. Callouts that still do not fit, such as a callout on every bar of a narrow chart, are held inside the frame: one pushed back from the frame's edge moves inward past another it lands on while there is room, and otherwise overlaps it. In small multiples with `mode: shared` the shared axis grows, so the callout fits in its pane and every pane keeps the one axis. Like the tick count, the growth is decided afresh at each render's width and height, so the live chart and the PNG export can end at different axis ends; at the same size they draw every callout alike. A callout with its own `dx` or `dy` is placed as written there, at the default offset for whichever it omits, and then held inside the frame like any other; one with a `position` sits on that side of its `y`, as on any chart. **Frame hold:** on a vertical chart with the rendered width and height, every callout's text is held inside the plot frame, on screen and in the PNG export, clear of the axis line and of the margins around the frame that hold the tick labels, category labels and axis titles. Wherever its `y`, `dx`, `dy` or `position`, placement or the flip put it, a label that would cross an edge moves back inside by the least distance: up off the bottom edge, down off the top, right off the left, left off the right, each direction on its own. It keeps its text anchor, and a drawn leader still runs from the moved label to its point. Placement sees every label where the hold puts it, so auto-placed labels are kept apart from one another and from pinned labels at their held positions. The hold never makes a callout draw a leader it would not otherwise draw; whether a leader's shaft has room is measured where the label ends up. The edges are measured on the label's estimated box, its white halo included. A label taller than the frame starts at the frame's top edge, and one wider than it at its left edge. A label inside the frame is not moved, and no tick label is hidden. `maxWidth` word-wraps the label at word boundaries to that many px; a `\n` in `label` is a hard line break and survives that wrapping (each line wraps on its own). **It has to reach the engine as a real newline**, so in YAML write it double-quoted (`"a\nb"`) or use a block scalar — single quotes keep `\n` as two literal characters, which render as the text `\n` rather than breaking the line. |
 
 Marker/label `color` is a palette name or a CSS color (see [Colors](#colors)); the label color
 matches its line. When `color` is omitted, both `xAxis` and `yAxis` reference lines default to the
@@ -386,7 +599,9 @@ substituted with the marker's own numeric value (`x` when it parses as a number,
 callout's resolved value). `value_format` controls the substitution: `{decimals?, prefix?, suffix?}`
 (decimals default 2). Without `value_format`, the substitution falls back to the chart's
 value-axis tick format (`yAxis`/`points`) or the raw `x` string (`xAxis`, or any `x` that doesn't
-parse as a number). A `label` without the token is unaffected.
+parse as a number); with `thousands_separator` on a horizontal `bar`, `stacked` or `dumbbell`,
+where x is the value axis, that raw `x` groups its digits (`2500` reads `2,500`), and under
+`axis_units` it prints in that unit (see `axis_units`). A `label` without the token is unaffected.
 
 **Row tokens (`points` only).** A callout `label` may also carry `{point_label}`, `{x}` and
 `{series}`, filled from the row the callout is keyed to (`point:`) or snapped to (`series` without
@@ -425,13 +640,14 @@ region) and its `label` renders as a **legend row** above the plot instead of as
 |---|---|
 | needs a `label` | The label *is* the legend key. `legend: true` with no label is a validation error. |
 | **replaces** the in-chart label | A keyed band or reference line draws no text in the frame and reserves no auto-stagger row. Moving the label out is the point; asking for both would re-create the clutter. |
-| one row per **label** | Entries sharing a label collapse into a single row — three recession bands become one "US recessions" key. Fills (bands, `shading`, rug tracks) sharing a label merge into one row whose chip shows each distinct tint. Lines (reference lines and `overlays`) sharing a label merge only when both are dashed or both solid, and the row takes the **first** line's colour: a second line in another colour is keyed in the first one's. A fill and a line sharing a label stay separate rows (one swatch can't be both), and so do a dashed and a solid line: two rows with the same label. |
-| swatch | Fills get a rect chip in the tint you will actually see (the fill color flattened over white at its `fillOpacity`, with a hairline so a 10 %-opaque band still reads as a chip). The flattening reads hex of 3, 4, 6 or 8 digits, CSS color names, `transparent`, and `rgb()`, `rgba()`, `hsl()` and `hsla()` whose `rgb` channels are whole numbers or percentages, whose `hsl` hue has no unit, and whose alpha is a number (after a `/`, a number or a percentage), comma- or space-separated; the color's own alpha multiplies `fillOpacity`. Any other color keys at full strength: `var()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `hwb()`, `color()`, `color-mix()`, `currentColor`, a hue with a unit (`120deg`), a fractional `rgb` channel, or a `none` channel. Reference lines get a line swatch in the marker's color, dashed when the marker is. A `rug: true` entry is keyed by its **solid** rug color instead — the block, not the tint, is what the reader matches. An [`overlays`](#overlay-lines) line is keyed by the same rule — its own color, dashed when it is — and falls back to the annotation neutral only where its one row stands for lines of **several** colors, which a single line swatch cannot carry. |
+| one row per **label** | Entries sharing a label collapse into a single row — three recession bands become one "US recessions" key. Fills (bands, `shading`, rug tracks) sharing a label merge into one row whose chip shows each distinct tint. Lines (reference lines and `overlays`) sharing a label merge only when both are dashed or both solid, and the row takes the **first** line's colour and orientation (upright or flat): a second line in another colour is keyed in the first one's. A fill and a line sharing a label stay separate rows (one swatch can't be both), and so do a dashed and a solid line: two rows with the same label. |
+| swatch | Fills get a rect chip in the tint you will actually see (the fill color flattened over white at its `fillOpacity`, with a hairline so a 10 %-opaque band still reads as a chip). The flattening reads hex of 3, 4, 6 or 8 digits, CSS color names, `transparent`, and `rgb()`, `rgba()`, `hsl()` and `hsla()` whose `rgb` channels are whole numbers or percentages, whose `hsl` hue has no unit, and whose alpha is a number (after a `/`, a number or a percentage), comma- or space-separated; the color's own alpha multiplies `fillOpacity`. Any other color keys at full strength: `var()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `hwb()`, `color()`, `color-mix()`, `currentColor`, a hue with a unit (`120deg`), a fractional `rgb` channel, or a `none` channel. Reference lines get a line swatch in the marker's color, dashed when the marker is: upright for an `xAxis` line (a `legend_group` row included), flat for a `yAxis` line (a row merging several lines takes the first line's orientation). A `rug: true` entry is keyed by its **solid** rug color instead — the block, not the tint, is what the reader matches. An [`overlays`](#overlay-lines) line is keyed by the same rule — its own color, dashed when it is — and falls back to the annotation neutral only where its one row stands for lines of **several** colors, which a single line swatch cannot carry. |
 | **multi-series fills** | A `shading` region with no `series` paints a fill for each series, each in that series' color (a series whose line never reaches the shaded side gets none). Its chip then shows the tint of **every** series the chart draws as equal bands (widening so the bands stay legible, up to 30 px), rather than keying the gold and purple fills with the blue one. That includes a series the region paints no fill for: the chip is built from the chart's series, not from which fills are painted. Writing one region per series under a shared label collapses to that same single banded row. Give the region an explicit `color` to key it with one chip instead. |
 | **`rug: true` keys the block** | A rug-flagged entry is keyed by a **solid** color, not by its fill's tint: the region's `color`, else the color of the `series` it names, else the annotation neutral (a region covering *every* series has no one color a strip could carry). Same-label entries share one row whose chip shows the color of each entry keyed there. The strip is colored per track rather than per entry, so its colors can differ from the chip's — see [X-axis rug](#x-axis-rug). |
 | ambiguous swatches rejected | Two keyed fills that would resolve to the **same** swatch — both taking their tint from the series palette, over the same series scope, at the same `fillOpacity` — are a validation error. This bites the natural above-target / below-target pair: give at least one an explicit `color` (or a different `fillOpacity`). |
 | row order | Series → `bands` → `shading` → `overlays` → `xAxis` → `yAxis` → explicit `rug.tracks`, each in spec order. Not author-controllable. |
 | `legend: false` | Suppresses the row (including one implied by `rug: true`). Chart-level `legend: false` suppresses the whole legend, in which case a keyed label stays in the frame rather than being lost. |
+| `legend_group` (`xAxis` only) | A string. Markers sharing it give **one** legend row labelled with it (a lone marker with a `legend_group` gets its row too), in the colour and dash of the first member (a member past a pinned `xAxisPolicy` bound is not drawn and does not count), and each member **keeps** its own `label` in the frame — a member's `legend: true` does not move it, and a member needs no `label`. `legend: false` leaves a member out of the row; chart-level `legend: false` leaves no row. On a vertical chart every member's line answers to the row's hover and pin. For law lines each named in the frame and keyed once as "Changes in law". |
 
 **Hover and pin.** Keyed rows are interactive, in both directions:
 
@@ -469,6 +685,54 @@ annotations:
     - { start: "2020-03-01", end: "2020-05-01", color: grey, label: US recessions, legend: true }
   yAxis:
     - { y: 0.29, label: "Threshold (0.29)", color: grey, legend: true }
+```
+
+### Annotation toggles (`annotation_toggles`)
+
+Chips that show or hide groups of annotations. Each group is one chip, and an
+`annotations.xAxis`, `annotations.bands` or `annotations.points` entry joins a group by naming its
+`id` in `toggle`. The legacy `xAxisPolicy.markers` and `xAxisPolicy.bands` entries take `toggle` the
+same way; `annotations.yAxis` entries take no `toggle`.
+
+| field | type | notes |
+|---|---|---|
+| `annotation_toggles` | array | The groups, one chip each, in this order, in the control row (`figure-controls`) between the subtitle and the plot, on a line of their own below the explorer controls, set in the legend rows' type. Each `{id, label, default?, note?}`. |
+| `annotation_toggles[].id` | string | The id an entry's `toggle` names. Unique among the groups. |
+| `annotation_toggles[].label` | string | The chip's text. |
+| `annotation_toggles[].default` | boolean | Checked when the figure first draws. Default `true`. A PNG export given no state draws every group at its default. |
+| `annotation_toggles[].note` | string | A sentence added to `note` while the group is checked: after the note's own text and after the sentences of checked groups listed before it. With no `note`, the sentences are the note. |
+| `annotations.xAxis[].toggle`, `annotations.bands[].toggle`, `annotations.points[].toggle`, `xAxisPolicy.markers[].toggle`, `xAxisPolicy.bands[].toggle` | string | The group this entry belongs to. While the group is unchecked the entry is not drawn, in the plot or as a `legend: true` row. On screen the entry's `legend: true` row is left out of the legend, where the group's chip stands for it, unless an entry with no `toggle` gives the same row (same label, swatch and dash); the PNG export draws the row while the group is checked. An entry with no `toggle` is always drawn. |
+
+Each chip is a `<button role="switch">` carrying `aria-checked`, holding a swatch and the group's
+`label`. The swatch is the one the legend draws for a `legend: true` row of the group's first
+`bands` entry, else (no band, or one that draws no row because it lies past a pinned x bound) of its
+first `xAxis` line; else it is a dot in the colour the group's first `points` callout draws in: its
+`color`, else the colour of its `series`, else the heading colour. An unchecked chip has a dashed
+border, a faded grey swatch and muted text; a focused chip is ringed in navy. Tab reaches a chip, and a click, Space or Enter checks or
+unchecks it and redraws the chart (`onRender` phase `"reselect"`). The state holds across a resize
+and a title-selector change. The PNG download draws the annotations, `legend: true` rows and note
+sentences the chips leave, but not the chips.
+
+Unchecking a group refits the axes to the annotations left drawn: a hidden `points` callout no
+longer widens the value axis, and on a `temporal` or `quarterly` x axis a hidden `xAxis` line or
+band past the data no longer widens the x axis. Checking it again widens them as before.
+
+Validation rejects two groups with one `id`, a `toggle` that names no group, a group that no entry
+names, and `annotation_toggles` on a chart with no `xAxis`, `bands` or `points` entries. These rules
+read only the entries the chart draws: an `xAxisPolicy.markers` or `xAxisPolicy.bands` list that an
+`annotations.xAxis` or `annotations.bands` list overrides is not drawn, so its `toggle`s neither
+count for a group nor need one.
+
+```yaml
+annotations:
+  xAxis:
+    - { x: "2001", label: EGTRRA, toggle: laws }
+    - { x: "2003", label: JGTRRA, toggle: laws }
+  bands:
+    - { start: "2007", end: "2009", label: Great Recession, toggle: recessions }
+annotation_toggles:
+  - { id: laws, label: Changes in law, note: Lines mark changes in law. }
+  - { id: recessions, label: Recessions, default: false }
 ```
 
 ### X-axis rug
@@ -633,7 +897,7 @@ the **y** axis, so a chart whose value axis is x has nowhere to put them: `overl
 `orientation`. Those two are unavailable in *either* orientation, because they also require
 `xAxisType: categorical` and a categorical axis is rejected above — a bar or stacked chart cannot
 carry an overlay. `dumbbell` — horizontal by default — is likewise excluded by its categorical x.
-`timeline` and `treemap` reject `overlays` outright: neither has a value axis to draw them against.
+`timeline`, `treemap` and `statemap` reject `overlays` outright: none has a value axis to draw them against.
 On `line`, `area` and `scatter`, `orientation` has no effect at all, so it neither changes the chart
 nor the overlay there.
 
@@ -751,10 +1015,11 @@ overlays:
 
 | field | type | notes |
 |---|---|---|
-| `points` | boolean | Line charts: draw a marker dot at each data point. Default false. |
+| `points` | boolean | Line charts: draw a marker dot at each data point. Default false. Without it, a point with no value beside it on either side in its series (a blank cell, or the series' first or last row) still draws a dot of its line's colour, its radius 1.5 times the line's stroke width (3px; 4.5px on a `bold` series), on screen and in the PNG export, since the line alone draws such a point as a speck. |
 | `projected_field` | string | Data column whose truthy value (`1`/`true`/`yes`, case-insensitive, trimmed) flags a row as projected (forecast/estimated) rather than actual. **Line:** the flagged run(s) of a series draw dashed, connecting continuously to adjacent actual points — a series may have multiple disjoint projected runs. **Area (stacked):** the fill fades over x-ranges where *every* in-scope series is flagged projected (conservative — a stack can't express partial-series fading). **Timeline:** a flagged point event draws hollow and a flagged span dashed. Absent ⇒ no projected styling (byte-identical output). A series also listed in `series_styles[..].dashed` (whole-series dashed) is not split by this field — the whole-series override wins. |
 | `projected_style.dashed` | boolean | Line charts, only consulted when `projected_field` is set. Default true; `false` renders the projected run solid (opts out of the visual distinction while keeping the field wired). |
 | `projected_style.fillOpacity` | number | Area charts, only consulted when `projected_field` is set. Effective fill opacity of the projected x-range's white veil overlay. Default 0.2. |
+| `end_labels` | boolean | **Line charts** (`true` on any other chart type is a validation error): name each line at its end instead of in the legend. Each series' name (its `series_labels` entry, else its key) draws in the line's colour, on screen and in the PNG export. Gridlines, the zero baseline and `annotations.yAxis` lines stop at the plot's right edge rather than running on through the right margin, which is the names' gutter, and the hover crosshair does not reach past that edge. A line that reaches the plot's last x is named in the gutter, starting 8px past the plot's right edge: on a numeric or temporal x the plot ends at the last x, and on a categorical x, whose last category sits inside the plot, the name still starts 8px past the edge. A line that ends earlier is named 8px right of its own last point with a value, inside the plot. Under a pinned numeric x (`xAxisPolicy.min`/`max`) the name sits 8px right of the line's last visible point, where it crosses the bound if it runs past it, so in the gutter; a `max` past the data extends the plot past the lines' ends, so their names sit inside the plot; and a line with nothing inside the frame takes no name. Where line ends sit closer than 13px, their names move apart vertically to 13px centre to centre, spread evenly about where they would have sat, and kept within the plot's height where they fit. The gutter (the right margin) widens to fit the longest name plus the 8px gap, over every series the chart can draw, so it is the same under every option of a filtering title selector. Under a series picker or a menu (see [Explorer controls](#explorer-controls-controls)), the margin follows the series drawn, as the legend does. The legend draws no series rows; annotation rows opted in with `legend: true` stay. A series in a `series_groups` group is not named at its end, and its group keeps its legend row. The hover card still keys every series, and `no_hover_series` does not change the names. Only the series drawn are named, so `series_order` decides which. On a `small_multiples` figure each pane names its own lines, and every pane takes the right margin of the figure's longest name, so the panes stay aligned. Default false. |
 
 Area charts (`chartType: area`) stack their series (a single series fills to the zero baseline);
 stack order follows `series_order`. The hover tooltip adds a cumulative **Total** row wherever the
@@ -782,10 +1047,10 @@ shape-encoding legend. When color and shape encode different fields, each legend
 
 | field | type | notes |
 |---|---|---|
-| `orientation` | enum | `vertical` (default; value axis is Y) \| `horizontal`. |
+| `orientation` | enum | `vertical` (default; value axis is Y) \| `horizontal`. On `horizontal`, a value-axis tick label (on the bottom or top row) that would run past the chart's right edge centred on its tick, as a wide last label such as `$70,000` does, ends at that edge instead, on screen and in the PNG export. |
 | `x_axis_ticks` | enum | **Horizontal bars and stacks only**, sectioned or not. Where the value-axis tick row(s) render: `bottom` (default) \| `top` \| `both`. Requires a `bar` or `stacked` chart with `orientation: horizontal` — validation rejects it on a vertical chart and on every other chart type, a horizontal dumbbell included. |
-| `valueLabels.show` | boolean | Show the always-on value labels the chart type has: per-segment labels on **stacked bars** (in-bar labels for plain/grouped bars were removed), and the running-total level after each step on a **waterfall** (on a `branch` step, the level its own bar ends at — the running total plus the branch's value — since a branch does not move the running total; `test/waterfall-branch.test.ts` gates a positive and a negative branch). Default off. Two refusals on stacked bars — a diverging (net-dot) stack draws none (a single-series one included, though it draws no net dot), and neither does a small-multiples pane — plus a per-**segment** one: a segment too thin to hold its number cleanly (under 25px along the value axis, at the rendered frame size) is skipped. **Where these labels are painted for EVERY segment, the hover value pills default to off** (`chrome.valuePills`): the numbers are already in the bars, and the pills would repeat them a few pixels away. If any segment's label was skipped, the pills stay on for the whole chart — a chart whose labels do not cover every segment must keep the hover number, because the hover treatment behind painted labels is the pills rather than the tooltip card, so a skipped segment would otherwise show no number anywhere. It moves the DEFAULT only — `chrome.valuePills: true` still wins and shows both. A **waterfall** keeps its pills regardless: its label is the running *level* while its hover pill is the signed *delta* on a delta or `branch` step (a `total` or `skip` step has no pill to duplicate anything with; `test/waterfall-branch.test.ts` gates a branch step's one pill), so there is nothing duplicated there. |
-| `valueLabels.decimals` | integer | Fixed decimal places for the labels that remain (stacked segment + net callouts); else the minimum the data needs, capped at 2. |
+| `valueLabels.show` | boolean | Show the always-on value labels the chart type has: per-segment labels on **stacked bars** (in-bar labels for plain/grouped bars were removed), and the running-total level after each step on a **waterfall** (on a `branch` step, the level its own bar ends at — the running total plus the branch's value — since a branch does not move the running total; `test/waterfall-branch.test.ts` gates a positive and a negative branch). Default off. Two refusals on stacked bars — a diverging (net-dot) stack draws none (a single-series one included, though it draws no net dot), and neither does a small-multiples pane — plus a per-**segment** one: a segment too thin to hold its number cleanly (under 25px along the value axis, at the rendered frame size) is skipped. **Where these labels are painted for EVERY segment, the hover value pills default to off** (`chrome.valuePills`): the numbers are already in the bars, and the pills would repeat them a few pixels away. If any segment's label was skipped, the pills stay on for the whole chart — a chart whose labels do not cover every segment must keep the hover number, because the hover treatment behind painted labels is the pills rather than the tooltip card, so a skipped segment would otherwise show no number anywhere. It moves the DEFAULT only — `chrome.valuePills: true` still wins and shows both. A **waterfall** keeps its pills regardless: on a delta or `branch` step its label is the running *level* while its hover pill is the signed *delta* (`test/waterfall-branch.test.ts` gates a branch step's one pill), so there is nothing duplicated there; a `total` step's pill reads its level, as its label does, and a `skip` step has neither. |
+| `valueLabels.decimals` | integer | Fixed decimal places for the labels that remain (stacked segment + net callouts); else the minimum the data needs, capped at 2. Under `axis_units` the labels print in that unit, and the minimum is counted there. |
 | `valueLabels.signed` | boolean | Accepted and has no effect. |
 | `barStack.netDisplay` | enum | The net (sum) **callout** on stacked bars: `auto` (default — dot if any value is negative, else text) \| `text` \| `dot` \| `none`. A value that resolves to `dot` decides three things, each separately. **The marker:** a dot at each bar's net, keyed by a "Total" legend row; `text` prints the net above the stack instead, a negative one with a leading minus, outside any prefix (`-15`, `-$15`) (except in a `small_multiples` pane, which never prints the net text), and `none` draws neither and has no "Total" legend row. **The default hover:** with `barStack.hover` omitted, a dot gets the floating card (its Total row keyed with a dot swatch) and any other value gets value pills; setting `barStack.hover` decouples the two. **Segment labels:** a dot refuses `valueLabels.show`'s per-segment labels. **A single-series stack draws no net dot and no "Total" legend row**, whatever this resolves to, an explicit `dot` included, on all-positive data as on diverging: with one series each bar's net is that bar's own end, so there is nothing to net. Where it resolves to `dot`, the other two effects stay: it hovers with the card (which has no Total row, as for any single series row) and paints no segment labels. On a `small_multiples` figure the count is of the distinct series in the panes the figure draws, so a pane holding only one of several still draws its dots. |
 | `barStack.hover` | enum | Which hover treatment the chart gets, independent of the callout: `tooltip` (the floating card, with a Total row) \| `pills` (per-segment value pills on the hovered band). Omitted ⇒ the historical coupling — `tooltip` when `netDisplay` resolves to a dot, else `pills`. Two reasons to set it explicitly. **A tooltip with no dot:** `netDisplay: none` + `hover: tooltip` gives the card its Total row as plain text (there is no dot to key), draws no marker and no "Total" legend row, and — because both come from the spec rather than a stylesheet — the PNG export agrees. **Determinism:** `netDisplay: auto` resolves to a dot only when some value is negative, so a series that dips below zero at some dial settings silently flipped the reader between a tooltip and value pills; naming `hover` pins it. A 100 %-normalized stack never gets a Total row either way — its total is always 100 — and neither does a card showing a single series row, since the sum of one row is that row. On a faceted (small-multiples) stack the card and the cross-pane band echo **coexist** at default settings: hovering a pane shows that pane's card and shades the same category on every other pane that has it. The hover draws no value pills on any pane — that, not the coordination, is what the tooltip mode drops — and it leaves a pinned legend series' own pills standing on every pane, exactly as a standalone chart in this mode does. Each half still answers to its own switch: `small_multiples.coordinated_cursor: false` leaves the card with no echo, and `chrome.tooltip: false` leaves the echo with no card. |
@@ -801,10 +1066,11 @@ shape-encoding legend. When color and shape encode different fields, each legend
 | `legendPosition` | enum | `top` \| `right`, **on a standalone live chart wide enough to hold a right column**. Default `top`, except a diverging stacked chart or one with ≥5 series defaults to `right`. **The count is of the SERIES rows the legend actually shows**, so `series_legend: false` removes them and a chart that qualified only on count falls back to `top` — a right-hand column holding just overlay rows would be a tall gutter for two lines of text. **A DIVERGING stacked chart still resolves `right`**: that test is on the data (any negative value in the rows the chart draws, so not in a series `series_order` or a section `section_order` leaves out), not on the legend, so suppressing the series rows does not reach it — but with them suppressed the column needs another row to show. A stacked chart's legend has a Total row exactly when `barStack.netDisplay` resolves to a dot and the chart has two or more series: an explicit `dot` on any stack of two or more series (diverging or not), the default `auto` on a diverging one, and never with `text` or `none`, with `normalize` (which overrides even `dot`), or on a single-series stack, an explicit `dot` included (there is nothing to net); a legend left with no rows at all takes no column (see below). **Five routes ignore this field entirely, an explicit value included** — `legend: false` resolves `top` before the field is read (unobservable, since no legend is drawn); a card narrower than the right-column minimum falls back to `top`, at mount and on every resize (a card narrowed below it moves the legend to the top, and one widened past it again moves the legend back to the right column); a `small_multiples` figure has only a top legend slot, in the export as on screen (a horizontal `dumbbell` is never a figure: `columns.facet` is rejected there); a vertical `timeline`'s PNG export always puts the legend above the chart, in its portrait image (see [Timeline options](#timeline-options)); and a legend with no rows to show reserves no column, so the plot takes the full width, on screen as in the PNG, on every chart type — for example a single-series line whose series is in no `series_groups` group, a stacked chart with `series_legend: false` whose `netDisplay` does not resolve to a dot (so has no Total row), a single-series diverging stack (no series row, and no Total row), a horizontal `timeline` whose drawn lanes name its categories, or a `treemap` with no groups or a single group (see [Treemap options](#treemap-options)). On screen a `timeline`'s rows are judged in the orientation it would draw beside the column, so a resize that switches it to a single vertical track, whose legend does show the rows, gets the column. **Otherwise the PNG export follows this field for a legend with rows to show**, so a standalone chart with a right legend on screen downloads with the legend on the right: it reserves a 160px column plus a 16px gap, renders the plot into what is left, and stacks the rows in the same top-to-bottom order the live column uses. Where a right legend is possible, an explicit value wins over the defaults above. |
 | `series_legend` | boolean | Set `false` to drop the **series rows** from the legend while keeping the rows overlays and annotations opted into with `legend: true`. For a chart whose colour channel does not need naming because the points are identified some other way — a `columns.point_label`, or a single highlighted observation the note explains. Distinct from `legend: false` directly below, which removes the whole box (and, having nowhere to put them, pushes overlay labels back in-frame). Because the box survives, click-to-pin/dim still works for the rows that remain. One caveat, and it is per DIMENSION rather than per legend: colour/annotation rows and shape rows are selected independently, and each dims only on a strict subset of its own dimension. So selecting a row that is the only one left in **its** dimension dims nothing — which `series_legend: false` makes reachable on a dual-encoding point chart, where it strips the colour rows but **not** the shape rows (those follow the top-level `legend` only), leaving a lone overlay row in the colour/annotation dimension beside two live shape rows. The same is already true of a single-series scatter with one keyed overlay. Not chart-type specific. Default true. |
 | `legend` | boolean | Set `false` to hide the legend entirely (top/right/figure/PNG export alike) while keeping multi-series coloring, tooltips, and crosshair. Click-to-pin/dim is consequently unavailable, since it's driven through the legend. Default true. Not bar-specific — applies to any chart type with a legend, a grouped treemap included. |
-| `chrome.tooltip` | boolean | Turn the floating hover-tooltip card off, from the spec itself rather than a stylesheet — so the PNG export (which re-renders from the spec, never sees CSS) agrees. Hit-testing and the band/point highlight are untouched; only the card is suppressed — on a treemap, the hovered tile's outline and the dimming of the other tiles stay. Applies to any chart type that has a tooltip — which is a real restriction, not a formality: on a chart whose hover is the coordinated cursor or the value pills rather than a card (see `small_multiples.coordinated_cursor` and `barStack.hover`) there is no card to suppress and this switch is a no-op, pills included. Use `chrome.valuePills` for those. Default true. Not bar-specific. The card itself is capped at 320px wide and **wraps** a row label longer than that onto further lines rather than clipping it — including a label with no space or hyphen to break at, which is broken mid-word rather than run out through the border. A row's value is joined to its label by a non-breaking space, so a wrap does not separate them. A long series name, category name, overlay label or (on a `scatter`) axis title therefore makes the card taller, never wider, and never leaves its number outside the card. Wrapping is live-DOM CSS: a PNG export has no card, so nothing about it changes in a download. |
-| `chrome.valuePills` | boolean | Turn off the per-segment value pills a reader sees hovering a band (bar, stacked-bar), and the legend-gesture value pills (bar, stacked-bar, dot-plot). On a **faceted** figure it also covers the coordinated cursor's per-series pills, on the hovered pane as well as on the echoed panes. Only the pills go: the guide line, the band/bin highlight, the per-series hover dots, the hovered pane's category echo, and hit-testing are untouched. Default true — **except where `valueLabels.show` has painted the numbers into EVERY segment** (a stacked chart that is not diverging, not a small-multiples pane, and with no segment too thin for its label), where the default flips to **off** so the hover does not repeat them. One skipped segment label keeps the default at true for the whole chart, so that segment still gets a number. That is a change of default, not an override: `true` here still wins and shows both, and `false` still suppresses them anywhere. |
+| `chrome.tooltip` | boolean | Turn the floating hover-tooltip card off, from the spec itself rather than a stylesheet — so the PNG export (which re-renders from the spec, never sees CSS) agrees. Hit-testing and the band/point highlight are untouched; only the card is suppressed — on a treemap, the hovered tile's outline and the dimming of the other tiles stay. Applies to any chart type that has a tooltip — which is a real restriction, not a formality: on a chart whose hover is the coordinated cursor or the value pills rather than a card (see `small_multiples.coordinated_cursor` and `barStack.hover`) there is no card to suppress and this switch is a no-op, pills included. Use `chrome.valuePills` for those. Default true. Not bar-specific. On a `line`, `area`, `bar`, `stacked` or `waterfall`, a card with no row to show (an x or category where every series' value is blank) shows its header alone; `tooltip_hide_empty` leaves it out (see that row). The card itself is capped at 320px wide and **wraps** a row label longer than that onto further lines rather than clipping it — including a label with no space or hyphen to break at, which is broken mid-word rather than run out through the border. A row's value is joined to its label by a non-breaking space, so a wrap does not separate them. A long series name, category name, overlay label or (on a `scatter`) axis title therefore makes the card taller, never wider, and never leaves its number outside the card. Wrapping is live-DOM CSS: a PNG export has no card, so nothing about it changes in a download. |
+| `chrome.valuePills` | boolean | Turn off the per-segment value pills a reader sees hovering a band (bar, stacked-bar), and the legend-gesture value pills (bar, stacked-bar, dot-plot). A hover pill is the value alone; `tooltip_pill_names` has it name its category or series. On a `waterfall` a delta or `branch` step's pill is its signed change, a `total` step's its level (a blank-valued total's, the running total), and a `skip` step has none. On a horizontal `bar` a hover value pill sits just past its bar's tip (right of a positive bar, left of a negative one); one that would leave the svg there is drawn on the bar's side of the tip instead, over the bar, and one that fits neither way is held inside the svg. On a **faceted** figure it also covers the coordinated cursor's per-series pills, on the hovered pane as well as on the echoed panes. Only the pills go: the guide line, the band/bin highlight, the per-series hover dots, the hovered pane's category echo, and hit-testing are untouched. Default true — **except where `valueLabels.show` has painted the numbers into EVERY segment** (a stacked chart that is not diverging, not a small-multiples pane, and with no segment too thin for its label), where the default flips to **off** so the hover does not repeat them. One skipped segment label keeps the default at true for the whole chart, so that segment still gets a number. That is a change of default, not an override: `true` here still wins and shows both, and `false` still suppresses them anywhere. |
+| `chrome.logo` | boolean | Set `false` to leave the logo off the **live** card, for a page that shows its own branding: on every chart type, `timeline` and `treemap` included, on a small-multiples figure, and on the page `tbl-chart render` writes. It does from the spec what `MountOptions.screenChrome.logo: false` does (see `screenChrome` under Customisation); with either one `false` there is no logo, and the title takes the card's full width instead of stopping short of the logo's place. Live-only: the PNG export still draws the logo. Default true. `test/chrome-logo-downloads.test.ts` gates this row. |
 
-`chrome` is deliberately just these two switches (a treemap accepts `chrome.tooltip` only). There is no `chrome.netMarker` or `chrome.legend`: each already has an owning field, and adding a second one here would just be a second formula for the same decision — use `barStack.netDisplay: none` for the net marker (see above) and the top-level `legend: false` (directly above) for the legend.
+Of the hover switches, `chrome` is deliberately just `tooltip` and `valuePills`. `chrome.logo` (above) is not a hover switch; it is accepted on every chart type; a treemap and a statemap accept `chrome.tooltip` and `chrome.logo` only, and a timeline `chrome.logo` only. There is no `chrome.netMarker` or `chrome.legend`: each already has an owning field, and adding a second one here would just be a second formula for the same decision — use `barStack.netDisplay: none` for the net marker (see above) and the top-level `legend: false` (directly above) for the legend.
 
 #### Why `bar` and `stacked` refuse a continuous axis
 
@@ -854,7 +1120,7 @@ between them.
 |---|---|---|
 | `waterfall.colors.increase` | color | Fill of a `delta` or `branch` step whose value is zero or more. Default `blue`. |
 | `waterfall.colors.decrease` | color | Fill of a `delta` or `branch` step whose value is below zero. Default `red`. |
-| `waterfall.colors.total` | color | Fill of a `total` step. Default `navy`. |
+| `waterfall.colors.total` | color | Fill of a `total` step (the start, end and any subtotal levels). Default `grey`, on screen and in the PNG export; its value label and its hover pill's text take the same colour. |
 | `waterfall.connectors` | boolean | Dotted lines joining each bar to the next. Default `true`; `false` draws none. |
 | `waterfall.connectorColor` | color | The connectors' color. Default the dim annotation neutral. |
 
@@ -949,7 +1215,7 @@ reuses `category_order` (or `x_order`); faceting reuses `columns.facet` + `small
 | `dot_radius` | number | Dot radius in px. Default 5. |
 | `gap_annotation` | boolean \| object | Label the numeric gap between two series on each stem. `true` uses the first two series in order; an object names them: `{ series_a, series_b, format? }`. `format` (else `value_format`) formats the number, to 1 decimal place unless it sets `decimals`. Default off. |
 | `value_axis_title` | string | Short caption on the value axis. |
-| `value_format` | object | Number format for values in labels: `{ decimals, prefix, suffix }` (e.g. `{ decimals: 1, suffix: "%" }`). A treemap uses the same field differently — thousands grouped, `decimals` defaulting to 0; see [Treemap options](#treemap-options). |
+| `value_format` | object | Number format for values in labels: `{ decimals, prefix, suffix }` (e.g. `{ decimals: 1, suffix: "%" }`). Thousands group only under `thousands_separator`. A treemap uses the same field differently — thousands always grouped, `decimals` defaulting to 0; see [Treemap options](#treemap-options). |
 
 The value axis **fits the data** and does **not** force a zero baseline (a 2%–35% rate view keeps
 its useful range); zero is included only when the dots cross it, and a zero rule is drawn there.
@@ -1072,9 +1338,10 @@ vertical render draws those on one track).
 **Accepted fields.** A timeline accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
 `xAxisType`, `data`, `tags`, `columns` (roles `x`, `end`, `label`, `description`, `date_label`,
 `series`), `series_order`, `series_colors`, `series_labels`, `palette`, `series_ramp`, `projected_field`, `orientation`,
-`legend`, `legendPosition`, `series_legend`, `x_axis_title` (with `timeline.axis`) and `timeline`.
+`legend`, `legendPosition`, `series_legend`, `x_axis_title` (with `timeline.axis`), `chrome` (`chrome.logo`
+only) and `timeline`.
 Every other field is a validation error — among them `annotations`, `overlays`, `shading`, `rug`,
-`confidence_bands`, `small_multiples`, `title_selectors`, every `tooltip_*` field, `chrome`,
+`confidence_bands`, `small_multiples`, `title_selectors`, every `tooltip_*` field, every other `chrome` key,
 `value_prefix`, `value_suffix`, `value_format`, `xAxisPolicy`, `yAxisPolicy`, `projected_style`,
 `color_legend_title` and every other chart type's options — as is any other column role.
 
@@ -1112,7 +1379,7 @@ chart type.
 | `treemap.tooltip_group` | boolean | Whether the hover card's header names the tile's group after the tile (`Medicare · Mandatory`). Default `true`; `false` shows the tile's name alone. No effect on data with no groups, whose header is the name alone either way. The tile's screen-reader label keeps its group-first wording regardless. |
 | `treemap.tooltip_note` | string | A column whose cell closes the hover card: below a divider, after every row, in regular (not bold) weight, printed exactly as the CSV holds it and wrapping within the card. A blank cell draws no note and no divider for that tile. Must be a column in the data (a validation error names it otherwise). Shown with any `treemap.tooltip_values`, `none` included. |
 | `treemap.tooltip` | array | Extra hover-card rows, in order, after the built-in rows. Each `{column, label?, format?}`. `column` must be a column in the data; `label` defaults to the column name, and an empty `label` is a validation error. Without `format` the cell prints exactly as the CSV holds it, numbers included (a year `2024` prints `2024`). With `format` (`{decimals, prefix, suffix}`, formatted as `value_format` is on a treemap), a numeric cell is formatted and a text cell still prints as written. A blank cell drops that row from that tile's card. |
-| `value_format` | object | `{decimals, prefix, suffix}` for every value a treemap prints: tile labels with `label_value: value`, the hover card's Value row and each tile's screen-reader label. Thousands are grouped with commas (`$28,452`) and `decimals` defaults to 0. The grouping is a treemap behaviour: a dumbbell's gap label, the other user of this field, prints no separators. `value_prefix` and `value_suffix` are validation errors on a treemap. |
+| `value_format` | object | `{decimals, prefix, suffix}` for every value a treemap prints: tile labels with `label_value: value`, the hover card's Value row and each tile's screen-reader label. Thousands are grouped with commas (`$28,452`) and `decimals` defaults to 0. This always-on grouping is a treemap behaviour: a dumbbell's gap label, the other user of this field, prints no separators unless the chart sets `thousands_separator` (`test/treemap-claims.test.ts`). `value_prefix` and `value_suffix` are validation errors on a treemap. |
 | `tooltip_decimals` | integer | Decimal places on the hover card's Value row. Default `value_format.decimals`, else 0. |
 
 **Data.** One row per tile. A negative, blank or non-numeric value is a validation error naming the
@@ -1263,7 +1530,7 @@ right-hand legend), and on more than seven groups with no `series_colors` set.
 **Accepted fields.** A treemap accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
 `xAxisType`, `data`, `tags`, `columns` (roles `x`, `value`, `series`), `series_order`,
 `series_colors`, `series_labels`, `palette`, `value_format`, `tooltip_decimals`, `chrome` (`chrome.tooltip`
-only), `legend`, `legendPosition`, `series_legend` and `treemap`. Every other field is a validation
+and `chrome.logo` only), `legend`, `legendPosition`, `series_legend` and `treemap`. Every other field is a validation
 error — among them `value_prefix` and `value_suffix` (use `value_format`), `series_ramp`, `annotations`,
 `overlays`, `small_multiples`, the top-level `shading`, every axis field and every other chart
 type's options — as is any other column role.
@@ -1281,6 +1548,171 @@ treemap:
 data: data.csv
 ```
 
+### State map (`chartType: statemap`)
+
+`chartType: statemap` draws the 50 states and the District of Columbia, each filled by its value
+through a colour scale and labelled with its two-letter abbreviation: as a grid of equal square
+tiles, 12 columns by 8 rows (the IRS Data Book's grid), by default, or as the states' outlines
+(`map.layout: outline`). It has no axes, so `xAxisType` may be omitted.
+The `map:` block is a validation error on every other chart type.
+
+| field | type | notes |
+|---|---|---|
+| `map.columns` | object | `{ state?, value?, note? }`: the data columns holding each row's state (default `state`), its value (default `value`) and, optionally, a note the hover card shows. Each column named must exist in the data (a validation error names it otherwise). |
+| `map.layout` | enum | `tiles` (default) \| `outline`: the tile grid (see **Tiles**) or the states' outlines (see **Outline**). |
+| `map.labels` | array | Up to 3 callouts around the map, each `{ pick, text? }` (`pick` is `highest` or `lowest`) or `{ state, text }`, on either layout (see **Labels**). A `state` must name one of the 50 states or DC, by its name, abbreviation or FIPS code (a validation error otherwise). |
+| `map.color_scale` | object | `{ type?, hue?, hues?, midpoint?, classes?, breaks? }`: the scale the tiles are filled by, as described under [Colour scale](#colour-scale-color_scale). It wins over a top-level `color_scale`; with neither, the scale's defaults apply (five `quantile` classes of blue). |
+
+A statemap reads only these other fields: `title` (with `title_selectors`), `subtitle`, `note`,
+`source`, `data`, `tags`, `xAxisType` (ignored), `color_scale`, `legend`, `controls` (menus only),
+`value_prefix`, `value_suffix`, `value_format.decimals`, `thousands_separator`, `tooltip_decimals`,
+`tooltip_units`, `tooltip_significant_digits`, `data_units`, `axis_units`, `axis_decimals`, and
+`chrome.tooltip` and `chrome.logo`. Any other
+field, any other `chrome` key, `value_format.prefix` or `.suffix`, at the top level or in a menu
+option's `patch` (use `value_prefix` and `value_suffix`), and a `series` or `range` control are validation errors on a statemap, reported
+before any other rule's.
+
+**Data.** One row per state. A row's state cell names it by its name or two-letter abbreviation
+(any letter case) or by its FIPS code, with or without the leading zero (`06` or `6`);
+`Washington, D.C.` also names DC. A row naming anything else, such as Puerto Rico, `United States`
+or a region, is skipped: it draws no tile and does not count toward the scale's breaks. Two rows
+naming the same state among the rows drawn at once are a validation error; with a filtering title
+selector, or a menu control with a `column`, that is checked per selection and option (a menu
+option keeps the rows whose cell is its `column_value`, else its `id`), so one row per state for
+each year is fine.
+
+**Tiles.** At full size a tile is 40px square with 2px between tiles, so the grid is 502px wide; on a
+wider chart it is centred, and on a narrower one the whole grid is scaled down to fit. A tile is
+filled with its value's shade, and its abbreviation is black or white, whichever the shade takes
+(see **Text on a shade**). A state with no row, a blank value or a value that is not a number (such
+as `(D)`) is drawn in the no-data style: the pale fill with a dashed outline.
+
+**Outline.** `map.layout: outline` draws the states' outlines, with Alaska and Hawaii inset at the
+lower left, in a 975 × 610 frame: at full size, centred, on a chart at least that wide, and scaled
+down to the width on a narrower one. States are filled as tiles are and meet along a thin white
+border; a state with no value takes the no-data fill with a dashed outline. The District of
+Columbia, a few pixels across at full size, is a circle 6px across at its centre, drawn over its
+neighbours; pointing at the circle points at DC. Each state's
+abbreviation sits at its centre (moved a little for Michigan, Florida and Louisiana) at 10px in the
+fill's ink, except for the states too small to hold it: Vermont, New Hampshire, Massachusetts, Rhode
+Island, Connecticut, New Jersey, Delaware, Maryland and DC, labelled in the Atlantic, each with a
+thin leader to its state. Pointing at one of those labels points at its state. A map drawn at under
+45% of full size (narrower than about 439px) has no abbreviations; DC's circle is still drawn.
+
+**Labels.** `map.labels` draws up to three callouts around the map, on either layout.
+`{ pick: highest }` labels the state with the highest value drawn and `{ pick: lowest }` the
+lowest, among the rows the title selectors keep (so each year labels its own), the first by name of
+a tie, and none when no state has a value. `{ state, text }` labels the state named. In `text`,
+`{state}` is the state's name and `{value}` its value as the hover card formats it
+(`value_prefix`, `value_suffix`, `thousands_separator`, `tooltip_decimals`, `tooltip_units`,
+`tooltip_significant_digits` and `data_units`), or `No data`; any other text,
+braces included, prints as written. A `pick` with no `text` reads `Highest: {state}, {value}` (or
+`Lowest: {state}, {value}`). A state takes one callout, its first entry's, and an entry whose text
+is blank draws none. Callouts are in the house callout style (11px, weight 600, the heading colour,
+with a white halo), each outside the map in one of its margins: left or right of it, or a row above
+or below it. A 1px leader runs from the callout's text to a dot on the state (for DC on an outline
+too small for abbreviations, to the edge of DC's own circle, with no dot). On the outline, a state
+labelled in the Atlantic is reached through that label: the leader ends just past it, with no dot,
+and the label's own leader runs on to the state. From a row above or below the map that holds only
+where the straight line from the label to the row crosses no other Atlantic label or leader;
+otherwise the leader runs to the state itself and ends in a dot (for DC, at its circle) where that
+line is clear, and failing that ends, with no dot, just right of the column of Atlantic labels,
+level with the state's label. A callout in a row goes in the row nearer its state: above the map
+where the state's centre (its tile's centre on the tile grid) is in the map's upper half, below it
+otherwise; it takes the farther row only where that avoids a collision (below) the nearer cannot.
+Between the side margins and the rows, the callouts take the arrangement that first avoids leaders that meet or pass within a pixel
+of another callout's dot, a leader through another callout's text, and on the outline a leader
+through an Atlantic label or its leader, then puts the most callouts for Washington, Oregon,
+California and Alaska in the left margin, and then runs their leaders over the least of the map (on
+the tile grid only its tiles count, so a leader may run through the grid's empty cells). So a lone
+callout for one of those four states sits left of the map at every width where that margin leaves
+the map readable (below), as in the PNG export's wider frame, and goes in a row only where it does
+not. Callouts
+in a side margin stack in the order of their states' heights, each as near its state's height as it
+can be without overlapping another; a row's run left to right in the order of their states, each as
+near its state as it can be; either order changes only where it would cross two of their leaders. A
+callout beside the map wraps at 140px, or at a fifth of the chart's width where that is less; one in
+a row wraps to an equal share of the width. Side margins narrow the map, which stays centred where
+the width allows and otherwise moves only as far as its callouts need; the chart is drawn taller
+where a side's callouts need more height than the map has, and by the height of a row above or
+below. A side margin that would shrink the map below its readable size (tiles under 28px, or an
+outline under the 45% at which it drops its abbreviations) is not used, and its callouts go in rows
+instead: so at one width some callouts can sit beside the map and others above or below it, and
+where none sits beside it the map keeps the chart's full width, except that it narrows by the few
+pixels a leader ending just right of the Atlantic labels needs to stay inside the chart. Where the
+Atlantic labels leave no arrangement on the outline free of those collisions, the outline is drawn
+just under 45% of full size, without its abbreviations, and its callouts go in rows. A callout is never a pointer target: where its leader or dot crosses
+a state, pointing there points at the state. The same on screen and in the PNG export.
+
+**Breaks and legend.** The scale's breaks come from the values drawn. With a filtering title
+selector (a `year` selector with `column: year`), those are the rows its active option keeps, so
+each year has its own breaks and its own legend. The legend sits above the map: the stepped bar
+of the [Colour scale](#colour-scale-color_scale) legend, no wider than the card (in the PNG export,
+the frame's inner width) unless the card is too narrow even for 12px segments plus the `No data` swatch, for the two end labels side by side or a single class's one label, or (on screen) for a segment's two revealed bounds side by side, with a dashed `No data` swatch on its row when some state has no value;
+the swatch and the no-data tiles share one dash. Its numbers
+take `value_prefix` and `value_suffix`, group thousands under `thousands_separator`, and show
+`axis_decimals` places, else `value_format.decimals` (default 0), with more only where two numbers
+would otherwise read the same. Under `axis_units` each is the value in that unit (after
+`data_units`), grouped either way: `37230000000` reads `$37.2` under `axis_units: billion` and
+`axis_decimals: 1`.
+`legend: false` draws no legend, on screen or in the PNG export.
+
+**Hover and keyboard.** Pointing at a state, or focusing it from the keyboard (Tab, or an arrow
+key), rings its tile (on the outline, its outline, or DC's circle) and shows a card with the state's name, its value and, below a divider, its
+`map.columns.note` cell when that is not blank. The state under the pointer is shown while the
+pointer is on one; when it leaves, the state with keyboard focus, if any, is shown again. Focus a
+click gives does not hold the card once the pointer leaves. The value is formatted as hover values are (`value_prefix`, `value_suffix`,
+`tooltip_decimals`, default 2, or under `tooltip_units` 1 for a value printed with a unit word and 0
+for one printed without, `tooltip_units`, `tooltip_significant_digits` and `data_units`); a state with no
+value reads `No data`. The arrow
+keys move focus to the neighbouring tile in that direction; on the outline, Tab moves through the
+states in order of name, and an arrow key to the nearest state in that direction, measured between
+the states' centres (Left from Kansas reaches Colorado). Each tile's screen-reader label is its
+name and the same value text (`California: $1.2 billion`), followed by its note; the map's own
+label is the title as the card shows it, its title-selector tokens filled in. `chrome.tooltip:
+false` drops the card. Live only.
+
+**Legend hover.** Pointing at a segment of the legend, or focusing it from the keyboard (each
+segment is a stop in the Tab order), highlights the states in that class and dims every other
+state, on either layout (on the outline, a state's abbreviation, offshore label and leader dim with
+it; `map.labels` callouts never dim); the `No data` swatch does the same for the states with no
+value. Pointing at or focusing a state rings its segment, or the `No data` swatch for a state with
+no value. A pointed or focused segment, and the segment a pointed or focused state rings, shows its
+two bounds under the bar, as the [Colour scale](#colour-scale-color_scale) legend describes, even
+where the legend left one out. Leaving restores the map and the legend. Each segment's screen-reader label is its range
+and how many states fall in it (`701,400 to 1,703,400: 12 states`; with a list of breaks, the
+outer classes read `Under 10` and `20 and over`; under `quantile` or `equal` breaks, a class
+holding one value reads as that value),
+and the `No data` swatch's is `No data: 1 state`. After a title-selector or menu change the legend
+follows that view's breaks. Live only: the PNG export draws the legend without either.
+
+**Card and PNG.** The live card has the title, subtitle, note, source and the Data and Image buttons
+of every card. The PNG export draws the title, subtitle, the legend, the map at full size (centred)
+or scaled to the frame, then the note and source, in an image as tall as its content, from the rows
+the title selectors keep, as on screen. The image is as wide as the map and its callouts, laid out
+as in a 1000px frame, or as the legend where that is wider, plus the 40px margins, and at most
+1000px: a full-size tile grid with a narrower legend makes a 582px image, and an outline, which
+fills the 1000px frame, a 1000px one. A caller's `frame` keeps its width. An export with an
+`afterRender` hook and no `frame` is 1000px wide: the hook runs on the map's 920px svg, and the
+image keeps all of it, so nothing the hook draws there is cut away. `renderChart` and `renderFigure` throw on a statemap; mount
+it with `mountChart`, and export it with `buildExportSvg`.
+
+```yaml
+chartType: statemap
+title: "Returns filed by state, {year}"
+title_selectors:
+  year:
+    column: year
+    default: "2023"
+    options: [{ id: "2022" }, { id: "2023" }]
+subtitle: Number of individual income tax returns
+map:
+  columns: { state: state, value: value, note: note }
+  color_scale: { hue: blue, classes: 5 }
+thousands_separator: true
+data: data.csv
+```
+
 ### Small multiples
 
 Set `columns.facet` to the pane-splitting column, then tune the grid here. A horizontal `bar` or
@@ -1290,10 +1722,11 @@ horizontal `dumbbell` makes no panes: see **Facets on a horizontal dumbbell** be
 | field | type | notes |
 |---|---|---|
 | `small_multiples.columns` | integer | Grid column **count** (distinct from the `columns` role map). Default derived (≈ ceil(√n), capped). On [horizontal panes](#horizontal-panes) the default is the number of panes drawn, so they sit in one row, and any other value is a validation error. |
-| `small_multiples.mode` | enum | `shared` (one y-scale, y-labels in the left column only — default) \| `per-pane` (each pane its own y-scale/units). **In either mode, panes on a `temporal`, `quarterly` or `numeric` x-axis share one x range**: the union of every pane's own (on a `temporal` or `quarterly` axis that includes any marker, band or callout reaching past a pane's data; a `numeric` axis fits its data), so the panes' axes line up even when one pane's data starts later. A `categorical` x-axis keeps each pane's own categories (to align panes with a category missing, add rows with a blank value for it, plus `x_order`), and a `histogram` keeps its own binning rules. On [horizontal panes](#horizontal-panes) only `shared` is accepted: `per-pane` is a validation error. |
+| `small_multiples.mode` | enum | `shared` (one y-scale, y-labels in the left column only — default) \| `per-pane` (each pane its own y-scale/units). **In either mode, panes on a `temporal`, `quarterly` or `numeric` x-axis share one x range** (unless `small_multiples.x_range` is `per-pane`): the union of every pane's own (on a `temporal` or `quarterly` axis that includes any marker, band or callout reaching past a pane's data; a `numeric` axis fits its data), so the panes' axes line up even when one pane's data starts later. A `categorical` x-axis keeps each pane's own categories (to align panes with a category missing, add rows with a blank value for it, plus `x_order`), and a `histogram` keeps its own binning rules. On [horizontal panes](#horizontal-panes) only `shared` is accepted: `per-pane` is a validation error. |
+| `small_multiples.x_range` | enum | `shared` (default) \| `per-pane`. `per-pane` draws each pane over its own x range, the one it would have drawn alone, instead of the union of every pane's (see `mode` above): a pane whose data starts later starts its axis later too, on screen and in the PNG export, and its ticks are chosen for its own range (with `x_ticks: data`, its own x values only, in either `mode`). The coordinated cursor draws nothing on a pane whose range does not reach the hovered x: no guide, dot or value. `temporal`, `quarterly` and `numeric` x-axes only: a validation error on a `categorical` x-axis, which already keeps each pane's own categories, and on a `histogram`. |
 | `small_multiples.pane_order` | array | Pane render order + inclusion filter. A series whose rows sit only in panes it leaves out is drawn nowhere and gets no legend row. Colours and point markers still count that series, so every drawn series keeps the colour and marker it has with those panes included. A `columns.shape` value (a shape column that is not the series) found only in those panes gets no shape-legend row and, unlike a series, takes no marker position: shapes are numbered over the drawn panes only, as each pane numbers its own. |
 | `small_multiples.pane_titles` | object | `{ <facetValue>: "Display title" }`. Falls back to the raw facet value. |
-| `small_multiples.coordinated_cursor` | boolean | Hovering one pane echoes a secondary cursor on every pane at the same x. Default true. Three cases coordinate nothing with this field at its default, and each pane hovers with its own card instead: a **scatter** figure; a **histogram** with `small_multiples.mode: per-pane` (its panes bin independently, so there is no shared bin to echo); and a figure that resolves to a single pane of a type other than bar or stacked (**line, area, dotplot, dumbbell, histogram, waterfall**), which has nothing to coordinate and behaves as if this were `false` — but a single **bar or stacked** pane stays coordinated on purpose (the bar-end value pill is that chart type's hover treatment whether or not there are sibling panes), so there `false` is *not* equivalent to the default: it brings back the floating card. On a **line/area** pane the coordinated cursor *replaces* that pane's floating tooltip card with the in-place cursor — guide, per-series dot, value pill — so a reader gets the values from the pills rather than a card, and `overlays[].tooltip` has no card to report into. `test/hover-card-reach.test.ts` and `test/hover-claims-defaults.test.ts` gate each case. A validation error on [horizontal panes](#horizontal-panes), whatever its value. |
+| `small_multiples.coordinated_cursor` | boolean | Hovering one pane echoes a secondary cursor on every pane at the same x — under `small_multiples.x_range: per-pane`, on every pane whose own x range reaches it; the others draw nothing. Default true. Three cases coordinate nothing with this field at its default, and each pane hovers with its own card instead: a **scatter** figure; a **histogram** with `small_multiples.mode: per-pane` (its panes bin independently, so there is no shared bin to echo); and a figure that resolves to a single pane of a type other than bar or stacked (**line, area, dotplot, dumbbell, histogram, waterfall**), which has nothing to coordinate and behaves as if this were `false` — but a single **bar or stacked** pane stays coordinated on purpose (the bar-end value pill is that chart type's hover treatment whether or not there are sibling panes), so there `false` is *not* equivalent to the default: it brings back the floating card. On a **line/area** pane the coordinated cursor *replaces* that pane's floating tooltip card with the in-place cursor — guide, per-series dot, value pill — so a reader gets the values from the pills rather than a card, and `overlays[].tooltip` has no card to report into. `test/hover-card-reach.test.ts` and `test/hover-claims-defaults.test.ts` gate each case. A validation error on [horizontal panes](#horizontal-panes), whatever its value. |
 | `small_multiples.pane_widths` | enum \| array | How a row's width splits among its columns (vertical bar facets; applied to every row). `equal` (default) — same data width per column. `equal-bar` — each column sized to its bar count so bars render at the same width in a single row (each column's data width follows the span of its category band, which pads its two ends as well as the gaps between categories; `test/export-pane-widths.test.ts` and `test/golden.test.ts` gate it to half a pixel, for single-series and grouped bars, at the default export frame and a 1280×618 one). Multi-row sizes each column to the busiest of its panes. An array like `[2, 1]` sets explicit per-column proportions (length must equal the column count). When set and `columns` is unset, the panes lay out in a single row. A validation error on [horizontal panes](#horizontal-panes), whatever its value. |
 
 **Facets on a horizontal dumbbell.** On a horizontal `dumbbell` (a dumbbell is horizontal unless it
@@ -1596,6 +2029,7 @@ at defaults:
 | `stacked` | **only where `barStack.netDisplay` resolves to a dot** — by default, a stack with a negative value, a single-series one included though it draws no dot — **or with an explicit `barStack.hover: "tooltip"`**; standalone and faceted alike | an all-positive stack hovers with per-segment value pills, not a card |
 | `bar` (plain or grouped), `waterfall` | **never at defaults**, except a faceted `waterfall` that resolves to a single pane, which is not coordinated and hovers with the band card; with `coordinated_cursor: false` every pane of either type does too | standalone and in a coordinated pane, `resolveHoverMode` returns `"pills"` whenever the chart is not a stack, ahead of reading `barStack.hover` at all — there these two have no card to hook |
 | `treemap` | **yes** (it has no small-multiples form) | — |
+| `statemap` | **yes** (it has no small-multiples form) | — |
 
 `test/hover-card-reach.test.ts` gates every row of that table by mounting each chart type at
 default settings, standalone and two-pane (plus the single-pane and `coordinated_cursor: false`
@@ -1606,18 +2040,21 @@ fires ahead of the same gate that suppresses the card); see the events table bel
 
 **`tooltip`'s `ctx.kind` names the card:** `band` (bar, stacked, waterfall), `catline` (dot plot,
 dumbbell, categorical-x line and area), `crosshair` (line and area on any other x-axis),
-`histogram`, `point` (scatter) or `treemap`. On a `band` or `catline` card `ctx.category` is the
+`histogram`, `point` (scatter), `treemap` or `statemap`. On a `band` or `catline` card `ctx.category` is the
 hovered category. On a `crosshair`, `histogram` or `point` card it is the card's default header
 text, and `ctx.series` / `ctx.values` are the series the card lists and their values. On a
 `treemap` card `ctx.category` is the tile's name, and `ctx.series` / `ctx.values` hold its group
-(`""` on flat data) and its value. `ctx.x` is the hovered x on a `crosshair` card, as `onHover`
+(`""` on flat data) and its value. On a `statemap` card `ctx.category` is the state's two-letter
+abbreviation, and `ctx.series` / `ctx.values` hold `""` and its value, or nothing for a state with
+no value. `ctx.x` is the hovered x on a `crosshair` card, as `onHover`
 reports it, and the point's x on a `point` card. The hook's return replaces the card's content.
 
 **`tooltipHeader(ctx)` replaces a card's header text and nothing else:** the rows below it stay, and
 so does the marker beside a scatter card's header. It returns plain text, which the engine escapes
 (a returned `"<b>"` reads as `<b>`); `null` keeps the default header. `ctx.kind` is as `tooltip`'s,
 and `ctx.rendered` is the default header as plain text. `ctx.x` is set on `crosshair` and `point`
-cards, `ctx.category` on `band` and `catline` cards and on a `treemap` card (the tile's name),
+cards, `ctx.category` on `band` and `catline` cards, on a `treemap` card (the tile's name) and on a
+`statemap` card (the state's abbreviation),
 `ctx.series` on `point` cards and on a grouped treemap's (the tile's group), `ctx.section` where the
 hovered row has a `columns.section` value, and `ctx.facet` in a small-multiples pane. It runs before
 `tooltip`, whose `ctx.rendered` carries the rewritten header. `test/hover-onhover-all.test.ts` gates
@@ -1669,8 +2106,8 @@ no callback wired through JavaScript at mount time.
 
 | event | callback | fires | frequency note |
 |---|---|---|---|
-| Hover | `onHover` | Every chart type that hovers — all but `timeline` — standalone and faceted, whether or not a card is drawn (a coordinated small-multiples pane, `chrome.tooltip: false`). `ctx.kind` names the hover; see the payloads below. | Fires on every `pointermove` (on a scatter point or a treemap tile, once, when the pointer enters it), and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, or a title-selector reselect) or the mount's teardown ends the hovered chart's wiring under a still pointer. Consumers wanting less than that should debounce/throttle themselves. |
-| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**, except [horizontal panes](#horizontal-panes) a narrow card draws as one chart, which fire once. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
+| Hover | `onHover` | Every chart type that hovers — all but `timeline` — standalone and faceted, whether or not a card is drawn (a coordinated small-multiples pane, `chrome.tooltip: false`). `ctx.kind` names the hover; see the payloads below. | Fires on every `pointermove` (on a scatter point or a treemap tile, once, when the pointer enters it; on a state map, once each time the state it shows changes: see the `statemap` payload below), and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, a title-selector reselect, or a change of a `controls` control or an `annotation_toggles` chip) or the mount's teardown ends the hovered chart's wiring under a still pointer. Consumers wanting less than that should debounce/throttle themselves. |
+| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, once per change of a `controls` control or an `annotation_toggles` chip (also phase `"reselect"`), and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**, except [horizontal panes](#horizontal-panes) a narrow card draws as one chart, which fire once. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
 | Legend select | `onLegendSelect` | Any chart with a legend. Reports the full active/dimmed series set. | Fires on a pin (click), **and also on hover, focus, blur, and the reset button** — issue #30's own gloss for this is "pin/**dim**", so hover-firing is intended, not a bug. A consumer that only cares about pins should debounce or de-duplicate. Pins survive the mount's own redraws (a resize, a title-selector reselect), except that moving a selector with `column` to another option clears them (see **Filtering rows**). A redraw whose legend no longer has a pinned row drops that pin and fires once with the active set that remains, even when that redraw's `onRender` throws, unless that `onRender` tore the mount down. |
 
 **`onHover`'s payload** carries a `kind` naming the hover, and per kind:
@@ -1689,8 +2126,13 @@ no callback wired through JavaScript at mount time.
   `columns.point_label` cell.
 - `treemap`: `{ kind, path, value }`: `path` is the tile's group then its name (its name alone on
   flat data).
+- `statemap`: `{ kind, state, value }`: `state` is the state's two-letter abbreviation, and `value`
+  its value, or `null` for a state with no value. It names the state the map shows: the one under
+  the pointer, else the one with keyboard focus, so a pointer leaving a state while another holds
+  keyboard focus reports that one again. It ends with `null` when neither the pointer nor keyboard
+  focus is on a state (focus a click gave ends with the pointer's leaving).
 
-Every kind but `treemap` adds `facet` in a small-multiples pane. `test/hover-onhover-all.test.ts`
+Every kind but `treemap` and `statemap` adds `facet` in a small-multiples pane. `test/hover-onhover-all.test.ts`
 gates each payload. On [horizontal panes](#horizontal-panes) a hover reports the hovered pane's
 `facet` and the row's `category` (and `section`, with `columns.section`), which are the same
 whichever pane the pointer is on. A narrow card that draws them as grouped bars (`columns.series` the
@@ -1712,7 +2154,7 @@ overlay on the chart:
   row. Section gaps are included.
 - A value outside the axis domain (past a pinned `xAxisPolicy` bound too), a category the chart
   does not draw, or a string that does not parse returns `null`.
-- On a `timeline` or `treemap`, `plot`, `xToPx` and `yToPx` are `null`.
+- On a `timeline`, `treemap` or `statemap`, `plot`, `xToPx` and `yToPx` are `null`.
 
 The geometry is that of the svg the call reports: the `"mount"` call that follows a reselect describes
 the new svg, and under `cardHeight` the refitted one. The converters are read when the call is made
@@ -1759,7 +2201,7 @@ loop. No card is shown unless `opts.card` is `true`, and then only where the poi
 not under `chrome.tooltip: false`, nor on a bar chart that hovers with value pills. A later
 `setHover` replaces an earlier one. A target that resolves to nothing (outside the axis domain or,
 on a histogram, outside every bin, past a pinned `xAxisPolicy` bound, a category the chart does not
-draw, a value that does not parse) draws nothing and clears an earlier hover. On a `timeline`, `scatter` or `treemap` both methods do
+draw, a value that does not parse) draws nothing and clears an earlier hover. On a `timeline`, `scatter`, `treemap` or `statemap` both methods do
 nothing, as they do after the teardown, which also takes down a hover drawn this way. A redraw, such
 as a title-selector reselect, clears it without `onHover`, and the next `setHover` draws on the new
 chart. The pointer hovers as before and takes over from it, firing `onHover` as usual; once it
@@ -1768,7 +2210,8 @@ every pane.
 
 On a small-multiples figure `setHover` draws every pane: as the coordinated cursor draws the panes
 beside the one under the pointer or, under `coordinated_cursor: false`, with each pane's own
-crosshair. `opts.facet` draws only the pane with that facet value; a value no pane has draws
+crosshair. Under `small_multiples.x_range: per-pane`, a pane whose own x range does not reach the x
+draws nothing. `opts.facet` draws only the pane with that facet value; a value no pane has draws
 nothing. A narrow card that draws [horizontal panes](#horizontal-panes) as grouped bars ignores
 `opts.facet` and draws the row across every pane's bars; one that draws them as blocks draws the row
 in the first block of the `opts.facet` pane that has it (nothing when none does), and without
@@ -1788,7 +2231,7 @@ behind, invisible and unreachable.
 #### `height`
 
 `MountOptions.height` sets a standalone chart's height in px, in place of the height the engine
-picks. A `timeline` or a `treemap` ignores it, each taking the height its content needs, as does a
+picks. A `timeline`, a `treemap` or a `statemap` ignores it, each taking the height its content needs, as does a
 small-multiples figure, whose panes the engine sizes, and the PNG download, which is not handed it.
 It wins over the spec's `min_plot_height`: the chart is drawn at exactly this height even where its
 plot area comes out shorter than the floor, which applies only to a height the engine picks.
@@ -1813,7 +2256,7 @@ out taller than the target. It wins over the spec's `min_plot_height`. The plot 
 shorter than 120px; where the target would leave less, the plot keeps 120px and the card comes out
 taller than the target. A card with no layout when it is drawn (detached, or hidden) is fitted when
 its size next changes. A small-multiples figure gives every pane the same height, chosen so the
-whole card comes to the target. A `timeline` or a `treemap` ignores it, each taking the height its
+whole card comes to the target. A `timeline`, a `treemap` or a `statemap` ignores it, each taking the height its
 content needs. It must be a finite number greater than 0: anything else throws at mount, as does
 passing both `height` and `cardHeight`. Live-only: the PNG export keeps its own frame and is
 unchanged by it. `test/card-height.test.ts` gates this section.
@@ -1821,21 +2264,51 @@ unchanged by it. `test/card-height.test.ts` gates this section.
 #### `screenChrome`
 
 `MountOptions.screenChrome` leaves parts of the live card out, for a page that draws its own chrome
-around it: `{ logo, source, note, downloads }`, each a boolean, each shown unless set to `false`.
-`downloads: false` removes the Data and Image buttons. With `note`, `source` and `downloads` all
-`false`, the line below the card is not drawn. Absent, as an empty object, or with every flag
-`true`, the card is exactly as without it. `mountTable` takes the same option; there, a
-`collapsible.control: footer` Collapse-all button stays when `downloads` is `false`. Live-only: the
-Image button exports exactly what it would without the option, logo, note and source included.
-`test/screen-chrome.test.ts` gates this section.
+around it: `{ logo, source, note, downloads, data, image }`, each a boolean, each shown unless set
+to `false`. `downloads: false` removes the Data and Image buttons. On a chart, `data: false` removes
+only the Data button and `image: false` only the Image button; both `false` is `downloads: false`,
+and `downloads: false` removes both buttons whatever `data` and `image` say. A chart spec's
+`chrome.logo: false` hides the logo as `logo: false` does: with either one `false` there is no logo.
+With the logo hidden, the title takes the card's full width, on a chart or a table.
+With `note`, `source` and `downloads` all `false`, the line below the card is not drawn. Absent, as
+an empty object, or with every flag `true`, the card is exactly as without it. `mountTable` takes
+the same option but ignores `data` and `image`; there, a `collapsible.control: footer` Collapse-all
+button stays when `downloads` is `false`. Live-only: the Image button exports exactly what it would
+without the option, logo, note and source included. `test/screen-chrome.test.ts` and
+`test/chrome-logo-downloads.test.ts` gate this section.
+
+#### `mountTable`
+
+`mountTable(container, { spec, rows, ... })` mounts a table card and returns its teardown. Besides
+`eyebrow`, `downloadName` and `screenChrome` (above), it takes two live-only options:
+
+- `onRender(ctx)` is called after every draw of the table, and a bubbling `tbl-render` CustomEvent
+  with the same `detail` is dispatched from the card root, as with `mountChart`'s `onRender`, so a
+  published page can listen without a callback. `ctx` is `{ table, phase, rebuilt }`. `table` is
+  every `<table>` on screen, one per pane, in order. `phase` is `"mount"` (once, one microtask after
+  `mountTable` returns), `"resize"` (the card's ResizeObserver fired: once when it starts observing,
+  just after the mount, and again whenever the card's size changes, its height included, as when a
+  collapse shortens it; while the card has no width nothing is drawn and nothing fires), `"fonts"` (the page's webfonts finished loading, for a table with
+  `column_width` and wrapping cells: text cells, or `column_wrap`), `"sort"` (a click on a sortable
+  header) or `"collapse"` (a group's caret, or the Collapse-all button). `rebuilt` is `true` when
+  the draw replaced the `<table>` elements with new ones, so anything a host added to the old ones
+  is gone, and `false` when it kept them: a resize or font load that left the layout as it was, a
+  sort (rows move in place) or a collapse (rows hide in place). After the teardown has been called
+  nothing fires, including a `"mount"` call still waiting on its microtask.
+- `headingLevel` (`2` to `6`) makes the title an `h<n>` instead of the default `h3`, and on a
+  multi-pane table makes each pane title an `h<n+1>` (`h6` at most) instead of a `<div>`. Any other
+  value throws at mount.
+
+`test/table-notes-hook.test.ts` gates this section.
 
 #### `downloadRows`
 
-`MountOptions.downloadRows` sets what the chart card's Data button serves in place of the mounted
-rows: an array of rows, or a function the button calls on each click that returns rows or a string.
-Rows are written as CSV as the mounted rows would be; a string is served verbatim as the CSV file.
+`MountOptions.downloadRows` sets what the chart card's Data button serves in place of the rows
+drawn (the mounted rows, less any that explorer `controls` leave out): an array of rows, or a
+function the button calls on each click that returns rows or a string.
+Rows are written as CSV as the rows drawn would be; a string is served verbatim as the CSV file.
 If the function throws, nothing is downloaded and the button reads "Failed" for a moment. The Image
-button still exports the mounted rows. Small-multiples figures take it too.
+button still exports the chart drawn from the mounted rows. Small-multiples figures take it too.
 `test/download-rows.test.ts` gates this section.
 
 #### `validateChart`
@@ -1870,7 +2343,7 @@ so a consumer stylesheet can target them without depending on presentation attri
 | class | element | drawn on |
 |---|---|---|
 | `tbl-coord-region` | the shaded band/column `<rect>` | every coordinated-cursor chart type except line and area (any x-axis type), which draw `tbl-coord-guide` instead |
-| `tbl-coord-pill` | a value-pill's background `<rect>` | every coordinated-cursor chart type except dumbbell (its coordinated cursor is a pure band echo — no pills) — and on a **waterfall**, its *delta* and `branch` steps only, one signed pill each: a `total` or `skip` step gets the shaded region and the axis-label echo but no pill, because its number is the always-on running-total label rather than a delta. Also draws the legend-hover/pin value pills on bar, stacked-bar, waterfall and dot-plot. `test/hover-surface-matrix.test.ts` records the waterfall's total and delta steps as separate rows, and `test/waterfall-branch.test.ts` gates the branch step's single pill |
+| `tbl-coord-pill` | a value-pill's background `<rect>` | every coordinated-cursor chart type except dumbbell (its coordinated cursor is a pure band echo — no pills) — and on a **waterfall**, one pill per step but a `skip`: signed on a *delta* or `branch` step, its level on a `total` step; a `skip` step gets the shaded region and the axis-label echo but no pill. Also draws the legend-hover/pin value pills on bar, stacked-bar, waterfall and dot-plot. `test/hover-surface-matrix.test.ts` records the waterfall's total and delta steps as separate rows, and `test/waterfall-branch.test.ts` gates the branch step's single pill |
 | `tbl-coord-pill-text` | a value-pill's `<text>` | same as `tbl-coord-pill` |
 | `tbl-coord-axis-label` | the hovered category's echoed axis-label `<rect>` background | every coordinated-cursor chart type except dumbbell and horizontal bar/stacked/waterfall (which bold the existing axis label instead) — the actively-hovered pane only. On **line/area** it is additionally conditional on there being something to draw: absent `tooltip_x_format` the echo mirrors the pane's x-axis tick rows, so a pane spanning less than a month (a temporal axis ticks on whole months) draws no ticks and no echoed label either, unless `x_ticks` gives it ticks. Setting `tooltip_x_format` draws it regardless, anchored below the plot where there are no tick rows — and where there are, the tick labels the pill covers carry an inline `visibility: hidden` while it shows, removed when the cursor leaves the pane. A **histogram** pane's bin-range echo hides the tick labels it covers the same way, with no field to set; a histogram draws the echo only where the figure coordinates (see `histogram.bin_label`) |
 | `tbl-coord-axis-label-text` | that echoed axis label's `<text>` | same as `tbl-coord-axis-label` |
@@ -1905,16 +2378,18 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 |---|---|---|
 | `figure-card` | the card root `<div>` | chart and table |
 | `figure-titlebar` | `<div>` holding the title and the logo | chart and table |
-| `figure-title` | the title `<h3>` | chart and table |
+| `figure-title` | the title `<h3>`; on a table mounted with `headingLevel`, the `h<n>` it names | chart and table |
 | `figure-subtitle` | the subtitle `<p>` | chart and table with a subtitle |
-| `figure-logo` | `<div>` holding the logo `<svg>` | chart and table; absent when `MountOptions.screenChrome.logo` is `false` |
+| `figure-logo` | `<div>` holding the logo `<svg>` | chart and table; absent when `MountOptions.screenChrome.logo` is `false`, or on a chart or table whose spec sets `chrome.logo: false` |
 | `figure-meta` | `<div>` holding the note, source and downloads | chart and table; absent when there is no note, source or downloads to draw (for instance `screenChrome` setting `note`, `source` and `downloads` all `false`) |
 | `figure-meta-text` | `<div>` holding the note and source | wherever `figure-meta` is |
 | `figure-note` | the note `<p>` | chart and table with a note; absent when `screenChrome.note` is `false` |
 | `figure-source` | the source `<p>` | chart and table with a source; absent when `screenChrome.source` is `false` |
 | `figure-source-prefix` | the `Source: ` `<span>` inside `figure-source` | wherever `figure-source` is |
-| `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false`, except on a table with `collapsible.control: footer`, where it stays and holds only the Collapse-all button |
+| `figure-downloads` | `<div>` holding the Data and Image buttons | chart and table; absent when `screenChrome.downloads` is `false` (on a chart, also when `data` and `image` are both `false`), except on a table with `collapsible.control: footer`, where it stays and holds only the Collapse-all button |
 | `figure-download-btn` | each download `<button>`, and the footer Collapse-all `<button>` of a table with `collapsible.control: footer` | wherever `figure-downloads` is |
+| `figure-controls` | the control row `<div>`, after the subtitle and before the legend and plot; screen only, the PNG export draws no control row | chart with `annotation_toggles`, or with `controls` other than menus placed in the title; absent otherwise |
+| `tbl-toggles`, `tbl-toggle`, `tbl-toggle-swatch`, `tbl-toggle-label` | the `annotation_toggles` chips: a `<div>` in `figure-controls` holding one `<button role="switch">` per group, each holding the swatch and the label `<span>`s; the button's `aria-checked` is `"true"` or `"false"` | chart with `annotation_toggles` |
 | `figure-legend-slot` | `<div>` above the plot that holds the legend; with `legendPosition: "right"` it stays but is empty, and the legend is in `figure-legend-slot--right` | standalone chart |
 | `figure-canvas-scroll` | the scroll-wrapper `<div>` around the plot (chart) or the table | standalone chart and table |
 | `figure-canvas` | the `<div>` holding the re-rendered `<svg>`, inside `figure-canvas-scroll` | standalone chart |
@@ -1936,6 +2411,7 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `tbl-crosshair`, `tbl-crosshair-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a temporal x axis |
 | `tbl-catline-guide`, `tbl-catline-hit` | the guide `<line>` and the pointer-capture `<rect>` | line chart with a categorical x axis |
 | `inline-select-wrap`, `inline-select`, `inline-select-label`, `inline-select-caret`, `inline-select-popover` | the title-selector widget: a wrapper, its `<button>`, the label and caret `<span>`s, and the option `<ul>` (its `<li>`s take `is-active`) | the `figure-title` of a chart with `title_selectors` |
+| `combo`, `combo-box`, `combo-input`, `combo-toggle`, `combo-list` | an explorer menu's combobox: the wrapper `<span>` (also `inline-select-wrap`), the box `<span>` (also `inline-select`), the text `<input role="combobox">`, the chevron `<button>`, and the option `<ul role="listbox">` (also `inline-select-popover`; its `<li role="option">`s take `is-active` for the option chosen) | the `figure-controls` row of a chart with a `menu` or `range` control (a range has two), and the `figure-title` of a chart with a menu placed in the title, whose wrapper there carries `data-control`, the menu's id |
 | `tbl-table` | the `<table>` | table |
 | `tbl-table--sticky-first` | added to `tbl-table` | a table with `sticky.firstColumn` |
 | `tbl-table-stub-header` | the corner `<th>` | table |
@@ -1944,6 +2420,17 @@ card, "table" a `mountTable` card. A class listed for one chart type is not prom
 | `tbl-table-spanner` | the element inside an `is-spanner` cell | wherever `is-spanner` is (so absent under `spanner_rules: false`) |
 | `tbl-table-header-clamp` | the element inside a leaf-column header | a table with `header_max_lines` |
 | `is-emphasis` | added to the row-label `<th>` and the `<td>`s of an emphasised row | a table with `emphasis_rows` |
+| `tbl-tree-top-parent` | added to the `<tr>` of a depth-0 parent | a table with `stub_depth` |
+| `tbl-tree-parent` | added to the `<tr>` of a parent deeper than 0 | a table with `stub_depth` |
+| `tbl-tree-heading` | added to the `<tr>` of a `heading` row, beside its `tbl-tree-top-parent` or `tbl-tree-parent` | a table with `stub_depth` and `stub_role` |
+| `is-style-bold`, `is-style-italic` | added to the row-label `<th>` and every `<td>` of a row in `row_styles`: `bold` adds the first, `italic` the second, `bold-italic` both | a table with `row_styles` |
+| `is-cell-italic`, `is-cell-underline`, `is-cell-fill-1`, `is-cell-fill-2`, `is-cell-fill-3` | added to a value `<td>`, one per style its `cell_style_column` entry names | a table with `cell_style_column` |
+| `tbl-table-cell-underline` | the `<span>` holding the figure inside an `is-cell-underline` cell | wherever `is-cell-underline` is |
+| `tbl-table-pane-subtitle` | the `<div>` holding a pane's subtitle, in that pane | a multi-pane table with `pane_subtitles` |
+| `tbl-table-footnotes` | the `<div>` holding a footnote list: one `<div>` per note, with the id its markers link to, after the `tbl-table-key` `<div>` when there is one; a multi-pane table has one, after the last pane and in none | a table with footnotes, or with a `key` entry listed |
+| `tbl-table-key` | the `<div>` holding the notes key, first in its `tbl-table-footnotes` `<div>` | a table with a `key` entry listed |
+| `tbl-pane-title` | a pane's title: a `<div>`, or with `headingLevel` the heading one level below the title | a multi-pane table, each pane with a non-empty title |
+| `tbl-visually-hidden` | the `<caption>` first in each `<table>` | table |
 
 A paned table carries the table classes in each pane.
 
@@ -1962,9 +2449,10 @@ rework of any hook, event, class, or option named on this page can still break a
 
 A table renders from **tidy/long** data: one CSV row per cell, identified by its stub (row) and
 header (column) coordinates plus a value. Stub entries nest to form the row hierarchy (all but the
-last → row groups; last → the row label). Header entries nest to form the column hierarchy (all but
-the last → banner tiers; last → the leaf column). The value column holds a number, a blank, or a
-text string.
+last → row groups; last → the row label), except under `stub_depth`, where a depth column draws the
+rows as a tree and the earlier entries draw no group headings (see [Row tree](#row-tree-stub_depth)).
+Header entries nest to form the column hierarchy (all but the last → banner tiers; last → the leaf
+column). The value column holds a number, a blank, or a text string.
 
 ### Required
 
@@ -1972,7 +2460,7 @@ text string.
 |---|---|---|
 | `title` | string | Table title. |
 | `data` | string | Path to the tidy CSV. |
-| `stub` | array | Row-nesting columns. Each entry is a CSV column name or `{label: "..."}`; the **last** entry is the row label, earlier ones are nested row groups. |
+| `stub` | array | Row-nesting columns. Each entry is a CSV column name or `{label: "..."}`; the **last** entry is the row label, earlier ones are nested row groups (under `stub_depth`, columns that identify a row and draw no group headings). |
 | `header` | array | Column-nesting CSV column names; the **last** is the leaf column, earlier ones are banner tiers. |
 | `value` | string | CSV column holding each cell's value (number, blank, or text). |
 
@@ -1983,12 +2471,53 @@ text string.
 | `pane` | string | Multi-pane: CSV column whose values split the data into vertically stacked sub-tables, each with its own rows **and** column headers. Omit for a single table. |
 | `pane_order` | array | Pane render order + inclusion filter. Default: first-seen. |
 | `pane_titles` | object | `{ <paneValue>: "Subheading" }` above each pane. Defaults to the pane value. |
+| `pane_subtitles` | object | `{ <paneValue>: "Thousands of dollars" }`: a line directly under that pane's title, such as its units, on screen and in the PNG export. It takes the figure subtitle's weight and colour, smaller than the pane title, and renders inline math as other table text does. In the PNG a long subtitle wraps to the figure's width. An entry for a pane not drawn (left out by `pane_order`) draws nothing. A table without `pane` draws no subtitle; the text is still validated. |
+
+### Row tree (`stub_depth`)
+
+| field | type | notes |
+|---|---|---|
+| `stub_depth` | string | CSV column holding each row's depth, a whole number 0 or more. Turns the stub into a tree drawn in data order. Omit for row groups. |
+| `stub_role` | string | CSV column holding each row's role: `heading`, `memo`, or blank (an ordinary row). Only with `stub_depth`. |
+
+With `stub_depth`:
+
+- A row is identified by its stub path (the group columns, then the row label), so a label may
+  repeat under different group values and each is its own row. Group columns draw no group
+  headings; they still scope `format.groups`.
+- Rows draw in the order their stub path first appears in the data. A multi-pane table has one
+  tree per pane.
+- A row's depth and role are read from its first line, and every line of the row must carry the
+  same ones.
+- A **parent** is a row whose next non-memo row is deeper: a total over its parts is a parent with
+  values. A `heading` row is always a parent. A `memo` row is never a parent, and is skipped when
+  finding parents.
+- A `heading` row draws its label and empty cells: no value, no dash, no footnote marker, on screen
+  and in the PNG export.
+- A row's style is fixed by its place in the tree, on screen and in the PNG export. Each level of
+  depth indents the row label 14 px further. A depth-0 parent draws, label and values, bold in the
+  heading colour, with a rule and a gap above it as a row-group heading has, except as the table's
+  first row. A parent at a greater depth draws semibold, and leaves and `memo` rows draw in the
+  body style. Sign colouring and `emphasis_rows` still apply on a parent as on any row. Show the
+  hierarchy with `stub_depth` alone: there is no need to set per-row styles for it.
+
+Validation errors (an error about a row names it by its stub path, and its pane on a multi-pane
+table):
+
+- `stub_depth` or `stub_role` names a column the data lacks; a depth that is not a whole number 0
+  or more; a role other than `heading`, `memo`, or blank.
+- A depth other than 0 on the first row, or on any row before the first non-memo row; a row more
+  than 1 deeper than the previous non-memo row.
+- A row whose lines disagree on depth or role.
+- A `heading` row with a non-blank value.
+- `stub_role` without `stub_depth`; `stub_depth` with `group_order`, `row_order`, `group_notes`,
+  `group_labels`, or `collapsible` (rows draw in data order, and there are no group headings).
 
 ### Labels
 
 | field | type | notes |
 |---|---|---|
-| `stub_header` | string \| object | Top-left corner label above the row labels. A string applies to all panes; a `{ <paneValue>: label }` map sets it per pane. |
+| `stub_header` | string \| object | Top-left corner label above the row labels. A string applies to all panes; a `{ <paneValue>: label }` map sets it per pane. Without `stub_width` or `stub_wrap`, the row-label column widens to fit the label, with its `corner_footnote` marker, unwrapped. With `stub_width`, a label that would run past the column's right edge into the next column (drawn from the cell's 8 px left padding, so wider than the column less 8 px, marker included) wraps inside the column, on screen and in the PNG export, and the header grows to hold the lines; a label that only reaches into the cell's right padding stays as it is. A word wider than the column breaks inside it (never inside inline math), and a `corner_footnote` marker stays after the last line. |
 | `column_labels` | object | `{ <leafKey>: "Display label" }` — overrides a leaf column's raw header value. |
 | `row_labels` | object | `{ <rowValue>: "Display label" }` — overrides a row label (last stub value). Lets math/markup live in the spec while the CSV keeps short plain keys; `row_order`, `emphasis_rows`, and `format.rows` still key off the raw CSV value. |
 | `group_labels` | object | `{ <groupValue>: "Display label" }` — overrides a row-group heading (any non-last stub value); `group_notes` and `format.groups` still key off the raw CSV value. |
@@ -2013,7 +2542,8 @@ by a repeated leaf value applies to every leaf sharing that value.
 
 ### Number formats
 
-`format` resolves per cell with precedence **default → column → group → row**. Each rule is a
+`format` resolves per cell with precedence **default → column → group → row**; a cell's own
+`cell_decimals_column` entry (see Cell styles) then sets its decimals over all of them. Each rule is a
 `FormatRule`:
 
 | FormatRule field | type | notes |
@@ -2031,23 +2561,63 @@ by a repeated leaf value applies to every leaf sharing that value.
 | `format.columns` | object | `{ <leafKey>: FormatRule }`. |
 | `format.groups` | object | `{ <groupValue>: FormatRule }`. |
 | `format.rows` | object | `{ <rowLabel>: FormatRule }`. |
+| `format.panes` | object | Multi-pane tables (`pane`): `{ <paneValue>: FormatRule }`, merged over `format.default` for that pane's cells, so a pane of percentages and a pane of dollars can share one spec. `columns`, `groups` and `rows` still override it. Ignored on a table without `pane`. |
 | `sign_color` | boolean | Apply sign coloring to all cells (overridable per `FormatRule.signColor`). |
 
 Non-numeric, non-empty values render verbatim as left-aligned **text cells** (no number
-formatting); `column_align` overrides the alignment. In a text cell a **marker glyph stays on the
+formatting), except a mark (`figure_marks`, below) in a column that holds numbers (in that pane, on
+a multi-pane table); `column_align` overrides the alignment. In a text cell a **marker glyph stays on the
 line of the word it annotates**: the space after a triangle (`▲ ▼ △ ▽ ▶ ◀` and their small forms,
 U+25B2 to U+25C5) and the space before a lone trailing `°`, `†` or `‡` render as a no-break space,
 so `▲ Income` and `estates °` never wrap apart. Text without those glyphs is untouched.
+
+| field | type | notes |
+|---|---|---|
+| `figure_marks` | boolean \| array | Non-numeric cell texts (marks) that align as **figures**, not as text. Absent or `true`, the standard set: `*`, `**`, `-`, `--`, `—`, `–`, `~`, `n.a.`, `N/A`, `NA`, `n/a`, `(D)`, `(X)`, `(Z)`, `§`, `†`, `¶`. An array adds its texts to the standard set (`["‡"]`); `false` turns marks off, so every non-numeric cell is a text cell. A cell whose trimmed text equals a mark exactly (case counts) is printed verbatim and, in a column that holds at least one number, aligned as a number is, on screen and in the PNG export; it does not make its column a text column. A number such as `-5` stays a number. In a column with no number (only text, marks or blanks) a mark is a text cell, as above. On a multi-pane table (`pane`) each pane's column is judged on its own cells: a mark aligns as a figure in a pane whose column holds a number and is a text cell in a pane whose column holds none. |
 
 ### Cells, footnotes & emphasis
 
 | field | type | notes |
 |---|---|---|
 | `emphasis_rows` | array | Row labels to render bold/highlighted — styles the **whole row, including the stub** (row label cell), identically in HTML and PNG export. |
+| `row_styles` | object | `{ <rowValue>: <style> }`, a style being `bold`, `italic`, or `bold-italic` — for an exceptional row only. Show a table's hierarchy (totals, subtotals, parts) with `stub_depth`, whose rows take their styles from their place in the tree, not with `row_styles`. Styles the **whole row**, the label and every value, live and in the PNG export, with no tint. Keyed by the raw CSV row label, as `emphasis_rows` is; with row groups it styles every row with that label, and a label not in the data does nothing. It adds to the rest: `emphasis_rows` keeps its tint and sign colouring its colours, and on a `stub_depth` parent `italic` adds italic while `bold` sets the bold weight. Any other value is a validation error. |
 | `emphasis_column` | string | CSV column holding a per-cell emphasis flag (`yes`/`1`/`true`). A column the data lacks is a validation error. |
-| `footnotes` | object | `{ <key>: "text" }` (e.g. `{ a: "revised" }`); rendered as a list below the table. |
+| `footnotes` | object | `{ <key>: "text" }` (e.g. `{ a: "revised" }`); rendered as a list below the table. A multi-pane table (`pane`) has one list too, below the last pane, on screen and in the PNG export, and a marker in any pane names its note in that list. A value that is itself a map, as in the removed per-pane form `{ <paneValue>: { <key>: "text" } }`, is a validation error saying per-pane footnote maps were removed: give each note once. |
 | `footnote_column` | string | CSV column holding per-cell footnote keys (space- or comma-separated). A column the data lacks is a validation error. |
+| `header_footnotes` | object | `{ <leafKey>: "<markers>" }` (e.g. `{ "2001": "1,3" }`) — footnote markers drawn after a column header's label, as a cell's markers are drawn, on screen and in the PNG export. Keyed like the `column_width` map; on a multi-pane table it marks that column in every pane. A key no column has does nothing. The marker counts in the column's width, and under `header_max_lines` it stays with the label's last word when the label wraps; a label clamped to `header_max_lines` ends in an ellipsis with the marker after it, on screen and in the PNG export. |
+| `row_footnotes` | object | `{ <rowValue>: "<markers>" }` — footnote markers drawn after a row's label, on screen and in the PNG export. Keyed by the raw CSV row label, as `row_styles` is; with row groups it marks every row with that label. The marker counts in the row-label column's width, and with `stub_wrap` it wraps with the label's last word. |
+| `corner_footnote` | string | Footnote markers drawn after the top-left corner label (`stub_header`), or alone in the corner without one, on screen and in the PNG export; on a multi-pane table, in every pane's corner. The marker counts in the row-label column's width. |
 | `group_notes` | object | `{ <groupValue>: "note" }` — an italic note under a row-group heading. |
+
+**Marker links and the caption (on screen only).** On screen a footnote marker, in a cell, a column
+header, a row label or the corner, links to its note: each marker of a run such as `1,3` or `1 x`
+becomes `<a href="#<prefix>-note-<marker>" aria-label="Note <marker>">` (the id percent-encoded in
+the `href`), and each line of a footnote list carries the id `<prefix>-note-<marker>`. `<prefix>` is
+unique to the mount, so two tables mounted on one page do not share an id. On a multi-pane table a
+marker in any pane links to its note in the table's one list. A marker with no note listed stays plain text, and so does one in a
+sortable column's header, which sits inside the sort button. A linked marker looks like the plain
+marker, and underlines on hover. Every `<table>` starts with a visually hidden `<caption>` (class
+`tbl-visually-hidden`) holding the figure title; on a multi-pane table, the figure title, an em dash
+and the pane title (the figure title alone for a pane whose title is empty). The PNG export draws
+markers as text and has no caption.
+
+### Cell styles
+
+Three optional CSV columns style, annotate and format one cell at a time. Like `footnote_column`,
+each is read on the cell's own data row, beside `value`. A blank entry does nothing, and a column the
+data lacks is a validation error.
+
+| field | type | notes |
+|---|---|---|
+| `cell_style_column` | string | CSV column naming each cell's styles, space-separated: `italic`, `underline`, `fill-1` (light green), `fill-2` (light blue), `fill-3` (light red). A style is named, never a colour: the engine sets the three tints, each pale enough for body text at 4.5:1 or more. A cell may take several styles but only one fill. Live and in the PNG export, `italic` sets the cell's figure in italics, `underline` draws a solid line under the figure (not under its footnote marker), and a fill tints the whole cell, over an `emphasis_rows` or `emphasis_column` tint and the row and column hover tints. On a fill, a sign-coloured figure (`sign_color`, `signColor`) takes the darker tier of its green or red that reaches 4.5:1 on that fill where the usual colour does not; an unfilled cell keeps the usual colours. A style changes neither the cell's type nor its alignment: a styled number stays a number in its column's alignment, and a styled mark (`figure_marks`) or blank keeps the figure alignment. Any other value, or two fills on one cell, is a validation error naming the value and the cell. |
+| `cell_hover_column` | string | CSV column holding each cell's hover text. A cell with text shows it as its tooltip (`title`), carries it after the value and any footnote marker in its `aria-label` (`450, note a, FY2009 book: 2,677,235`), and takes keyboard focus (`tabindex="0"`). On screen, a tap on the cell or keyboard focus on it opens a small card holding the text at the cell, in the chart hover card's style; one card shows at a time, and a tap elsewhere, Escape, or focus leaving the cell closes it. A mouse press does not open it: the mouse shows the `title`. The PNG export does not draw it. |
+| `cell_decimals_column` | string | CSV column holding each cell's decimal places, a whole number from 0 to 6. It sets that cell's `decimals` over every `format` scope, and its sign colour follows the figure it prints; the rest of the rule (`type`, `thousands`, `prefix`, `suffix`) still applies. Text and mark cells are unchanged. Any other value is a validation error. |
+
+### Notes key (`key`)
+
+| field | type | notes |
+|---|---|---|
+| `key` | array | What a mark or a cell style means, listed under the table. Each entry is `{ mark: "<text>", text: "<meaning>" }` or `{ style: "<style>", text: "<meaning>" }`, the style being one `cell_style_column` names (`italic`, `underline`, `fill-1`, `fill-2`, `fill-3`); e.g. `{ mark: "—", text: "The IRS did not print this cell." }`. Live and in the PNG export, the key is one list above the footnotes, at the footnote list's size and colour, laid out as two columns: each entry's key, then its text. A mark's key is the mark, in body text colour; `italic` and `underline` show the figure `123` in body text colour in that style; a fill shows a 12 px square of its tint. The key column is as wide as the widest key and at least 24 px, and every key is centred in it; every entry's text starts at one left edge, 10 px right of the key column. Entries are 16 px lines with 4 px between entries, each key centred on its entry's lines. An entry is listed only when a cell the table draws shows it: a mark entry when a value cell's whole text is the mark (a footnote marker after it aside), a style entry when a cell's `cell_style_column` entry names the style. A key with no entry listed draws nothing. A multi-pane table has one key, after the last pane: it lists every entry a cell in any pane shows, in `key` order, above the footnotes. A long entry wraps, each line starting at its text's edge. The list does not depend on which groups are collapsed: on screen it is drawn with the table and does not change when a group collapses, and the PNG export lists the same entries, including one shown only in a collapsed group's rows. |
 
 ### Layout & interactivity
 
@@ -2057,14 +2627,15 @@ so `▲ Income` and `estates °` never wrap apart. Text without those glyphs is 
 | `stub_min_width` | number | Minimum stub width — a floor on the auto-sized width, or (with `stub_wrap`) the width labels wrap toward. |
 | `stub_wrap` | boolean | Allow row labels to wrap onto multiple lines so the stub can be narrower than the longest label. Default false. |
 | `stub_nowrap` | boolean | Keep row labels on one line (the stub is sized to the longest). Default false. |
-| `column_width` | number \| object | Px width for data columns: one number for all, or `{ <leafKey>: px }`. The width holds while the table is at least as wide as its space (the card on screen, the 480 px content width of the PNG export); a narrower single table is stretched to fill that space, and every column widens in proportion. A multi-pane table's PNG stretches its data columns the same way, but on screen a multi-pane table does not size its data columns by these widths: they split the width beside the row-label column equally. On a single table, and in the PNG export of any table, a column whose cells wrap (text cells, or any cell under `column_wrap`) is never narrower than its widest word plus padding: a narrower width is raised to fit that word, so a word is never split across lines on screen or run into the next column in the PNG export. Likewise a banner wider than the columns it spans widens them to fit it, past this width. A triangle or trailing marker counts as part of the word it is attached to (see text cells above). The table can then be wider than its frame; it scrolls horizontally (pin the row labels with `sticky.firstColumn`). A multi-pane table on screen has neither floor: its equal shares do not widen past the card, so a word wider than its share breaks across lines, and a banner wider than the columns it spans does not widen them. |
+| `column_width` | number \| object | Px width for data columns: one number for all, or `{ <leafKey>: px }`. The width holds while the table is at least as wide as its space (the card on screen, the 480 px content width of the PNG export); a narrower single table is stretched to fill that space, and every column widens in proportion. A multi-pane table's PNG stretches its data columns the same way, but on screen a multi-pane table does not size its data columns by these widths: they split the width beside the row-label column equally (set `pane_column_width` to keep them). On a single table, on a multi-pane table with `pane_column_width`, and in the PNG export of any table, a column whose cells wrap (text cells, or any cell under `column_wrap`) is never narrower than its widest word plus padding: a narrower width is raised to fit that word, so a word is never split across lines on screen or run into the next column in the PNG export. A number cell never wraps outside `column_wrap`, so it floors the column the same way as one word, footnote marker included: a figure and its marker stay on one line inside their column. Likewise a banner wider than the columns it spans widens them to fit it, past this width. A triangle or trailing marker counts as part of the word it is attached to (see text cells above), and a cell's `footnote_column` marker as part of the cell's last word: the marker stays on that word's line inside the column, on screen and in the PNG export. The table can then be wider than its frame; it scrolls horizontally (pin the row labels with `sticky.firstColumn`). A multi-pane table on screen without `pane_column_width` has neither floor: its equal shares do not widen past the card, so a word wider than its share breaks across lines, a number cell wider than its share runs past it on one line, and a banner wider than the columns it spans does not widen them. |
+| `pane_column_width` | boolean | On screen, a multi-pane table gives every data column its own width instead of splitting the width equally: its `column_width` when it has one, otherwise the width its content needs, with the floors described under `column_width` either way. A column takes the widest width it has in any pane, matched across panes by its header path, so it has one width in every pane that has it and panes with the same columns line up; a column only some panes have is sized from those panes. A pane wider than the card overflows it into the pane's horizontal scroll. When the widest pane is narrower than the card, its data columns are stretched to fill the card while the stub keeps its width, as in the PNG export, and every other pane's data columns are stretched by the same factor, so a column keeps one width across panes and a narrower pane stops short of the card's right edge. The PNG export is unchanged: it already sizes these columns by `column_width`. Default false. |
 | `column_wrap` | boolean \| object | Wrap **body** data cells onto multiple lines within the column width: `true` (all data columns) or `{ <leafKey>: true }` (named ones). Default false. Pair with `column_width` to cap the width — without a cap the column sizes to its natural width and nothing wraps. Column headers are unaffected (use `header_max_lines` / the `\\` break token for those). |
 | `column_align` | enum \| object | Horizontal alignment of a data column's body cells **and** its column header, whatever the cell type: `left`, `center` or `right` for every data column, or `{ <leafKey>: left \| center \| right }` for named ones (keyed like the `column_width` map). Omit for the default: numbers centered, text left. The row-label column is unaffected. Applies on screen and in the PNG export. |
 | `header_max_lines` | number | Wrap leaf-column headers to at most N lines. A value below 1 means no limit, as if the field were not set, and a fraction is rounded down (`2.9` allows 2 lines), live and in the PNG. |
 | `spanner_rules` | boolean | Draw flanking rules on multi-column banner headers. Default true. |
 | `header_tier_rules` | boolean | Draw horizontal rules between header tiers. Default false. |
 | `sticky.firstColumn` | boolean | Pin the row-label column during horizontal scroll. |
-| `sort` | boolean | Allow interactive column sorting (within row groups). |
+| `sort` | boolean | Allow interactive column sorting (within row groups). A header click cycles ascending, descending, then data order. With `stub_depth`, the top-level rows and the children of each parent sort, each row moving with every row under it, so a group never splits or mixes with another. A set of siblings sorts only when every one of them has a number in the clicked column; a blank, text, `figure_marks`, or `heading` cell keeps the set in data order, and the rows under it still sort. A `memo` row moves with the nearest non-memo row above it at its own depth, unless a shallower non-memo row comes between them, and stays directly after that row's subtree. Any other memo keeps its slot: under the shallower non-memo row above it, moving with that row, or at the top of the table. |
 | `collapsible.default` | enum | Makes row groups collapsible: a caret on each group header toggles that group's rows (a nested group collapses its whole subtree), plus expand-all/collapse-all controls. Baseline state for every group not named in `expanded`/`collapsed`. Default `"expanded"`. Omit `collapsible` entirely for the current plain (non-interactive) group headers. |
 | `collapsible.expanded` | array | Group **values** (raw CSV values, matching `group_labels` keying) open despite a `"collapsed"` default. |
 | `collapsible.collapsed` | array | Group values closed despite an `"expanded"` default. Wins over `expanded` when a value appears in both. |
@@ -2080,6 +2651,7 @@ collapse state (or the spec's defaults, when exported without interaction).
 | `subtitle` | string | Below the title. |
 | `source` | string | Source line below the table. Supports inline links: `[text](url)` renders the text as a link on screen. **The URL needs an explicit `http://`, `https://` or `mailto:` scheme** — anything else (including a bare `www.` or a relative path) is not a link and renders as the literal characters you typed, silently. Nothing else from Markdown is supported, there is no escape syntax, and any incomplete construct is literal text, so existing lines are untouched. A URL longer than 2048 characters is not a link either — the parser stops looking there, which is what keeps a malformed line from being expensive to parse. In a **PNG export** the link text is underlined but not clickable and the URL is not shown — a raster image cannot carry a link target. |
 | `notes` | string \| array | Explanatory note(s). An array is **joined into a single note paragraph** (it does not render one paragraph per entry). `\\` starts a new line at that point, on screen and in the PNG export (same token and YAML quoting as below; a block scalar such as `>-` keeps it as written). Inline math is **not** rendered in `notes`. A chart's `note` does not take `\\`. Supports inline links: `[text](url)` renders the text as a link on screen. **The URL needs an explicit `http://`, `https://` or `mailto:` scheme** — anything else (including a bare `www.` or a relative path) is not a link and renders as the literal characters you typed, silently. Nothing else from Markdown is supported, there is no escape syntax, and any incomplete construct is literal text, so existing lines are untouched. A URL longer than 2048 characters is not a link either — the parser stops looking there, which is what keeps a malformed line from being expensive to parse. In a **PNG export** the link text is underlined but not clickable and the URL is not shown — a raster image cannot carry a link target. |
+| `chrome.logo` | boolean | `false` leaves the logo out of the live table card, as `mountTable`'s `screenChrome.logo: false` does; either one set to `false` hides it. The PNG export keeps the logo. Default `true`. |
 
 ### Inline math & special characters
 
@@ -2348,7 +2920,8 @@ the group's colour). It is also a validation error with `palette: extended` or `
 the engine expects `time`, `series`, `value`. A timeline has no value column: it takes one row per
 event, with `time` and `label` by default — see [Timeline options](#timeline-options). A treemap takes
 one row per tile: its name in `time`, its size in `value` and, optionally, its group in `series` —
-see [Treemap options](#treemap-options).
+see [Treemap options](#treemap-options). A state map takes one row per state, with `state` and
+`value` by default — see [State map](#state-map-charttype-statemap).
 
 | role | content |
 |---|---|
@@ -2370,7 +2943,8 @@ column (if `columns.point_label` is set), the section column (if `columns.sectio
 waterfall the kind column (if `columns.kind` is set).
 
 **Tables** also use tidy/long data: one row per cell, with the `stub`, `header`, and `value`
-columns (plus optional `pane`, `emphasis_column`, `footnote_column`). The `value` column may hold
+columns (plus optional `pane`, `emphasis_column`, `footnote_column`, `cell_style_column`,
+`cell_hover_column`, `cell_decimals_column`). The `value` column may hold
 numbers, blanks, or text strings.
 
 Validation parses every row and fails on malformed x-values, missing required columns, or

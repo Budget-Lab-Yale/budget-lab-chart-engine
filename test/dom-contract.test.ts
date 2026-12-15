@@ -327,6 +327,14 @@ describe("DOM contract: card chrome", () => {
     expect(el(c, "h3", "figure-title")).not.toBeNull();
     expect(el(c, "p", "figure-subtitle")).not.toBeNull();
   });
+  it("a chart spec's chrome.logo: false removes figure-logo", () => {
+    expect(el(mountLine({}, { chrome: { logo: false } }), "div", "figure-logo")).toBeNull();
+  });
+  it("on a chart, screenChrome data and image both false remove figure-downloads", () => {
+    const c = mountLine({ screenChrome: { data: false, image: false } });
+    expect(c.querySelector(".figure-downloads")).toBeNull();
+    expect(c.querySelector(".figure-download-btn")).toBeNull();
+  });
 });
 
 describe("DOM contract: figure-canvas, figure-canvas-scroll, figure-legend-slot, figure-x-axis-title, figure-y-axis-title", () => {
@@ -451,6 +459,76 @@ describe("DOM contract: inline-select*", () => {
   });
 });
 
+describe("DOM contract: combo*", () => {
+  const COMBO_SPEC = {
+    chartType: "line", title: "By {basis}", xAxisType: "temporal", data: "inline",
+    controls: [
+      { kind: "menu", id: "basis", label: "Basis", placement: "title", options: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }] },
+      { kind: "menu", id: "m", label: "Measure", options: [{ id: "x", label: "X" }, { id: "y", label: "Y" }] },
+      { kind: "range", id: "years", label: "Years" },
+    ],
+  } as unknown as ChartSpec;
+  /** The combobox parts under `wrap`, as the contract names them. */
+  function parts(wrap: Element) {
+    expect(wrap.tagName).toBe("SPAN");
+    expect(wrap.classList.contains("combo") && wrap.classList.contains("inline-select-wrap")).toBe(true);
+    const box = wrap.querySelector(":scope > span.combo-box.inline-select")!;
+    expect(box).not.toBeNull();
+    const input = box.querySelector("input.combo-input")!;
+    expect(input.getAttribute("role")).toBe("combobox");
+    expect(box.querySelector("button.combo-toggle")).not.toBeNull();
+    const list = wrap.querySelector(":scope > ul.combo-list.inline-select-popover")!;
+    expect(list.getAttribute("role")).toBe("listbox");
+    const lis = [...list.querySelectorAll("li")];
+    expect(lis.every((li) => li.getAttribute("role") === "option")).toBe(true);
+    // No title-selector parts.
+    expect(wrap.querySelector(".inline-select-label, .inline-select-caret")).toBeNull();
+    return { input: input as HTMLInputElement, lis };
+  }
+  it("a menu placed in the title is span.combo.inline-select-wrap[data-control] > span.combo-box > input.combo-input[role=combobox] + button.combo-toggle, then ul.combo-list[role=listbox]", () => {
+    const c = host();
+    mountChart(c, { spec: COMBO_SPEC, rows: LINE_ROWS, width: 700, height: 400 });
+    const title = el(c, "h3", "figure-title")!;
+    const wrap = title.querySelector(".combo")!;
+    expect((wrap as HTMLElement).dataset.control).toBe("basis");
+    const { input, lis } = parts(wrap);
+    expect(input.value).toBe("Alpha");
+    expect(lis.map((li) => li.classList.contains("is-active"))).toEqual([true, false]);
+  });
+  it("a row menu and each end of a range carry the same parts, in figure-controls", () => {
+    const c = host();
+    mountChart(c, { spec: COMBO_SPEC, rows: LINE_ROWS, width: 700, height: 400 });
+    const row = el(c, "div", "figure-controls")!;
+    const wraps = [...row.querySelectorAll(".combo")];
+    expect(wraps).toHaveLength(3);
+    for (const w of wraps) parts(w);
+  });
+});
+
+describe("DOM contract: annotation toggles", () => {
+  it("figure-controls holds div.tbl-toggles of button.tbl-toggle[role=switch][aria-checked], each with span.tbl-toggle-swatch and span.tbl-toggle-label", () => {
+    const c = mountLine({}, {
+      annotations: { bands: [{ start: "2020-03-01", end: "2020-06-01", label: "Downturn", toggle: "rec" }] },
+      annotation_toggles: [{ id: "rec", label: "Recessions", default: false }],
+    });
+    const row = el(c, "div", "figure-controls")!;
+    const wrap = el(row, "div", "tbl-toggles")!;
+    const btn = el(wrap, "button", "tbl-toggle")!;
+    expect(btn.getAttribute("role")).toBe("switch");
+    expect(btn.getAttribute("aria-checked")).toBe("false");
+    expect(el(btn, "span", "tbl-toggle-swatch")).not.toBeNull();
+    expect(el(btn, "span", "tbl-toggle-label")!.textContent).toBe("Recessions");
+    (btn as HTMLButtonElement).click();
+    expect(btn.getAttribute("aria-checked")).toBe("true");
+  });
+  it("a chart without annotation_toggles has none of them", () => {
+    const c = mountLine();
+    for (const k of ["figure-controls", "tbl-toggles", "tbl-toggle", "tbl-toggle-swatch", "tbl-toggle-label"]) {
+      expect(c.querySelector(`.${k}`), k).toBeNull();
+    }
+  });
+});
+
 describe("DOM contract: table classes", () => {
   const SPEC = {
     ...TABLE_SPEC,
@@ -497,6 +575,95 @@ describe("DOM contract: table classes", () => {
     const tables = Array.from(c.querySelectorAll("table.tbl-table"));
     expect(tables.length).toBeGreaterThan(1);
     for (const tb of tables) expect(tb.querySelector("th.tbl-table-stub")).not.toBeNull();
+  });
+
+  // A row tree (stub_depth): Total a top-level parent, Business a nested parent, Sole a leaf
+  // styled bold-italic by row_styles (Business italic), Income a top-level heading, Wages a leaf under it.
+  const TREE_SPEC = {
+    ...TABLE_SPEC, stub_depth: "depth", stub_role: "role", row_styles: { Sole: "bold-italic", Business: "italic" },
+  } as TableSpec;
+  const TREE_ROWS = ([
+    ["Total", "0", "", "10"], ["Business", "1", "", "4"], ["Sole", "2", "", "4"],
+    ["Income", "0", "heading", ""], ["Wages", "1", "", "6"],
+  ] as const).map(([row, depth, role, value]) => ({ row, depth, role, metric: "2024", value }) as unknown as TidyRow);
+  function tree(): Map<string, HTMLTableRowElement> {
+    const c = host();
+    mountTable(c, { spec: TREE_SPEC, rows: TREE_ROWS, width: 700 } as never);
+    return new Map(Array.from(c.querySelectorAll<HTMLTableRowElement>("tbody tr[data-row]"), (tr) => [tr.getAttribute("data-row")!, tr]));
+  }
+  it("stub_depth puts tbl-tree-top-parent on a depth-0 parent's tr and tbl-tree-parent on a nested parent's", () => {
+    const trs = tree();
+    expect(trs.get("Total")!.classList.contains("tbl-tree-top-parent")).toBe(true);
+    expect(trs.get("Business")!.classList.contains("tbl-tree-parent")).toBe(true);
+    expect(trs.get("Business")!.classList.contains("tbl-tree-top-parent")).toBe(false);
+    expect(trs.get("Sole")!.className).toBe("");
+  });
+  it("stub_role heading puts tbl-tree-heading on the tr, beside its parent class", () => {
+    const trs = tree();
+    expect(Array.from(trs.get("Income")!.classList)).toEqual(["tbl-tree-top-parent", "tbl-tree-heading"]);
+    expect(trs.get("Total")!.classList.contains("tbl-tree-heading")).toBe(false);
+  });
+  it("row_styles put is-style-bold and is-style-italic on the row-label th and every td of the row", () => {
+    const sole = tree().get("Sole")!;
+    for (const cell of [sole.querySelector("th.tbl-table-stub")!, ...Array.from(sole.querySelectorAll("td"))]) {
+      expect(cell.classList.contains("is-style-bold")).toBe(true);
+      expect(cell.classList.contains("is-style-italic")).toBe(true);
+    }
+    const business = tree().get("Business")!;
+    expect(business.querySelector("th.tbl-table-stub")!.classList.contains("is-style-italic")).toBe(true);
+    expect(business.querySelector("td")!.classList.contains("is-style-italic")).toBe(true);
+    expect(business.querySelector(".is-style-bold")).toBeNull();
+    expect(tree().get("Wages")!.querySelector(".is-style-bold, .is-style-italic")).toBeNull();
+  });
+
+  // Two panes: budget with a subtitle, dist without; one footnote list for the table.
+  function panes(): HTMLElement {
+    const c = host();
+    const spec = {
+      ...PANE_SPEC, pane_subtitles: { budget: "Billions of dollars" },
+      footnotes: { a: "Budget note.", z: "Figure note." },
+    } as TableSpec;
+    mountTable(c, { spec, rows: PANE_ROWS, width: 700 } as never);
+    return c;
+  }
+  it("pane_subtitles put div.tbl-table-pane-subtitle in that pane only", () => {
+    const [budget, dist] = Array.from(panes().querySelectorAll(".tbl-pane"));
+    expect(el(budget!, "div", "tbl-table-pane-subtitle")!.textContent).toBe("Billions of dollars");
+    expect(el(dist!, "div", "tbl-table-pane-subtitle")).toBeNull();
+  });
+  it("a multi-pane table has one div.tbl-table-footnotes, after the last pane and in none", () => {
+    const c = panes();
+    const lists = Array.from(c.querySelectorAll(".tbl-table-footnotes"));
+    expect(lists.length).toBe(1);
+    expect(lists[0]!.closest(".tbl-pane")).toBeNull();
+    expect(lists[0]!.textContent).toContain("Budget note.");
+    expect(lists[0]!.textContent).toContain("Figure note.");
+    expect(c.querySelector(".tbl-pane-footnotes")).toBeNull();
+  });
+  it("tbl-table-footnotes is a div with one div per note, carrying the id its markers link to", () => {
+    const c = panes();
+    for (const list of Array.from(c.querySelectorAll(".tbl-table-footnotes"))) {
+      expect(list.tagName).toBe("DIV");
+      for (const line of Array.from(list.children)) {
+        expect(line.tagName).toBe("DIV");
+        expect(line.id).toMatch(/-note-/);
+      }
+    }
+  });
+  it("tbl-pane-title is a div per titled pane, or with headingLevel the heading one level below the title", () => {
+    const c = panes();
+    expect(Array.from(c.querySelectorAll(".tbl-pane-title")).map((e) => e.tagName)).toEqual(["DIV", "DIV"]);
+    const h = host();
+    mountTable(h, { spec: PANE_SPEC, rows: PANE_ROWS, headingLevel: 2 });
+    expect(el(h, "h2", "figure-title")).not.toBeNull();
+    expect(Array.from(h.querySelectorAll(".tbl-pane-title")).map((e) => e.tagName)).toEqual(["H3", "H3"]);
+  });
+  it("tbl-visually-hidden is the caption first in each table", () => {
+    const c = panes();
+    for (const tb of Array.from(c.querySelectorAll("table.tbl-table"))) {
+      expect(tb.firstElementChild!.tagName).toBe("CAPTION");
+      expect(tb.firstElementChild!.className).toBe("tbl-visually-hidden");
+    }
   });
 });
 

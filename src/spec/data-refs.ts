@@ -15,8 +15,9 @@
 import type { ChartSpec } from "./types";
 import { resolveAnnotations } from "./annotations";
 import { categoryOrderFor } from "./columns";
+import { valueAxisIsX } from "./dumbbell-orientation";
 
-export type RefDomain = "series" | "shape" | "category" | "section" | "pane" | "paneScope";
+export type RefDomain = "series" | "shape" | "category" | "section" | "pane" | "paneScope" | "columnValue";
 
 /** One reference as the author wrote it: the path to name in the message, and the keys it holds.
  *  `single` marks a field holding ONE key (a string), quoted bare in the message rather than as a
@@ -25,6 +26,10 @@ export interface KeyRef {
   where: string;
   keys: string[];
   single?: boolean;
+  /** columnValue only: the data column the keys name values of. */
+  column?: string;
+  /** series only: an error only when NO key is in the data (a key the data lacks is skipped). */
+  some?: boolean;
 }
 
 export interface KeyRefRule {
@@ -54,6 +59,8 @@ export interface RefDomains {
   /** Whether the chart sets `small_multiples` (a paneScope reference on a chart without it is either
    *  an error or ignored, per rule). */
   faceted?: boolean;
+  /** Every column the rows have, and the cells of one column (columnValue). */
+  columns?: { names: Set<string>; values: (column: string) => Set<string> };
 }
 
 const keysOf = (v: string[] | Readonly<Record<string, unknown>>): string[] =>
@@ -71,6 +78,12 @@ const markerScopes = (spec: ChartSpec, axis: "xAxis" | "yAxis"): KeyRef[] => {
   const legacy = axis === "xAxis" ? "xAxisPolicy.markers" : "yAxisPolicy.markers";
   const at = spec.annotations?.[axis] ? `annotations.${axis}` : legacy;
   return each(resolveAnnotations(spec)[axis] as Array<{ facet?: string }>, (m, i) => one(`${at}[${i}].facet`, m.facet));
+};
+
+/** Every xAxis marker's `x`, as resolveAnnotations reads it (a number as its string). */
+const markerXs = (spec: ChartSpec): KeyRef[] => {
+  const at = spec.annotations?.xAxis ? "annotations.xAxis" : "xAxisPolicy.markers";
+  return each(resolveAnnotations(spec).xAxis, (m, i) => one(`${at}[${i}].x`, m.x));
 };
 
 const notHistogram = (s: ChartSpec): boolean => s.chartType !== "histogram";
@@ -96,6 +109,7 @@ export const DATA_KEY_REFERENCES: readonly KeyRefRule[] = [
   // A histogram's legend swatch is a chip, which carries no dash (icon.ts), and its bars no stroke.
   { field: "series_styles", domain: "series", readBy: notHistogram, refs: (s) => list("series_styles", s.series_styles) },
   { field: "series_labels", domain: "series", refs: (s) => list("series_labels", s.series_labels) },
+  { field: "no_hover_series", domain: "series", refs: (s) => list("no_hover_series", s.no_hover_series) },
   {
     field: "series_groups[].series", domain: "series",
     refs: (s) => each(s.series_groups, (g, i) => (Array.isArray(g.series) ? list(`series_groups[${i}].series`, g.series) : [])),
@@ -141,6 +155,12 @@ export const DATA_KEY_REFERENCES: readonly KeyRefRule[] = [
     field: "x_order / category_order", domain: "category",
     refs: (s) => list(s.category_order ? "category_order" : "x_order", categoryOrderFor(s)),
   },
+  {
+    // A categorical x draws a marker at its category (O28); where x is the value axis (a horizontal
+    // bar, stack or dumbbell) a marker's `x` is a value, not a category.
+    field: "annotations.xAxis[].x (or xAxisPolicy.markers)", domain: "category", readBy: (s) => !valueAxisIsX(s),
+    refs: (s) => markerXs(s),
+  },
   { field: "category_colors", domain: "category", refs: (s) => list("category_colors", s.category_colors) },
   { field: "x_labels", domain: "category", readBy: xLabelsRead, refs: (s) => list("x_labels", s.x_labels) },
   { field: "section_order", domain: "section", refs: (s) => list("section_order", s.section_order) },
@@ -174,6 +194,34 @@ export const DATA_KEY_REFERENCES: readonly KeyRefRule[] = [
     drawnNowhere: "the callout would be drawn nowhere",
     refs: (s) => each(s.annotations?.points, (p, i) => (p.point == null ? one(`annotations.points[${i}].facet`, p.facet) : [])),
   },
+  {
+    // spec/controls.ts applyMenus: a menu with `column` draws the rows whose cell is exactly the chosen
+    // option's `column_value`, else its `id`, so an option no cell spells draws nothing.
+    field: "controls[].column / options[].column_value", domain: "columnValue",
+    refs: (s) =>
+      each(s.controls, (c, i) =>
+        c.kind === "menu" && c.column != null
+          ? [{ where: `controls[${i}]`, keys: c.options.map((o) => o.column_value ?? o.id), column: c.column }]
+          : [],
+      ),
+  },
+  {
+    // spec/controls.ts seriesPicks: a series picker draws its `default`'s series that the data has.
+    field: "controls[].default (series)", domain: "series",
+    refs: (s) => each(s.controls, (c, i) => (c.kind === "series" ? list(`controls[${i}].default`, c.default) : [])),
+  },
+  {
+    // A preset draws the series of its list that the data has and skips the rest (a list shared by
+    // several figures may name a series one of them lacks), so it is an error only when it has none.
+    field: "controls[].presets[].series", domain: "series",
+    refs: (s) =>
+      each(s.controls, (c, i) =>
+        c.kind === "series"
+          ? each(c.presets, (p, pi) => [{ where: `controls[${i}].presets[${pi}].series`, keys: p.series, some: true }])
+          : [],
+      ),
+  },
+  { field: "series_notes", domain: "series", refs: (s) => list("series_notes", s.series_notes) },
 ];
 
 const sorted = (values: Set<string>): string => JSON.stringify([...values].sort());
@@ -185,6 +233,11 @@ function ruleErrors(rule: KeyRefRule, ref: KeyRef, d: RefDomains): string[] {
     case "series": {
       if (!d.series) return [];
       const unknown = ref.keys.filter((k) => !d.series!.has(k));
+      if (ref.some) {
+        return ref.keys.length && unknown.length === ref.keys.length
+          ? [`${ref.where} names no series in the data: ${named(unknown)} (data series: ${sorted(d.series)})`]
+          : [];
+      }
       return unknown.length
         ? [`${ref.where} names series ${named(unknown)} not found in the data (data series: ${sorted(d.series)})`]
         : [];
@@ -236,6 +289,17 @@ function ruleErrors(rule: KeyRefRule, ref: KeyRef, d: RefDomains): string[] {
           ? `${ref.where} names pane ${JSON.stringify(facet)}, which small_multiples.pane_order excludes — that pane is never rendered, so ${rule.drawnNowhere} (rendered panes: ${JSON.stringify([...p.rendered])})`
           : `${ref.where} names pane ${JSON.stringify(facet)} not found in facet column "${p.column}" (data values: ${sorted(panes)})`,
       ];
+    }
+    case "columnValue": {
+      const c = d.columns;
+      const column = ref.column;
+      if (!c || column == null) return [];
+      if (!c.names.has(column)) return [`${ref.where}.column names column ${JSON.stringify(column)}, which the data does not have`];
+      const values = c.values(column);
+      const unknown = ref.keys.filter((k) => !values.has(k));
+      return unknown.length
+        ? [`${ref.where}.options name ${unknown.length === 1 ? "value" : "values"} ${JSON.stringify(unknown)} not found in column "${column}" (data values: ${sorted(values)})`]
+        : [];
     }
   }
 }

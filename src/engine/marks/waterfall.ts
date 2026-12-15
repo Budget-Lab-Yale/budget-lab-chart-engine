@@ -5,7 +5,7 @@
 // axis and bars agree. Small-multiples faceting comes for free through the per-pane orchestrator
 // (figure.ts) — this builder only ever sees one pane's rows.
 //
-// Coloring is semantic by default (increase = blue, decrease = red, total = navy); overridable
+// Coloring is semantic by default (increase = blue, decrease = red, total = grey); overridable
 // globally via spec.waterfall.colors and per bar via category_colors. Connectors are dotted rules
 // pushed BEFORE the bars so the opaque bars over-paint the overlapping halves, leaving the connector
 // visible only in the inter-bar gap (matching the house waterfall style) — no pixel math needed.
@@ -17,9 +17,11 @@ import { CAT_LABEL_CLASS } from "../axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./category-band";
 import { applyValueAffixes, resolveValueAffixes, applyValueLabelHook } from "../util";
 import type { ValueAffixes } from "../../spec/types";
-import { computeWaterfallSteps, waterfallValueDecimals, isReversedDomain } from "../scales";
+import { computeWaterfallSteps, groupThousands, waterfallValueDecimals, isReversedDomain } from "../scales";
 import type { WaterfallStep } from "../scales";
+import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
+import { categoryLegendTagging } from "../category-legend";
 import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
@@ -28,15 +30,22 @@ export const BRANCH_BOX_CLASS = "tbl-branch-box";
 
 const DEFAULT_INCREASE = "blue";
 const DEFAULT_DECREASE = "red";
-const DEFAULT_TOTAL = "navy";
+// The palette token `grey` (tokens.structural.text_muted, #6D6D6D): the totals are the start and end
+// stocks, so they read as neutral levels beside the coloured changes. A value label and hover pill take
+// the bar's fill, and #6D6D6D keeps that text legible on white where the lighter grey ramp would not.
+const DEFAULT_TOTAL = "grey";
 
 /** Fixed-precision value-label formatter carrying the chart's value affixes. `decimals` is the
- *  shared waterfall precision (see waterfallValueDecimals), so labels and the hover delta agree. */
-function makeLevelFormatter(affixes: ValueAffixes, decimals: number): (v: number) => string {
+ *  shared waterfall precision (see waterfallValueDecimals), so labels and the hover delta agree;
+ *  `group` (`thousands_separator`) groups both alike. */
+function makeLevelFormatter(affixes: ValueAffixes, decimals: number, group: boolean, axis?: ValueAxisFormat): (v: number) => string {
   const maxFrac = decimals;
+  // `axis_units` (number-words.ts valueAxisFormat): each total in the axis's unit, grouped.
+  const grouped = group || axis?.group === true;
   return (v: number) => {
     if (!Number.isFinite(v)) return "";
-    return applyValueAffixes(v.toFixed(maxFrac), affixes);
+    const s = (axis ? axis.scale(v) : v).toFixed(maxFrac);
+    return applyValueAffixes(grouped ? groupThousands(s) : s, affixes);
   };
 }
 
@@ -129,9 +138,12 @@ export function buildWaterfallMarks(
   //     rising bar / below a falling one. Color-matched to the bar and drawn at ONE uniform
   //     size + weight for totals and deltas alike (pane-aware — smaller in small-multiples). ---
   if (spec.valueLabels?.show === true) {
+    const axisFmt = valueAxisFormat(spec);
     const fmt = makeLevelFormatter(
       resolveValueAffixes(spec),
-      waterfallValueDecimals(data, spec.valueLabels?.decimals),
+      waterfallValueDecimals(data, spec.valueLabels?.decimals, axisFmt?.scale),
+      spec.thousands_separator === true,
+      axisFmt,
     );
     const labelSize = ctx.pane ? 10.5 : TBL_VALUE_LABEL.fontSize;
     // `rising` is a DATA-space property (delta >= 0) while `dy` is a PIXEL offset, so a reversed
@@ -181,7 +193,13 @@ export function buildWaterfallMarks(
       // One rect per non-skip step, in barRows (= declaration) order; tag them the single-series
       // key so the live layer treats the whole chart as one series (per-bar fill is read off the
       // rendered rect). Category labels (adapter-drawn on `x`) tagged in full band-domain order.
-      { selector: 'g[aria-label="bar"] rect', seriesOrder: barRows.map(() => SINGLE_SERIES_KEY), fill: true },
+      // `category_legend`: a drawn step's rect also carries its category's key (a skip's does not).
+      {
+        selector: 'g[aria-label="bar"] rect',
+        seriesOrder: barRows.map(() => SINGLE_SERIES_KEY),
+        fill: true,
+        ...categoryLegendTagging(spec, barRows.map((r) => (r._fill === "none" ? undefined : r._xc))),
+      },
       { selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [], categoryOrder: categories },
     ],
     dashedNames: new Set<string>(),

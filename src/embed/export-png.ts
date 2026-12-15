@@ -3,6 +3,7 @@
 
 import type { ChartSpec } from "../spec/types.js";
 import type { RenderHooks } from "../spec/hooks.js";
+import { applyViewState, defaultViewState, type ViewState } from "../spec/view-state.js";
 import { filterRowsBySelections, resolveSelections, resolveTitleText } from "../spec/title.js";
 import type { TidyRow } from "../data/index.js";
 import { renderChart, renderFigure } from "../engine/index.js";
@@ -13,6 +14,8 @@ import type { FigureRenderResult, LegendItem } from "../engine/index.js";
 import { horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../engine/figure.js";
 import { timelineHeight, timelineExportFrame } from "../engine/marks/timeline.js";
 import { treemapHeight } from "../engine/marks/treemap.js";
+import { drawStatemap, statemapExtent, NO_DATA_LABEL } from "../engine/marks/statemap.js";
+import { scaleLegendSvg } from "../engine/scale-legend.js";
 import { resolveAccentColor } from "../engine/palette.js";
 import { SHAPE_LEGEND_COLOR } from "../engine/theme.js";
 import type { SeriesHatch } from "../engine/hatch.js";
@@ -204,6 +207,8 @@ function drawLegend(
     label: string;
     color: string | undefined;
     dashed: boolean;
+    /** An `annotations.xAxis` marker's key: an upright line. */
+    vertical?: boolean;
     /** A bold line series' heavier key. */
     bold?: boolean;
     markerSymbol?: string;
@@ -512,7 +517,7 @@ interface ExportMetaInput {
 /** Read BEFORE the metadata pass. */
 function resolveExportMetaInput(
   spec: ChartSpec,
-  opts: { selections?: Record<string, string>; hooks?: RenderHooks },
+  opts: ExportStateOpts & { hooks?: RenderHooks },
   width: number,
 ): ExportMetaInput {
   // `afterRender` is stripped for the metadata pass only: its SVG(s) are discarded (only the
@@ -521,7 +526,24 @@ function resolveExportMetaInput(
   // actually returned. Every other hook is a pure formatter (idempotent), so passing them through
   // unchanged there is harmless.
   const metaHooks = opts.hooks?.afterRender ? { ...opts.hooks, afterRender: undefined } : opts.hooks;
-  return { width, metaHooks, accentColor: resolveAccent(spec, opts.selections), selections: opts.selections };
+  const selections = exportSelections(opts);
+  return { width, metaHooks, accentColor: resolveAccent(spec, selections), selections };
+}
+
+/** What the caller says to draw the figure under: the live view state, and the title-selector
+ *  selections on their own (as before `view` existed). */
+interface ExportStateOpts {
+  selections?: Record<string, string>;
+  view?: ViewState;
+}
+
+/** The title-selector selections the export draws: `opts.selections` merged over
+ *  `opts.view.selections`, read afresh at each read point. Either alone is returned as given, the same
+ *  object; `undefined` (spec defaults) when neither is. */
+function exportSelections(opts: ExportStateOpts): Record<string, string> | undefined {
+  const fromView = opts.view?.selections;
+  const given = opts.selections;
+  return fromView && given && fromView !== given ? { ...fromView, ...given } : (given ?? fromView);
 }
 
 /** The accent for the caller's `selections` (`undefined` = spec defaults): the one the live mount
@@ -547,9 +569,9 @@ interface ExportFinalInput {
 
 function resolveExportFinalInput(
   spec: ChartSpec,
-  opts: { selections?: Record<string, string> },
+  opts: ExportStateOpts,
 ): ExportFinalInput {
-  const selections = opts.selections;
+  const selections = exportSelections(opts);
   return { selections, accentColor: resolveAccent(spec, selections) };
 }
 
@@ -594,13 +616,27 @@ function finalPassOpts(
  * `selections` (active title-selector option ids, from the live mount) resolves any `{token}`
  * in the title to the ACTIVE option's label; omitted, tokens resolve with the spec defaults.
  * Either way the exported title is plain text — a raw braced token never prints.
+ *
+ * `view` is the live mount's view state (spec/view-state.ts): the figure is drawn from what
+ * applyViewState makes of `spec` and `rows` under it, as the live card draws it. It is laid over
+ * the spec's defaults (defaultViewState) id by id, so a control or toggle it leaves out, or an
+ * omitted `view`, draws at its default, as the live card first draws it. `selections` is merged
+ * over `view.selections`.
  */
 export function buildExportSvg(
   spec: ChartSpec,
   rows: TidyRow[],
-  opts: { selections?: Record<string, string>; hooks?: RenderHooks; frame?: ExportFrame } = {},
+  opts: ExportStateOpts & { hooks?: RenderHooks; frame?: ExportFrame } = {},
 ): SVGSVGElement {
   spec = normalizeSpec(spec);
+  const defaults = defaultViewState(spec);
+  ({ spec, rows } = applyViewState(spec, rows, {
+    ...defaults,
+    ...opts.view,
+    controls: { ...defaults.controls, ...opts.view?.controls },
+    toggles: { ...defaults.toggles, ...opts.view?.toggles },
+    selections: exportSelections(opts) ?? defaults.selections,
+  }));
   const frame = opts.frame;
   if (frame && (!(frame.width >= 320) || !(frame.height >= 240)))
     throw new Error(`export frame must be at least 320×240 (got ${frame.width}×${frame.height})`);
@@ -614,6 +650,8 @@ export function buildExportSvg(
   const FW = frame?.width ?? W;
   const FH = frame?.height ?? H;
   const FIW = FW - MARGIN * 2;
+  // A state map has no x axis (no `xAxisType`), legend rows or plot: its own layout.
+  if (spec.chartType === "statemap") return buildStatemapExportSvg(spec, rows, exportSelections(opts), opts.hooks, FW, frame);
   // After normalizeSpec, so horizontal panes, whose `small_multiples` may be omitted, are a figure.
   const isFigure = spec.small_multiples != null;
   const hpanes = horizontalPanes(spec);
@@ -1090,6 +1128,72 @@ export function buildExportSvg(
   return root;
 }
 
+/** A state map's export: the title, logo and subtitle, the colour-scale legend where a chart's top
+ *  legend sits, the map at the frame's inner width (its tiles at most 40px, centred), then the note
+ *  and source. The frame's height is the content's, as a treemap's is. The map and legend are drawn
+ *  from the rows the selections keep, as the live card draws them. */
+function buildStatemapExportSvg(
+  spec: ChartSpec,
+  rows: TidyRow[],
+  selections: Record<string, string> | undefined,
+  hooks: RenderHooks | undefined,
+  FW: number,
+  frame: ExportFrame | undefined,
+): SVGSVGElement {
+  const title = spec.title ? resolveTitleText(spec, selections) : "";
+  const note = spec.note ?? "";
+  const source = spec.source ?? "";
+  const drawnRows = filterRowsBySelections(spec, rows, selections ?? {});
+  const { svg, model, layout } = drawStatemap(spec, drawnRows, { width: FW - MARGIN * 2, medium: "svg", hooks, phase: "export", selections });
+  const legendAt = (maxWidth: number): SVGGElement => scaleLegendSvg(model.scale, model.legendFormat, {
+    maxWidth, decimals: model.legendDecimals, ...(model.hasNoData ? { noData: NO_DATA_LABEL } : {}),
+  });
+  // The default frame hugs what the map draws: no wider than the map and its callouts, or the
+  // legend where that is wider, plus the margins (a full-size tile grid is 502px, and in the 1000px
+  // frame sat in 200px of white either side). The map keeps the 1000px frame's layout, its empty
+  // sides cut away, centred in the frame. A caller-given frame keeps its width, and so does an
+  // `afterRender` hook's: it ran on the 920px svg above, and a crop would cut away what it drew there.
+  let frameW = FW;
+  if (!frame && !hooks?.afterRender) {
+    const ext = statemapExtent(layout);
+    const legendW = spec.legend !== false ? Number(legendAt(FW - MARGIN * 2).getAttribute("data-width")) : 0;
+    frameW = Math.min(FW, Math.max(320, Math.ceil(Math.max(ext.x1 - ext.x0, legendW)) + MARGIN * 2));
+    if (frameW < FW) {
+      const w = frameW - MARGIN * 2;
+      const vx = Math.round(((ext.x0 + ext.x1 - w) / 2) * 100) / 100;
+      svg.setAttribute("width", String(w));
+      svg.setAttribute("viewBox", `${vx} 0 ${w} ${svg.getAttribute("height")}`);
+    }
+  }
+  const innerW = frameW - MARGIN * 2;
+  const { root, bgRect } = createExportRoot(document, frameW, H);
+  const logoRow = (frame != null || frameW < FW) && !titleFitsBesideLogo(title, frameW);
+  let cursor = composeTopChrome(document, root, { title, subtitle: spec.subtitle ?? "", width: frameW, logoRow, topPad: frame?.logoTop });
+
+  // Its first row's baseline where a chart's top legend puts its first (drawLegend), and the map
+  // the same distance below its last row as a chart's plot sits below its legend.
+  if (spec.legend !== false) {
+    const legend = legendAt(innerW);
+    const LEGEND_BASELINE = 14;
+    const legendTop = cursor + 26 - LEGEND_BASELINE;
+    legend.setAttribute("transform", `translate(${MARGIN},${legendTop})`);
+    root.appendChild(legend);
+    cursor = legendTop + Number(legend.getAttribute("data-height")) - 6;
+  }
+
+  const chartTop = cursor + 14;
+  const mapH = Number(svg.getAttribute("height"));
+  svg.setAttribute("x", String(MARGIN));
+  svg.setAttribute("y", String(chartTop));
+  root.appendChild(svg);
+
+  const height = Math.round(chartTop + mapH + bottomChromeHeight({ note, source, width: frameW }));
+  root.setAttribute("height", String(height));
+  bgRect.setAttribute("height", String(height));
+  composeBottomChrome(document, root, chartTop + mapH, { note, source, width: frameW });
+  return root;
+}
+
 // ---------------------------------------------------------------------------
 // rasterize + download
 // ---------------------------------------------------------------------------
@@ -1147,9 +1251,9 @@ export function triggerDownload(blob: Blob, filename: string): void {
 export async function exportChartPng(
   spec: ChartSpec,
   rows: TidyRow[],
-  opts: { filename?: string; selections?: Record<string, string>; hooks?: RenderHooks } = {},
+  opts: { filename?: string; selections?: Record<string, string>; view?: ViewState; hooks?: RenderHooks } = {},
 ): Promise<void> {
-  const svgElement = buildExportSvg(spec, rows, { selections: opts.selections, hooks: opts.hooks });
+  const svgElement = buildExportSvg(spec, rows, { selections: opts.selections, view: opts.view, hooks: opts.hooks });
   const width = parseInt(svgElement.getAttribute("width") ?? String(W), 10);
   const height = parseInt(svgElement.getAttribute("height") ?? String(H), 10);
   const blob = await rasterize(svgElement, width, height);

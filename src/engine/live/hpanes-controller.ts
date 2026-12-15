@@ -28,12 +28,16 @@ export function mountHorizontalPanes(
   opts: MountOptions,
   cardHeight: number | undefined,
 ): ChartHandle {
-  const { spec, rows } = opts;
   // x-<xAxisType>: as every figure card's (render-live.ts mountFigure).
-  const shell = createCardShell(container, opts, `figure-card x-${spec.xAxisType}`);
+  const shell = createCardShell(container, opts, `figure-card x-${opts.spec.xAxisType}`);
   const { card, life, selections } = shell;
+  // What the card draws: the spec and rows applyViewState makes of the host's under the mount's view
+  // state (shell.viewOpts). When that pair moves, the grid is rebuilt and the fallback dropped
+  // (rebuildForView).
+  let drawnOpts = shell.viewOpts();
+  let { spec, rows } = drawnOpts;
 
-  const grid = createGridBody(shell, opts, cardHeight);
+  let grid = createGridBody(shell, drawnOpts, cardHeight);
   // Built on the first narrow draw, over the panes' rows: a card that is never narrow never renders
   // the fallback. `height` is left to the body, as the grid leaves it to renderFigure. The fallback
   // depends on the selections (the panes they draw scope its lines; a lone pane takes the accent), so
@@ -104,6 +108,24 @@ export function mountHorizontalPanes(
     show(layoutAt(width)).draw(width, phase);
   };
 
+  /** When applyViewState no longer returns the pair drawn: the body on screen is taken out, both
+   *  bodies are torn down, and a new grid is built (the fallback is built again on its next narrow
+   *  draw). The caller draws next, through show(). */
+  const rebuildForView = (): void => {
+    const next = shell.viewOpts();
+    if (next.spec === spec && next.rows === rows) return;
+    drawnOpts = next;
+    ({ spec, rows } = next);
+    body?.detach();
+    body = null;
+    grid.teardown();
+    chart?.teardown();
+    chart = null;
+    drawnFb = null;
+    chartKey = "";
+    grid = createGridBody(shell, drawnOpts, cardHeight);
+  };
+
   // A title-selector change, as mountChart's and mountFigure's: forced past the commit, and a change
   // that moves the rows drawn clears the pins (and re-measures the fallback, on screen or not). The
   // rows kept can move the threshold, so the layout is resolved again.
@@ -116,10 +138,24 @@ export function mountHorizontalPanes(
       life.clearPins();
     }
     stale = true;
+    rebuildForView();
     const width = card.clientWidth || lastWidth;
     lastWidth = width;
     const shown = show(layoutAt(width));
     if (shown === chart) chart.reselect(refiltered, width);
+    else shown.draw(width, "reselect");
+  };
+
+  // A control row change: a redraw under the new state, reported as a "reselect".
+  shell.onViewChange = () => {
+    if (life.disposed) return;
+    life.invalidate();
+    stale = true;
+    rebuildForView();
+    const width = card.clientWidth || lastWidth;
+    lastWidth = width;
+    const shown = show(layoutAt(width));
+    if (shown === chart) chart.reselect(false, width);
     else shown.draw(width, "reselect");
   };
 

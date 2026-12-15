@@ -18,6 +18,9 @@ export interface PointHoverOptions extends CardHooks {
   points: Array<{ series: string; shape?: string; x: number; y: number | null; pointLabel?: string }>;
   /** CSS selector for the marker elements (e.g. 'g[aria-label="dot"] path'). */
   selector: string;
+  /** `no_hover_series`: a marker of one of these series stays drawn but takes no hover (no card,
+   *  no `onHover`). Its entry in `points` stays, since pairing is positional. */
+  noHoverSeries?: ReadonlySet<string>;
   colors?: Map<string, string>;
   seriesLabels?: Record<string, string>;
   shapeLabels?: Record<string, string>;
@@ -78,7 +81,7 @@ export function attachPointHover(svgEl: SVGSVGElement, opts: PointHoverOptions):
 
   markers.forEach((el, i) => {
     const p = opts.points[i];
-    if (!p) return;
+    if (!p || opts.noHoverSeries?.has(p.series)) return;
     el.style.cursor = "pointer";
     const show = (evt: PointerEvent): void => {
       active = true;

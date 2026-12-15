@@ -15,12 +15,213 @@ import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { splitProjectedRuns } from "./projected";
 import { groupEmissionOrder } from "./emission-order";
 import { resolveSeriesGroups } from "../../spec/series-groups";
+import { seriesBeneath } from "../../spec/controls";
+import { ownValue } from "../../spec/own-key";
+import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
+import { LABEL_HALO } from "../assemble-plot";
+import { pinnedXBounds } from "../../spec/x-bounds";
+import { drawsEndLabels } from "../../spec/end-labels";
 
 /** Stamped on every `shading` fill group so tagging (and any future styling) can address the fills
  *  without catching confidence bands, which render as `g[aria-label="area"]` too. Plot puts `class`
  *  on the INNER <g> when a mark is clipped, so selectors built on this must stay descendant
  *  selectors. */
 export const SHADE_CLASS = "tbl-shade";
+
+/** Stamped on the dots that mark a lone line point (`lonePoints`). */
+export const LONE_POINT_CLASS = "tbl-lone-point";
+
+/** The points of `rows` with no defined neighbour in their series, in row order (the order Plot
+ *  joins them in): a gap or the series' end on either side. Plot draws each as a one-point subpath
+ *  (`M x,yZ`), which renders about 1px wide, so the line builder marks it with a dot. */
+export function lonePoints(rows: PreparedRow[], defined: (r: PreparedRow) => boolean): PreparedRow[] {
+  const bySeries = new Map<string, PreparedRow[]>();
+  for (const r of rows) {
+    const list = bySeries.get(r.series);
+    if (list) list.push(r);
+    else bySeries.set(r.series, [r]);
+  }
+  const lone: PreparedRow[] = [];
+  for (const list of bySeries.values()) {
+    list.forEach((r, i) => {
+      const before = i > 0 && defined(list[i - 1] as PreparedRow);
+      const after = i < list.length - 1 && defined(list[i + 1] as PreparedRow);
+      if (defined(r) && !before && !after) lone.push(r);
+    });
+  }
+  return lone;
+}
+
+/** Stamped on every `end_labels` name (one text mark per name). */
+export const END_LABEL_CLASS = "tbl-end-label";
+/** Least centre-to-centre distance (px) between two end labels. The names draw at the annotation
+ *  size (11px), so 13px leaves a hair between their glyphs. */
+export const END_LABEL_MIN_GAP = 13;
+/** Space (px) between a line's last point (on a numeric or temporal x, the frame's right edge) and
+ *  the start of its name, so the names sit in white space clear of the last x tick and the crosshair. */
+export const END_LABEL_GAP = 8;
+
+export { drawsEndLabels };
+
+/** The name an end label draws for `series`: its `series_labels` entry, else the key. */
+function endLabelText(spec: ChartSpec, series: string): string {
+  return ownValue(spec.series_labels, series) ?? series;
+}
+
+/** The series of `series` an end label names: every one but `series_groups` members, which stay
+ *  keyed by their group's legend row (a group exists to collapse lines too many to name). */
+function endLabelledSeries(spec: ChartSpec, series: readonly string[]): string[] {
+  const members = resolveSeriesGroups(spec, [...series]);
+  return series.filter((s) => !members.has(s) && endLabelText(spec, s) !== "");
+}
+
+/** The right margin (px) a chart naming `series` at their line ends needs: room for the widest name
+ *  past the frame (Figtree's advances at the annotation size plus FRAME_LABEL_EDGE_PAD, which covers
+ *  the 600 weight's wider ink), never less than `base`. Undefined when the chart draws no end labels,
+ *  so the caller's margin is untouched. A small-multiples figure takes it over the figure's series, so
+ *  every pane is as wide as every other. */
+export function endLabelsMarginRight(spec: ChartSpec, series: readonly string[], base: number): number | undefined {
+  if (!drawsEndLabels(spec)) return undefined;
+  const widest = Math.max(0, ...endLabelledSeries(spec, series).map((s) => edgeLabelWidth(endLabelText(spec, s))));
+  return widest ? Math.max(base, Math.ceil(END_LABEL_GAP + widest + FRAME_LABEL_EDGE_PAD)) : base;
+}
+
+/** Positions (px) for labels that want to sit at `desired`, at least `gap` apart, returned in input
+ *  order. A label nothing crowds stays where it is; a crowd is spread evenly about the mean of what
+ *  its members want, then the whole set is moved inside [lo, hi] where it fits there. */
+export function spreadLabels(desired: readonly number[], gap: number, lo: number, hi: number): number[] {
+  const order = desired.map((_, i) => i).sort((a, b) => (desired[a] as number) - (desired[b] as number) || a - b);
+  // Clusters in top-to-bottom order; each holds its members (indices into `desired`) and its top.
+  const clusters: Array<{ members: number[]; top: number }> = [];
+  for (const idx of order) {
+    clusters.push({ members: [idx], top: desired[idx] as number });
+    for (;;) {
+      const cur = clusters[clusters.length - 1]!;
+      const prev = clusters[clusters.length - 2];
+      if (!prev || prev.top + prev.members.length * gap <= cur.top) break;
+      const members = [...prev.members, ...cur.members];
+      const mean = members.reduce((s, m) => s + (desired[m] as number), 0) / members.length;
+      clusters.splice(-2, 2, { members, top: mean - ((members.length - 1) * gap) / 2 });
+    }
+  }
+  const sorted = clusters.flatMap((c) => c.members.map((m, k) => ({ m, y: c.top + k * gap })));
+  // Inside the bounds where the set fits, keeping every gap: down from the top, then up from the bottom.
+  for (let i = 0; i < sorted.length; i++) {
+    const floor = i === 0 ? lo : sorted[i - 1]!.y + gap;
+    if (sorted[i]!.y < floor) sorted[i]!.y = floor;
+  }
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const ceil = i === sorted.length - 1 ? hi : sorted[i + 1]!.y - gap;
+    if (sorted[i]!.y > ceil) sorted[i]!.y = ceil;
+  }
+  const out = new Array<number>(desired.length);
+  for (const { m, y } of sorted) out[m] = y;
+  return out;
+}
+
+/** Each drawn series' last point: its rightmost row with a value (by x on a numeric or date axis,
+ *  by category position on a categorical one), in `seriesNames` order. Under a pinned numeric x
+ *  (`bounds`, spec/x-bounds.ts) it is the rightmost point of the line that is VISIBLE: a point inside
+ *  the bounds, or where a drawn segment crosses one (the line is clipped there), so a name never sits
+ *  past the frame. A series with nothing inside the bounds has no end. */
+function lineEnds(
+  data: PreparedRow[],
+  seriesNames: readonly string[],
+  xField: string,
+  bounds: { min: number; max: number } | null,
+): PreparedRow[] {
+  if (bounds && xField === "_xn") return visibleLineEnds(data, seriesNames, bounds);
+  const catRank = new Map<string, number>();
+  if (xField === "_xc") for (const r of data) if (r._xc != null && !catRank.has(r._xc)) catRank.set(r._xc, catRank.size);
+  const xOf = (r: PreparedRow): number =>
+    xField === "_xc"
+      ? (catRank.get(r._xc ?? "") ?? NaN)
+      : xField === "_xd"
+        ? (r._xd?.getTime() ?? NaN)
+        : (r._xn ?? NaN);
+  const end = new Map<string, PreparedRow>();
+  for (const r of data) {
+    if (!Number.isFinite(r._y) || !Number.isFinite(xOf(r))) continue;
+    const cur = end.get(r.series);
+    if (!cur || xOf(r) >= xOf(cur)) end.set(r.series, r);
+  }
+  return seriesNames.flatMap((s) => {
+    const r = end.get(s);
+    return r ? [r] : [];
+  });
+}
+
+/** lineEnds under pinned numeric x bounds. Segments join consecutive rows of a series in row order
+ *  (Plot's own join), both with a value; a crossing point is a copy of the segment's later row at the
+ *  bound, its value interpolated. */
+function visibleLineEnds(data: PreparedRow[], seriesNames: readonly string[], b: { min: number; max: number }): PreparedRow[] {
+  const defined = (r: PreparedRow | undefined): r is PreparedRow => !!r && Number.isFinite(r._y) && Number.isFinite(r._xn);
+  const bySeries = new Map<string, PreparedRow[]>();
+  for (const r of data) {
+    const list = bySeries.get(r.series);
+    if (list) list.push(r);
+    else bySeries.set(r.series, [r]);
+  }
+  return seriesNames.flatMap((s) => {
+    let best: PreparedRow | null = null;
+    const consider = (r: PreparedRow): void => {
+      const x = r._xn as number;
+      if (x >= b.min && x <= b.max && (!best || x >= (best._xn as number))) best = r;
+    };
+    const list = bySeries.get(s) ?? [];
+    list.forEach((r, i) => {
+      if (!defined(r)) return;
+      consider(r);
+      const prev = list[i - 1];
+      if (!defined(prev)) return;
+      const [x0, y0, x1, y1] = [prev._xn as number, prev._y as number, r._xn as number, r._y as number];
+      for (const bound of [b.min, b.max]) {
+        if (Number.isFinite(bound) && (x0 - bound) * (x1 - bound) < 0) {
+          consider({ ...r, _xn: bound, _y: y0 + ((bound - x0) / (x1 - x0)) * (y1 - y0) });
+        }
+      }
+    });
+    return best ? [best] : [];
+  });
+}
+
+/** `end_labels`: one text mark per drawn series, its name right of its last point in its colour (the
+ *  `fill: "series"` channel maps through the chart's colour scale, as the lines' stroke does). Names
+ *  whose ends sit closer than END_LABEL_MIN_GAP are nudged apart vertically (spreadLabels), in px
+ *  measured on the frame the builder is told about (`yDomain`, `plotHeight`); without both, each
+ *  name sits at its end. Never clipped, like every other in-frame label. */
+function endLabelMarks(data: PreparedRow[], spec: ChartSpec, ctx: MarkContext): unknown[] {
+  const names = ctx.seriesNames ?? Array.from(new Set(data.map((r) => r.series)));
+  const ends = lineEnds(data, endLabelledSeries(spec, names), ctx.xField, pinnedXBounds(spec));
+  if (!ends.length) return [];
+  const toPx = ((): ((v: number) => number) | null => {
+    const d = ctx.yDomain;
+    const h = ctx.plotHeight;
+    if (!d || !h || d[1] === d[0]) return null;
+    return (v) => h * (1 - (v - d[0]) / (d[1] - d[0]));
+  })();
+  const at = toPx ? ends.map((r) => toPx(r._y as number)) : ends.map(() => 0);
+  const placed = toPx ? spreadLabels(at, END_LABEL_MIN_GAP, 0, ctx.plotHeight as number) : at;
+  // A categorical x draws its last category at the band's centre, inside the frame; a line reaching
+  // it is named from the frame's right edge (no x channel, frameAnchor "right"), in the gutter as on
+  // a numeric or temporal x. The band domain is the categories in data order (x-adapter.ts).
+  const lastCategory = ctx.xField === "_xc" ? [...new Set(data.map((r) => r._xc).filter((c) => c))].pop() : undefined;
+  return ends.map((r, i) =>
+    Plot.text([{ ...r, _endLabel: endLabelText(spec, r.series) }], {
+      ...(lastCategory != null && r._xc === lastCategory ? { frameAnchor: "right" as const } : { x: ctx.xField }),
+      y: "_y",
+      text: "_endLabel",
+      textAnchor: "start",
+      dx: END_LABEL_GAP,
+      dy: (placed[i] as number) - (at[i] as number),
+      fill: "series",
+      fontSize: TBL.size.annotation,
+      fontWeight: 600,
+      className: END_LABEL_CLASS,
+      ...LABEL_HALO,
+    }),
+  );
+}
 
 
 export function buildLineMarks(
@@ -142,9 +343,12 @@ export function buildLineMarks(
           { rows: rows.filter((r) => boldNames.has(r.series)), solidWidth: TBL.strokeWidth.bold, dashedWidth: TBL.strokeWidth.bold },
         ]
       : [{ rows, solidWidth: solidStroke, dashedWidth: dashedStroke }];
-  // `series_groups` members go beneath every ungrouped series, each half split by bold as above:
-  // members (non-bold, bold), then ungrouped (non-bold, bold). No members: the tiers are unchanged.
-  const members = resolveSeriesGroups(spec, [...new Set(data.map((r) => r.series))]);
+  // `series_groups` members, and a series picker's grey picks (seriesBeneath), go beneath every other
+  // series, each half split by bold as above: beneath (non-bold, bold), then the rest (non-bold,
+  // bold). None: the tiers are unchanged.
+  const beneath = seriesBeneath(spec);
+  const groupMembers = resolveSeriesGroups(spec, [...new Set(data.map((r) => r.series))]);
+  const members: ReadonlySet<string> | Map<string, number> = beneath.size ? new Set([...groupMembers.keys(), ...beneath]) : groupMembers;
   const tiers: Tier[] = members.size
     ? [...boldTiers(data.filter((r) => members.has(r.series))), ...boldTiers(data.filter((r) => !members.has(r.series)))]
     : boldTiers(data);
@@ -183,6 +387,28 @@ export function buildLineMarks(
   // area fade, or a future non-dash treatment).
   const projDashed = spec.projected_style?.dashed !== false;
 
+  // Lone points (see `lonePoints`): a dot of the line's colour, radius 1.5x its stroke width, painted
+  // just after its line group. Skipped under `points`, whose markers already show every point. Found
+  // per series over its whole row list, not per projected run: a projected run borrows its actual
+  // neighbour, so a one-point run is not alone.
+  const loneSeriesOrder: string[] = [];
+  const pushLoneDots = (rows: PreparedRow[], strokeWidth: number): void => {
+    if (spec.points) return;
+    const lone = lonePoints(rows, definedY);
+    if (!lone.length) return;
+    overlay.push(
+      Plot.dot(lone, {
+        x: xField,
+        y: "_y",
+        fill: "series",
+        r: strokeWidth * 1.5,
+        className: LONE_POINT_CLASS,
+        ...clipOpt,
+      }),
+    );
+    loneSeriesOrder.push(...lone.map((r) => r.series));
+  };
+
   for (const tier of tiers) {
     const dashedData = tier.rows.filter((r) => dashedNames.has(r.series));
     const solidData = tier.rows.filter((r) => !dashedNames.has(r.series));
@@ -202,6 +428,7 @@ export function buildLineMarks(
         }),
       );
       seriesOrder.push(...encounterOrder(dashedData));
+      pushLoneDots(dashedData, tier.dashedWidth);
     }
     // Projected-run split (task 12): a per-row `_projected` flag (spec.projected_field) splits
     // ONLY the solid group into maximal actual/projected runs per series, so the projected date
@@ -245,6 +472,7 @@ export function buildLineMarks(
         );
         seriesOrder.push(...encounterOrder(actualRows, "_seg"));
       }
+      pushLoneDots(solidData, tier.solidWidth);
     } else if (solidData.length) {
       overlay.push(
         Plot.line(solidData, {
@@ -258,6 +486,7 @@ export function buildLineMarks(
         }),
       );
       seriesOrder.push(...encounterOrder(solidData));
+      pushLoneDots(solidData, tier.solidWidth);
     }
   }
 
@@ -283,6 +512,9 @@ export function buildLineMarks(
     );
   }
 
+  // Line-end names last, so they paint over every line they sit beside.
+  if (drawsEndLabels(spec)) overlay.push(...endLabelMarks(data, spec, ctx));
+
   // Categorical x (xField "_xc"): a line connects category points, so use a POINT scale (points
   // span the axis with only a small edge inset) instead of the bar BAND scale (whose outer
   // padding + half-bandwidth pushes the first/last point well inside the plot — wasted space on
@@ -295,6 +527,9 @@ export function buildLineMarks(
   // marks (so their paths sort later in DOM order) and assemble-plot.ts's tagging loop bounds by
   // `i < seriesOrder.length`, leaving those later indices untouched by this entry.
   const tagging = [{ selector: 'g[aria-label="line"] path', seriesOrder }];
+  if (loneSeriesOrder.length) {
+    tagging.push({ selector: `.${LONE_POINT_CLASS} circle`, seriesOrder: loneSeriesOrder });
+  }
   // Shade fills get data-series too, so legend hover/pin/dim covers them with no extra wiring.
   if (shadeSeriesOrder.length) {
     tagging.push({

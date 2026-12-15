@@ -8,7 +8,8 @@
 // Fully deterministic: no Date/random, attributes set in a fixed order. Takes the target
 // `document` via opts so it works under jsdom (tests) and in the browser (export).
 import type { TableModel } from "./model";
-import type { TableLayout, CellRect, FootnoteLine } from "./layout";
+import { isBoldStyle, isItalicStyle } from "./model";
+import type { TableLayout, CellRect, FootnoteLine, KeyList } from "./layout";
 import { columnAlignOf } from "./layout";
 import type { ColumnAlign } from "../spec/table-types";
 import {
@@ -23,13 +24,18 @@ import {
   GROUP_NOTE_GAP,
   GROUP_NOTE_LINE_HEIGHT,
   STUB_LINE_HEIGHT,
+  ROW_PAD_TOP,
   breakLineCount,
+  isTreeTopParent,
   footnoteListLines,
 } from "./layout";
 import type { TableSpec } from "../spec/table-types";
 import { TBL } from "../engine/theme";
 import { tokens } from "../theme/tokens";
 import { hasMath, hasBreak, renderRichSvgText, richToPlain, richWidth, splitBreaks } from "./richtext";
+import { CELL_UNDERLINE, cellFillOf, cellSignOnFill } from "./cell-styles";
+import { KEY_GAP, KEY_LINE, KEY_ROW_GAP, KEY_SAMPLE_TEXT, KEY_SWATCH, KEY_SWATCH_DROP, keyFillOf } from "./notes-key";
+import { ownValue } from "../spec/own-key";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -42,6 +48,14 @@ const PAD_X = 8; // half of layout.padX — inset from a cell edge
 const LEAF_BOTTOM_PAD = 7; // gap from the leaf label's last line down to the sublabel / header rule
 const SUBLABEL_BOTTOM_PAD = 6; // gap from the sublabel baseline to the header→body rule
 const RICH_BODY_LINE = BODY_FONT + 3; // renderRichSvgText's line height at the body size
+// A group label's text, and a row tree's top-level parent drawn as one (label and values).
+const GROUP_LABEL = { weight: 700, fill: TBL.color.heading };
+// Body text, and a row tree's nested parent: heavier than body, lighter than a group label. Live the
+// same three steps are --tw-body / --tw-semi / --tw-bold (500 / 700 / 800).
+const BODY_WEIGHT = 400;
+const TREE_NESTED_WEIGHT = 600;
+// A `row_styles` bold row, as emphasis draws bold.
+const BOLD_WEIGHT = 700;
 
 type Measure = (s: string, fontPx: number, weight: number) => number;
 type TextOpts = { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; cls?: string; italic?: boolean };
@@ -95,6 +109,9 @@ type MarkerGeometry = { size: number; rise: number };
 const CELL_MARKER: MarkerGeometry = { size: BODY_FONT * 0.7, rise: BODY_FONT / 3 + 1 };
 // The footnote list's marker, as the live list's <sup> (see layout.ts).
 const LIST_MARKER: MarkerGeometry = { size: FOOTNOTE_MARKER_SIZE, rise: FOOTNOTE_MARKER_RISE };
+// A column header's or the corner's marker (header_footnotes, corner_footnote): `.tbl-table sup`
+// under the 12 px header, by the cell marker's rule.
+const HEADER_MARKER: MarkerGeometry = { size: HEADER_FONT * 0.7, rise: HEADER_FONT / 3 + 1 };
 
 /** A footnote marker as a superscript <tspan>, shared by the cells and the footnote list. With `at`
  *  it is placed on that line (x optional, so it can continue the text): its y is the line's
@@ -109,6 +126,44 @@ function markerTspan(doc: Document, marker: string, g: MarkerGeometry, at?: { x?
   if (!at) ts.setAttribute("dy", String(-g.rise));
   ts.textContent = marker;
   return ts;
+}
+
+/** A heading marker (header_footnotes, row_footnotes, corner_footnote) after the label `target`
+ *  drew. `drawn` is that <text>'s last line and `baseline` its first line's baseline. After plain
+ *  text the marker continues the text, rising by dy, and the text anchor places label and marker as
+ *  one run. After rich text (math or a `\\`), which places every tspan itself, the marker is placed
+ *  right of the last line's measured width and, when centred or right-aligned, that line moves left
+ *  by half or all of the marker's width, so label and marker align as one run, as they do live. */
+function appendHeadingMarker(
+  doc: Document,
+  target: SVGElement,
+  marker: string,
+  g: MarkerGeometry,
+  at: { drawn: string; x: number; anchor: "start" | "middle" | "end"; baseline: number; weight: number; size: number },
+  measure: Measure,
+): void {
+  let place: { x: number; y: number } | undefined;
+  if (hasMath(at.drawn) || hasBreak(at.drawn)) {
+    const segs = splitBreaks(at.drawn);
+    const w = richWidth(segs[segs.length - 1]!, at.size, at.weight, measure);
+    const markW = measure(marker, g.size, at.weight);
+    const shift = at.anchor === "middle" ? markW / 2 : at.anchor === "end" ? markW : 0;
+    const start = (at.anchor === "middle" ? at.x - w / 2 : at.anchor === "end" ? at.x - w : at.x) - shift;
+    // renderRichSvgText's line height is the font size + 3.
+    const lineY = at.baseline + (segs.length - 1) * (at.size + 3);
+    place = { x: start + w, y: lineY };
+    if (shift) {
+      // The last line's tspans (scripts sit within half a line of its baseline), and the <text>'s
+      // own x when that line is its first.
+      for (const ts of Array.from(target.children)) {
+        if (Math.abs(Number(ts.getAttribute("y")) - lineY) < (at.size + 3) / 2) {
+          ts.setAttribute("x", String(Number(ts.getAttribute("x")) - shift));
+        }
+      }
+      if (segs.length === 1) target.setAttribute("x", String(Number(target.getAttribute("x")) - shift));
+    }
+  }
+  target.appendChild(markerTspan(doc, marker, g, place));
 }
 
 /** The footnote list as SVG: one <text> per line of `lines` (footnoteListLines), the first
@@ -146,6 +201,62 @@ export function renderFootnoteLinesSvg(
   });
 }
 
+/** The notes key as SVG, at the footnote list's type, as the live grid (fillNotesKeyHtml) draws
+ *  it: a key column `key.columnWidth` wide at `x` holding each entry's sample centred in it (a mark
+ *  in body ink, a style's "123" in that style, a fill's swatch), then the text in the list's ink at
+ *  one left edge KEY_GAP right of the column. The first baseline at `firstBaselineY`, lines KEY_LINE
+ *  apart and entries KEY_ROW_GAP further apart; a wrapped entry's sample is centred on its lines.
+ *  Shared by the single-pane table body and the multi-pane export. */
+export function renderKeyLinesSvg(
+  doc: Document,
+  key: KeyList,
+  opts: { x: number; firstBaselineY: number; measure: Measure },
+): SVGElement[] {
+  const { el, drawText } = svgTextKit(doc, opts.measure);
+  const o: TextOpts = { anchor: "start", weight: FOOTNOTE_LIST_WEIGHT, fill: TBL.color.muted, size: NOTE_FONT };
+  const cx = opts.x + key.columnWidth / 2;
+  const textX = opts.x + key.columnWidth + KEY_GAP;
+  // Each line's baseline: KEY_LINE per line before it, KEY_ROW_GAP per entry started before it.
+  const ys: number[] = [];
+  let y = opts.firstBaselineY - KEY_LINE;
+  key.lines.forEach((ln, i) => {
+    y += KEY_LINE + (ln.entry != null && i > 0 ? KEY_ROW_GAP : 0);
+    ys.push(y);
+  });
+  return key.lines.flatMap((ln, i) => {
+    const out: SVGElement[] = [];
+    const e = ln.entry;
+    if (e != null) {
+      // The entry's lines run to the next entry's first line; its sample sits on their middle.
+      let n = 1;
+      while (i + n < key.lines.length && key.lines[i + n]!.entry == null) n++;
+      const sy = ys[i]! + ((n - 1) * KEY_LINE) / 2;
+      const fill = keyFillOf(e);
+      if (fill != null) {
+        out.push(el("rect", {
+          class: "tbl-table-key-swatch", x: cx - KEY_SWATCH / 2, y: sy + KEY_SWATCH_DROP - KEY_SWATCH, width: KEY_SWATCH, height: KEY_SWATCH, fill,
+        }));
+      } else if ("mark" in e) {
+        out.push(drawText(cx, sy, e.mark, { ...o, anchor: "middle", fill: TBL.color.text, cls: "tbl-table-key-mark" }));
+      } else {
+        out.push(drawText(cx, sy, KEY_SAMPLE_TEXT, {
+          ...o, anchor: "middle", fill: TBL.color.text, cls: "tbl-table-key-style", ...(e.style === "italic" ? { italic: true } : {}),
+        }));
+        if (e.style === "underline") {
+          const ly = sy + CELL_UNDERLINE.offset + CELL_UNDERLINE.thickness / 2;
+          const w = opts.measure(KEY_SAMPLE_TEXT, NOTE_FONT, o.weight);
+          out.push(el("line", {
+            class: "tbl-table-key-underline", x1: cx - w / 2, y1: ly, x2: cx + w / 2, y2: ly,
+            stroke: TBL.color.text, "stroke-width": CELL_UNDERLINE.thickness,
+          }));
+        }
+      }
+    }
+    if (ln.text) out.push(drawText(textX, ys[i]!, ln.text, { ...o, cls: "tbl-table-key-text" }));
+    return out;
+  });
+}
+
 // Sign coloring (no dedicated structural token; use brand green/red categorical bases).
 const SIGN_POS = tokens.categorical[3]!.base; // green
 const SIGN_NEG = tokens.categorical[4]!.base; // red
@@ -172,12 +283,13 @@ export function renderTableSvg(
     x: number,
     firstBaselineY: number,
     lineHeight: number,
-    o: { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number },
+    o: { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; italic?: boolean },
   ): SVGElement[] => {
     if (!lines.some(hasMath)) {
       const t = el("text", {
         x, y: firstBaselineY, "text-anchor": o.anchor,
         "font-family": TBL.font, "font-size": o.size, "font-weight": o.weight, fill: o.fill,
+        ...(o.italic ? { "font-style": "italic" } : {}),
       });
       lines.forEach((ln, li) => {
         const ts = el("tspan", { x, dy: li === 0 ? 0 : lineHeight });
@@ -218,6 +330,25 @@ export function renderTableSvg(
     }
     target.appendChild(markerTspan(doc, marker, CELL_MARKER, place));
   };
+  // cell_style_column `underline`: a line under each line of `str` (a `\\` starts a new one, as drawn),
+  // the figure's measured width, not its footnote marker's, as the live span (render-html.ts).
+  // `marker` is the footnote marker that follows `str`: on plain text it continues the text's anchored
+  // chunk (appendFootnoteMarker), so a centred or end-anchored figure sits left of `x` by its share of
+  // the marker's width; after rich text the marker is placed on its own and moves nothing.
+  const underlineText = (
+    str: string, x: number, anchor: "start" | "middle" | "end", baseline: number, weight: number, stroke: string,
+    marker?: string,
+  ): SVGElement[] =>
+    splitBreaks(str).flatMap((seg, si) => {
+      const w = richWidth(seg, BODY_FONT, weight, measure);
+      if (w <= 0) return [];
+      const wm = marker != null && !hasMath(str) && !hasBreak(str) ? measure(marker, CELL_MARKER.size, weight) : 0;
+      const x1 = anchor === "middle" ? x - (w + wm) / 2 : anchor === "end" ? x - w - wm : x;
+      const y = baseline + si * RICH_BODY_LINE + CELL_UNDERLINE.offset + CELL_UNDERLINE.thickness / 2;
+      return [el("line", {
+        class: "tbl-table-cell-underline", x1, y1: y, x2: x1 + w, y2: y, stroke, "stroke-width": CELL_UNDERLINE.thickness,
+      })];
+    });
   // Hairline rule in the lighter border tone, used for the inline flanking rules on banner cells.
   const spannerLine = (x1: number, y1: number, x2: number, y2: number): SVGElement =>
     rule(x1, y1, x2, y2, TBL.color.border);
@@ -293,6 +424,13 @@ export function renderTableSvg(
             }),
           );
         }
+        // header_footnotes: the marker follows the label's last line (the bottom line).
+        const headMarker = leaf ? ownValue(spec?.header_footnotes, leaf.lastValue) : undefined;
+        if (headMarker) {
+          appendHeadingMarker(doc, headerG.lastChild as SVGElement, headMarker, HEADER_MARKER, {
+            drawn: lines[lines.length - 1] ?? "", x: hx, anchor, baseline: leafLabelBottom, weight: 700, size: HEADER_FONT,
+          }, measure);
+        }
         if (leaf?.sublabel != null) {
           headerG.appendChild(
             drawText(hx, sublabelBaseline, leaf.sublabel, {
@@ -332,17 +470,36 @@ export function renderTableSvg(
       }
     }
   }
-  // Stub corner label (stub_header), left-aligned and bottom-aligned with the leaf headers.
-  if (model.stubHeader) {
+  // Stub corner label (stub_header), left-aligned and bottom-aligned with the leaf headers, then
+  // its corner_footnote marker (drawn alone when there is no label).
+  const cornerMarker = spec?.corner_footnote;
+  if (layout.cornerLines) {
+    // Wrapped to a set stub_width (layout.cornerLines): drawn as a wrapped leaf label is, the last
+    // line on the leaf labels' baseline and the marker after it.
+    const lines = layout.cornerLines;
+    for (const el2 of drawLines(lines, PAD_X, leafLabelBottom - (lines.length - 1) * HEADER_LINE_HEIGHT, HEADER_LINE_HEIGHT, {
+      anchor: "start", weight: 700, fill: TBL.color.heading, size: HEADER_FONT,
+    })) headerG.appendChild(el2);
+    if (cornerMarker) {
+      appendHeadingMarker(doc, headerG.lastChild as SVGElement, cornerMarker, HEADER_MARKER, {
+        drawn: lines[lines.length - 1]!, x: PAD_X, anchor: "start", baseline: leafLabelBottom, weight: 700, size: HEADER_FONT,
+      }, measure);
+    }
+  } else if (model.stubHeader || cornerMarker) {
     const cornerLines = breakLineCount(model.stubHeader);
-    headerG.appendChild(
-      drawText(PAD_X, leafLabelBottom - (cornerLines - 1) * HEADER_LINE_HEIGHT, model.stubHeader, {
-        anchor: "start",
-        weight: 700,
-        fill: TBL.color.heading,
-        size: HEADER_FONT,
-      }),
-    );
+    const cornerTop = leafLabelBottom - (cornerLines - 1) * HEADER_LINE_HEIGHT;
+    const corner = drawText(PAD_X, cornerTop, model.stubHeader, {
+      anchor: "start",
+      weight: 700,
+      fill: TBL.color.heading,
+      size: HEADER_FONT,
+    });
+    if (cornerMarker) {
+      appendHeadingMarker(doc, corner, cornerMarker, HEADER_MARKER, {
+        drawn: model.stubHeader, x: PAD_X, anchor: "start", baseline: cornerTop, weight: 700, size: HEADER_FONT,
+      }, measure);
+    }
+    headerG.appendChild(corner);
   }
   // Inter-tier rules are OFF by default; drawn (in the medium border tone) only when
   // header_tier_rules is enabled, at the actual tier boundaries.
@@ -385,8 +542,8 @@ export function renderTableSvg(
       g.appendChild(
         drawText(labelX, labelBaseline, group.label, {
           anchor: "start",
-          weight: 700,
-          fill: TBL.color.heading,
+          weight: GROUP_LABEL.weight,
+          fill: GROUP_LABEL.fill,
           size: BODY_FONT,
         }),
       );
@@ -408,12 +565,25 @@ export function renderTableSvg(
 
     const { row, rect, cellRects } = entry;
     const rg = el("g", { class: "tbl-table-row" });
-    const baseY = rect.y + rect.h / 2 + BODY_FONT / 3;
+    // A row tree's top-level parent sits below a group heading's top gap (live: its cells' padding-top),
+    // so its content centres in the rest of the row. Every other row centres in the whole row.
+    const midY = entry.topGap == null
+      ? rect.y + rect.h / 2
+      : rect.y + (entry.topGap - ROW_PAD_TOP) + (rect.h - (entry.topGap - ROW_PAD_TOP)) / 2;
+    const baseY = midY + BODY_FONT / 3;
+    // Row-tree structure (stub_depth), label and values alike: a top-level parent as a group label,
+    // a nested parent semibold; leaves, memos and every row outside a tree in body text.
+    const topParent = isTreeTopParent(row);
+    const rowWeight = isBoldStyle(row) ? BOLD_WEIGHT
+      : topParent ? GROUP_LABEL.weight : row.tree?.parent ? TREE_NESTED_WEIGHT : BODY_WEIGHT;
+    // row_styles italic, label and values alike (absent otherwise, so unstyled rows draw as before).
+    const italic = isItalicStyle(row) ? { italic: true } : {};
+    const rowFill = topParent ? GROUP_LABEL.fill : TBL.color.text;
     // Whole-row emphasis (emphasis_rows) drives the stub weight — NOT emphasis_column, which stays
     // per-cell and never reaches row.emphasis (see model.ts). This is a deliberate behavior change
     // from the old `row.cells.some(c => c.emphasis)` heuristic, which also bolded the stub for a
     // column-only emphasis with no row-level highlight to match.
-    const stubWeight = row.emphasis ? 700 : 400;
+    const stubWeight = row.emphasis ? 700 : rowWeight;
     const stubX = PAD_X + row.level * INDENT_STEP;
 
     // Highlight rect behind the stub cell, matching the value-cell emph rects, drawn BEFORE the
@@ -433,20 +603,34 @@ export function renderTableSvg(
 
     // Stub label, left-aligned, indented by level. Wrapped onto multiple lines when the layout
     // wrapped it (stub_wrap); otherwise a single line, clipped to the column when capped.
+    // row_footnotes (keyed by the raw label): the marker follows the label's last line.
     const stubLines = entry.stubLines;
+    const rowMarker = ownValue(spec?.row_footnotes, row.stubPath[row.stubPath.length - 1] ?? "");
     if (stubLines && stubLines.length > 1) {
       const blockH = (stubLines.length - 1) * STUB_LINE_HEIGHT;
-      const firstBaseline = rect.y + rect.h / 2 - blockH / 2 + BODY_FONT / 3;
+      const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
       for (const el2 of drawLines(stubLines, stubX, firstBaseline, STUB_LINE_HEIGHT, {
-        anchor: "start", weight: stubWeight, fill: TBL.color.text, size: BODY_FONT,
+        anchor: "start", weight: stubWeight, fill: rowFill, size: BODY_FONT, ...italic,
       })) rg.appendChild(el2);
+      if (rowMarker) {
+        appendHeadingMarker(doc, rg.lastChild as SVGElement, rowMarker, CELL_MARKER, {
+          drawn: stubLines[stubLines.length - 1]!, x: stubX, anchor: "start", weight: stubWeight, size: BODY_FONT,
+          baseline: firstBaseline + blockH,
+        }, measure);
+      }
     } else {
       const st = drawText(stubX, baseY, row.label, {
         anchor: "start",
         weight: stubWeight,
-        fill: TBL.color.text,
+        fill: rowFill,
         size: BODY_FONT,
+        ...italic,
       });
+      if (rowMarker) {
+        appendHeadingMarker(doc, st, rowMarker, CELL_MARKER, {
+          drawn: row.label, x: stubX, anchor: "start", baseline: baseY, weight: stubWeight, size: BODY_FONT,
+        }, measure);
+      }
       if (clipStub) st.setAttribute("clip-path", "url(#tbl-stub-clip)");
       rg.appendChild(st);
     }
@@ -468,59 +652,115 @@ export function renderTableSvg(
           }),
         );
       }
-      const fill =
-        cell.signClass === "pos" ? SIGN_POS : cell.signClass === "neg" ? SIGN_NEG : TBL.color.text;
-      const weight = cell.emphasis ? 700 : 400;
+      // cell_style_column: a fill over any emphasis tint (as live), italic beside row_styles italic.
+      const cellFill = cellFillOf(cell.styles);
+      if (cellFill != null) {
+        cg.appendChild(el("rect", { class: "tbl-table-cell-fill", x: cr.x, y: cr.y, width: cr.w, height: cr.h, fill: cellFill }));
+      }
+      const cellItalic = cell.styles?.includes("italic") ? { italic: true } : italic;
+      const underline = cell.styles?.includes("underline") === true;
+      // On a fill, the sign colour is the darker tier that holds 4.5:1 there (cell-styles.ts).
+      const fill = cellSignOnFill(cell.styles, cell.signClass)
+        ?? (cell.signClass === "pos" ? SIGN_POS : cell.signClass === "neg" ? SIGN_NEG : rowFill);
+      const weight = cell.emphasis ? 700 : rowWeight;
       const cellLines = entry.cellLines?.[i];
       const align = columnAlignOf(spec, model.leaves[i]!.lastValue);
       if (cell.isText) {
         const { x: tx, anchor } = align ? alignedX(cr, align) : { x: cr.x + PAD_X, anchor: "start" as const };
         const drawn: SVGElement[] = [];
+        const lines: SVGElement[] = []; // underlines, drawn after the text
         if (cellLines && cellLines.length > 1) {
           const blockH = (cellLines.length - 1) * STUB_LINE_HEIGHT;
-          const firstBaseline = cr.y + cr.h / 2 - blockH / 2 + BODY_FONT / 3;
+          const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
           drawn.push(...drawLines(cellLines, tx, firstBaseline, STUB_LINE_HEIGHT, {
-            anchor, weight, fill: TBL.color.text, size: BODY_FONT,
+            anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic,
           }));
+          if (underline) {
+            cellLines.forEach((ln, li) => lines.push(...underlineText(
+              ln, tx, anchor, firstBaseline + li * STUB_LINE_HEIGHT, weight, rowFill,
+              li === cellLines.length - 1 ? cell.footnote : undefined,
+            )));
+          }
         } else {
-          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: TBL.color.text, size: BODY_FONT }));
+          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic }));
+          if (underline) lines.push(...underlineText(cell.text, tx, anchor, baseY, weight, rowFill, cell.footnote));
         }
         // The marker follows the cell's last drawn line, as the live <sup> follows its text.
         if (cell.footnote != null) {
           const multi = cellLines != null && cellLines.length > 1;
           const blockH = multi ? (cellLines.length - 1) * STUB_LINE_HEIGHT : 0;
           appendFootnoteMarker(drawn[drawn.length - 1]!, cell.footnote, multi
-            ? { drawn: cellLines[cellLines.length - 1]!, x: tx, anchor, weight, baseline: cr.y + cr.h / 2 + blockH / 2 + BODY_FONT / 3 }
+            ? { drawn: cellLines[cellLines.length - 1]!, x: tx, anchor, weight, baseline: midY + blockH / 2 + BODY_FONT / 3 }
             : { drawn: cell.text, x: tx, anchor, weight, baseline: baseY });
         }
-        for (const d of drawn) cg.appendChild(d);
+        for (const d of [...drawn, ...lines]) cg.appendChild(d);
         rg.appendChild(cg);
         return;
       }
       const num = align ? alignedX(cr, align) : { x: cr.x + cr.w / 2, anchor: "middle" as const };
+      if (cellLines && cellLines.length > 1) {
+        // column_wrap wrapped the figure (it has a space, as `$ 12,345` does): one line a line, as
+        // live, and the marker after the last.
+        const blockH = (cellLines.length - 1) * STUB_LINE_HEIGHT;
+        const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
+        const drawn = drawLines(cellLines, num.x, firstBaseline, STUB_LINE_HEIGHT, {
+          anchor: num.anchor, weight, fill, size: BODY_FONT, ...cellItalic,
+        });
+        if (cell.footnote != null) {
+          appendFootnoteMarker(drawn[drawn.length - 1]!, cell.footnote, {
+            drawn: cellLines[cellLines.length - 1]!, x: num.x, anchor: num.anchor, weight, baseline: midY + blockH / 2 + BODY_FONT / 3,
+          });
+        }
+        for (const d of drawn) cg.appendChild(d);
+        if (underline) {
+          cellLines.forEach((ln, li) => {
+            for (const u of underlineText(ln, num.x, num.anchor, firstBaseline + li * STUB_LINE_HEIGHT, weight, fill,
+              li === cellLines.length - 1 ? cell.footnote : undefined)) cg.appendChild(u);
+          });
+        }
+        rg.appendChild(cg);
+        return;
+      }
       const t = drawText(num.x, baseY, cell.text, {
         anchor: num.anchor,
         weight,
         fill,
         size: BODY_FONT,
+        ...cellItalic,
       });
       if (cell.footnote != null) {
         appendFootnoteMarker(t, cell.footnote, { drawn: cell.text, x: num.x, anchor: num.anchor, weight, baseline: baseY });
       }
       cg.appendChild(t);
+      if (underline) for (const ln of underlineText(cell.text, num.x, num.anchor, baseY, weight, fill, cell.footnote)) cg.appendChild(ln);
       rg.appendChild(cg);
     });
 
+    // A row tree's top-level parent: the group divider above it (over its cells, as the live border
+    // paints over cell backgrounds), except as the first body row.
+    if (entry.topGap != null && !entry.isFirst) rg.appendChild(ruleGroup(0, rect.y, layout.totalWidth, rect.y));
+
     // Row separator: the light gridline between data rows. Suppressed when the next entry is a
-    // group — that group draws its own (medium) divider, so the boundary shows a single rule.
+    // group or a ruled tree top parent — it draws its own (medium) divider, so the boundary shows a
+    // single rule.
     const next = layout.rows[idx + 1];
-    const nextIsGroup = next != null && "group" in next;
+    const nextIsGroup = next != null && ("group" in next || next.topGap != null);
     if (!nextIsGroup) {
       rg.appendChild(ruleRow(0, rect.y + rect.h, layout.totalWidth, rect.y + rect.h));
     }
     bodyG.appendChild(rg);
   });
   svg.appendChild(bodyG);
+
+  // ---- Notes key (above the footnotes; reserved by the layout only when it has entries) ----
+  if (layout.key) {
+    const keyTop = layout.totalHeight - layout.footnotesHeight - layout.key.height;
+    const kg = el("g", { class: "tbl-table-key" });
+    for (const t of renderKeyLinesSvg(doc, layout.key, {
+      x: PAD_X, firstBaselineY: keyTop + FOOTNOTE_TOP_GAP + NOTE_FONT, measure,
+    })) kg.appendChild(t);
+    svg.appendChild(kg);
+  }
 
   // ---- Footnotes (listed below the table body, per spec §8) ----
   if (model.footnotes.length > 0) {

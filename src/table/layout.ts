@@ -6,11 +6,13 @@
 // measureText, and the resulting line arrays are stored on the layout — so the SVG renderer draws
 // exactly the lines this module measured, and the two cannot disagree on line counts (which would
 // otherwise mismatch the reserved height and overlap neighboring rows).
-import type { TableModel, HeaderCell, BodyRow, RowGroup } from "./model";
-import type { TableSpec, ColumnAlign } from "../spec/table-types";
+import type { TableModel, HeaderCell, BodyRow, RowGroup, LeafColumn, Cell } from "./model";
+import { isBoldStyle } from "./model";
+import type { TableSpec, ColumnAlign, KeyEntry } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
-import { richWidth, hasBreak, hasMath, splitBreaks, splitRichWords } from "./richtext";
+import { richWidth, hasBreak, hasMath, splitBreaks, splitRichWords, splitRichAtoms } from "./richtext";
+import { KEY_GAP, keyColumnWidth, keyListHeight } from "./notes-key";
 
 export interface LayoutOptions {
   measureText: (s: string, fontPx: number, weight: number) => number;
@@ -32,11 +34,39 @@ export interface LayoutOptions {
    *  keeps its width). Aligns multi-pane sub-tables to a shared width, and fills a narrow table's
    *  PNG frame. Ignored when ≤ the natural width. */
   fillWidth?: number;
+  /** Exact px width per leaf, keyed by `leafPathKey` (its full header path), replacing the computed
+   *  width after every floor. Multi-pane `pane_column_width` uses it to give a column the widest
+   *  width it has in any pane. */
+  leafWidths?: ReadonlyMap<string, number>;
+  /** Footnote markers after a leaf header's label, by leaf value (`header_footnotes`). */
+  headerMarkers?: Readonly<Record<string, string>>;
+  /** Footnote markers after a row label, by raw row label (`row_footnotes`). */
+  rowMarkers?: Readonly<Record<string, string>>;
+  /** Footnote markers after the corner label (`corner_footnote`). */
+  cornerMarker?: string;
+  /** The notes key entries to list above the footnotes (keyEntriesDrawn), wrapped to the table's
+   *  width. The single-pane PNG passes them; nothing else reserves the key's height. */
+  keyEntries?: KeyEntry[];
+  /** Wrap the corner label (stub_header) to the stub width: a spec `stub_width` sets it, as the
+   *  stub is then not sized to fit the corner. */
+  cornerWrap?: boolean;
+}
+
+/** A leaf's identity across panes: its full header path. Not `leaf.key`, whose `~n` suffix for a
+ *  repeated leaf value depends on which columns a pane holds (P with A/x and B/x keys B/x as
+ *  "x~1"; Q with only B/x keys it "x"). */
+export function leafPathKey(leaf: LeafColumn): string {
+  return JSON.stringify(leaf.path);
 }
 export interface CellRect { x: number; y: number; w: number; h: number; }
 export interface HeaderEntry { cell: HeaderCell; rect: CellRect; tier: number; lines?: string[]; }
 export type RowEntry =
-  | { row: BodyRow; rect: CellRect; cellRects: CellRect[]; stubLines?: string[]; cellLines?: (string[] | undefined)[] }
+  | {
+      row: BodyRow; rect: CellRect; cellRects: CellRect[]; stubLines?: string[]; cellLines?: (string[] | undefined)[];
+      /** A row tree's top-level parent (`stub_depth`): its top padding, as a group heading's, and
+       *  whether it is the first body row (which draws no rule above it). Absent on every other row. */
+      topGap?: number; isFirst?: boolean;
+    }
   | {
       group: RowGroup; rect: CellRect; noteLines: string[]; topGap: number; isFirst: boolean;
       /** Lines of the group label when it has a `\\` break (absent for a one-line label). */
@@ -52,6 +82,12 @@ export interface TableLayout {
   sublabelLines?: number;
   /** The footnote list as drawn, one entry per line (absent when there are no footnotes). */
   footnoteLines?: FootnoteLine[];
+  /** The notes key, between the body and the footnote list, and the height reserved for it (a top
+   *  gap and its lines). Absent without `keyEntries`. */
+  key?: KeyList & { height: number };
+  /** The corner label's lines when `cornerWrap` wraps it onto more lines than its `\\` breaks give
+   *  (absent otherwise, so a corner that fits draws as it always has). */
+  cornerLines?: string[];
   header: HeaderEntry[][];
   rows: RowEntry[];
 }
@@ -67,6 +103,8 @@ const bodyWeight = 400;
 // than the 400 / 700 the export draws. Used only for the word floor, which must hold in both.
 const liveBodyWeight = 500;
 const liveEmphasisWeight = 800;
+// A row tree's nested-parent weight live (styles.ts --tw-semi).
+const liveSemiWeight = 700;
 /** The footnote list's weight, live (`--tw-body`) and in the PNG. */
 export const FOOTNOTE_LIST_WEIGHT = liveBodyWeight;
 const padX = 16;            // total horizontal padding per cell (left + right)
@@ -79,6 +117,9 @@ const spannerGap = 8;
 // add this much to the bottom tier.
 const headerLineHeight = 15;
 const rowHeight = 26;       // one body row's height (HTML td ≈ 13px + 5+5 padding + border)
+// A body cell's top padding (HTML `.tbl-table tbody td` padding 5px). A row tree's top-level parent
+// replaces it with a group heading's top padding, so its row grows by the difference.
+export const ROW_PAD_TOP = 5;
 // Row-group breathing room (HTML: border-top + padding-top 14px above a heading, 4px for the
 // first group; an italic note sits below the label).
 const groupTopGap = 14;
@@ -100,6 +141,10 @@ export const FOOTNOTE_LINE_HEIGHT = 16;
 const FOOTNOTE_LIST_FONT = TBL.size.annotation;
 export const FOOTNOTE_MARKER_SIZE = FOOTNOTE_LIST_FONT / 1.2;
 export const FOOTNOTE_MARKER_RISE = FOOTNOTE_LIST_FONT / 3 + 1;
+/** A body cell's footnote marker size: the live `.tbl-table sup` (0.7em) under the 13 px body, as
+ *  render-svg's CELL_MARKER draws it. The marker follows the value on its line, so it counts in the
+ *  column's auto width. */
+export const CELL_MARKER_SIZE = bodyFontPx * 0.7;
 // Shared with render-svg so drawn text aligns with the heights reserved here.
 export const HEADER_LINE_HEIGHT = headerLineHeight;
 export const SUBLABEL_LINE = sublabelLine;
@@ -114,6 +159,82 @@ const NOTE_WRAP_MAX_LINES = 4;
 /** Soft-wrap without a line cap (wrapSegment's cap makes its last line absorb the overflow). */
 const UNLIMITED_LINES = 99;
 const ELLIPSIS = "\u2026";
+
+/** A heading's footnote marker size: the live `.tbl-table sup` is 0.7em of its cell's type. */
+export const HEADER_MARKER_SIZE = TBL.size.legend * 0.7;
+export const BODY_MARKER_SIZE = 13 * 0.7;
+
+/** Stands for a marker glued to the end of a label while it is wrapped (a private-use character). */
+const MARK = "\uE000";
+
+/** `measure`, counting a trailing MARK as `markW` px. */
+function gluedMeasure(measure: (s: string) => number, markW: number): (s: string) => number {
+  return (s) => (s.endsWith(MARK) ? measure(s.slice(0, -1)) + markW : measure(s));
+}
+
+/** A label's width with a `markW` px marker after its last line (each `\\` segment measured alone). */
+function markedWidth(label: string, markW: number, measure: (s: string) => number): number {
+  if (!hasBreak(label)) return measure(label) + markW;
+  const segs = splitBreaks(label);
+  return Math.max(...segs.map((seg, i) => measure(seg) + (i === segs.length - 1 ? markW : 0)));
+}
+
+/** A label with a `markW` px footnote marker after it, wrapped to `maxWidth` as the browser wraps
+ *  `label<sup>marker</sup>`: the marker is glued to the last word, so that word and the marker move
+ *  to a new line together. Past `maxLines` lines it is clamped with an ellipsis that leaves the
+ *  marker room after it, so the marker always shows. The lines do not include the marker. Used by
+ *  the layout (PNG) and the live table's header fit (mount.ts), so both break a label alike. */
+export function wrapWithMarker(
+  label: string, markW: number, maxWidth: number, maxLines: number, measure: (s: string) => number,
+): string[] {
+  const all = wrapToLines(label + MARK, maxWidth, UNLIMITED_LINES, gluedMeasure(measure, markW))
+    .map((ln) => (ln.endsWith(MARK) ? ln.slice(0, -1) : ln));
+  return all.length > maxLines ? clampWithEllipsis(all, maxLines, maxWidth - markW, measure) : all;
+}
+
+/** The corner label wrapped inside a `stubWidth` column, or undefined when it stays on its lines.
+ *  It wraps only when, drawn from the cell's left padding, the label (and its marker) would run past
+ *  the column's right edge into the next column; one that only reaches into the right padding stays
+ *  as it is. It wraps to the cell's content width with the marker glued to the last word, and a word
+ *  wider than that breaks by characters, as the live corner's `overflow-wrap: anywhere` does. */
+function wrapCorner(
+  label: string, stubWidth: number, marker: string | undefined,
+  measureText: LayoutOptions["measureText"], measure: (s: string) => number,
+): string[] | undefined {
+  if (!label) return undefined;
+  const markW = marker ? measureText(marker, HEADER_MARKER_SIZE, headerWeight) : 0;
+  if (markedWidth(label, markW, measure) <= stubWidth - padX / 2) return undefined;
+  const avail = Math.max(1, stubWidth - padX);
+  const lines = marker
+    ? wrapWithMarker(label, markW, avail, UNLIMITED_LINES, measure)
+    : wrapToLines(label, avail, UNLIMITED_LINES, measure);
+  // Trimmed: a `\\` segment keeps the spaces around the break, which would indent its line.
+  const trimmed = lines.map((l) => l.trim());
+  const broken = trimmed.flatMap((ln, i) => breakLongWord(ln, avail, i === trimmed.length - 1 ? markW : 0, measure));
+  return broken.length > breakLineCount(label) ? broken : undefined;
+}
+
+/** A line wider than `maxWidth` (an over-long word) split by characters into lines that fit, the
+ *  last leaving `tailW` px for a marker. In a line with math only the text outside the math breaks:
+ *  each math region stays whole (splitRichAtoms), since a cut inside one would split a delimiter. */
+function breakLongWord(line: string, maxWidth: number, tailW: number, measure: (s: string) => number): string[] {
+  if (measure(line) + tailW <= maxWidth) return [line];
+  const pieces = (s: string): string[] => (hasMath(s) ? splitRichAtoms(s) : Array.from(s));
+  const out: string[] = [];
+  let cur = "";
+  for (const ch of pieces(line)) {
+    if (cur && measure(cur + ch) > maxWidth) { out.push(cur); cur = ch; } else cur += ch;
+  }
+  if (tailW > 0 && measure(cur) + tailW > maxWidth) {
+    // The marker follows the last piece: keep the longest tail that fits beside it.
+    const cs = pieces(cur);
+    let k = cs.length - 1;
+    while (k > 0 && measure(cs.slice(k - 1).join("")) + tailW <= maxWidth) k--;
+    if (k > 0) { out.push(cs.slice(0, k).join("")); cur = cs.slice(k).join(""); }
+  }
+  out.push(cur);
+  return out;
+}
 
 /** Lines a string draws on when only its hard breaks split it (1 when it has none). */
 export function breakLineCount(s: string): number {
@@ -163,6 +284,32 @@ export function footnoteListLines(
   });
 }
 
+/** One drawn line of the notes key. An entry's first line carries the `entry`, whose sample is drawn
+ *  in the key column; every line's `text` starts after that column. */
+export interface KeyLine { entry?: KeyEntry; text: string }
+/** The notes key as drawn: the key column's width (keyColumnWidth) and the lines. */
+export interface KeyList { columnWidth: number; lines: KeyLine[] }
+
+/** The notes key as drawn, one entry per line. A `\\` in an entry's text starts a new line, and with
+ *  `maxWidth` a line also soft-wraps to the room right of the key column (`measure` measures at the
+ *  list's type, as the footnote list's). */
+export function keyListLines(entries: KeyEntry[], measure: (s: string) => number, maxWidth?: number): KeyList {
+  const columnWidth = keyColumnWidth(entries, measure);
+  const room = maxWidth == null ? undefined : Math.max(1, maxWidth - columnWidth - KEY_GAP);
+  const lines = entries.flatMap((entry) => {
+    const segs = splitBreaks(entry.text).map((s) => (hasBreak(entry.text) ? s.trim() : s));
+    const drawn = room == null ? segs : segs.flatMap((s) => wrapSegment(s, room, UNLIMITED_LINES, measure));
+    return drawn.map((text, i): KeyLine => (i === 0 ? { entry, text } : { text }));
+  });
+  return { columnWidth, lines };
+}
+
+/** A rich string as drawn lines: split at hard breaks (`\\`), each segment trimmed and word-wrapped
+ *  to `maxWidth` px (via `measure`), with no line limit. */
+export function wrapRichLines(s: string, maxWidth: number, measure: (s: string) => number): string[] {
+  return splitBreaks(s).flatMap((seg) => wrapSegment(seg.trim(), maxWidth, UNLIMITED_LINES, measure));
+}
+
 /** Split on hard breaks (`\\`) first — each segment is an independent line that soft-wraps within
  * itself — then greedily word-wrap each segment via `wrapSegment`. Hard breaks are always honored;
  * `maxLines` caps only the soft-wrapping WITHIN a segment. */
@@ -202,19 +349,59 @@ function wrapSegment(s: string, maxWidth: number, maxLines: number, measure: (s:
   return lines.length ? lines.slice(0, maxLines) : [s];
 }
 
-/** Widest unbreakable word among the cells of leaf `i` that soft-wrap — the narrowest the column
- *  can be without a word being split (live, overflow-wrap: break-word) or overflowing (export). */
-function widestWrappingWord(
-  bodyRows: BodyRow[], i: number, wrapsAll: boolean, measure: (s: string, weight: number) => number,
+/** A cell's widest drawn line with its footnote marker, which follows the last line with no break
+ *  before it (as both renderers draw it). */
+function cellRunWidth(
+  cell: Cell, weight: number, measure: (s: string, fontPx: number, weight: number) => number,
+): number {
+  const segs = splitBreaks(cell.text);
+  let widest = richWidth(cell.text, bodyFontPx, weight, measure);
+  if (cell.footnote != null) {
+    const last = richWidth(segs[segs.length - 1]!, bodyFontPx, weight, measure);
+    widest = Math.max(widest, last + measure(cell.footnote, CELL_MARKER_SIZE, weight));
+  }
+  return widest;
+}
+
+/** A measure for figures as td.is-num draws them live: tabular (one advance per digit), which canvas
+ *  measureText cannot do. Each digit is measured as a `0`, in Figtree at least as wide as the tabular
+ *  advance (13 px, weight 500: `00,000` 44.86 px proportional, `19,892` 43.75 px tabular), so the
+ *  width holds the live figures and the proportional ones the PNG draws. */
+function measureTabular(
+  measure: (s: string, fontPx: number, weight: number) => number,
+): (s: string, fontPx: number, weight: number) => number {
+  return (s, fontPx, weight) => measure(s.replace(/[0-9]/g, "0"), fontPx, weight);
+}
+
+/** The narrowest leaf `i` can be under a column_width cap, less padding. A cell that soft-wraps
+ *  (text, or any cell under column_wrap) needs its widest unbreakable word, so no word is split
+ *  (live, overflow-wrap: break-word) or overflows (export); its footnote marker is glued to its last
+ *  word (the live <sup> follows the word with no space, and the layout wraps the two together). A
+ *  number cell never wraps (td.is-num), so it needs its whole drawn run, footnote marker included. */
+function columnFloor(
+  bodyRows: BodyRow[], i: number, wrapsAll: boolean, measure: (s: string, fontPx: number, weight: number) => number,
 ): number {
   let widest = 0;
   for (const row of bodyRows) {
     const cell = row.cells[i];
-    if (!cell || cell.text === "" || !(wrapsAll || cell.isText)) continue;
-    // Measured at the heavier of the two renderings (live CSS vs the export's SVG), so the word fits both.
-    const weight = cell.emphasis ? liveEmphasisWeight : liveBodyWeight;
+    if (!cell || cell.text === "") continue;
+    // Measured at the heavier of the two renderings (live CSS vs the export's SVG), so it fits both.
+    const weight = cell.emphasis ? liveEmphasisWeight : heavyRowWeight(row) ?? liveBodyWeight;
+    if (!(wrapsAll || cell.isText)) {
+      widest = Math.max(widest, cellRunWidth(cell, weight, measureTabular(measure)));
+      continue;
+    }
+    // A number cell under column_wrap draws its figures (and its marker's) tabular live (td.is-num).
+    const m = cell.isText ? measure : measureTabular(measure);
+    let last = "";
     for (const seg of splitBreaks(cell.text)) {
-      for (const w of splitRichWords(seg)) widest = Math.max(widest, measure(w, weight));
+      for (const w of splitRichWords(seg)) {
+        widest = Math.max(widest, richWidth(w, bodyFontPx, weight, m));
+        last = w;
+      }
+    }
+    if (cell.footnote != null) {
+      widest = Math.max(widest, richWidth(last, bodyFontPx, weight, m) + m(cell.footnote, CELL_MARKER_SIZE, weight));
     }
   }
   return widest;
@@ -239,14 +426,38 @@ export function normalizeMaxLines(n: number | undefined): number | undefined {
  * paths so they size columns identically). */
 export function layoutOptionsFromSpec(spec: TableSpec): Partial<LayoutOptions> {
   return {
-    ...(spec.stub_width != null ? { stubWidth: spec.stub_width } : {}),
+    ...(spec.stub_width != null ? { stubWidth: spec.stub_width, cornerWrap: true } : {}),
     ...(spec.column_width != null ? { columnWidth: spec.column_width } : {}),
     ...(spec.column_wrap != null ? { columnWrap: spec.column_wrap } : {}),
     ...(normalizeMaxLines(spec.header_max_lines) != null ? { headerMaxLines: normalizeMaxLines(spec.header_max_lines)! } : {}),
     ...(spec.stub_min_width != null ? { stubMinWidth: spec.stub_min_width } : {}),
     // stub_nowrap wins over stub_wrap, as it does in the live table (render-html) and the SVG clip.
     ...(spec.stub_wrap != null ? { stubWrap: spec.stub_wrap && spec.stub_nowrap !== true } : {}),
+    ...(spec.header_footnotes != null ? { headerMarkers: spec.header_footnotes } : {}),
+    ...(spec.row_footnotes != null ? { rowMarkers: spec.row_footnotes } : {}),
+    ...(spec.corner_footnote ? { cornerMarker: spec.corner_footnote } : {}),
   };
+}
+
+/** A body row's `row_footnotes` markers, keyed by its raw label (the last stub value). */
+function rowMarkerOf(opts: LayoutOptions, row: BodyRow): string | undefined {
+  return ownValue(opts.rowMarkers, row.stubPath[row.stubPath.length - 1] ?? "") || undefined;
+}
+
+/** A row tree's top-level parent (`stub_depth`): drawn as a group heading (bold, heading colour,
+ *  rule and gap above). */
+export function isTreeTopParent(row: BodyRow): boolean {
+  return row.tree?.parent === true && row.tree.depth === 0;
+}
+
+/** The live weight of a row drawn heavier than body text, label and values alike: a `row_styles`
+ *  bold row and a row-tree top parent --tw-bold, a nested parent --tw-semi (styles.ts). It is the
+ *  heavier of the row's two renderings, so its text is measured at it to fit live and in the PNG.
+ *  Undefined for every other row, `emphasis_rows` included, which measures as it always has. */
+function heavyRowWeight(row: BodyRow): number | undefined {
+  if (isBoldStyle(row)) return liveEmphasisWeight;
+  if (row.tree?.parent !== true) return undefined;
+  return row.tree.depth === 0 ? liveEmphasisWeight : liveSemiWeight;
 }
 
 export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout {
@@ -287,23 +498,26 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // When header_max_lines is set, the leaf header label is allowed to WRAP, so it does NOT force
   // the column wide enough for the full label (only the sublabel + body cells do). A per-leaf
   // columnWidth override always wins.
-  const measureBodyText = (s: string, weight: number) => richWidth(s, bodyFontPx, weight, measureText);
   const colW = leaves.map((leaf, i) => {
     const override = colWidthOverride(leaf.lastValue);
     if (override != null) {
       // A cap narrower than a wrapping cell's widest word would split that word mid-way on screen
-      // and run it into the next column in the export, so the cap floors at that word.
-      const word = widestWrappingWord(bodyRows, i, colWrapEnabled(leaf.lastValue), measureBodyText);
+      // and run it into the next column in the export, and one narrower than a number cell's run
+      // would run it into the next column in both, so the cap floors at them.
+      const floor = columnFloor(bodyRows, i, colWrapEnabled(leaf.lastValue), measureText);
       // Rounded up: the browser compares the same width, and a sub-pixel shortfall would wrap it.
-      return word > 0 ? Math.max(override, Math.ceil(word) + padX) : override;
+      return floor > 0 ? Math.max(override, Math.ceil(floor) + padX) : override;
     }
-    let natural = headerMaxLines != null ? 0 : measureHeader(leaf.label);
+    const headMark = ownValue(opts.headerMarkers, leaf.lastValue);
+    let natural = headerMaxLines != null ? 0
+      : headMark ? markedWidth(leaf.label, measureText(headMark, HEADER_MARKER_SIZE, headerWeight), measureHeader)
+      : measureHeader(leaf.label);
     if (leaf.sublabel != null) {
       natural = Math.max(natural, richWidth(leaf.sublabel, headerFontPx, bodyWeight, measureText));
     }
     for (const row of bodyRows) {
       const cell = row.cells[i];
-      if (cell) natural = Math.max(natural, richWidth(cell.text, bodyFontPx, bodyWeight, measureText));
+      if (cell) natural = Math.max(natural, cellRunWidth(cell, heavyRowWeight(row) ?? bodyWeight, measureText));
     }
     return natural + padX;
   });
@@ -330,7 +544,11 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // ---- Stub width = max(group labels, row labels + indent) + padding. ----
   // With stub_nowrap the longest label must fit on one line — same natural-width computation,
   // but the renderers add `white-space:nowrap` so it isn't clipped.
-  let stubNatural = measureHeader(model.stubHeader);
+  // A corner or row-label marker (corner_footnote, row_footnotes) counts in the width, after the
+  // label's last line, so it does not run past the column.
+  let stubNatural = opts.cornerMarker
+    ? markedWidth(model.stubHeader, measureText(opts.cornerMarker, HEADER_MARKER_SIZE, headerWeight), measureHeader)
+    : measureHeader(model.stubHeader);
   for (const b of model.body) {
     if (b.kind === "group") {
       stubNatural = Math.max(
@@ -338,10 +556,12 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
         richWidth(b.group.label, bodyFontPx, headerWeight, measureText) + b.group.level * INDENT_STEP,
       );
     } else {
-      stubNatural = Math.max(
-        stubNatural,
-        richWidth(b.row.label, bodyFontPx, bodyWeight, measureText) + b.row.level * INDENT_STEP,
-      );
+      const weight = heavyRowWeight(b.row) ?? bodyWeight;
+      const rowMark = rowMarkerOf(opts, b.row);
+      const w = rowMark
+        ? markedWidth(b.row.label, measureText(rowMark, BODY_MARKER_SIZE, weight), (s) => richWidth(s, bodyFontPx, weight, measureText))
+        : richWidth(b.row.label, bodyFontPx, weight, measureText);
+      stubNatural = Math.max(stubNatural, w + b.row.level * INDENT_STEP);
     }
   }
   // Widest single (unbreakable) word among row labels — the narrowest the stub can wrap to without
@@ -351,9 +571,15 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     for (const b of model.body) {
       if (b.kind !== "row") continue;
       // Measure words per hard-break segment so the `\\` token itself is never counted as a word.
-      for (const seg of splitBreaks(b.row.label)) {
-        for (const w of seg.split(/\s+/).filter(Boolean)) {
-          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, bodyWeight, measureText) + b.row.level * INDENT_STEP);
+      // A row-label marker is glued to the last word, so that word is measured with it.
+      const rowMark = rowMarkerOf(opts, b.row);
+      const markW = rowMark ? measureText(rowMark, BODY_MARKER_SIZE, heavyRowWeight(b.row) ?? bodyWeight) : 0;
+      const segs = splitBreaks(b.row.label);
+      for (const [si, seg] of segs.entries()) {
+        const words = seg.split(/\s+/).filter(Boolean);
+        for (const [wi, w] of words.entries()) {
+          const glued = si === segs.length - 1 && wi === words.length - 1 ? markW : 0;
+          widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, heavyRowWeight(b.row) ?? bodyWeight, measureText) + glued + b.row.level * INDENT_STEP);
         }
       }
     }
@@ -370,6 +596,14 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       : opts.stubWrap
         ? Math.max(opts.stubMinWidth ?? 0, widestWord + padX)
         : Math.max(naturalStubW, opts.stubMinWidth ?? 0);
+
+  // ---- leafWidths: exact per-key widths, after the floors (pane_column_width's cross-pane match).
+  if (opts.leafWidths) {
+    leaves.forEach((leaf, i) => {
+      const w = opts.leafWidths!.get(leafPathKey(leaf));
+      if (w != null) colW[i] = w;
+    });
+  }
 
   // ---- fillWidth: stretch the table to a shared total by widening the DATA columns only (the stub
   // stays put). Used to align multi-pane sub-tables, which pin the stub to a shared width and then
@@ -400,7 +634,10 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     if (headerMaxLines == null && !hasBreak(leaf.label)) return null;
     const avail = Math.max(1, colW[i]! - padX);
     let lines: string[];
-    if (headerMaxLines != null) {
+    const headMark = ownValue(opts.headerMarkers, leaf.lastValue);
+    if (headerMaxLines != null && headMark) {
+      lines = wrapWithMarker(leaf.label, measureText(headMark, HEADER_MARKER_SIZE, headerWeight), avail, headerMaxLines, measureHeader);
+    } else if (headerMaxLines != null) {
       const all = wrapToLines(leaf.label, avail, UNLIMITED_LINES, measureHeader);
       lines = all.length > headerMaxLines ? clampWithEllipsis(all, headerMaxLines, avail, measureHeader) : all;
     } else {
@@ -438,10 +675,12 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     for (let r = 0; r < cell.rowSpan && tier + r < tiers; r++) covered += tierH[tier + r]!;
     if (need > covered) tierH[tier]! += need - covered;
   }
-  // A `\\` in the corner (stub_header): the corner bottom-aligns with the leaf labels and spans
-  // every tier, so it grows the leaf tier only by what the whole header cannot already hold. Its
-  // first line then sits no higher than a one-tier leaf label's first line.
-  const cornerLines = breakLineCount(model.stubHeader);
+  // A `\\` in the corner (stub_header), or a corner wrapped to its stub_width: the corner
+  // bottom-aligns with the leaf labels and spans every tier, so it grows the leaf tier only by what
+  // the whole header cannot already hold. Its first line then sits no higher than a one-tier leaf
+  // label's first line.
+  const cornerWrapped = opts.cornerWrap ? wrapCorner(model.stubHeader, stubWidth, opts.cornerMarker, measureText, measureHeader) : undefined;
+  const cornerLines = cornerWrapped?.length ?? breakLineCount(model.stubHeader);
   if (cornerLines > 1) {
     const need = tierHeight + sublabelH + (cornerLines - 1) * headerLineHeight;
     const have = tierH.reduce((a, b) => a + b, 0);
@@ -473,7 +712,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   // note); data rows get a stub rect + cellRects. Heights vary per entry. ----
   let y = headerHeight;
   let firstGroupSeen = false;
-  const rows: RowEntry[] = model.body.map((entry) => {
+  const rows: RowEntry[] = model.body.map((entry, entryIdx) => {
     if (entry.kind === "group") {
       const isFirst = !firstGroupSeen;
       firstGroupSeen = true;
@@ -495,12 +734,17 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     // Row height grows to fit the tallest wrapped content: the row label (soft-wrapped when
     // stub_wrap is on, hard-broken on `\\` regardless) and any data cell that wraps — text columns
     // and column_wrap columns soft-wrap to their width; every cell hard-breaks on `\\`.
-    const measureBody = (s: string) => richWidth(s, bodyFontPx, bodyWeight, measureText);
+    // A row drawn heavier than body text measures its label and values at that weight.
+    const rowWeight = heavyRowWeight(entry.row) ?? bodyWeight;
+    const measureRow = (s: string) => richWidth(s, bodyFontPx, rowWeight, measureText);
     let maxLines = 1;
     let stubLines: string[] | undefined;
     if (opts.stubWrap || hasBreak(entry.row.label)) {
       const avail = Math.max(1, stubWidth - padX - entry.row.level * INDENT_STEP);
-      const lines = wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureBody);
+      const rowMark = opts.stubWrap ? rowMarkerOf(opts, entry.row) : undefined;
+      const lines = rowMark
+        ? wrapWithMarker(entry.row.label, measureText(rowMark, BODY_MARKER_SIZE, rowWeight), avail, UNLIMITED_LINES, measureRow)
+        : wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureRow);
       if (lines.length > 1) { stubLines = lines; maxLines = Math.max(maxLines, lines.length); }
     }
     let cellLines: (string[] | undefined)[] | undefined;
@@ -508,28 +752,44 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       if (cell.text === "") return;
       const softWrap = cell.isText || colWrapEnabled(leaves[i]!.lastValue);
       if (!softWrap && !hasBreak(cell.text)) return;
-      const lines = wrapToLines(cell.text, Math.max(1, colW[i]! - padX), softWrap ? 99 : 1, measureBody);
+      const avail = Math.max(1, colW[i]! - padX);
+      // A soft-wrapping cell's footnote marker moves to a new line with its last word, as live.
+      const lines = softWrap && cell.footnote != null
+        ? wrapWithMarker(cell.text, measureText(cell.footnote, CELL_MARKER_SIZE, rowWeight), avail, UNLIMITED_LINES, measureRow)
+        : wrapToLines(cell.text, avail, softWrap ? 99 : 1, measureRow);
       if (lines.length > 1) {
         if (!cellLines) cellLines = leaves.map(() => undefined);
         cellLines[i] = lines;
         maxLines = Math.max(maxLines, lines.length);
       }
     });
-    const h = maxLines > 1 ? maxLines * STUB_LINE_HEIGHT + (rowHeight - STUB_LINE_HEIGHT) : rowHeight;
+    // A row tree's top-level parent takes a group heading's top padding (the first group's when it
+    // is the first body row) in place of the row's own, so it is that much taller.
+    const topParent = isTreeTopParent(entry.row);
+    const isFirst = entryIdx === 0;
+    const topGap = isFirst ? groupFirstTopGap : groupTopGap;
+    const contentH = maxLines > 1 ? maxLines * STUB_LINE_HEIGHT + (rowHeight - STUB_LINE_HEIGHT) : rowHeight;
+    const h = topParent ? contentH + topGap - ROW_PAD_TOP : contentH;
     const rowRect: CellRect = { x: 0, y, w: stubWidth, h };
     const cellRects: CellRect[] = leaves.map((_, i) => ({ x: colX[i]!, y, w: colW[i]!, h }));
     y += h;
     const rowEntry: Extract<RowEntry, { row: BodyRow }> = { row: entry.row, rect: rowRect, cellRects };
     if (stubLines) rowEntry.stubLines = stubLines;
     if (cellLines) rowEntry.cellLines = cellLines;
+    if (topParent) { rowEntry.topGap = topGap; rowEntry.isFirst = isFirst; }
     return rowEntry;
   });
 
   // Footnote list height: a top gap plus one line per drawn footnote line (0 if there are none).
   const footnoteLines = model.footnotes.length > 0 ? footnoteListLines(model.footnotes) : undefined;
   const footnotesHeight = footnoteLines ? FOOTNOTE_TOP_GAP + footnoteLines.length * FOOTNOTE_LINE_HEIGHT : 0;
+  // The notes key, wrapped to the table less the list's inset on either side (render-svg PAD_X).
+  const keyList = opts.keyEntries?.length
+    ? keyListLines(opts.keyEntries, (s) => richWidth(s, noteFontPx, FOOTNOTE_LIST_WEIGHT, measureText), totalWidth - NOTE_WRAP_PAD)
+    : undefined;
+  const key = keyList ? { ...keyList, height: FOOTNOTE_TOP_GAP + keyListHeight(keyList.lines) } : undefined;
 
-  const totalHeight = y + footnotesHeight;
+  const totalHeight = y + (key?.height ?? 0) + footnotesHeight;
 
   return {
     totalWidth, totalHeight,
@@ -539,6 +799,8 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     footnotesHeight,
     ...(maxSublabelLines > 1 ? { sublabelLines: maxSublabelLines } : {}),
     ...(footnoteLines ? { footnoteLines } : {}),
+    ...(key ? { key } : {}),
+    ...(cornerWrapped ? { cornerLines: cornerWrapped } : {}),
     header, rows,
   };
 }

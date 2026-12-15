@@ -3,9 +3,13 @@
 // it directly rather than back through the entry point.
 import type { ChartSpec } from "../spec/types";
 import { ownValue } from "../spec/own-key";
-import type { MarkLayers } from "./marks/index";
+import type { MarkLayers, PreparedRow } from "./marks/index";
+import { drawsEndLabels } from "./marks/line";
+import { resolveColor } from "./palette";
+import { categoryText } from "../spec/section-key";
 import { markerSymbolForSeries } from "./theme";
 import { buildAnnotationLegendItems } from "./annotation-legend";
+import { categoryLegendKey } from "./category-legend";
 import { type SeriesHatch } from "./hatch";
 import { groupKey, resolveSeriesGroups } from "../spec/series-groups";
 
@@ -21,6 +25,9 @@ export interface LegendItem {
    *  filled colored marker (the `markerSymbol`, default circle); "chip" — a filled rounded-square
    *  color key (point charts' color-only legend, where a point shape would be ambiguous). */
   markerShape: "line" | "rect" | "dot" | "point" | "chip";
+  /** A `line` swatch drawn upright: the row keys an `annotations.xAxis` marker (a vertical rule).
+   *  Present only when true. */
+  vertical?: boolean;
   /** Line charts with point markers, or point charts with redundant color+shape encoding: the
    *  d3 symbol name for this series (shown on the swatch so series can be told apart by shape,
    *  not just color). */
@@ -46,6 +53,10 @@ export interface LegendItem {
    *  from the series dimension because an element can only carry one `data-series` — a keyed
    *  `shading` fill needs to dim with its line AND light up with its annotation row. */
   annotation?: boolean;
+  /** A `category_legend` row: an `annotation` row (its key, `category:<name>`, sits on
+   *  `data-annotation`) whose key the bars of its category carry. Unlike a band or a rule it names
+   *  only some of the bars, so selecting it dims the others even when every row is selected. */
+  category?: boolean;
   /** True for appended pseudo-series rows (e.g. the diverging Total) that are interactive
    *  but should sort AFTER the real series in the right-legend column. */
   isExtra?: boolean;
@@ -264,9 +275,18 @@ export function buildLegendItems(
   /** The pane's value-axis formatter (`PaneResult.formatValue`), used only for a `{value}` token in
    *  a keyed annotation label. Omitted → the token falls back to a bare number. */
   formatValue?: (v: number) => string,
+  /** The rows the chart draws (every pane's, on a figure), in drawn order. Read only for
+   *  `category_legend`, whose rows key the categories drawn. Omitted → no category rows. */
+  drawnRows?: readonly PreparedRow[],
 ): LegendItem[] | null {
   if (spec.legend === false) return null;
-  const baseItems = legendShowsSeriesRows(spec, seriesNames, layers) ? collapseGroups(spec, seriesNames, keyRows) : null;
+  let baseItems = legendShowsSeriesRows(spec, seriesNames, layers) ? collapseGroups(spec, seriesNames, keyRows) : null;
+  // `end_labels` names each ungrouped line at its end, which is its key, so only the `series_groups`
+  // rows (whose members it does not name) stay.
+  if (baseItems && drawsEndLabels(spec)) {
+    const groupRows = baseItems.filter((r) => r.members);
+    baseItems = groupRows.length ? groupRows : null;
+  }
 
   // Append legendExtras (e.g. diverging stacked Total row) after the series rows.
   let legendItems: LegendItem[] | null = baseItems;
@@ -288,6 +308,11 @@ export function buildLegendItems(
     // the Total marker is never silently dropped.
     legendItems = legendItems ? [...legendItems, ...extras] : extras;
   }
+  // `category_legend`: a row per `category_colors` colour the chart paints, after the series rows.
+  const categoryRows = buildCategoryLegendItems(spec, seriesNames, drawnRows ?? []);
+  if (categoryRows.length) {
+    legendItems = legendItems ? [...legendItems, ...categoryRows] : categoryRows;
+  }
   // Annotation-derived rows (bands / shading / reference lines opted in with `legend: true`) come
   // last, on EVERY chart-type path — a suppressed series list leaves `baseItems` null rather than
   // returning, because assemble-plot suppresses a keyed entry's in-frame label by asking the SPEC,
@@ -301,6 +326,39 @@ export function buildLegendItems(
     legendItems = legendItems ? [...legendItems, ...annotationRows] : annotationRows;
   }
   return legendItems;
+}
+
+/** Whether a waterfall row paints a bar with height: not a `skip` step, and not a delta or branch
+ *  with a blank value (drawn as a zero-height bar). A blank `total` draws the running total. */
+function waterfallDrawsBar(r: PreparedRow): boolean {
+  const kind = (r._kind ?? "").trim();
+  if (kind === "skip") return false;
+  return kind === "total" || Number.isFinite(r._y);
+}
+
+/** `category_legend: true`: one chip per `category_colors` entry whose category the chart draws a
+ *  bar for, in drawn (category) order, labelled with the category and filled with its colour. Live,
+ *  it hovers and pins the bars of its category (see `category`; the bar builders tag them through
+ *  category-legend.ts). Only where `category_colors` paints: a single-series `bar` and a `waterfall` (a grouped
+ *  bar ignores it). A bar with no value, a waterfall `skip` step and a waterfall step with a blank
+ *  delta draw no bar (or one of no height), so they key nothing. A sectioned axis keys each category name once, as the bars colour it in every section. */
+function buildCategoryLegendItems(spec: ChartSpec, seriesNames: string[], drawnRows: readonly PreparedRow[]): LegendItem[] {
+  if (spec.category_legend !== true || !spec.category_colors) return [];
+  const waterfall = spec.chartType === "waterfall";
+  if (!waterfall && !(spec.chartType === "bar" && seriesNames.length <= 1)) return [];
+  const seen = new Set<string>();
+  const rows: LegendItem[] = [];
+  for (const r of drawnRows) {
+    if (r._xc == null) continue;
+    if (waterfall ? !waterfallDrawsBar(r) : !Number.isFinite(r._y)) continue;
+    const cat = categoryText(r._xc);
+    if (seen.has(cat)) continue;
+    const color = resolveColor(ownValue(spec.category_colors, cat));
+    if (color == null) continue;
+    seen.add(cat);
+    rows.push({ series: categoryLegendKey(cat), label: cat, color, dashed: false, markerShape: "rect", annotation: true, category: true });
+  }
+  return rows;
 }
 
 /** Build the SHAPE legend rows for a point chart with DUAL encoding (shape ≠ color). Returns

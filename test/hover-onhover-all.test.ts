@@ -236,6 +236,21 @@ describe("CONFIG-SPEC Events: onHover fires on every chart type that hovers, wit
     expect(m.last()).toEqual({ kind: "treemap", path: ["Rent"], value: 5 });
   });
 
+  it("statemap: the state's abbreviation and value (null with no data); focus reports too; leave sends null", () => {
+    const m = withHover(
+      spec({ chartType: "statemap", data: "d.csv" }),
+      [{ state: "California", value: "12" }, { state: "Texas", value: "" }] as unknown as TidyRow[],
+    );
+    const ca = m.svgs[0]!.querySelector<SVGGElement>('g[data-state="CA"]')!;
+    ca.dispatchEvent(new PointerEvent("pointerenter", { clientX: 10, clientY: 10, bubbles: true }));
+    expect(m.last()).toEqual({ kind: "statemap", state: "CA", value: 12 });
+    ca.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
+    expect(m.last()).toBeNull();
+    m.svgs[0]!.querySelector<SVGGElement>('g[data-state="TX"]')!.focus();
+    expect(m.last()).toEqual({ kind: "statemap", state: "TX", value: null });
+    expect(m.events).toEqual(m.seen);
+  });
+
   it("tbl-hover dispatches with no onHover callback passed", () => {
     const events: Array<HoverCtx | null> = [];
     const m = mountHover(TEMPORAL, temporalRows(), false);

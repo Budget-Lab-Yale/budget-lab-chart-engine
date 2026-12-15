@@ -45,6 +45,9 @@ export interface HighlightPillsOptions {
    *  category's net dot (below the dot, flipping above when space is tight). Absent/false → the
    *  Total selection draws nothing (it has no rect to pin to). */
   hasNetDots?: boolean;
+  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, so the Total
+   *  pill reads the drawn stack's net. Absent: `rows`. */
+  totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
 }
 
 export interface HighlightPillsHandle {
@@ -80,12 +83,18 @@ export function attachHighlightPills(
   const { W, H, ml, mr, mt, mb } = readFrame(svgEl);
   const plotH = H - mt - mb;
 
-  const valByCat = new Map<string, Map<string, number>>();
-  for (const r of opts.rows) {
-    if (!r._xc || r._y == null || !Number.isFinite(r._y)) continue;
-    if (!valByCat.has(r._xc)) valByCat.set(r._xc, new Map());
-    valByCat.get(r._xc)!.set(r.series, r._y);
-  }
+  const valuesByCategory = (rows: HighlightPillsOptions["rows"]): Map<string, Map<string, number>> => {
+    const out = new Map<string, Map<string, number>>();
+    for (const r of rows) {
+      if (!r._xc || r._y == null || !Number.isFinite(r._y)) continue;
+      if (!out.has(r._xc)) out.set(r._xc, new Map());
+      out.get(r._xc)!.set(r.series, r._y);
+    }
+    return out;
+  };
+  const valByCat = valuesByCategory(opts.rows);
+  // The Total pill's net: the drawn stack's (see `totalRows`).
+  const netValByCat = opts.totalRows ? valuesByCategory(opts.totalRows) : valByCat;
   const colorFor = (s: string): string => opts.colors?.get(s) || COORD_LABEL_DARK;
   // Value pills color-match the bar's ACTUAL rendered fill (category_colors/bar_color/mono/dim),
   // falling back to the series' legend color; dot-plot pills have no rect and stay series-keyed.
@@ -223,7 +232,7 @@ export function attachHighlightPills(
         const midX = ml + (W - ml - mr) / 2;
         for (const [category, rects] of rectsByCat) {
           if (category === suppressedCat || !rects.length) continue;
-          const vals = valByCat.get(category);
+          const vals = netValByCat.get(category);
           if (!vals) continue;
           let net = 0;
           let any = false;

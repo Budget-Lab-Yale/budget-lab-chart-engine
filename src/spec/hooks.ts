@@ -32,8 +32,9 @@ import type { ValueAffixes } from "./types";
  *  - `crosshair`: a line or area on a temporal, quarterly or numeric x (`attachCrosshair`);
  *  - `histogram`: one histogram bin (`attachHistogramHover`);
  *  - `point`: one scatter marker (`attachPointHover`);
- *  - `treemap`: one treemap tile (`attachTreemapHover`). */
-export type HoverKind = "band" | "catline" | "crosshair" | "histogram" | "point" | "treemap";
+ *  - `treemap`: one treemap tile (`attachTreemapHover`);
+ *  - `statemap`: one state on a map (`attachStatemapHover`). */
+export type HoverKind = "band" | "catline" | "crosshair" | "histogram" | "point" | "treemap" | "statemap";
 
 /** `onHover` on a band chart: the hovered category and its per-series values, the SAME ones the
  *  card is built from (crosshair/card.ts `resolveCategorySeriesValues`). `category` and `section`
@@ -98,6 +99,14 @@ export interface TreemapHoverCtx {
   value: number;
 }
 
+/** `onHover` on a state map: the state's abbreviation, and its value (null for a state drawn with no
+ *  data). */
+export interface StatemapHoverCtx {
+  kind: "statemap";
+  state: string;
+  value: number | null;
+}
+
 /** MountOptions.onHover's payload and the `tbl-hover` event's detail: one member per `HoverKind`. */
 export type HoverCtx =
   | BandHoverCtx
@@ -105,7 +114,8 @@ export type HoverCtx =
   | CrosshairHoverCtx
   | HistogramHoverCtx
   | PointHoverCtx
-  | TreemapHoverCtx;
+  | TreemapHoverCtx
+  | StatemapHoverCtx;
 
 /** Screen-only (see module note above) — a static PNG has no hover state to be identical to.
  *  The hovered item's per-series values, plus the engine's own rendered card markup so a hook can

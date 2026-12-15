@@ -3,17 +3,21 @@
 // rendering engine. Interactivity (sort, hover, sticky) is wired in Task 11.
 import type { TableSpec } from "../spec/table-types.js";
 import type { TidyRow } from "../data/index.js";
-import type { TableModel } from "./model.js";
-import { buildTableModel } from "./model.js";
-import { layoutTable, layoutOptionsFromSpec } from "./layout.js";
-import { renderTableHtml, bodyRowOf, fillFootnoteListHtml } from "./render-html.js";
+import type { TableModel, TreeNode } from "./model.js";
+import type { TableLayout } from "./layout.js";
+import { buildTableModel, footnoteEntries } from "./model.js";
+import { layoutTable, layoutOptionsFromSpec, normalizeMaxLines } from "./layout.js";
+import { renderTableHtml, bodyRowOf, fillFootnoteListHtml, linkFootnoteMarkers, captionTable, noteId, fitMarkedHeaders } from "./render-html.js";
 import { splitPanes, layoutPanes } from "./panes.js";
+import { fillNotesKeyHtml } from "./render-html.js";
+import { keyEntriesDrawn, modelCells } from "./notes-key.js";
 import { buildFigureHeader } from "../engine/live/title-select.js";
 import { renderSourceLine, type ScreenChrome } from "../engine/source-line.js";
 import { rowsToCsv } from "../data/csv-browser.js";
 import { exportTablePng } from "../embed/export-table-png.js";
 import { makeMeasureText } from "./measure.js";
-import { noteBreakLines } from "./richtext.js";
+import { noteBreakLines, appendRichHtml } from "./richtext.js";
+import { notify } from "../engine/live/lifecycle.js";
 
 // Tray-with-down-arrow glyph — same as in render-live.ts, inlined to avoid a cross-module
 // private-symbol dependency.
@@ -35,6 +39,68 @@ export interface MountTableOptions {
    *  Live-only. `downloads: false` drops the Data and Image buttons; a `collapsible.control:
    *  "footer"` Collapse-all button stays in the footer. */
   screenChrome?: ScreenChrome;
+  /** Called after every draw of the mounted table, with a bubbling `tbl-render` CustomEvent of the
+   *  same detail from the card. See TableRenderCtx. Live only. */
+  onRender?: (ctx: TableRenderCtx) => void;
+  /** The title's heading element, `h2` to `h6` (default `h3`). Pane titles of a multi-pane table
+   *  become headings one level below (capped at `h6`); without it they stay `<div>`s. */
+  headingLevel?: 2 | 3 | 4 | 5 | 6;
+}
+
+/** `MountTableOptions.onRender`'s context and the `tbl-render` event's detail. */
+export interface TableRenderCtx {
+  /** Every `<table>` on screen, one per pane, in draw order. */
+  table: HTMLTableElement[];
+  /** What drew: the mount (one microtask after mountTable returns), a resize of the card, the
+   *  webfont loading, a sort click, or a collapse/expand click. */
+  phase: "mount" | "resize" | "fonts" | "sort" | "collapse";
+  /** True when the draw replaced the `<table>` elements with new ones, so anything a host added to
+   *  the old ones is gone; false when it kept them (an unchanged layout, a sort or a collapse, which
+   *  move or hide rows in place). */
+  rebuilt: boolean;
+}
+
+/** Counter behind notePrefix. */
+let mountSeq = 0;
+
+/** A prefix for one mount's footnote ids, unique among the ids already in `doc`. */
+function notePrefix(doc: Document): string {
+  let prefix: string;
+  do prefix = `tbl-${++mountSeq}`; while (doc.querySelector(`[id^="${prefix}-"]`));
+  return prefix;
+}
+
+const HEADING_LEVELS = [2, 3, 4, 5, 6];
+
+/** Re-tag `el` as `tag`, keeping its class and children. */
+function retag(el: Element, tag: string): HTMLElement {
+  const h = el.ownerDocument.createElement(tag);
+  h.className = el.className;
+  h.append(...Array.from(el.childNodes));
+  el.replaceWith(h);
+  return h;
+}
+
+/** The live card's logo: hidden by either `screenChrome.logo: false` or the spec's `chrome.logo:
+ *  false`. The PNG export keeps it either way. */
+function showLogo(opts: MountTableOptions): boolean {
+  return opts.screenChrome?.logo !== false && opts.spec.chrome?.logo !== false;
+}
+
+/** The corner wraps live (styles.ts `th.tbl-table-stub-header.is-wrap`) exactly when the layout
+ *  wrapped it for the PNG (`cornerLines`: a set stub_width the label would run past). */
+function wrapCornerLive(table: HTMLTableElement, layout: TableLayout): void {
+  if (layout.cornerLines) table.querySelector("thead th.tbl-table-stub-header")?.classList.add("is-wrap");
+}
+
+/** Apply `headingLevel` to a card's title; returns the pane-title tag (`div` when unset). Throws on
+ *  a level outside 2 to 6. */
+function applyHeadingLevel(card: HTMLElement, level: number | undefined): string {
+  if (level == null) return "div";
+  if (!HEADING_LEVELS.includes(level)) throw new Error(`mountTable: headingLevel must be 2, 3, 4, 5 or 6 (got ${String(level)})`);
+  const title = card.querySelector(".figure-title");
+  if (title) retag(title, `h${level}`);
+  return `h${Math.min(level + 1, 6)}`;
 }
 
 /** The notes + source line below a table card, with its download row, less any part
@@ -147,9 +213,67 @@ function buildTableDownloadActions(
 interface SortState { key: string | null; dir: "asc" | "desc" | null }
 
 /**
- * Wire live interactivity onto a freshly rendered table: sortable columns (within row groups),
- * column hover, and sticky classes. Called once per render — a rebuild in mountTable replaces the
- * table DOM, so this re-runs against the new elements each time. Listeners are tied to the live
+ * Sort a row tree (`stub_depth`), rows given in data order. The top-level rows and each parent's
+ * children sort by `valueOf`, each row moving with its whole subtree, so a group never splits or
+ * mixes with another. A sibling set sorts only when every member has a number (a blank, text,
+ * figure_marks or heading cell has none); otherwise it keeps
+ * data order (the rows under it still sort). Ties keep data order.
+ *
+ * A memo travels with the nearest non-memo row above it at its depth that no shallower non-memo
+ * row has closed (the total it sits beside; a memo closes nothing, as in treeNodes) and stays
+ * directly after that row's subtree. A memo with no
+ * such row (one above the first top-level row, or deeper than the row above it) keeps its slot
+ * among the rows under the same parent.
+ */
+function treeSortOrder<T>(
+  rows: Array<{ item: T; node: TreeNode }>,
+  valueOf: (item: T) => number | null,
+  dir: 1 | -1,
+): T[] {
+  interface Slot { item: T; i: number; value: number | null; fixed: boolean; children: Slot[]; memos: T[] }
+  const top: Slot[] = [];
+  // The open rows, shallowest first: depths strictly increase, so each depth has at most one.
+  const chain: Array<{ depth: number; slot: Slot }> = [];
+  const under = (depth: number): Slot[] => {
+    let host: Slot | undefined;
+    for (const c of chain) if (c.depth < depth) host = c.slot;
+    return host ? host.children : top;
+  };
+  rows.forEach(({ item, node }, i) => {
+    if (node.memo) {
+      const owner = chain.find((c) => c.depth === node.depth);
+      if (owner) owner.slot.memos.push(item);
+      else under(node.depth).push({ item, i, value: null, fixed: true, children: [], memos: [] });
+      return;
+    }
+    while (chain.length > 0 && chain[chain.length - 1]!.depth >= node.depth) chain.pop();
+    const slot: Slot = { item, i, value: valueOf(item), fixed: false, children: [], memos: [] };
+    under(node.depth).push(slot);
+    chain.push({ depth: node.depth, slot });
+  });
+
+  const out: T[] = [];
+  const emit = (set: Slot[]): void => {
+    const movable = set.filter((s) => !s.fixed);
+    const sorted = movable.every((s) => s.value != null)
+      ? [...movable].sort((a, b) => (a.value === b.value ? a.i - b.i : (a.value! - b.value!) * dir))
+      : movable;
+    let k = 0;
+    for (const s of set) {
+      const at = s.fixed ? s : sorted[k++]!;
+      out.push(at.item);
+      emit(at.children);
+      out.push(...at.memos);
+    }
+  };
+  emit(top);
+  return out;
+}
+
+/**
+ * Wire live interactivity onto a freshly rendered table: sortable columns (within row groups,
+ * or by subtree on a row tree), column hover, and sticky classes. Called once per render — a
+ * rebuild in mountTable replaces the table DOM, so this re-runs against the new elements each time. Listeners are tied to the live
  * elements, so none leak across re-renders. `sort` is OWNED BY THE CALLER's mount closure (like
  * the collapse set): it is read back and re-applied here, so the sort survives a rebuild.
  */
@@ -159,6 +283,7 @@ function attachTableInteractivity(
   spec: TableSpec,
   sort: SortState,
   onReorder?: () => void,
+  onSort?: () => void,
 ): void {
   // ---- Sticky classes ----
   // The first column (row labels) pins during horizontal scroll when opted in.
@@ -230,6 +355,13 @@ function attachTableInteractivity(
     return bodyRowOf(rowEl)?.cells[leafIdx]?.value ?? null;
   }
 
+  // A row tree (stub_depth) sorts by its structure, read from the model rows in data order. Every
+  // body <tr> of a tree table is a tree row (it draws no group rows); any other table sorts in runs.
+  const treeRows = originalOrder.map((el) => ({ item: el, node: bodyRowOf(el)?.tree }));
+  const tree = treeRows.length > 0 && treeRows.every((r) => r.node != null)
+    ? (treeRows as Array<{ item: HTMLElement; node: TreeNode }>)
+    : undefined;
+
   function applySort(): void {
     if (sort.key == null || sort.dir == null) {
       // Restore original order.
@@ -243,6 +375,11 @@ function attachTableInteractivity(
     const leafIdx = leafIndex.get(sort.key);
     if (leafIdx == null) return;
     const dir = sort.dir === "asc" ? 1 : -1;
+    if (tree) {
+      tbody.replaceChildren(...treeSortOrder(tree, (el) => valueFor(el, leafIdx), dir));
+      onReorder?.();
+      return;
+    }
 
     // Partition tbody children into runs of data rows separated by group rows (boundaries).
     // Sort each run stably in place, leaving group rows fixed.
@@ -318,6 +455,7 @@ function attachTableInteractivity(
       }
       reflectHeaders();
       applySort();
+      onSort?.();
     });
   }
 
@@ -346,6 +484,7 @@ function attachCollapsible(
   table: HTMLTableElement,
   collapsed: Set<string>,
   onStateChange?: () => void,
+  onToggle?: () => void,
 ): () => void {
   const groupTrs = Array.from(
     table.querySelectorAll("tbody tr.tbl-table-group[data-group-key]"),
@@ -389,6 +528,7 @@ function attachCollapsible(
       if (collapsed.has(key)) collapsed.delete(key);
       else collapsed.add(key);
       applyVisibility();
+      onToggle?.();
     });
   }
 
@@ -406,6 +546,7 @@ function buildCollapseAllButton(
   doc: Document,
   panes: Array<{ collapsed: Set<string>; keys: () => string[] }>,
   refresh: () => void,
+  onToggle?: () => void,
 ): { el: HTMLButtonElement; sync: () => void } {
   const btn = doc.createElement("button");
   btn.type = "button";
@@ -430,6 +571,7 @@ function buildCollapseAllButton(
     }
     refresh();
     sync();
+    onToggle?.();
   });
 
   sync();
@@ -450,6 +592,12 @@ function floorsColumns(spec: TableSpec, rows: TidyRow[]): boolean {
   // mask another pane's text cell at the same coordinate.
   return splitPanes(spec, rows).some((p) =>
     buildTableModel(spec, p.rows).body.some((b) => b.kind === "row" && b.row.cells.some((c) => c.isText)));
+}
+
+/** True when the table has a header marker under a line cap, which the mount lays out itself
+ *  (fitMarkedHeaders) at each draw, resize and font load. */
+function fitsHeaders(spec: TableSpec): boolean {
+  return spec.header_footnotes != null && normalizeMaxLines(spec.header_max_lines) != null;
 }
 
 /** Run `redraw` once the document's fonts have loaded, if they have not already. */
@@ -491,6 +639,102 @@ function watchFit(doc: Document, card: HTMLElement, scrolls: HTMLElement[], spec
   return () => ro.disconnect();
 }
 
+/** The gap between a cell and its hover card, and the card's least distance from the viewport edge. */
+const CELL_TIP_GAP = 6;
+
+/**
+ * `cell_hover_column` on touch and keyboard, where the native `title` does not show: a tap on a cell
+ * with hover text, or keyboard focus on it, opens a card holding the text below the cell (above it
+ * when there is no room), in the chart hover card's look. One card per mount, one cell at a time: a
+ * tap elsewhere, Escape, or focus leaving the cell closes it. A mouse press does not open it (the
+ * mouse has the `title`). The card is `aria-hidden`: the cell's `aria-label` already reads the text.
+ * It is appended to the body, as the chart's card is, because the figure card's
+ * `container-type` would make it the containing block of a fixed-position child. Live only.
+ */
+function attachCellTips(card: HTMLElement, doc: Document): { hide: () => void; dispose: () => void } {
+  const win = doc.defaultView;
+  let tip: HTMLElement | undefined;
+  let open: HTMLElement | null = null;
+  let pointer = ""; // the pointerType of the last press; cleared by a key press
+  const cellOf = (t: EventTarget | null): HTMLElement | null => {
+    const cell = (t as Element | null)?.closest?.<HTMLElement>("td[title][tabindex]") ?? null;
+    return cell && card.contains(cell) ? cell : null;
+  };
+  const place = (): void => {
+    if (!tip || !open) return;
+    const r = open.getBoundingClientRect();
+    const vw = doc.documentElement.clientWidth || win?.innerWidth || 0;
+    const vh = doc.documentElement.clientHeight || win?.innerHeight || 0;
+    const w = tip.offsetWidth;
+    const h = tip.offsetHeight;
+    let top = r.bottom + CELL_TIP_GAP;
+    if (vh > 0 && top + h > vh && r.top - CELL_TIP_GAP - h >= 0) top = r.top - CELL_TIP_GAP - h;
+    const left = vw > 0 ? Math.max(CELL_TIP_GAP, Math.min(r.left, vw - w - CELL_TIP_GAP)) : r.left;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  };
+  const show = (cell: HTMLElement): void => {
+    const text = cell.getAttribute("title");
+    if (!text) return;
+    if (!tip) {
+      tip = doc.createElement("div");
+      tip.className = "tbl-tooltip tbl-table-cell-tip";
+      tip.setAttribute("aria-hidden", "true");
+    }
+    if (!tip.isConnected) doc.body.appendChild(tip);
+    tip.textContent = text;
+    tip.hidden = false;
+    open = cell;
+    place();
+  };
+  const hide = (): void => {
+    open = null;
+    if (tip) tip.hidden = true;
+  };
+  const onPointerDown = (e: Event): void => {
+    pointer = (e as PointerEvent).pointerType ?? "";
+    if (open && !open.contains(e.target as Node)) hide();
+  };
+  const onKeyDown = (e: Event): void => {
+    pointer = "";
+    if ((e as KeyboardEvent).key === "Escape" && open) hide();
+  };
+  const onFocusIn = (e: Event): void => {
+    const cell = cellOf(e.target);
+    if (cell && pointer !== "mouse") show(cell);
+  };
+  const onFocusOut = (e: Event): void => {
+    if (open && e.target === open) hide();
+  };
+  // A tap that does not focus the cell (some touch browsers) still opens it.
+  const onClick = (e: Event): void => {
+    const cell = cellOf(e.target);
+    if (cell && pointer !== "mouse" && pointer !== "") show(cell);
+  };
+  const onMove = (): void => place();
+  doc.addEventListener("pointerdown", onPointerDown, true);
+  doc.addEventListener("keydown", onKeyDown, true);
+  card.addEventListener("focusin", onFocusIn);
+  card.addEventListener("focusout", onFocusOut);
+  card.addEventListener("click", onClick);
+  // Capture, so a scrolling table region moves the card with its cell too.
+  win?.addEventListener("scroll", onMove, true);
+  win?.addEventListener("resize", onMove);
+  return {
+    hide,
+    dispose: () => {
+      doc.removeEventListener("pointerdown", onPointerDown, true);
+      doc.removeEventListener("keydown", onKeyDown, true);
+      card.removeEventListener("focusin", onFocusIn);
+      card.removeEventListener("focusout", onFocusOut);
+      card.removeEventListener("click", onClick);
+      win?.removeEventListener("scroll", onMove, true);
+      win?.removeEventListener("resize", onMove);
+      tip?.remove();
+    },
+  };
+}
+
 /** Current group keys in a rendered region (read live so a re-render is always reflected). */
 function liveGroupKeys(region: HTMLElement): string[] {
   return Array.from(region.querySelectorAll("tr.tbl-table-group[data-group-key]")).map(
@@ -518,7 +762,16 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
   card.className = "figure-card";
 
   // Header: eyebrow, title+logo, subtitle (reused from render-live, now exported).
-  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, opts.screenChrome?.logo !== false);
+  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, showLogo(opts));
+  applyHeadingLevel(card, opts.headingLevel);
+  const prefix = notePrefix(doc);
+  // Only a table with hover text listens for taps and focus.
+  const tips = spec.cell_hover_column ? attachCellTips(card, doc) : undefined;
+  let disposed = false;
+  const report = (phase: TableRenderCtx["phase"], rebuilt: boolean): void => {
+    const table = canvasScroll.querySelector("table");
+    notify<TableRenderCtx>(card, "tbl-render", { table: table ? [table] : [], phase, rebuilt }, opts.onRender, () => disposed);
+  };
 
   // Scroll wrapper isolates horizontal overflow to the table region.
   const canvasScroll = doc.createElement("div");
@@ -550,17 +803,22 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
    *  is unchanged: layoutTable sizes the table to its content, not to the card, so a resize (e.g.
    *  the card shrinking when a group collapses) usually lays out identically, and replacing the
    *  DOM then would only drop focus and live state. */
-  function draw(): void {
+  function draw(phase: TableRenderCtx["phase"]): void {
     const model = buildTableModel(spec, rows);
     const layout = layoutTable(model, { measureText, ...layoutOptionsFromSpec(spec) });
     const layoutKey = JSON.stringify(layout);
     const current = canvasScroll.querySelector("table");
     if (layoutKey === drawnLayout && current) {
+      if (fitsHeaders(spec)) fitMarkedHeaders(current, measureText);
       markFit(canvasScroll, current, spec);
+      if (phase !== "mount") report(phase, false);
       return;
     }
     drawnLayout = layoutKey;
     const table = renderTableHtml(model, layout, doc, spec);
+    captionTable(table, spec.title);
+    wrapCornerLive(table, layout);
+    tips?.hide();
     canvasScroll.replaceChildren(table);
     if (spec.collapsible && !collapseSeeded) {
       collapseSeeded = true;
@@ -569,10 +827,13 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
       }
     }
     // Footnote definition list (spec §8) — rebuilt each draw into the card-level block, which is
-    // attached only when there are footnotes (so an empty block never appears in the DOM). It is
+    // attached only when there are footnotes or a notes key (so an empty block never appears in the DOM). It is
     // inserted right after the scroll wrapper so it sits above the source line.
-    fillFootnoteListHtml(fnBlock, model.footnotes, doc);
-    if (model.footnotes.length > 0) {
+    fillFootnoteListHtml(fnBlock, model.footnotes, doc, prefix);
+    // The notes key, first in the block.
+    const key = keyEntriesDrawn(spec, modelCells(model));
+    fillNotesKeyHtml(fnBlock, key, doc);
+    if (model.footnotes.length > 0 || key.length > 0) {
       if (fnBlock.parentNode == null) canvasScroll.insertAdjacentElement("afterend", fnBlock);
     } else if (fnBlock.parentNode != null) {
       fnBlock.remove();
@@ -582,15 +843,20 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
     // that applyVis is this table's when a carried-over sort is re-applied; the onReorder hook
     // re-applies collapse visibility after the sort's DOM reorder.
     if (spec.collapsible) {
-      applyVis = attachCollapsible(table, collapsed, () => syncCollapseAll?.());
+      applyVis = attachCollapsible(table, collapsed, () => syncCollapseAll?.(), () => report("collapse", false));
       // Stub-header placement: the corner cell is rebuilt each draw, so re-parent the (stable)
       // control element into the fresh corner. Footer placement is handled once, below.
       if (collapsibleControl === "stub-header" && collapseAllEl) {
         table.querySelector("thead th.tbl-table-stub-header")?.appendChild(collapseAllEl);
       }
     }
-    attachTableInteractivity(table, model, spec, sortState, () => applyVis?.());
+    attachTableInteractivity(table, model, spec, sortState, () => applyVis?.(), () => report("sort", false));
+    // After the sort wiring, which moves a sortable header's content into a button.
+    const listed = new Set(model.footnotes.map((f) => f.marker));
+    linkFootnoteMarkers(table, (m) => (listed.has(m) ? noteId(prefix, m) : undefined));
+    if (fitsHeaders(spec)) fitMarkedHeaders(table, measureText);
     markFit(canvasScroll, table, spec);
+    if (phase !== "mount") report(phase, true);
   }
 
   // Collapse-all control: built once (the element is stable across re-renders); placement depends
@@ -603,6 +869,7 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
       doc,
       [{ collapsed, keys: () => liveGroupKeys(canvasScroll) }],
       () => applyVis?.(),
+      () => report("collapse", false),
     );
     syncCollapseAll = allBtn.sync;
     collapseAllEl = allBtn.el;
@@ -611,8 +878,14 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
     );
   }
 
-  draw();
-  if (floorsColumns(spec, rows)) redrawWhenFontsLoad(doc, card, draw);
+  draw("mount");
+  if (floorsColumns(spec, rows)) redrawWhenFontsLoad(doc, card, () => draw("fonts"));
+  if (fitsHeaders(spec)) {
+    redrawWhenFontsLoad(doc, card, () => {
+      const t = canvasScroll.querySelector("table");
+      if (t) fitMarkedHeaders(t, measureText);
+    });
+  }
 
   // Source/notes footer with Data download.
   appendTableFooter(
@@ -625,20 +898,28 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
   );
 
   container.appendChild(card);
+  // The first draw ran detached, with no widths to fit the marked headers to.
+  const drawn = canvasScroll.querySelector("table");
+  if (drawn && fitsHeaders(spec)) fitMarkedHeaders(drawn, measureText);
+  // The mount's report waits a microtask, as mountChart's does, so the card is attached (the event
+  // reaches the host) and a throwing onRender cannot throw out of mountTable.
+  queueMicrotask(() => report("mount", true));
 
   // Re-render on resize via ResizeObserver. Guard for environments without it (jsdom).
   let ro: ResizeObserver | undefined;
   if (typeof ResizeObserver !== "undefined") {
     ro = new ResizeObserver(() => {
-      if (card.clientWidth > 0) draw();
+      if (card.clientWidth > 0) draw("resize");
     });
     ro.observe(card);
   }
   const unwatchFit = watchFit(doc, card, [canvasScroll], spec);
 
   return () => {
+    disposed = true;
     ro?.disconnect();
     unwatchFit();
+    tips?.dispose();
     card.remove();
   };
 }
@@ -646,8 +927,9 @@ export function mountTable(container: HTMLElement, opts: MountTableOptions): () 
 /**
  * Multi-pane variant: one sub-table per pane (split by spec.pane), stacked vertically under the
  * shared figure header, each with its own subheading and independent column headers / interactivity.
- * Footnotes are collected across panes and listed once below them; one source line + Data/Image
- * download serve the whole figure (the PNG export stacks the panes the same way).
+ * The table's one footnote list follows the last pane, and every pane's markers link to it; one
+ * source line + Data/Image download serve the whole figure (the PNG export stacks the panes and
+ * lists the same way).
  */
 function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): () => void {
   const { spec, rows } = opts;
@@ -656,19 +938,38 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
 
   const card = doc.createElement("div");
   card.className = "figure-card";
-  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, opts.screenChrome?.logo !== false);
+  buildFigureHeader(card, doc, spec, opts.eyebrow, undefined, showLogo(opts));
+  const paneTitleTag = applyHeadingLevel(card, opts.headingLevel);
+  const prefix = notePrefix(doc);
+  // Only a table with hover text listens for taps and focus.
+  const tips = spec.cell_hover_column ? attachCellTips(card, doc) : undefined;
+  let disposed = false;
+  const report = (phase: TableRenderCtx["phase"], rebuilt: boolean): void => {
+    const tables = paneScrolls.flatMap((s) => Array.from(s.querySelectorAll(":scope > table")) as HTMLTableElement[]);
+    notify<TableRenderCtx>(card, "tbl-render", { table: tables, phase, rebuilt }, opts.onRender, () => disposed);
+  };
 
   const panes = splitPanes(spec, rows);
+  const footnotes = footnoteEntries(spec);
+  const listed = new Set(footnotes.map((f) => f.marker));
+  /** A marker, in any pane → the id of the note it names in the one list. */
+  const idOf = (m: string): string | undefined => (listed.has(m) ? noteId(prefix, m) : undefined);
 
   // Stable per-pane scroll wrappers; tables are (re)rendered into them on resize.
   const paneScrolls = panes.map((pane) => {
     const paneEl = doc.createElement("div");
     paneEl.className = "tbl-pane";
     if (pane.title) {
-      const h = doc.createElement("div");
+      const h = doc.createElement(paneTitleTag);
       h.className = "tbl-pane-title";
       h.textContent = pane.title;
       paneEl.appendChild(h);
+    }
+    if (pane.subtitle) {
+      const sub = doc.createElement("div");
+      sub.className = "tbl-table-pane-subtitle";
+      appendRichHtml(sub, pane.subtitle, doc);
+      paneEl.appendChild(sub);
     }
     const scroll = doc.createElement("div");
     scroll.className = "figure-canvas-scroll";
@@ -677,9 +978,18 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     return scroll;
   });
 
-  // Figure-level footnote list (union across panes), placed after the panes, before the source line.
-  const fnBlock = doc.createElement("div");
-  fnBlock.className = "tbl-table-footnotes";
+  // The footnote list, placed after the panes, before the source line, after the table's one notes
+  // key: the entries any pane's cells carry (before any collapse).
+  const key = spec.key?.length
+    ? keyEntriesDrawn(spec, panes.flatMap((p) => modelCells(buildTableModel(spec, p.rows))))
+    : [];
+  if (footnotes.length > 0 || key.length > 0) {
+    const fnBlock = doc.createElement("div");
+    fnBlock.className = "tbl-table-footnotes";
+    fillFootnoteListHtml(fnBlock, footnotes, doc, prefix);
+    fillNotesKeyHtml(fnBlock, key, doc);
+    card.appendChild(fnBlock);
+  }
 
   // ---- Collapsible state, per pane (persistent across re-renders; see single-pane draw()) ----
   const paneCollapse = panes.map(() => ({
@@ -690,24 +1000,59 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   let syncCollapseAll: (() => void) | undefined;
   const paneSort: SortState[] = panes.map(() => ({ key: null, dir: null }));
   let drawnLayout: string | undefined;
+  let drawnPanes: TableLayout[] = [];
+
+  /**
+   * pane_column_width: size each pane in px from the measured card width. While the widest pane is
+   * narrower than the card, every pane's DATA columns widen by one factor, (card - stub) / widest
+   * pane's data width, and the stub keeps its width: as the PNG stretches only the data columns,
+   * and so a column keeps one width and x across panes. Once the widest overflows, nothing stretches.
+   * (width:100% under table-layout:fixed would widen the stub with them, by each pane's own factor.)
+   * Unmeasured (detached card) leaves the laid-out widths.
+   */
+  function stretchPanes(): void {
+    if (spec.pane_column_width !== true || drawnPanes.length === 0) return;
+    const stub = drawnPanes[0]!.stubWidth; // shared across panes (layoutPanes)
+    const widestData = Math.max(...drawnPanes.map((l) => l.totalWidth - l.stubWidth));
+    const avail = paneScrolls[0]!.clientWidth;
+    const f = avail > 0 && widestData > 0 ? Math.max(1, (avail - stub) / widestData) : 1;
+    drawnPanes.forEach((l, i) => {
+      const table = paneScrolls[i]!.querySelector("table");
+      if (!table) return;
+      const cols = table.querySelectorAll<HTMLElement>("colgroup > col");
+      l.colW.forEach((w, j) => { cols[j + 1]!.style.width = `${w * f}px`; });
+      table.style.width = `${l.stubWidth + (l.totalWidth - l.stubWidth) * f}px`;
+    });
+  }
+
+  /** Re-fit every drawn pane to the card: the pane_column_width stretch, then the sticky fit class. */
+  function fitPanes(): void {
+    stretchPanes();
+    for (const scroll of paneScrolls) {
+      const table = scroll.querySelector("table");
+      if (table && fitsHeaders(spec)) fitMarkedHeaders(table, measureText);
+      if (table) markFit(scroll, table, spec);
+    }
+  }
 
   /** Render (or re-render) every pane; skips an unchanged layout, as the single-pane draw() does. */
-  function drawAll(): void {
-    const fnMap = new Map<string, string>();
+  function drawAll(phase: TableRenderCtx["phase"]): void {
     // Panes share a stub width (planned across panes) so their first columns align; data columns
     // stay flexible to fill the card.
     const laid = layoutPanes(spec, rows, measureText, false);
     const layoutKey = JSON.stringify(laid.map((lp) => lp.layout));
     if (layoutKey === drawnLayout) {
-      for (const scroll of paneScrolls) {
-        const table = scroll.querySelector("table");
-        if (table) markFit(scroll, table, spec);
-      }
+      fitPanes();
+      if (phase !== "mount") report(phase, false);
       return;
     }
     drawnLayout = layoutKey;
+    drawnPanes = laid.map((lp) => lp.layout);
+    tips?.hide();
     laid.forEach((lp, i) => {
       const table = renderTableHtml(lp.model, lp.layout, doc, spec, { flexDataCols: true });
+      captionTable(table, lp.title ? `${spec.title} \u2014 ${lp.title}` : spec.title);
+      wrapCornerLive(table, lp.layout);
       paneScrolls[i]!.replaceChildren(table);
       const pc = paneCollapse[i]!;
       if (spec.collapsible) {
@@ -717,27 +1062,19 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
             if (b.kind === "group" && b.group.collapsed) pc.collapsed.add(b.group.key);
           }
         }
-        pc.applyVis = attachCollapsible(table, pc.collapsed, () => syncCollapseAll?.());
+        pc.applyVis = attachCollapsible(table, pc.collapsed, () => syncCollapseAll?.(), () => report("collapse", false));
       }
       // After collapse, so a carried-over sort re-applies through this table's applyVis.
-      attachTableInteractivity(table, lp.model, spec, paneSort[i]!, () => pc.applyVis?.());
-      for (const fn of lp.model.footnotes) if (!fnMap.has(fn.marker)) fnMap.set(fn.marker, fn.text);
+      attachTableInteractivity(table, lp.model, spec, paneSort[i]!, () => pc.applyVis?.(), () => report("sort", false));
+      linkFootnoteMarkers(table, idOf);
     });
     // Stub-header placement: seat the (stable) whole-figure control in the FIRST pane's corner
     // cell, rebuilt each draw. Footer placement is handled once, below.
     if (spec.collapsible && collapsibleControl === "stub-header" && collapseAllEl) {
       paneScrolls[0]!.querySelector("thead th.tbl-table-stub-header")?.appendChild(collapseAllEl);
     }
-    for (const scroll of paneScrolls) {
-      const table = scroll.querySelector("table");
-      if (table) markFit(scroll, table, spec);
-    }
-    fillFootnoteListHtml(fnBlock, Array.from(fnMap, ([marker, text]) => ({ marker, text })), doc);
-    if (fnMap.size > 0) {
-      if (fnBlock.parentNode == null) card.appendChild(fnBlock);
-    } else if (fnBlock.parentNode != null) {
-      fnBlock.remove();
-    }
+    fitPanes();
+    if (phase !== "mount") report(phase, true);
   }
 
   // Collapse-all control: built once, seated in the first pane's corner (default) or the footer
@@ -749,6 +1086,7 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
       doc,
       paneCollapse.map((pc, i) => ({ collapsed: pc.collapsed, keys: () => liveGroupKeys(paneScrolls[i]!) })),
       () => { for (const pc of paneCollapse) pc.applyVis?.(); },
+      () => report("collapse", false),
     );
     syncCollapseAll = allBtn.sync;
     collapseAllEl = allBtn.el;
@@ -757,8 +1095,9 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
     );
   }
 
-  drawAll();
-  if (floorsColumns(spec, rows)) redrawWhenFontsLoad(doc, card, drawAll);
+  drawAll("mount");
+  if (floorsColumns(spec, rows)) redrawWhenFontsLoad(doc, card, () => drawAll("fonts"));
+  if (fitsHeaders(spec)) redrawWhenFontsLoad(doc, card, fitPanes);
 
   // PNG export threading: the union of every pane's collapsed keys. Keys are stub-path tokens, so
   // a group value shared across panes maps to the same key in each — the export applies the union
@@ -775,19 +1114,29 @@ function mountMultiPaneTable(container: HTMLElement, opts: MountTableOptions): (
   );
 
   container.appendChild(card);
+  stretchPanes(); // the card is measurable now; the first draw ran detached
+  if (fitsHeaders(spec)) {
+    for (const scroll of paneScrolls) {
+      const table = scroll.querySelector("table");
+      if (table) fitMarkedHeaders(table, measureText);
+    }
+  }
+  queueMicrotask(() => report("mount", true)); // as the single table's
 
   let ro: ResizeObserver | undefined;
   if (typeof ResizeObserver !== "undefined") {
     ro = new ResizeObserver(() => {
-      if (card.clientWidth > 0) drawAll();
+      if (card.clientWidth > 0) drawAll("resize");
     });
     ro.observe(card);
   }
   const unwatchFit = watchFit(doc, card, paneScrolls, spec);
 
   return () => {
+    disposed = true;
     ro?.disconnect();
     unwatchFit();
+    tips?.dispose();
     card.remove();
   };
 }

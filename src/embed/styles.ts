@@ -7,7 +7,10 @@
 //   tbl-tooltip / tbl-tooltip-head / tbl-tooltip-row / tbl-tooltip-swatch /
 //   tbl-tooltip-label / tbl-tooltip-value,
 //   inline-select-wrap / inline-select / inline-select-caret / inline-select-popover (title
-//   selector widget).
+//   selector widget), figure-controls / figure-control (explorer controls),
+//   combo / combo-box / combo-input / combo-toggle / combo-list (explorer menus' combobox),
+//   control-chevron / control-caret (the control menus' dropdown indicator),
+//   tbl-toggles / tbl-toggle / tbl-toggle-swatch / tbl-toggle-label (annotation_toggles chips).
 // Base font/color variables and body defaults are included so the standalone HTML
 // renders correctly without any external stylesheet.
 // Intentionally omitted: scroll wrapper, y-axis overlay, downloads,
@@ -16,6 +19,8 @@
 import { TOKENS_CSS } from "../theme/tokens";
 import { ICON_BOX } from "../engine/icon";
 import { CROSSHAIR_HIT_CLASSES } from "../engine/hover-classes";
+import { CELL_FILLS, CELL_SIGN_ON_FILL, CELL_UNDERLINE } from "../table/cell-styles";
+import { KEY_COLUMN_MIN, KEY_GAP, KEY_LINE, KEY_ROW_GAP, KEY_SWATCH, KEY_SWATCH_DROP } from "../table/notes-key";
 
 /** The click-to-select cursor rule's targets: the marks plus every hover overlay, from the one
  *  list crosshair.ts appends (a hand-kept list here had dropped two of the four). */
@@ -174,6 +179,340 @@ body {
 .inline-select-popover li.is-active {
   color: var(--tbl-navy);
   font-weight: var(--tw-semi);
+}
+
+/* The control row (live/control-row.ts): the explorer controls (live/controls-ui.ts), then the
+   annotation_toggles chips (live/toggles-ui.ts) on a line of their own. Every selector is a 28px box
+   with a 1px border and a 6px radius, set in Figtree 13px, headed by a muted semibold label; the row
+   wraps between them. The chips take the legend rows' type and height, as they stand for legend rows,
+   and wrap among themselves. Screen only. */
+.figure-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0 0 10px;
+  font-family: var(--tbl-font-sans);
+}
+.figure-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--tbl-text-heading);
+}
+.figure-control-label,
+.figure-control-range-label {
+  font-size: 13px;
+  font-weight: var(--tw-semi);
+  color: var(--tbl-text-muted);
+}
+.figure-controls .inline-select {
+  box-sizing: border-box;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--tbl-border);
+  border-radius: 6px;
+  background: var(--tbl-bg);
+  font: var(--tw-body) 13px/1 var(--tbl-font-sans);
+  letter-spacing: normal;
+  color: var(--tbl-text-heading);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.figure-controls .inline-select-caret {
+  margin-left: 0;
+}
+/* The control menus' dropdown indicator (live/combobox.ts chevronSvg): 1em square and stroked in
+   currentColor, so it takes the size and colour of the control's text. */
+.control-chevron {
+  display: block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+.control-caret {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  font-size: inherit;
+  color: inherit;
+  margin: 0;
+}
+/* The combobox (live/combobox.ts): the box holds a text field and the chevron. The field is as wide as
+   its widest option: every label sits hidden in the field's one grid cell. */
+.inline-select.combo-box {
+  cursor: text;
+}
+.combo-field {
+  display: inline-grid;
+}
+.combo-field > .combo-input,
+.combo-sizers {
+  grid-area: 1 / 1;
+}
+.combo-sizers {
+  display: grid;
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.combo-sizer {
+  grid-area: 1 / 1;
+  white-space: pre;
+}
+.combo-input {
+  appearance: none;
+  width: 100%;
+  min-width: 2ch;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  line-height: 1.2;
+  letter-spacing: inherit;
+  color: inherit;
+  caret-color: currentColor;
+  text-overflow: clip;
+  cursor: text;
+  outline: none;
+}
+.combo-toggle {
+  appearance: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.combo-box:focus-within {
+  border-color: var(--tbl-navy);
+  background: var(--tbl-bg-subtle);
+}
+.combo-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+/* The option aria-activedescendant names (the focus stays in the field). */
+.inline-select-popover li.is-current {
+  background: var(--tbl-bg-subtle);
+  color: var(--tbl-text-heading);
+}
+/* The chips, on their own line: a switch per group, its legend swatch then its label, in the legend
+   row's type (12px/1.2, body weight and colour) and height. Padding is the legend row's less the 1px
+   border, so a chip's swatch and label sit where a legend row's do. On: a solid light border. Off: a
+   dashed border, the swatch faded to grey and the label muted. */
+.tbl-toggles {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+}
+.tbl-toggle {
+  appearance: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 3px 7px 2px 5px;
+  border: 1px solid var(--tbl-grey-50);
+  border-radius: 4px;
+  background: transparent;
+  font: var(--tw-body) 12px/1.2 var(--tbl-font-sans-compact, var(--tbl-font-sans));
+  letter-spacing: normal;
+  color: var(--tbl-text-body);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.tbl-toggle[aria-checked="false"] {
+  border-style: dashed;
+  color: var(--tbl-text-muted);
+}
+.tbl-toggle-swatch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-width: ${ICON_BOX}px;
+  height: ${ICON_BOX}px;
+}
+.tbl-toggle-swatch svg {
+  display: block;
+}
+.tbl-toggle[aria-checked="false"] .tbl-toggle-swatch {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+/* Hover and keyboard focus, after the chip states so they win over them (same specificity): hover
+   borders the box in navy on the subtle ground; focus also rings it, 2px outside the box (a text
+   field shows its focus however it came, so a combobox rings while it holds the focus). */
+.figure-controls .inline-select:hover,
+.figure-controls .inline-select[aria-expanded="true"],
+.tbl-toggle:hover {
+  border-color: var(--tbl-navy);
+  background: var(--tbl-bg-subtle);
+}
+.tbl-toggle:hover {
+  color: var(--tbl-text-heading);
+}
+.figure-controls .inline-select:focus-visible,
+.figure-controls .combo-box:focus-within,
+.tbl-toggle:focus-visible {
+  border-color: var(--tbl-navy);
+  outline: 2px solid var(--tbl-navy);
+  outline-offset: 2px;
+}
+
+.figure-control-range {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+/* The series picker (live/controls-ui.ts seriesControl): an inline-select button and a panel of
+   a toolbar (Select all, Clear, a Presets menu), a filter box and one checkbox per series, opening
+   under it. */
+.figure-control-series {
+  position: relative;
+}
+.figure-series-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 8px 0 6px;
+  background: var(--tbl-bg);
+  border: 1px solid var(--tbl-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  font-family: var(--tbl-font-sans);
+  font-size: 14px;
+  font-weight: var(--tw-body);
+  color: var(--tbl-text-body);
+}
+.figure-series-panel[hidden] {
+  display: none;
+}
+/* Focusable only so that a press inside keeps the focus in the picker; no ring of its own. */
+.figure-series-panel:focus {
+  outline: none;
+}
+/* One line however many presets there are: they live in the Presets menu, not as buttons. */
+.figure-series-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 6px;
+  white-space: nowrap;
+}
+.figure-series-all,
+.figure-series-clear {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--tbl-border);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.15;
+  color: inherit;
+  cursor: pointer;
+}
+.figure-series-all:hover,
+.figure-series-all:focus-visible,
+.figure-series-clear:hover,
+.figure-series-clear:focus-visible {
+  border-color: var(--tbl-navy);
+  background: var(--tbl-bg-subtle);
+  outline: none;
+}
+/* The Presets menu: the inline-select widget at the toolbar's size, pushed to its right end. */
+.figure-series-presets {
+  margin-left: auto;
+  font-size: 13px;
+}
+/* The panel sits inside .figure-controls, so the row's menu box (28px, 6px radius, 13px/1 type)
+   reaches this button too: undo it here so Presets sizes like Select all and Clear beside it. */
+.figure-controls .figure-series-presets > .inline-select,
+.figure-series-presets > .inline-select {
+  height: auto;
+  margin: 0;
+  padding: 2px 6px 2px 8px;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.15;
+  gap: 4px;
+}
+.figure-series-presets .inline-select-popover {
+  left: auto;
+  right: 0;
+}
+.figure-series-presets .inline-select-popover li[aria-disabled="true"] {
+  color: var(--tbl-text-muted);
+  opacity: 0.6;
+  cursor: default;
+}
+.figure-series-filter {
+  box-sizing: border-box;
+  display: block;
+  width: calc(100% - 20px);
+  margin: 0 10px 6px;
+  padding: 3px 6px;
+  font: inherit;
+  border: 1px solid var(--tbl-border);
+  border-radius: 4px;
+}
+.figure-series-cap {
+  margin: 0 10px 4px;
+  font-size: 12px;
+  color: var(--tbl-text-muted);
+}
+/* An empty live region stays in the layout tree (so it is announced when filled) but takes no room. */
+.figure-series-cap:empty {
+  margin: 0;
+}
+.figure-series-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.figure-series-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px;
+  cursor: pointer;
+}
+.figure-series-option[hidden] {
+  display: none;
+}
+.figure-series-option:hover {
+  background: var(--tbl-bg-subtle);
+  color: var(--tbl-text-heading);
+}
+.figure-series-option input {
+  margin: 0;
+  accent-color: var(--tbl-navy);
+}
+.figure-series-option input:disabled:not(:checked) + span {
+  color: var(--tbl-text-muted);
 }
 
 /* =========================================================================
@@ -676,6 +1015,11 @@ ${SELECTABLE_CURSOR_SELECTOR} {
      the title text wraps before it. */
   padding-right: 146px;
 }
+/* No logo (screenChrome.logo or the spec's chrome.logo false): the title is the titlebar's last
+   child and takes the full width. */
+.figure-titlebar .figure-title:last-child {
+  padding-right: 0;
+}
 
 /* =========================================================================
  * Logo
@@ -770,6 +1114,17 @@ ${SELECTABLE_CURSOR_SELECTOR} {
   font-size: 15px;
   margin: 0 0 8px;
 }
+/* A pane's subtitle (pane_subtitles): the figure subtitle's weight and colour, at its 13px (below
+   the pane title's 15px). Under a title it closes up to 4px, as the figure subtitle sits under the
+   figure title; the export draws it to match (export-table-png.ts PANE_SUBTITLE_*). */
+.tbl-table-pane-subtitle {
+  font-family: var(--tbl-font-sans);
+  font-weight: var(--tw-semi);
+  color: var(--tbl-text-muted);
+  font-size: 13px;
+  margin: 0 0 8px;
+}
+.tbl-pane-title + .tbl-table-pane-subtitle { margin-top: -4px; }
 
 /* ---- Column sizing via colgroup/col ---- */
 .tbl-table col { }
@@ -816,6 +1171,11 @@ ${SELECTABLE_CURSOR_SELECTOR} {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+/* A header with a footnote marker under the clamp, laid out by the mount (fitMarkedHeaders): its
+   lines are set, one per <br>, with the marker after the last, so nothing may wrap again. */
+.tbl-table thead th .tbl-table-header-clamp.is-fitted {
+  white-space: nowrap;
+}
 
 /* Banner cells (colSpan > 1): centered label flanked by hairline rules extending to the cell's
    edges, showing the columns the banner governs. Leaf headers (colSpan 1) are unaffected. */
@@ -837,6 +1197,23 @@ ${SELECTABLE_CURSOR_SELECTOR} {
    tbl-table-stub-header in the rendered HTML. */
 .tbl-table thead th.tbl-table-stub-header {
   text-align: left;
+}
+
+/* ---- Table notes B: the corner caption and the cell hover card ---- */
+/* With a set stub_width the stub is not sized to the corner. A label that would run past the column
+   into the data columns wraps inside it instead (mount.ts adds is-wrap when layoutTable wrapped it
+   for the PNG, as cornerLines), and a word wider than the column breaks inside it. */
+.tbl-table thead th.tbl-table-stub-header.is-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* cell_hover_column on a tap or keyboard focus (mount.ts attachCellTips): the chart hover card's
+   look (.tbl-tooltip), shown while open. */
+.tbl-tooltip.tbl-table-cell-tip {
+  opacity: 1;
+}
+.tbl-tooltip.tbl-table-cell-tip[hidden] {
+  display: none;
 }
 
 /* Leaf header over a text column — left-aligned to match its left-aligned cells. */
@@ -882,10 +1259,12 @@ ${SELECTABLE_CURSOR_SELECTOR} {
   z-index: 0;
 }
 
-/* Numeric cells: centered by default, tabular figures. */
+/* Numeric cells: centered by default, tabular figures, on one line with their footnote marker run,
+   as the PNG draws them (the column's auto width counts the marker; td.is-wrap below overrides). */
 td.is-num {
   text-align: center;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* Text cells: left-aligned, wrapping (for prose values like notes/descriptions). */
@@ -953,6 +1332,62 @@ tr.tbl-table-group td {
   border-top: none;
   padding-top: 4px;
 }
+/* ---- Row trees (stub_depth) ---- */
+/* A top-level parent reads as a group heading (label and values): bold, heading colour, the hairline
+   rule and the gap above, none as the first body row. A nested parent is semibold in body colour.
+   Leaves and memos keep the body style. The PNG draws the same (render-svg.ts). */
+.tbl-table tbody tr.tbl-tree-top-parent th,
+.tbl-table tbody tr.tbl-tree-top-parent td {
+  font-weight: var(--tw-bold);
+  color: var(--tbl-text-heading);
+  border-top: 1px solid var(--tbl-border);
+  padding-top: 14px;
+}
+.tbl-table tbody tr.tbl-tree-top-parent:first-child th,
+.tbl-table tbody tr.tbl-tree-top-parent:first-child td {
+  border-top: none;
+  padding-top: 4px;
+}
+.tbl-table tbody tr.tbl-tree-parent th,
+.tbl-table tbody tr.tbl-tree-parent td {
+  font-weight: var(--tw-semi);
+  color: var(--tbl-text-body);
+}
+/* The rules above outrank sign colouring and emphasis, which apply on a parent as on any row. */
+.tbl-table tbody tr.tbl-tree-top-parent td.is-pos,
+.tbl-table tbody tr.tbl-tree-parent td.is-pos { color: var(--tbl-cat4); }
+.tbl-table tbody tr.tbl-tree-top-parent td.is-neg,
+.tbl-table tbody tr.tbl-tree-parent td.is-neg { color: var(--tbl-cat5); }
+.tbl-table tbody tr.tbl-tree-parent .is-emphasis { font-weight: var(--tw-bold); }
+
+/* ---- Row styles (row_styles) ---- */
+/* A whole row, label and values, bold and/or italic, with no tint. Specificity (0,2,3) ties the
+   row-tree rules above and wins by source order, and beats th.tbl-table-stub. Colour is untouched,
+   so sign colouring and a top-level parent's heading colour hold. The PNG draws the same. */
+.tbl-table tbody tr th.is-style-bold,
+.tbl-table tbody tr td.is-style-bold { font-weight: var(--tw-bold); }
+.tbl-table tbody tr th.is-style-italic,
+.tbl-table tbody tr td.is-style-italic { font-style: italic; }
+
+/* ---- Cell styles (cell_style_column) ---- */
+/* One value cell italic, underlined (the figure, not its footnote marker: render-html.ts wraps it)
+   or filled with one of three engine tints. A fill is !important at a higher specificity than
+   .is-emphasis and the row and column hover tints, so it holds through all three. Colour, weight and
+   alignment are untouched. The PNG draws the same (render-svg.ts). */
+.tbl-table tbody tr td.is-cell-italic { font-style: italic; }
+.tbl-table tbody tr td.is-cell-underline > .tbl-table-cell-underline {
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-thickness: ${CELL_UNDERLINE.thickness}px;
+  text-underline-offset: ${CELL_UNDERLINE.offset}px;
+}
+${(Object.keys(CELL_FILLS) as Array<keyof typeof CELL_FILLS>).map((k) =>
+  `.tbl-table tbody tr td.is-cell-${k} { background: ${CELL_FILLS[k].fill} !important; }`).join("\n")}
+/* Sign colouring on a fill: the darker tier of the hue that holds 4.5:1 there (cell-styles.ts).
+   Specificity (0,3,3) ties the row-tree parent sign rules; it wins by coming after them, so keep it below them. Unfilled cells keep cat4 / cat5. */
+${(Object.keys(CELL_SIGN_ON_FILL) as Array<keyof typeof CELL_SIGN_ON_FILL>).flatMap((k) => (["pos", "neg"] as const).map((s) =>
+  `.tbl-table tbody tr td.is-cell-${k}.is-${s} { color: ${CELL_SIGN_ON_FILL[k][s]}; }`)).join("\n")}
+
 /* Keep the group title anchored at the left during horizontal scroll (it labels the pinned
    rows), instead of scrolling off and clipping under the sticky first column. Gated on the SAME
    sticky-first flag as the row stubs, so the two behave consistently — without it, a group title
@@ -1135,12 +1570,70 @@ td.is-neg {
   color: var(--tbl-text-muted);
 }
 
+/* ---- Notes key (key) ---- */
+/* First in a footnote block (render-html.ts fillNotesKeyHtml), one per table: a two-column grid,
+   per entry its sample centred in a key column as wide as the widest sample (at least
+   KEY_COLUMN_MIN), then its text in the list's type and ink, every text at one left edge. Rows are
+   KEY_ROW_GAP apart and each sample is centred on its row. The PNG draws the same geometry
+   (render-svg.ts renderKeyLinesSvg): a mark in body ink, a style's "123" in that style, a fill's
+   swatch. */
+.tbl-table-key {
+  display: grid;
+  grid-template-columns: minmax(${KEY_COLUMN_MIN}px, max-content) minmax(0, 1fr);
+  column-gap: ${KEY_GAP}px;
+  row-gap: ${KEY_ROW_GAP}px;
+  align-items: center;
+  line-height: ${KEY_LINE}px;
+}
+.tbl-table-key:not(:last-child) { margin-bottom: 8px; }
+.tbl-table-key-sample { justify-self: center; color: var(--tbl-text-body); }
+.tbl-table-key-sample.is-cell-italic { font-style: italic; }
+.tbl-table-key-sample.is-cell-underline > .tbl-table-cell-underline {
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-thickness: ${CELL_UNDERLINE.thickness}px;
+  text-underline-offset: ${CELL_UNDERLINE.offset}px;
+}
+.tbl-table-key-swatch {
+  display: inline-block;
+  width: ${KEY_SWATCH}px;
+  height: ${KEY_SWATCH}px;
+  vertical-align: -${KEY_SWATCH_DROP}px;
+}
+${(Object.keys(CELL_FILLS) as Array<keyof typeof CELL_FILLS>).map((k) =>
+  `.tbl-table-key-sample.is-cell-${k} > .tbl-table-key-swatch { background: ${CELL_FILLS[k].fill}; }`).join("\n")}
+
 /* ---- Footnote superscript ---- */
 .tbl-table sup {
   font-size: 0.7em;
   vertical-align: super;
   line-height: 0;
   color: var(--tbl-text-muted);
+}
+/* A marker linked to its note (mount.ts) looks as the plain marker did. */
+.tbl-table sup > a {
+  color: inherit;
+  text-decoration: none;
+}
+.tbl-table sup > a:hover { text-decoration: underline; }
+/* A body cell's footnote marker never breaks inside itself ("15, 18"): it moves to a new line whole
+   with the cell's last word, as the layout wraps the PNG's lines and floors the column (layout.ts). */
+.tbl-table tbody td > sup:not(.tbl-math) { white-space: nowrap; }
+
+/* The <caption> naming each table, for assistive technology only: the title above prints it. It
+   stays in flow, 1px tall with a -1px margin, so it takes no room: taken out of flow (absolute or
+   fixed), it moved the first body row of a border-collapse table by half a pixel in Chromium. Its
+   text wraps and contain: inline-size gives it no intrinsic width, so a long title cannot widen the
+   table (a caption's min-content width is a floor on the table's). */
+.tbl-visually-hidden {
+  height: 1px;
+  margin: 0 0 -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  contain: inline-size;
 }
 
 /* ---- Inline math: sub/superscripts + stacked sub+super ---- */

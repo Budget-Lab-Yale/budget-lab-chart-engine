@@ -11,6 +11,7 @@ import { Plot } from "../vendor";
 import { TBL } from "../theme";
 import { resolveColor } from "../palette";
 import { minMax } from "../util";
+import { groupThousands } from "../scales";
 import { ownValue } from "../../spec/own-key";
 import { isHorizontalDumbbell } from "../../spec/dumbbell-orientation";
 import { tblBandYAxis, FACETED_CAT_LABEL_PX, CAT_LABEL_CLASS } from "../axes";
@@ -29,6 +30,8 @@ import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
 const DEFAULT_CONNECTOR = TBL.color.annotationDim; // subtle stem behind the dots
 const DEFAULT_DOT_R = 5;
+/** The radius a dumbbell draws its dots at. */
+export const dumbbellDotRadius = (spec: ChartSpec): number => spec.dot_radius ?? DEFAULT_DOT_R;
 // classNames so a post-render pass / test can find the connector and gap-label marks precisely
 // (the connector is a rule like a gridline; the gap label is text like the axis ticks).
 const CONNECTOR_CLASS = "tbl-dumbbell-connector";
@@ -64,10 +67,12 @@ export function dumbbellRowExtent(spec: ChartSpec): { above: number; below: numb
   };
 }
 
-/** `{value}`-style number formatter for gap labels (pure — no locale, so goldens stay byte-stable). */
-function fmtValue(v: number, f: ValueFormat | undefined): string {
+/** `{value}`-style number formatter for gap labels (pure — no locale, so goldens stay byte-stable).
+ *  `group` (`thousands_separator`) commas the integer digits. */
+function fmtValue(v: number, f: ValueFormat | undefined, group: boolean): string {
   const decimals = f?.decimals ?? 1;
-  return `${f?.prefix ?? ""}${v.toFixed(decimals)}${f?.suffix ?? ""}`;
+  const s = v.toFixed(decimals);
+  return `${f?.prefix ?? ""}${group ? groupThousands(s) : s}${f?.suffix ?? ""}`;
 }
 
 export function buildDumbbellMarks(
@@ -205,7 +210,7 @@ export function buildDumbbellMarks(
           const a = valueAt(cat, seriesA);
           const b = valueAt(cat, seriesB);
           if (a == null || b == null || a === b) return null;
-          return { cat, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), gapFmt)}` };
+          return { cat, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), gapFmt, spec.thousands_separator === true)}` };
         })
         .filter((g): g is { cat: string; mid: number; text: string } => g != null);
       if (gapRows.length) {

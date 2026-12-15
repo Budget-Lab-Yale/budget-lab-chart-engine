@@ -29,9 +29,10 @@
 // covers Segoe UI's semibold face, which Chromium on Windows draws there (Ruling 57). Text in another
 // script runs past its column where the reader's font draws it wider than SCRIPT_EM, as Windows does
 // a word dense in some Tamil, Malayalam or Myanmar letters (see SCRIPT_EM).
-// Shared by the timeline and the treemap (treemap-labels.ts fits tile label text with it),
-// so a change to the table or its fallbacks moves both; every other chart keeps estimateLabelWidth,
-// byte-identical.
+// Shared by the timeline, the treemap (treemap-labels.ts fits tile label text with it), the colour
+// scale legend (scale-legend.ts) and the live hover pills (crosshair/coord-draw.ts coordPillWidth:
+// value pills and the coordinated cursor's axis echo), so a change to the table or its fallbacks
+// moves all of them; every other chart text keeps estimateLabelWidth, byte-identical.
 import { EXTENDED_PICTOGRAPHIC, GRAPHEME_EXTEND } from "./grapheme-data";
 import { SCRIPT_ADVANCE, SCRIPT_CHARS } from "./script-metrics";
 import { FIGTREE_ADVANCE, FIGTREE_CHARS, FIGTREE_FALLBACK } from "./timeline-metrics";

@@ -28,13 +28,15 @@ const BASES: Record<string, Record<string, unknown>> = {
   dumbbell: { chartType: "dumbbell", xAxisType: "categorical", columns: { category: "c", series: "s", value: "v" } },
   timeline: { chartType: "timeline", xAxisType: "temporal" },
   treemap: { chartType: "treemap", xAxisType: "categorical" },
+  statemap: { chartType: "statemap", xAxisType: "categorical" },
 };
 const base = (type: string) => ({ title: "t", data: "d.csv", ...BASES[type] });
 
 const READERS = ["bar", "histogram"];
 // The timeline and treemap gates reject every field outside their allow-lists, and a failing gate
-// ends validation, so those two report the gate's message.
-const GATED = ["timeline", "treemap"];
+// ends validation, so those two report the gate's message. A statemap rejects every field outside
+// its own list too (spec/statemap.ts), beside the other rules' messages.
+const GATED = ["timeline", "treemap", "statemap"];
 
 describe("highlightSeries: accepted on bar and histogram only", () => {
   it("BASES covers every chart type the schema accepts", () => {

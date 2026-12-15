@@ -287,7 +287,8 @@ export function composeTopChrome(
 
   // Logo: right edge flush with the content-right bound; baseline shared with the title's first
   // line (or, with `logoRow`, where that line would be). Set both href and xlink:href so it
-  // rasterizes across browsers.
+  // rasterizes across browsers. Always drawn: a spec's `chrome.logo: false` and
+  // MountOptions.screenChrome.logo are live-only, and a download keeps the logo.
   const logoEl = svgEl(doc, "image", {
     x: width - MARGIN - LOGO_W,
     y: logoY,

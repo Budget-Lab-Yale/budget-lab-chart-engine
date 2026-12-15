@@ -151,3 +151,21 @@ describe("emphasis_column and footnote_column must name a data column", () => {
     ]);
   });
 });
+
+describe("footnotes: one flat map", () => {
+  const paned: TableSpec = { ...ok, pane: "pane" };
+  it("a per-pane map is rejected, saying the form was removed", () => {
+    const r = validateTableSpec({ ...paned, footnotes: { "1": "Flat.", Shares: { "1": "Share note." } } } as unknown);
+    expect(r.valid).toBe(false);
+    expect(r.errors).toEqual([
+      'footnotes.Shares: per-pane footnote maps were removed; a table lists one block of footnotes, so give each note once, as "<key>": "text"',
+    ]);
+  });
+  it("a key holding / or ~ still gets the message, not Ajv's", () => {
+    const r = validateTableSpec({ ...paned, footnotes: { "a/b~c": { "1": "x" } } } as unknown);
+    expect(r.errors).toEqual([expect.stringMatching(/^footnotes\.a\/b~c: per-pane footnote maps were removed/)]);
+  });
+  it("a flat map is accepted", () => {
+    expect(validateTableSpec({ ...paned, footnotes: { "1": "One.", a: "Ay." } }).valid).toBe(true);
+  });
+});

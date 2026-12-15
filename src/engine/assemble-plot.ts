@@ -5,7 +5,7 @@
 // crosshair/overlay layers to read.
 import { Plot } from "./vendor";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
-import { tblPlotDefaults, gridAndYLabels, wrapToWidth, fittedSectionGapPx } from "./axes";
+import { tblPlotDefaults, gridAndYLabels, wrapToWidth, fittedSectionGapPx, keepTickLabelsInside } from "./axes";
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
@@ -19,8 +19,8 @@ import {
   X_ANNOTATION_LINE_CLASS,
   X_BAND_CLASS,
 } from "./facet-chrome";
-import { domainBounds, makeTickFormatter } from "./scales";
-import { placePointCallouts, type CalloutBox } from "./callout-placement";
+import { annotationValueGrouping, domainBounds, makeTickFormatter } from "./scales";
+import { placePointCallouts, shiftIntoFrame, type CalloutBox, type BarCalloutSpot, DESCENDER_EM } from "./callout-placement";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
 import { resolveHatch, isHatchChar, hatchSvgPattern, type SeriesHatch } from "./hatch";
@@ -38,9 +38,12 @@ import {
 } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
-import { BAND_FILL_OPACITY, rugBlockColor } from "./annotation-paint";
-import { labelMovedToLegend, annotationKey } from "./annotation-legend";
+import type { MarkerReach } from "./marks/point";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
+import { drawsEndLabels } from "../spec/end-labels";
+import { annotationXValue, valueAxisFormat } from "./number-words";
 import type { ChartSpec, PointCallout, ValueAffixes, XAxisMarker } from "../spec/types";
 import type { RenderHooks, TickLabelHookCtx } from "../spec/hooks";
 import type { XOpts } from "./x-adapter";
@@ -229,6 +232,14 @@ function labelsInside(
  *  to contain "{value}" is never re-expanded by a second pass. */
 export interface ResolvedPointCallout extends PointCallout {
   rowTokens?: RowTokenValues;
+  /** A callout on a vertical bar chart, laid out by pane.ts (layoutBarCallouts), which also grew the
+   *  value axis to hold it: drawn at its bar's category and the value `anchor`, its block centred
+   *  `dx` px across from the bar, its near edge `off` px (svg, + = down) from `anchor`, growing in
+   *  `dir`, its label wrapped at `wrapPx`. */
+  barSpot?: BarCalloutSpot & { wrapPx: number };
+  /** A `position` callout's marker: how far the marker drawn at its point reaches on each side
+   *  (pane.ts). Absent where nothing marks the point. */
+  markerReach?: MarkerReach;
 }
 
 export interface AssembleOptions {
@@ -326,12 +337,45 @@ const LABEL_CONNECTOR_DY = 12;
 // type, including those with no marker at the point (a line vertex): there the leader simply
 // stops a hair short of the vertex, which reads the same.
 const LEADER_END_INSET = MARK_POINT_R + 2;
+// A `position` callout's glyphs stop this far beyond its marker on the side they face: the marker's
+// reach there (its symbol at the radius drawn, never less than the scatter radius, MARK_POINT_R),
+// plus POSITION_AIR. On a round scatter marker, or none, that is 6.6px from the point's centre, the
+// clearance auto-placement keeps between a label and a callout's marker (LEADER_END_INSET); the
+// label's 1.5px halo then ends 0.5px clear of the marker.
+const POSITION_AIR = 2;
+const REACH_KEY = { above: "up", below: "down", left: "left", right: "right" } as const;
+const markerReachOn = (reach: MarkerReach | undefined, side: keyof typeof REACH_KEY): number =>
+  Math.max(MARK_POINT_R, reach ? reach[REACH_KEY[side]] : 0);
+type PositionSide = NonNullable<PointCallout["position"]>;
+const OPPOSITE_SIDE: Record<PositionSide, PositionSide> = { above: "below", below: "above", left: "right", right: "left" };
 
 /** A point callout's label offset (px, SVG-down) when nothing auto-placed it. */
 const defaultDy = (p: PointCallout): number => (p.dy != null ? -p.dy : p.connector ? -LABEL_CONNECTOR_DY : -6);
 
 /** Whether a leader from a label offset (dx, dy) px from its point has a shaft left once it starts
  *  `startInset` clear of the label and stops LEADER_END_INSET short of the point. */
+/**
+ * How far along its leader a label's line starts from the label's anchor: to where the line toward
+ * the point leaves the label's box, plus 2px of air (mirroring the gap left at the marker end). The
+ * box is the label's lines (`lineW` px wide, anchored at the anchor by `anchor`) and one `rowH` row
+ * per line, centred on the anchor. The label sits at (`dx`, `dy`) px from its point, so the line
+ * runs toward (-dx, -dy). A centred label straight above or below its point gives up half its height;
+ * one anchored by the edge facing its point gives up only the 2px; a label the frame hold moved
+ * sideways off that geometry gives up whatever its box still covers of the line.
+ */
+function leaderLabelInset(dx: number, dy: number, anchor: "start" | "middle" | "end", lineW: number, rows: number, rowH: number): number {
+  const halfH = (rows * rowH) / 2;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return halfH + 2;
+  const ux = -dx / len;
+  const uy = -dy / len;
+  const x0 = anchor === "start" ? 0 : anchor === "end" ? -lineW : -lineW / 2;
+  const x1 = x0 + lineW;
+  const tx = ux > 0 ? x1 / ux : ux < 0 ? x0 / ux : Infinity;
+  const ty = uy !== 0 ? halfH / Math.abs(uy) : Infinity;
+  return Math.max(0, Math.min(tx, ty)) + 2;
+}
+
 function leaderShaftFits(dx: number, dy: number, startInset: number): boolean {
   return Math.hypot(dx, dy) - startInset - LEADER_END_INSET > 0;
 }
@@ -361,6 +405,17 @@ export function withTickLabelHook(
   return (d) => hook(d, ctx) ?? fmt(d);
 }
 
+/** A band-derived rug interval padded as its band is (`annualBandSpan`), written back as local
+ *  `YYYY-MM-DD` strings, which the date adapter's `markerToX` parses to the same local midnight. */
+function annualRugInterval(iv: { from: string; to: string }, xOpts: XOpts, drawn: [number, number]): { from: string; to: string } {
+  const a = xOpts.markerToX({ x: iv.from });
+  const b = xOpts.markerToX({ x: iv.to });
+  if (!(a instanceof Date) || !(b instanceof Date)) return iv;
+  const ymd = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const [lo, hi] = annualBandSpan(a, b, drawn);
+  return { from: ymd(lo), to: ymd(hi) };
+}
+
 export function assemblePlot({
   layers,
   yDomain,
@@ -384,6 +439,10 @@ export function assemblePlot({
   hooks,
 }: AssembleOptions): AssembleResult {
   const effMarginRight = marginRight ?? TBL_MARGIN_RIGHT;
+  // How far the full-width rules (gridlines, the zero baseline, y markers) run past the frame's right
+  // edge. Normally through the margin to the svg's edge; under `end_labels` the margin is the names'
+  // gutter, so they stop at the frame and the names sit in white space.
+  const ruleMarginRight = drawsEndLabels(spec) ? 0 : effMarginRight;
   // Shared-mode small multiples override the left margin; absent → default TBL_MARGIN_LEFT.
   // Used for the plot defaults, the gridline insetLeft / y-label dx, and the zero-baseline.
   const effMarginLeft = marginLeft ?? TBL_MARGIN_LEFT;
@@ -443,19 +502,22 @@ export function assemblePlot({
   // single pass. Labels without a token are returned unchanged, so charts that don't use one get
   // byte-identical output. `{value}` is formatted only when the authored label asks for it, so the
   // tick-label hook is not invoked for labels that never show a value.
-  const yTickFallbackFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes), hooks, {
+  const yTickFallbackFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
     axis: "y",
     ticks: yTicks,
     affixes: valueAffixes,
   });
+  // A `value_format` path groups by `thousands_separator` too; the tick fallback groups itself.
+  const groupY = annotationValueGrouping(spec, "y");
+  const groupX = annotationValueGrouping(spec, "x");
   const yAxisAnn = ann.yAxis.map((m) =>
-    m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt) } : m,
+    m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt, groupY) } : m,
   );
-  const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m) } : m));
+  const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX, annotationXValue(spec)) } : m));
   const pointsAnn = (points ?? ann.points).map((p: ResolvedPointCallout) => {
     const value =
       Number.isFinite(p.y as number) && p.label.includes("{value}")
-        ? formatAnnotationValue(p.y as number, p.value_format, yTickFallbackFmt)
+        ? formatAnnotationValue(p.y as number, p.value_format, yTickFallbackFmt, groupY)
         : undefined;
     const label = substituteRowTokens(p.label, { ...p.rowTokens, value });
     return label === p.label ? p : { ...p, label };
@@ -479,23 +541,54 @@ export function assemblePlot({
    *  edge, the gap at the marker, and a shaft long enough to read. */
   const LEADER_CLEARANCE = 2 + LEADER_END_INSET + LEADER_MIN_SHAFT;
   const staggerDy = new Map<string, number>();
+  // A vertical chart's categorical x: a category's centre px on the scale the plot draws (Plot's band
+  // or point scale, built here from the same options and range), so a marker label can be fitted
+  // before the render. Grouped bars draw their categories on `fx`. Null on any other axis.
+  const categoryPx = ((): ((c: string) => number | null) | null => {
+    if (horizontal || width == null || spec.xAxisType !== "categorical") return null;
+    const { axis: _axis, label: _label, ...opts } = (faceted
+      ? (layers.fxScaleOpts ?? {})
+      : { ...(xOpts.xPlotOpts ?? {}), ...(layers.xScaleOpts ?? {}) }) as Record<string, unknown>;
+    if (!Array.isArray(opts.domain)) return null;
+    const scale = Plot.scale({ x: { type: "band", ...opts, range: [effMarginLeft, width - effMarginRight] } }) as {
+      apply: (v: unknown) => number;
+      bandwidth?: number;
+    };
+    return (c) => {
+      const v = scale.apply(c);
+      return Number.isFinite(v) ? v + (scale.bandwidth ?? 0) / 2 : null;
+    };
+  })();
+  // Labels fitted to the svg (annotation-paint.ts): an xAxis label that wraps or would cross an svg
+  // edge, by marker index, and a band label's inward dx, by band index. Empty for every label that
+  // is short and inside, so those draw exactly as they always did.
+  const markerLabelFit = new Map<number, MarkerLabelFit>();
+  const bandLabelDx = new Map<number, number>();
   // A band's [start, end] on the x scale. Under a pinned numeric xAxisPolicy bound it is cut at the
   // bound, and null when it lies wholly past one (not drawn, labelled or keyed). Unpinned, the
   // adapter's mapping as it always was.
   const xPinned = pinnedXBounds(spec) != null;
   const bandXs = (b: { start: string; end: string }): [ReturnType<XOpts["markerToX"]>, ReturnType<XOpts["markerToX"]>] | null => {
-    const x1 = xOpts.markerToX({ x: b.start });
-    const x2 = xOpts.markerToX({ x: b.end });
+    let x1 = xOpts.markerToX({ x: b.start });
+    let x2 = xOpts.markerToX({ x: b.end });
+    // Annual data: the band covers its years whole, half a year either side (D2).
+    if (xOpts.annualData && x1 instanceof Date && x2 instanceof Date && xAxisDomain) [x1, x2] = annualBandSpan(x1, x2, xAxisDomain);
     if (!xPinned || typeof x1 !== "number" || typeof x2 !== "number") return [x1, x2];
     return clampSpanToPinnedX(spec, x1, x2);
   };
-  if (xAxisDomain && xAxisDomain[1] > xAxisDomain[0] && width != null) {
+  // A categorical x places a marker at its category's centre (O28), so its label is fitted and
+  // staggered too. The block runs for one only when it has markers, so a categorical chart without
+  // them (whose band labels have no px here) is untouched.
+  const numericX = xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0];
+  if (width != null && (numericX || (categoryPx != null && xAxisAnn.length > 0))) {
     const innerW = width - effMarginLeft - effMarginRight;
     const toPx = (v: number | Date | string | null): number | null => {
-      if (v == null || typeof v === "string") return null;
+      if (v == null || typeof v === "string" || !numericX) return null;
       const n = typeof v === "number" ? v : v.getTime();
-      return effMarginLeft + ((n - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerW;
+      return effMarginLeft + ((n - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * innerW;
     };
+    const markerPx = (v: number | Date | string | null): number | null =>
+      typeof v === "string" ? (categoryPx?.(v) ?? null) : toPx(v);
     type Iv = [number, number];
     // Two labels in the same stagger row collide when their px spans come within LABEL_GAP.
     const hit = (a: Iv, b: Iv): boolean => a[0] < b[1] + LABEL_GAP && b[0] < a[1] + LABEL_GAP;
@@ -534,7 +627,17 @@ export function assemblePlot({
         reserve(row, [l, l + w]);
       }
     }
-    type L = { id: string; iv: Iv };
+    // `lines`: stagger rows the label takes (a wrapped xAxis label takes two). `wrapped`: the
+    // two-line form of an xAxis label that fits on one line, tried only if the one line collides.
+    // `cluster`: an xAxis label that may be placed with its neighbours (placeLabelCluster): a
+    // top label whose side and dx the author left to the engine.
+    type L = {
+      id: string;
+      iv: Iv;
+      lines: number;
+      wrapped?: { iv: Iv; fit: MarkerLabelFit; marker: number };
+      cluster?: ClusterLabel;
+    };
     const labels: L[] = [];
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
@@ -542,28 +645,141 @@ export function assemblePlot({
       if (!bx) return;
       const px = toPx(bx[0]);
       if (px == null) return;
+      // A label that would run past the svg's right edge moves inward (D4).
+      const inward = bandLabelInwardDx(b.label, px, width);
+      if (inward != null) {
+        bandLabelDx.set(i, inward);
+        const w = annotationLabelWidth(b.label);
+        labels.push({ id: `b${i}`, iv: [px + inward, px + inward + w], lines: 1 });
+        return;
+      }
       const w = b.label.length * LABEL_CHAR_PX;
-      labels.push({ id: `b${i}`, iv: [px + 6, px + 6 + w] });
+      labels.push({ id: `b${i}`, iv: [px + 6, px + 6 + w], lines: 1 });
     });
     xAxisAnn.forEach((m, i) => {
-      // Only "top" labels live in the top band and auto-stagger; middle/bottom sit elsewhere.
-      if (!m.label || keyedInLegend(m) || (m.labelPosition ?? "top") !== "top") return;
+      if (!m.label || keyedInLegend(m)) return;
       if (xPastPinnedBound(spec, m.x)) return;
-      const px = toPx(xOpts.markerToX(m));
+      const px = markerPx(xOpts.markerToX(m));
       if (px == null) return;
       const side = m.labelSide ?? "right";
       const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
       const dx = m.labelDx != null ? m.labelDx : anchor === "end" ? -4 : anchor === "middle" ? 0 : 4;
-      const w = m.label.length * LABEL_CHAR_PX;
-      const left = anchor === "end" ? px + dx - w : anchor === "middle" ? px + dx - w / 2 : px + dx;
-      labels.push({ id: `m${i}`, iv: [left, left + w] });
+      // A label that would cross an svg edge on one line wraps and takes the side of its line with
+      // room (O16, D4). Every position, so a "middle" or "bottom" label stays inside too.
+      const fit = fitMarkerLabel(m.label, px, anchor, dx, width);
+      if (fit) markerLabelFit.set(i, fit);
+      // Only "top" labels live in the top band and auto-stagger; middle/bottom sit elsewhere.
+      if ((m.labelPosition ?? "top") !== "top") return;
+      const ivOf = (a: "start" | "middle" | "end", d: number, w: number): Iv => {
+        const left = a === "end" ? px + d - w : a === "middle" ? px + d - w / 2 : px + d;
+        return [left, left + w];
+      };
+      const wrapped = fit ? null : wrappedMarkerLabel(m.label, anchor, dx);
+      const engineSide = m.labelSide == null && m.labelDx == null;
+      labels.push({
+        id: `m${i}`,
+        // An author's "\n" label takes one row per line, as wide as its widest line.
+        iv: ivOf(fit?.anchor ?? anchor, fit?.dx ?? dx, fit?.width ?? Math.max(...m.label.split("\n").map((s) => s.length)) * LABEL_CHAR_PX),
+        lines: fit?.lines ?? m.label.split("\n").length,
+        ...(wrapped ? { wrapped: { iv: ivOf(anchor, dx, wrapped.width), fit: wrapped, marker: i } } : {}),
+        ...(engineSide ? { cluster: { marker: i, px, text: m.label } } : {}),
+      });
     });
     labels.sort((a, b) => a.iv[0] - b.iv[0]);
-    for (const l of labels) {
-      let r = 0;
-      while (rowsOcc[r]?.some((o) => hit(o, l.iv))) r++;
-      reserve(r, l.iv);
-      staggerDy.set(l.id, LABEL_BASE_DY + r * LABEL_ROW_H);
+    // The first row from the top where every row the label takes is free.
+    const firstFree = (iv: Iv, lines: number): number => {
+      for (let r = 0; ; r++) {
+        let free = true;
+        for (let k = 0; k < lines && free; k++) if (rowsOcc[r + k]?.some((o) => hit(o, iv))) free = false;
+        if (free) return r;
+      }
+    };
+    // Round 1's greedy stagger, label by label in order of left edge. A label in one of `clusters`
+    // is placed with its whole cluster when the first of them comes up (placeLabelCluster); a
+    // cluster that no layout fits falls back to the greedy. Records where each label landed.
+    const seeds = rowsOcc.map((r) => r.slice());
+    const fitsBefore = new Map(markerLabelFit);
+    const landed = new Map<string, { row: number; lines: number; iv: Iv }>();
+    const markerLines = xAxisAnn.flatMap((m, i) => {
+      const px = xPastPinnedBound(spec, m.x) ? null : markerPx(xOpts.markerToX(m));
+      return px == null ? [] : [{ marker: i, px }];
+    });
+    const stagger = (clusters: ClusterLabel[][]): void => {
+      rowsOcc.length = 0;
+      for (const r of seeds) rowsOcc.push(r.slice());
+      markerLabelFit.clear();
+      for (const [k, v] of fitsBefore) markerLabelFit.set(k, v);
+      const clusterOf = new Map<number, ClusterLabel[]>();
+      for (const c of clusters) for (const m of c) clusterOf.set(m.marker, c);
+      const settled = new Set<number>();
+      for (const l of labels) {
+        if (l.cluster && settled.has(l.cluster.marker)) continue;
+        const c = l.cluster ? clusterOf.get(l.cluster.marker) : undefined;
+        if (c) {
+          for (const m of c) clusterOf.delete(m.marker);
+          const placed = placeLabelCluster(c, {
+            left: effMarginLeft,
+            svgWidth: width,
+            lines: markerLines,
+            free: (row, iv) => !rowsOcc[row]?.some((o) => hit(o, iv)),
+            hit,
+          });
+          if (placed) {
+            for (const p of placed) {
+              const px = c.find((m) => m.marker === p.marker)!.px;
+              const a = p.fit.anchor;
+              const iv: Iv = a === "end" ? [px + p.fit.dx - p.fit.width, px + p.fit.dx] : [px + p.fit.dx, px + p.fit.dx + p.fit.width];
+              for (let k = 0; k < p.fit.lines; k++) reserve(p.row + k, iv);
+              staggerDy.set(`m${p.marker}`, LABEL_BASE_DY + p.row * LABEL_ROW_H);
+              markerLabelFit.set(p.marker, p.fit);
+              landed.set(`m${p.marker}`, { row: p.row, lines: p.fit.lines, iv });
+              settled.add(p.marker);
+            }
+            continue;
+          }
+        }
+        let iv = l.iv;
+        let lines = l.lines;
+        let r = firstFree(iv, lines);
+        // A long one-line label pushed below the top row wraps when its two-line form starts higher.
+        if (r > 0 && l.wrapped) {
+          const r2 = firstFree(l.wrapped.iv, 2);
+          if (r2 < r) {
+            ({ iv } = l.wrapped);
+            lines = 2;
+            r = r2;
+            markerLabelFit.set(l.wrapped.marker, l.wrapped.fit);
+          }
+        }
+        for (let k = 0; k < lines; k++) reserve(r + k, iv);
+        staggerDy.set(l.id, LABEL_BASE_DY + r * LABEL_ROW_H);
+        landed.set(l.id, { row: r, lines, iv });
+      }
+    };
+    stagger([]);
+    // xAxis labels close enough to interact form clusters: two labels interact when, on one line
+    // and on the same side of their lines, they would collide, or when they collide as placed
+    // above. Every cluster of two or more is placed again as a set; a label with nothing near it
+    // keeps the placement above.
+    const loose = labels.flatMap((l) => (l.cluster ? [l.cluster] : [])).sort((a, b) => a.px - b.px || a.marker - b.marker);
+    if (loose.length > 1) {
+      const parent = loose.map((_, i) => i);
+      const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
+      const g = MARKER_LABEL_LINE_GAP;
+      for (let i = 0; i < loose.length; i++)
+        for (let j = i + 1; j < loose.length; j++) {
+          const a = loose[i]!;
+          const b = loose[j]!;
+          const wa = annotationLabelWidth(a.text);
+          const wb = annotationLabelWidth(b.text);
+          const sameSide =
+            hit([a.px + g, a.px + g + wa], [b.px + g, b.px + g + wb]) || hit([a.px - g - wa, a.px - g], [b.px - g - wb, b.px - g]);
+          if (sameSide || hit(landed.get(`m${a.marker}`)!.iv, landed.get(`m${b.marker}`)!.iv)) parent[root(j)] = root(i);
+        }
+      const groups = new Map<number, typeof loose>();
+      loose.forEach((m, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), m]));
+      const clusters = [...groups.values()].filter((c) => c.length > 1);
+      if (clusters.length) stagger(clusters);
     }
   }
 
@@ -595,7 +811,7 @@ export function assemblePlot({
           text: "t",
           frameAnchor: "top",
           textAnchor: "start",
-          dx: 6,
+          dx: bandLabelDx.get(bandIdx) ?? 6,
           dy: staggerDy.get(`b${bandIdx}`) ?? 4,
           fill: TBL.color.axis,
           fontSize: TBL.size.annotation,
@@ -616,7 +832,7 @@ export function assemblePlot({
     // direction here — same yTicks/valueAffixes as the vertical case, so ctx.axis reports the
     // semantic value axis ("y") rather than the screen direction, letting a tickLabel hook (e.g.
     // thousands separators) apply consistently regardless of orientation.
-    const xTickFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes), hooks, {
+    const xTickFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
       axis: "y",
       ticks: yTicks,
       affixes: valueAffixes,
@@ -647,6 +863,7 @@ export function assemblePlot({
           fontSize: TBL.size.axis,
           fontWeight: 500,
           ...(fyFaceted ? { className: X_TICK_LABEL_CLASS } : {}),
+          render: keepTickLabelsInside(),
         }),
       );
     }
@@ -662,6 +879,7 @@ export function assemblePlot({
           fontSize: TBL.size.axis,
           fontWeight: 500,
           ...(fyFaceted ? { className: X_TICK_LABEL_TOP_CLASS } : {}),
+          render: keepTickLabelsInside(),
         }),
       );
     }
@@ -685,24 +903,24 @@ export function assemblePlot({
   } else {
     // 2. Gridlines + y-tick labels. 3. X-axis. (extend across both label columns so the
     //    chart edges sit flush with the canvas.)
-    marks.push(
-      ...gridAndYLabels(yTicks, {
-        yTickFormat: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes), hooks, {
-          axis: "y",
-          ticks: yTicks,
-          affixes: valueAffixes,
-        }),
-        marginLeft: effMarginLeft,
-        marginRight: effMarginRight,
-        ...(faceted ? { gridlineClassName: GRIDLINE_CLASS } : {}),
-        // Shared-mode small multiples, non-leftmost panes: keep gridlines, drop the y-tick
-        // label text so only the left column shows values (left margin stays for alignment).
-        ...(hideYAxisLabels ? { hideYLabels: true } : {}),
+    const gridMarks = gridAndYLabels(yTicks, {
+      yTickFormat: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
+        axis: "y",
+        ticks: yTicks,
+        affixes: valueAffixes,
       }),
-    );
+      marginLeft: effMarginLeft,
+      marginRight: ruleMarginRight,
+      ...(faceted ? { gridlineClassName: GRIDLINE_CLASS } : {}),
+      // Shared-mode small multiples, non-leftmost panes: keep gridlines, drop the y-tick
+      // label text so only the left column shows values (left margin stays for alignment).
+      ...(hideYAxisLabels ? { hideYLabels: true } : {}),
+    });
+    marks.push(...gridMarks);
     // X-axis labels: a mark layer that re-homes the category band (grouped bars label the
     // `fx` group scale) supplies its own axis marks; use those instead of the adapter's.
-    marks.push(...(layers.xAxisMarks ?? xOpts.axisMarks));
+    const xAxisLabelMarks = layers.xAxisMarks ?? xOpts.axisMarks;
+    marks.push(...xAxisLabelMarks);
 
     // 4. Zero baseline (darker rule painted over the light gridlines) — ONLY when 0 is within
     //    the y-domain. Drawing it for a domain that excludes 0 (e.g. an index/percent range
@@ -715,7 +933,7 @@ export function assemblePlot({
           stroke: TBL.color.axisStroke,
           strokeWidth: 1,
           insetLeft: -effMarginLeft,
-          insetRight: -effMarginRight,
+          insetRight: -ruleMarginRight,
           clip: false,
           // className tags the wrapping <g> so the facet-chrome collapse pass can find the
           // per-facet zero-baseline copies — faceted charts only, so non-faceted output is
@@ -739,19 +957,25 @@ export function assemblePlot({
   // and the label binds to an END fy category (chosen by labelPosition, mirroring the fx-bound
   // yAxis marker label in 6b) so it renders exactly once.
   const drawXAxisMarker = (
-    mx: number | Date,
+    mx: number | Date | string,
     m: XAxisMarker,
     topDy: number,
     /** `ruleClassName`: a deterministic class on the rule — set for grouped horizontal bars (so the
      *  fy chrome collapse can find it) and/or for a marker keyed in the legend (so the post-render
      *  pass can tag it with its annotation key); the two derive the same string. `labelFy` binds the
      *  label to one fy category so it renders once. */
-    fyOpts?: { ruleClassName?: string; labelFy?: string | undefined },
+    fyOpts?: { ruleClassName?: string; labelFy?: string | undefined; fxCategory?: string },
+    /** The label fitted to the svg (wrapped, or moved off an edge); absent draws it as authored. */
+    fit?: MarkerLabelFit,
   ): void => {
     const mColor = resolveColorOr(m.color, TBL.color.annotationDim);
     const ruleClass = fyOpts?.ruleClassName;
+    // Grouped vertical bars (O28): the category is an `fx` facet, so the rule binds to it and, with
+    // no x, draws at the facet frame's centre; the label likewise centres on it.
+    const fxCat = fyOpts?.fxCategory;
     marks.push(
-      Plot.ruleX([mx], {
+      Plot.ruleX(fxCat != null ? [{ fx: fxCat }] : [mx], {
+        ...(fxCat != null ? { x: null, fx: "fx" } : {}),
         stroke: mColor,
         strokeDasharray: (m.style || "dashed") === "dashed" ? "3 2" : null,
         strokeWidth: m.strokeWidth || 1,
@@ -763,7 +987,7 @@ export function assemblePlot({
       // labelSide = which SIDE of the vertical line the label sits (its relation to the line):
       // left → left of the line, middle → centered on it, right → right of it (default).
       const side = m.labelSide ?? "right";
-      const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
+      const anchor = fit?.anchor ?? (side === "left" ? "end" : side === "middle" ? "middle" : "start");
       // labelPosition places the label ALONG the vertical line, relative to the x-axis: top (top of
       // plot, auto-staggered) / middle (vertical center) / bottom (just above the x-axis). frameAnchor
       // supplies the vertical dimension (x channel keeps the horizontal). labelDy (+ = UP) nudges it.
@@ -773,13 +997,13 @@ export function assemblePlot({
       const baseDy = pos === "top" ? topDy : pos === "bottom" ? -6 : 0;
       const nudge = m.labelDy != null ? -m.labelDy : 0;
       labelMarks.push(
-        Plot.text([{ x: mx, t: m.label, ...(labelFy != null ? { fy: labelFy } : {}) }], {
-          x: "x",
+        Plot.text([{ x: mx, t: fit?.text ?? m.label, ...(labelFy != null ? { fy: labelFy } : {}), ...(fxCat != null ? { fx: fxCat } : {}) }], {
+          ...(fxCat != null ? { fx: "fx" } : { x: "x" }),
           text: "t",
           ...(labelFy != null ? { fy: "fy" } : {}),
           frameAnchor: vAnchor,
           textAnchor: anchor,
-          dx: m.labelDx != null ? m.labelDx : anchor === "end" ? -4 : anchor === "middle" ? 0 : 4,
+          dx: fit ? fit.dx : m.labelDx != null ? m.labelDx : anchor === "end" ? -4 : anchor === "middle" ? 0 : 4,
           dy: baseDy + nudge,
           fill: mColor,
           fontSize: TBL.size.annotation,
@@ -801,21 +1025,29 @@ export function assemblePlot({
     if (!horizontal) {
       xAxisAnn.forEach((m, markerIdx) => {
         const mx = xOpts.markerToX(m);
-        // Vertical reference LINES stay a no-op on a categorical band scale (mx is the category
-        // string there). Point callouts DO resolve a category to the band center — see 6c below.
-        if (mx == null || typeof mx === "string") return;
+        // On a categorical axis mx is the category string (null for a value that is not one, which
+        // validation rejects): the line draws at the category's centre (O28). Grouped bars carry
+        // their categories on `fx`, so there it binds to the category's facet instead.
+        if (mx == null) return;
+        if (typeof mx === "string" && categoryPx == null) return;
         // Past a pinned xAxisPolicy bound: the bound is hard, so the marker would sit off the frame.
         if (xPastPinnedBound(spec, m.x)) return;
         let keyedClass: string | undefined;
-        if (keyedInLegend(m)) {
+        // Keyed by its own label (`legend: true`) or by its `legend_group`'s row.
+        const rowKey = xMarkerRowKey(spec, m);
+        if (rowKey != null) {
           keyedClass = `${X_ANNOTATION_LINE_CLASS}-${markerIdx}`;
-          annotationGroups.push({ className: keyedClass, key: annotationKey(m.label as string) });
+          annotationGroups.push({ className: keyedClass, key: rowKey });
         }
+        const fxCategory = typeof mx === "string" && faceted ? mx : undefined;
         drawXAxisMarker(
           mx,
           m,
           staggerDy.get(`m${markerIdx}`) ?? 4,
-          keyedClass ? { ruleClassName: keyedClass } : undefined,
+          keyedClass || fxCategory != null
+            ? { ...(keyedClass ? { ruleClassName: keyedClass } : {}), ...(fxCategory != null ? { fxCategory } : {}) }
+            : undefined,
+          markerLabelFit.get(markerIdx),
         );
       });
     }
@@ -827,15 +1059,19 @@ export function assemblePlot({
   // "rules above veil" without moving the fill is to defer this push until AFTER overlay+veil —
   // but ONLY when a veil is present, so the overwhelming majority of charts (no veil) keep
   // today's exact push order (byte-identical goldens).
+  // A categorical x's markers (O28) also paint over the data: a marker there names a category, and
+  // drawn under the marks it vanished behind that category's bar. Markers on any other axis keep
+  // their place under the data.
   const hasVeil = !!(layers.veil && layers.veil.length);
-  if (!hasVeil) drawVerticalXAxisMarkers();
+  const markersOverData = hasVeil || spec.xAxisType === "categorical";
+  if (!markersOverData) drawVerticalXAxisMarkers();
 
   // 6. Line/area overlay (on top).
   marks.push(...layers.overlay);
   // Veil (area projected-range fade), painted immediately above the fill it fades.
   if (layers.veil) marks.push(...layers.veil);
 
-  if (hasVeil) drawVerticalXAxisMarkers();
+  if (markersOverData) drawVerticalXAxisMarkers();
 
   // 6a. HORIZONTAL bars: value-axis reference line(s) — a vertical rule drawn at a raw numeric
   //     `x` against the VALUE scale (which runs along x here; see `plotOpts.x` below). This is
@@ -909,7 +1145,7 @@ export function assemblePlot({
         strokeDasharray: (m.style || "dashed") === "dashed" ? "4 3" : null,
         strokeWidth: m.strokeWidth || 1.25,
         insetLeft: -effMarginLeft,
-        insetRight: -effMarginRight,
+        insetRight: -ruleMarginRight,
         clip: false,
         // Findable per-marker class so the fx-facet collapse can stretch the line to the full
         // plot width (otherwise a grouped/faceted bar repeats it per facet, stopping at each
@@ -963,7 +1199,7 @@ export function assemblePlot({
   // 6b. Point-callout auto-placement. A callout with NO explicit dx/dy is movable: its label box is
   //     estimated at the default offset (width from the longest line, one LABEL_ROW_H per line,
   //     anchored like the drawn text) and colliding movable boxes are spread apart vertically; a callout with
-  //     an explicit dx or dy is pinned and the others route around it. Same preconditions as the
+  //     an explicit dx or dy, or a `position`, is pinned and the others route around it. Same preconditions as the
   //     connector below (numeric axis domain, known width/height) and the same estimate-based
   //     geometry as the stagger above — getBBox would make live, PNG and SSR disagree. A box that
   //     collides with nothing gets NO entry here, so it takes exactly today's default below and
@@ -975,19 +1211,90 @@ export function assemblePlot({
   //     extent and therefore which labels are near enough to collide — one estimate has to feed
   //     both or the sweep separates the wrong pair.
   //
-  //     The two thresholds are deliberately ASYMMETRIC. On the right it is the CANVAS edge: the
-  //     right margin is empty, so a label may overhang the frame harmlessly and only a label past
-  //     the canvas is actually truncated. On the left it is the inner FRAME edge, because the left
-  //     margin is the y-tick-label gutter — an overhang there collides with the tick labels rather
-  //     than merely leaving the frame.
+  //     The two thresholds are deliberately ASYMMETRIC. On the right it is the CANVAS edge: a label
+  //     that would overhang only the empty right margin is not flipped, and the frame hold in 6c
+  //     shifts it inside by the least distance instead. On the left it is the inner FRAME edge,
+  //     because the left margin is the y-tick-label gutter.
   const innerWForPx = width != null ? width - effMarginLeft - effMarginRight : null;
   const innerHForPx = height != null ? height - TBL_MARGIN_TOP - xOpts.marginBottom : null;
+  // The frame hold: the shift that brings a callout's drawn text, at (`x`, `y`) svg px with this
+  // anchor, inside the plot frame (shiftIntoFrame). [0, 0] without the px geometry.
+  const holdShift = (lines: string[], x: number, y: number, anchor: "start" | "middle" | "end"): [number, number] =>
+    innerWForPx != null && innerHForPx != null && innerHForPx > 0
+      ? shiftIntoFrame(calloutDrawnBox(lines, x, y, anchor, TBL.size.annotation), {
+          x0: effMarginLeft,
+          x1: effMarginLeft + innerWForPx,
+          y0: TBL_MARGIN_TOP,
+          y1: TBL_MARGIN_TOP + innerHForPx,
+        })
+      : [0, 0];
+  const ROW_OVERHANG = Math.max(0, calloutDrawnBox(["x"], 0, 0, "middle", TBL.size.annotation).y1 - LABEL_ROW_H / 2);
+  // A callout's point in svg px, where 6c can hold its label: a vertical chart (not grouped bars)
+  // with the px geometry. Null otherwise.
+  const calloutPx = (p: ResolvedPointCallout): [number, number] | null => {
+    if (p.x == null || !Number.isFinite(p.y as number) || horizontal || faceted) return null;
+    if (innerHForPx == null || !(innerHForPx > 0) || yDomain[1] === yDomain[0]) return null;
+    const mx = xOpts.markerToX({ x: p.x });
+    if (mx == null) return null;
+    const x =
+      typeof mx === "string"
+        ? (categoryPx?.(mx) ?? null)
+        : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0] && innerWForPx != null
+          ? effMarginLeft + (((typeof mx === "number" ? mx : mx.getTime()) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx
+          : null;
+    return x == null ? null : [x, TBL_MARGIN_TOP + ((yDomain[1] - (p.y as number)) / (yDomain[1] - yDomain[0])) * innerHForPx];
+  };
+  // `position` callouts: the label on one side of its point, its glyphs' near edge POSITION_AIR px
+  // beyond the marker's reach on that side, centred on the point along the other axis (left/right: Plot's middle
+  // line anchor on the point, the text anchored by the edge facing it). Decided once, here, so 6b's
+  // sweep and 6c's drawing use the same offset. Where the frame hold would bring the label onto its
+  // own marker on that side (a point on or near the frame edge it faces), it takes the opposite
+  // side, unless that covers the marker too.
+  const sideOffset = (side: PositionSide, lines: string[], reach: MarkerReach | undefined): [number, number] => {
+    const gap = markerReachOn(reach, side) + POSITION_AIR;
+    if (side === "right") return [gap, 0];
+    if (side === "left") return [-gap, 0];
+    const g = calloutGlyphBox(lines, 0, 0, "middle", TBL.size.annotation);
+    return [0, side === "above" ? -gap - g.y1 : gap - g.y0];
+  };
+  const positioned = new Map<number, [number, number]>();
+  pointsAnn.forEach((p, i) => {
+    if (p.position == null) return;
+    const lines = (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label).split("\n");
+    const at = calloutPx(p);
+    const coversOwnMarker = ([dx, dy]: [number, number]): boolean => {
+      if (at == null) return false;
+      const anchor = dx < 0 ? "end" : dx > 0 ? "start" : "middle";
+      const [sx, sy] = holdShift(lines, at[0] + dx, at[1] + dy, anchor);
+      const b = calloutDrawnBox(lines, at[0] + dx + sx, at[1] + dy + sy, anchor, TBL.size.annotation);
+      const reach = p.markerReach;
+      if (reach == null || reach.round) {
+        const nx = Math.min(Math.max(at[0], b.x0), b.x1);
+        const ny = Math.min(Math.max(at[1], b.y0), b.y1);
+        return Math.hypot(nx - at[0], ny - at[1]) < markerReachOn(reach, "above");
+      }
+      // A symbol: the box its reach spans.
+      return (
+        b.x0 < at[0] + markerReachOn(reach, "right") &&
+        b.x1 > at[0] - markerReachOn(reach, "left") &&
+        b.y0 < at[1] + markerReachOn(reach, "below") &&
+        b.y1 > at[1] - markerReachOn(reach, "above")
+      );
+    };
+    const own = sideOffset(p.position, lines, p.markerReach);
+    const other = sideOffset(OPPOSITE_SIDE[p.position], lines, p.markerReach);
+    positioned.set(i, coversOwnMarker(own) && !coversOwnMarker(other) ? other : own);
+  });
   const autoDy = new Map<number, number>();
   const autoDx = new Map<number, number>();
+  // The callouts the sweep moved off the position it was handed: what earns a leader. `autoDy` also
+  // holds a label the frame hold alone moved, which does not.
+  const swept = new Set<number>();
   if (xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0] && innerWForPx != null && innerHForPx != null && innerHForPx > 0 && yDomain[1] !== yDomain[0]) {
     const boxes: CalloutBox[] = [];
     const boxIdx: number[] = [];
     const boxPy: number[] = [];
+    const boxDefault: number[] = [];
     pointsAnn.forEach((p, i) => {
       if (p.x == null || !Number.isFinite(p.y as number)) return;
       const mx = xOpts.markerToX({ x: p.x });
@@ -995,7 +1302,9 @@ export function assemblePlot({
       const xn = typeof mx === "number" ? mx : mx.getTime();
       const px = effMarginLeft + ((xn - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx;
       const py = TBL_MARGIN_TOP + ((yDomain[1] - (p.y as number)) / (yDomain[1] - yDomain[0])) * innerHForPx;
-      const fixed = p.dx != null || p.dy != null;
+      const pos = positioned.get(i);
+      const fixed = p.dx != null || p.dy != null || pos != null;
+      const baseDy = pos ? pos[1] : defaultDy(p);
       const text = p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label;
       const lines = text.split("\n");
       const w = Math.max(...lines.map((l) => l.length)) * LABEL_CHAR_PX;
@@ -1006,7 +1315,7 @@ export function assemblePlot({
       // at the right edge lands past the left gutter once flipped). Both keep the centred default.
       const rightLimit = effMarginLeft + innerWForPx + effMarginRight; // the canvas edge (= width)
       const leftLimit = effMarginLeft; // the inner frame edge — the y-tick-label gutter starts here
-      let dx = p.dx ?? 0;
+      let dx = pos ? pos[0] : (p.dx ?? 0);
       if (!fixed) {
         const overRight = px + w / 2 > rightLimit;
         const overLeft = px - w / 2 < leftLimit;
@@ -1017,26 +1326,34 @@ export function assemblePlot({
         }
         if (dx !== 0) autoDx.set(i, dx);
       }
-      const left = dx < 0 ? px + dx - w : dx > 0 ? px + dx : px - w / 2;
+      // The frame hold (6c), applied here too so the sweep separates the labels where they will be
+      // drawn: a label it would move is handed to the sweep already moved, a pinned one included.
+      // 6c recomputes the same shift from the same box, so the horizontal one needs no hand-off.
+      const [sx, sy] = holdShift(lines, px + dx, py + baseDy, dx < 0 ? "end" : dx > 0 ? "start" : "middle");
+      const left = (dx < 0 ? px + dx - w : dx > 0 ? px + dx : px - w / 2) + sx;
       // `disk` is the callout's own point: no MOVED label may come to rest on any callout's marker.
       // One row's push (LABEL_ROW_H) is more than the 12px connector default, so without this a
       // swept label landed on its own dot and its leader shaft — shorter than the gap — vanished.
-      boxes.push({ x0: left, x1: left + w, y: py + defaultDy(p), h: lines.length * LABEL_ROW_H, fixed, wantsLeader: p.connector === true, disk: { x: px, y: py, r: LEADER_END_INSET } });
+      boxes.push({ x0: left, x1: left + w, y: py + baseDy + sy, h: lines.length * LABEL_ROW_H, fixed, wantsLeader: p.connector === true, disk: { x: px, y: py, r: LEADER_END_INSET } });
       boxIdx.push(i);
       boxPy.push(py);
+      boxDefault.push(py + baseDy);
     });
     // The FRAME, not pre-inset centre bounds: placePointCallouts insets each label by its own
     // half-height, so a `maxWidth`-wrapped or explicitly line-broken label is held in by its
     // full height rather than by half of one row.
-    // A one-row box clamps exactly where it did before.
+    // The bottom bound gives up what a one-row label draws below its row (its descender and halo
+    // reach `ROW_OVERHANG` px past the row's lower half), so a label the sweep clamps there is also
+    // inside the frame hold and is not nudged onto the label above it afterwards.
     const ys = placePointCallouts(boxes, {
       gap: LABEL_GAP,
       top: TBL_MARGIN_TOP,
-      bottom: TBL_MARGIN_TOP + innerHForPx,
+      bottom: TBL_MARGIN_TOP + innerHForPx - ROW_OVERHANG,
       leaderClearance: LEADER_CLEARANCE,
     });
     ys.forEach((y, k) => {
-      if (y !== boxes[k]!.y) autoDy.set(boxIdx[k]!, y - boxPy[k]!);
+      if (y !== boxes[k]!.y) swept.add(boxIdx[k]!);
+      if (y !== boxDefault[k]) autoDy.set(boxIdx[k]!, y - boxPy[k]!);
     });
   }
 
@@ -1062,35 +1379,66 @@ export function assemblePlot({
     // the same map the marks are painted from, so a label cannot disagree with its own point.
     const pSeriesColor = p.series != null ? colors.get(p.series) : undefined;
     const pColor = resolveColorOr(p.color, pSeriesColor ?? TBL.color.heading);
+    // A vertical bar chart's callout, laid out by pane.ts (O31/D3): drawn at its anchor value, its
+    // lines centred on its block, the last line's descender (growing up) or the first line's cap
+    // height (growing down) `off` px from the anchor.
+    const bar = p.barSpot && typeof px === "string" ? p.barSpot : undefined;
+    const barLineAnchor = bar ? (bar.dir < 0 ? "bottom" : "top") : undefined;
     // Default offset is slightly larger when a connector is drawn, so the leader has room. dy is
     // + = UP, so negate the user's value for SVG (defaults are already SVG-up: -6 / -12). An
-    // auto-placed label (6b) overrides the default; an explicit dx/dy always wins. `autoDx` carries the frame
+    // auto-placed label (6b) overrides the default; an explicit dx/dy or `position` always wins. `autoDx` carries the frame
     // -edge flip and holds an entry ONLY for a flipped label, so an unflipped one takes the same
     // 0 it always did — and `anchor` reads the flip straight off dx, as it does an author's.
-    const dx = p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
-    const dy = autoDy.get(pi) ?? defaultDy(p);
-    const anchor = dx < 0 ? "end" : dx > 0 ? "start" : "middle";
-    // A leader is drawn when the author POSITIONED the label (an explicit dx or dy — they asked for
-    // the connector and said where the label goes) or when the vertical sweep pushed the label off
+    const pos = positioned.get(pi);
+    const placedDx = bar ? bar.dx : pos ? pos[0] : p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
+    const placedDy = bar ? (bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off) : (autoDy.get(pi) ?? pos?.[1] ?? defaultDy(p));
+    const anchor = bar ? "middle" : placedDx < 0 ? "end" : placedDx > 0 ? "start" : "middle";
+    // The value the text is drawn at: the bar callout's anchor (its bar's end, or the bar or block it
+    // clears), else the point.
+    const ty = bar ? bar.anchor : py;
+    // A leader is drawn when the author POSITIONED the label (an explicit dx, dy or `position` — they
+    // asked for the connector and said where the label goes) or when the vertical sweep pushed the label off
     // its default. A label still sitting 12px above its own point needs no line: at that distance
     // the leader was ~5px of ink between two things already touching, which is what the 1.14.0
-    // visual review objected to. `autoDy` receives an entry ONLY for a callout the sweep actually
-    // moved (6b guards the `.set` behind an inequality), so membership IS "moved vertically" — the
-    // byte-identity guarantee and this gate are the same fact. `autoDx` is deliberately NOT part of
-    // it: the frame-edge flip shifts a label 6px sideways and leaves it hugging its point, where a
-    // leader is a ~7px stub that reads as noise. A fixed callout never enters `autoDy`, so the
+    // visual review objected to. `swept` receives an entry ONLY for a callout the sweep actually
+    // moved (6b guards the `.add` behind an inequality), so membership IS "moved vertically" — the
+    // byte-identity guarantee and this gate are the same fact. Neither the frame-edge flip (`autoDx`:
+    // it shifts a label 6px sideways and leaves it hugging its point, where a leader is a ~7px stub
+    // that reads as noise) nor the frame hold is part of it. A fixed callout is never swept, so the
     // `dx`/`dy` test is not redundant.
-    const leader = p.connector && (p.dx != null || p.dy != null || autoDy.has(pi));
+    const leader = p.connector && (p.dx != null || p.dy != null || p.position != null || swept.has(pi));
     // Optional word-wrap to a max px width (Plot renders the "\n"s as multiple lines).
     // Hoisted above the leader so the leader can measure the label box it must start clear of.
-    const labelText = p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label;
-    // Where the leader leaves the LABEL, from the label's anchor. The anchor is the box's
-    // vertical CENTRE, so a leader drawn from it ran up through the label's own text — on a
-    // wrapped label, through every row of it. With `dx === 0` the box straddles the anchor and
-    // the leader is vertical, so it owes half the box height; with an explicit or flipped `dx`
-    // the box is anchored BY the edge facing the point (`left` in 6b), so it owes nothing
-    // horizontally. Plus 2px of air, mirroring the gap left at the marker end.
-    const leaderStartInset = (dx === 0 ? (labelText.split("\n").length * LABEL_ROW_H) / 2 : 0) + 2;
+    const labelText = bar
+      ? barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation).text
+      : p.maxWidth != null
+        ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation)
+        : p.label;
+    // The text block stays inside the plot frame, never over an axis line, the tick labels or the
+    // axis titles around it: a block the placement above (an author's `y`, `dx` or `dy` included)
+    // would put past an edge moves inward by the least shift (shiftIntoFrame), its anchor kept, so a
+    // leader drawn from the moved label still ends at its point. A bar callout is laid out inside the
+    // frame already. Needs the px geometry, as placement does; a block that fits is not touched.
+    let dx = placedDx;
+    let dy = placedDy;
+    const at = bar ? null : calloutPx(p);
+    if (at != null) {
+      const [sx, sy] = holdShift(labelText.split("\n"), at[0] + dx, at[1] + dy, anchor);
+      dx += sx;
+      dy += sy;
+    }
+    // Where the leader leaves the LABEL, from the label's anchor at its final (held) offset. The
+    // anchor is the box's vertical CENTRE, so a leader drawn from it ran up through the label's own
+    // text — on a wrapped label, through every row of it (leaderLabelInset).
+    const labelLines = labelText.split("\n");
+    const leaderStartInset = leaderLabelInset(
+      dx,
+      dy,
+      anchor,
+      Math.max(...labelLines.map((l) => calloutLineWidth(l, TBL.size.annotation))),
+      labelLines.length,
+      LABEL_ROW_H,
+    );
     // No room between the label's edge and the marker's ⇒ no shaft. Drawn as nothing, NOT as
     // the dot below: that fallback is for an axis with no pixel geometry, where a pinned
     // callout still needs its point marked. Here the label already touches its point, and a
@@ -1132,13 +1480,14 @@ export function assemblePlot({
     // Pushed inline, callout N+1's shaft was drawn on top of callout N's label and the white
     // halo could not rescue it — the module's own rule, which point callouts were not using.
     labelMarks.push(
-      Plot.text([{ x: px, y: py, t: labelText }], {
+      Plot.text([{ x: px, y: ty, t: labelText }], {
         x: "x",
         y: "y",
         text: "t",
         dx,
         dy,
         textAnchor: anchor,
+        ...(barLineAnchor ? { lineAnchor: barLineAnchor } : {}),
         fill: pColor,
         fontSize: TBL.size.annotation,
         fontWeight: 600,
@@ -1415,7 +1764,9 @@ export function assemblePlot({
   // allowance. `parseX` resolves the tracks' x strings on this chart's own axis; a categorical
   // chart's band scale is unreadable as a linear scale, so drawRug no-ops there (validation rejects
   // that combination anyway).
-  drawRug(svg, resolveRugTracks(spec), {
+  // A band's rug block covers what the band covers: on annual data, half a year either side (D2).
+  const rugTracks = resolveRugTracks(spec);
+  drawRug(svg, xOpts.annualData && xAxisDomain ? rugTracks.map((tr) => (tr.origin === "bands" ? { ...tr, intervals: tr.intervals.map((iv) => annualRugInterval(iv, xOpts, xAxisDomain)) } : tr)) : rugTracks, {
     height: rugHeight(spec),
     ...(spec.rug?.rows ? { rows: spec.rug.rows } : {}),
     // A keyed track's blocks carry its annotation key, so the strip participates in legend

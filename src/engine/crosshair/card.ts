@@ -356,6 +356,9 @@ export function buildBandTooltipHtml(
     /** See BandCrosshairOptions.blockOf: the hooks' `facet` and `section` for the hovered row's
      *  section value. */
     blockOf?: BlockOf;
+    /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out. The Total
+     *  row (and the hook's `total`) sums these, so it is the drawn stack's. Absent: `rows`. */
+    totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
   },
 ): string {
   const { isStacked, totalRow, seriesLabels, seriesOrder, yFormat, categoryLabels } = opts;
@@ -391,11 +394,9 @@ export function buildBandTooltipHtml(
   });
   let html = `<div class="tbl-tooltip-head">${hookedHead ?? head}</div>`;
   let seriesRows = "";
-  let total = 0;
   for (const series of orderedSeries) {
     const v = ownValue(valuesBySeries, series);
     if (v == null) continue;
-    total += v;
     seriesRows += tooltipSeriesRowHtml(series, fmt(v), {
       ...(seriesLabels ? { seriesLabels } : {}),
       ...(opts.icons ? { icons: opts.icons } : {}),
@@ -405,7 +406,13 @@ export function buildBandTooltipHtml(
   // Built but not yet placed — `totalPosition` decides which side of the series rows it lands on.
   // The two branches are kept separate rather than parameterised on an empty swatch string, so the
   // default path emits byte-identical markup to what it emitted before this field existed.
-  const hasTotalRow = !!(isStacked && orderedSeries.length > 1 && totalRow && totalRow !== "none");
+  // The Total is the drawn stack's: over `totalRows` where the hover leaves series out.
+  const drawn = opts.totalRows
+    ? resolveCategorySeriesValues(category, opts.totalRows, seriesOrder)
+    : { series: orderedSeries, values: valuesBySeries };
+  let total = 0;
+  for (const series of drawn.series) total += ownValue(drawn.values, series) ?? 0;
+  const hasTotalRow = !!(isStacked && drawn.series.length > 1 && totalRow && totalRow !== "none");
   let totalRowHtml = "";
   if (hasTotalRow) {
     const position = opts.totalPosition ?? "last";
@@ -515,6 +522,9 @@ export function buildLineTooltipHtml(
     overlays?: OverlayTooltipLine[];
     /** The hovered x as the hooks report it (`CrosshairHoverCtx.x`); `snap` when absent. */
     hoverX?: number | string;
+    /** `no_hover_series`: every DRAWN series' values (series → x → value), where `bySeries` leaves
+     *  the listed series out. The Total row (and the hook's `total`) sums these. Absent: `bySeries`. */
+    totalBySeries?: Map<string, Map<number, number>>;
   } & CardHooks,
 ): string {
   const { xFormat, yFormat, seriesLabels, seriesOrder } = opts;
@@ -523,12 +533,8 @@ export function buildLineTooltipHtml(
   const hookedHead = hookedHeader(opts.tooltipHeader, { kind: "crosshair", rendered: header, x, ...facetField(opts.facet) });
   let html = `<div class="tbl-tooltip-head">${hookedHead ?? escapeHtml(header)}</div>`;
   const { series: shown, values } = resolveLineSeriesValues(snap, bySeries, seriesOrder);
-  let total = 0;
-  let shownRows = 0;
   for (const series of shown) {
     const v = bySeries.get(series)!.get(snap)!;
-    total += v;
-    shownRows++;
     html += tooltipSeriesRowHtml(series, yFormat(v), {
       ...(seriesLabels ? { seriesLabels } : {}),
       ...(opts.icons ? { icons: opts.icons } : {}),
@@ -541,7 +547,11 @@ export function buildLineTooltipHtml(
   // is of the rows this card actually DREW at the snapped x, not of the chart's series, which is
   // the same rule `buildBandTooltipHtml` applies with `orderedSeries.length > 1` (also a
   // per-hovered-category count). The two card builders have to agree: they are the same promise.
-  const hasTotalRow = !!opts.showTotal && shownRows > 1;
+  // Both count and sum the DRAWN series (`totalBySeries`) where `no_hover_series` hides some rows.
+  const drawn = opts.totalBySeries ? resolveLineSeriesValues(snap, opts.totalBySeries, seriesOrder) : { series: shown, values };
+  let total = 0;
+  for (const series of drawn.series) total += drawn.values[series]!;
+  const hasTotalRow = !!opts.showTotal && drawn.series.length > 1;
   if (hasTotalRow) {
     // The Total of a cumulative stack names no series, so it draws no key — but it still occupies
     // the box, or its label hangs left of every row above it. `shape: "none"` IS that empty box.

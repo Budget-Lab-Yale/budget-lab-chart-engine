@@ -7,7 +7,7 @@ import type { IconSpec } from "../icon";
 import type { OverlayTooltipLine } from "../overlays";
 import type { XAxisType, ValueAffixes } from "../../spec/types";
 import type { CrosshairHoverCtx } from "../../spec/hooks";
-import { type CardHooks, getSharedTooltip, tooltipOwnership, buildLineTooltipHtml, resolveLineSeriesValues } from "./card";
+import { type CardHooks, getSharedTooltip, tooltipOwnership, buildLineTooltipHtml, resolveLineSeriesValues, overlayTooltipRows } from "./card";
 import { spreadLabelYs } from "./layout-math";
 import {
   COORD_PILL_H,
@@ -43,6 +43,11 @@ type Row = Record<string, unknown>;
 
 export interface CrosshairOptions extends CardHooks {
   rows: Row[];
+  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out: a stacked
+   *  area's Total row is the drawn stack's, and the guide snaps to every drawn x, so an x whose
+   *  values are all in listed series is still hovered (a card with no row). Read by
+   *  `attachCrosshair` only. */
+  totalRows?: Row[];
   xField?: string;
   yField?: string;
   seriesField?: string;
@@ -115,6 +120,15 @@ export interface CrosshairOptions extends CardHooks {
    *  `SecondaryBandOptions.showPills` / `HistogramHoverOptions.showPills`. `undefined` keeps
    *  today's behaviour (pills shown). */
   showPills?: boolean;
+  /** `small_multiples.x_range: per-pane` — read ONLY by `attachSecondaryLineCursor`. Each pane is
+   *  drawn over its own x range, so a hovered x outside this pane's drawn range draws nothing here
+   *  (no guide, dot or pill) instead of a guide outside the plot. Absent: the panes share one range,
+   *  and the cursor draws as it always has. */
+  ownXRange?: boolean;
+  /** `tooltip_hide_empty`: an x where every series is blank (and no `overlays[].tooltip` row has a
+   *  value) shows no card; the guide still draws. Unset: the card shows the x header alone. Read by
+   *  `attachCrosshair` only. */
+  hideEmptyCard?: boolean;
 }
 
 export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): DrivableDetach {
@@ -135,7 +149,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
   const plotW = W - ml - mr;
   const plotH = H - mt - mb;
 
-  const xs = Array.from(new Set(rows.map((r) => xParse(r[xField])))).sort((a, b) => a - b);
+  const xs = Array.from(new Set((opts.totalRows ?? rows).map((r) => xParse(r[xField])))).sort((a, b) => a - b);
   const bySeries = new Map<string, Map<number, number>>();
   for (const r of rows) {
     const v = r[yField];
@@ -144,11 +158,22 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
     if (!bySeries.has(k)) bySeries.set(k, new Map());
     bySeries.get(k)!.set(xParse(r[xField]), +(v as number));
   }
+  let totalBySeries: Map<string, Map<number, number>> | undefined;
+  if (opts.totalRows) {
+    totalBySeries = new Map();
+    for (const r of opts.totalRows) {
+      const v = r[yField];
+      if (v === "" || v == null) continue;
+      const k = r[seriesField] as string;
+      if (!totalBySeries.has(k)) totalBySeries.set(k, new Map());
+      totalBySeries.get(k)!.set(xParse(r[xField]), +(v as number));
+    }
+  }
   // The x the hooks and onHover report: the number on a numeric axis, else the data's own x string
   // (the first row's, where two strings parse to one x).
   const rawX = new Map<number, string>();
   if (opts.xAxisType != null && opts.xAxisType !== "numeric") {
-    for (const r of rows) {
+    for (const r of opts.totalRows ?? rows) {
       const n = xParse(r[xField]);
       if (!rawX.has(n)) rawX.set(n, String(r[xField]));
     }
@@ -242,7 +267,12 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
     guide!.setAttribute("opacity", "1");
 
     if (!tip) return; // chrome.tooltip: false — guide shown, no card.
-    if (!withCard) { card.release(); return; }
+    // `hideEmptyCard`: a card with no rows is a bare x header (an x every series leaves blank, such
+    // as a break row under a dashed marker). An `overlays[].tooltip` row at the x is a row.
+    const empty = (): boolean =>
+      resolveLineSeriesValues(snap, bySeries, seriesOrder).series.length === 0 &&
+      overlayTooltipRows(opts.overlays, snap, yFormat, seriesLabels) === "";
+    if (!withCard || (opts.hideEmptyCard && empty())) { card.release(); return; }
 
     const html = buildLineTooltipHtml(snap, bySeries, {
       xFormat,
@@ -253,6 +283,7 @@ export function attachCrosshair(svgEl: SVGSVGElement, opts: CrosshairOptions): D
       showTotal: opts.showTotal,
       overlays: opts.overlays,
       hoverX: hoverX(snap),
+      ...(totalBySeries ? { totalBySeries } : {}),
       tooltipHook: opts.tooltipHook,
       tooltipHeader: opts.tooltipHeader,
       facet: opts.facet,
@@ -391,14 +422,16 @@ export function attachSecondaryLineCursor(
   return (xValue: number | null, active = false): void => {
     while (g.firstChild) g.removeChild(g.firstChild);
     restoreAxisLabels(hiddenTicks);
-    if (xValue == null) {
+    // Under `x_range: per-pane` the hovered pane's range need not reach this one's: outside this
+    // pane's drawn range there is nothing to mark, so the cursor clears as on a leave.
+    if (xValue == null || (opts.ownXRange && (xValue < Math.min(xMin, xMax) || xValue > Math.max(xMin, xMax)))) {
       g.setAttribute("opacity", "0");
       return;
     }
     // Snap to this pane's nearest x (panes may not share identical x-sets) — but only within this
-    // pane's own data. Panes share one x range, so another pane can be hovered where this one has
-    // no data at all; snapping there would show a neighbouring year's values as if they were the
-    // hovered one's. Outside, the guide marks the hovered x and no value is drawn.
+    // pane's own data. By default the panes share one x range, so another pane can be hovered where
+    // this one has no data at all; snapping there would show a neighbouring year's values as if they
+    // were the hovered one's. Outside, the guide marks the hovered x and no value is drawn.
     let nx = xValue;
     if (xValue >= xs[0]! && xValue <= xs[xs.length - 1]!) {
       let best = Infinity;

@@ -9,6 +9,7 @@
 // BOTH modes support line/bar/stacked (each pane is an independent single frame, so grouped
 // bars' own `fx` faceting never collides with the grid — the grid is CSS-composed).
 import type { ChartSpec, ValueAffixes } from "../spec/types";
+import { emptyPickerMessage } from "../spec/controls";
 import type { NetMode } from "../spec/bar-stack";
 import { resolveColumns, isPreBinned, categoryOrderFor, SINGLE_SERIES_KEY } from "../spec/columns";
 import { parseDate } from "../spec/parse-time";
@@ -18,15 +19,16 @@ import { isHorizontalDumbbell as isHorizontalDumbbellSpec } from "../spec/dumbbe
 import { figurePaneValues } from "../spec/panes";
 import { pinnedXBounds } from "../spec/x-bounds";
 import { horizontalPanes, horizontalPaneCount } from "../spec/facet-groups";
-import { hasRowFilter, filterRowsBySelections, filteringSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "../spec/title";
+import { hasRowFilter, filterRowsBySelections, filteringSelections, resolveSelections, selectionCount, SELECTOR_COMBINATION_LIMIT } from "../spec/title";
 import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
-import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight } from "./pane";
+import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
 import { figureSeriesColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
+import { endLabelsMarginRight } from "./marks/line";
 import type { LegendItem, ShapeLegendItem } from "./legend-items";
 import type { SharedXDomain } from "./x-adapter";
 import { resolveValueAffixes, normalizeSpec } from "./util";
@@ -583,10 +585,12 @@ function horizontalPanesLayout(
   return { order, gutter: horizontalPanesGutter(spec, order), series: (v) => sharedPaneSeries(spec, rows, v) };
 }
 
-/** Whether a figure's panes share one x range: every continuous axis, in both modes. A categorical
- *  axis keeps each pane's own categories (panes may legitimately hold different ones), and a
- *  histogram already shares its bin edges (`figureBinThresholds`). */
+/** Whether a figure's panes share one x range: every continuous axis, in both modes, unless
+ *  `small_multiples.x_range: per-pane` asks for each pane's own. A categorical axis keeps each
+ *  pane's own categories (panes may legitimately hold different ones), and a histogram already
+ *  shares its bin edges (`figureBinThresholds`). */
 function sharesXRange(spec: ChartSpec): boolean {
+  if (spec.small_multiples?.x_range === "per-pane") return false;
   return spec.xAxisType !== "categorical" && spec.chartType !== "histogram";
 }
 
@@ -744,9 +748,19 @@ function selectionProbe(spec: ChartSpec, rows: TidyRow[], opts: RenderOptions): 
 }
 
 /** Every selection a value axis is measured over (R15), or none past SELECTOR_COMBINATION_LIMIT,
- *  which validation refuses; the caller then falls back to the axis over every row. */
-function measuredSelections(spec: ChartSpec): Iterable<Record<string, string>> {
+ *  which validation refuses; the caller then falls back to the axis over every row. A spec with
+ *  explorer `controls` measures only the active selection (`opts.selections`, else the defaults):
+ *  its value axis fits the rows drawn. */
+function measuredSelections(spec: ChartSpec, opts: RenderOptions): Iterable<Record<string, string>> {
+  if (spec.controls?.length) return [resolveSelections(spec, opts.selections)];
   return selectionCount(spec) > SELECTOR_COMBINATION_LIMIT ? [] : filteringSelections(spec);
+}
+
+/** Whether a render measures its selections' value axes afresh rather than reading or filling the
+ *  per rows-and-spec cache (SelectionDomains): when it forces an option the probes inherit, and
+ *  under explorer `controls`, whose axis follows the active selection (measuredSelections). */
+function measuresAfresh(spec: ChartSpec, opts: RenderOptions): boolean {
+  return forcesValueDomain(spec, opts) || !!spec.controls?.length;
 }
 
 /**
@@ -796,13 +810,14 @@ export function selectorFilterOptions(
   let yDomain = opts.yDomain;
   if (!yDomain) {
     const measure = (): [number, number] => {
-      const probes = [...measuredSelections(spec)].flatMap(
+      const probes = [...measuredSelections(spec, opts)].flatMap(
         (sel) => selectionProbe(spec, filterRowsBySelections(spec, rows, sel), { ...opts, ...xOpts }) ?? [],
       );
       return probes.length ? unionValueDomain(probes) : probe.yDomain;
     };
-    // A caller's own bins, x range or pane can move the axis, so such a render measures afresh.
-    yDomain = forcesValueDomain(spec, opts) ? measure() : (selectionDomainsFor(rows, spec).chart ??= measure());
+    // A caller's own bins, x range or pane can move the axis, and so can the selection under
+    // `controls`: such a render measures afresh (measuresAfresh).
+    yDomain = measuresAfresh(spec, opts) ? measure() : (selectionDomainsFor(rows, spec).chart ??= measure());
   }
   return {
     rows: kept,
@@ -858,6 +873,8 @@ export function renderFigure(
 ): FigureRenderResult {
   // Throws for a horizontal dumbbell's columns.facet (spec/facet-groups.ts).
   spec = normalizeSpec(spec);
+  // A state map has no panes (pane.ts renderPane refuses it too).
+  if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
   const mode = sm.mode ?? "shared";
@@ -887,6 +904,12 @@ export function renderFigure(
   // panes all carry every series resolves exactly what pane 0 resolved — nothing moves.
   // The colours are resolved here too, over the same rows (color-map.ts figureSeriesColors).
   const { series: figureSeries, groups: figureGroups, colors: figureColors } = figureSeriesColors(spec, rows, cols.series);
+  // `end_labels`: one right margin for every pane, wide enough for any figure series' name, so the
+  // panes' frames stay aligned (each pane names only its own lines).
+  const endLabelsMargin = endLabelsMarginRight(spec, figureSeries, opts.marginRight ?? TBL_MARGIN_RIGHT);
+  if (endLabelsMargin != null) opts = { ...opts, marginRight: endLabelsMargin };
+  // The right margin every pane renders with, which the data widths below subtract.
+  const paneMarginRight = opts.marginRight ?? TBL_MARGIN_RIGHT;
   rows = inSectionOrder(spec, cols, rows);
   // A filtering title selector (`title_selectors.<key>.column`): the panes DRAW the rows it keeps, while
   // the series list above (colours), the shape list, the bin edges and the probes that set the shared
@@ -895,6 +918,8 @@ export function renderFigure(
   const allRows = rows;
   const filtering = hasRowFilter(spec);
   if (filtering) rows = filterRowsBySelections(spec, rows, opts.selections ?? {});
+  // `small_multiples.x_range: per-pane`: each pane its own x range and `x_ticks: data` values.
+  const ownXRange = spec.small_multiples?.x_range === "per-pane";
   // Mirrors assemblePaneResult: a figure that resolves to ONE series adopts the title selector's
   // colour, so the figure-level legend matches the panes. A group member keeps its group's colour.
   // Under a filtering selector, the series counted are the ones its rows keep.
@@ -939,8 +964,11 @@ export function renderFigure(
   // also counts series found only in panes pane_order leaves out.
   const drawnPanes = new Set(paneValues);
   const drawnSeries = new Set<string>();
-  for (const r of rows) {
-    if (drawnPanes.has(r[facetField] as string)) drawnSeries.add(cols.series ? (r[cols.series] ?? "") : SINGLE_SERIES_KEY);
+  // A series picker with no picks draws none (engine/empty-pane.ts), so the legend keys none.
+  if (!emptyPickerMessage(spec)) {
+    for (const r of rows) {
+      if (drawnPanes.has(r[facetField] as string)) drawnSeries.add(cols.series ? (r[cols.series] ?? "") : SINGLE_SERIES_KEY);
+    }
   }
   const listedSeries = spec.series_order?.length ? new Set(spec.series_order) : null;
   const chartSeriesCount = [...drawnSeries].filter((s) => !listedSeries || listedSeries.has(s)).length;
@@ -1093,14 +1121,20 @@ export function renderFigure(
   };
   // Under a filtering selector, what a pane takes from every row of it beyond the mode's own options:
   // its bin edges, a histogram's bin span (which `sharesXRange` leaves to each pane) and a mono
-  // stack's shade ranking. Its value axis is the mode's (selectionYDomains).
+  // stack's shade ranking. Its value axis is the mode's (selectionYDomains). Under `x_range: per-pane`
+  // (never on a histogram) the pane's own x range and `x_ticks: data` values, from its all-rows probe,
+  // where the figure would otherwise share them, so neither moves between options.
   const filterPaneOpts = (value: string): Partial<RenderOptions> => {
     if (!filtering) return {};
     const bins = paneBins(value);
     const histX = spec.chartType === "histogram" ? histogramXDomain(spec, allPaneRowsOf(value), bins) : undefined;
+    const ownX = ownXRange ? figureSharedX([probePane(value)]) : undefined;
+    const ownTicks = ownXRange ? figureXTickValues(spec, [probePane(value)]) : undefined;
     return {
       ...(bins ? { binThresholds: bins } : {}),
       ...(histX ? { sharedX: { data: histX, scale: histX } } : {}),
+      ...(ownX ? { sharedX: ownX } : {}),
+      ...(ownTicks ? { xTickValues: ownTicks } : {}),
       ...(isMonoStack(spec) ? { monoBasisRows: allPaneRowsOf(value) } : {}),
     };
   };
@@ -1113,10 +1147,10 @@ export function renderFigure(
   // probe's and so the axis drawn, and is not kept for later renders. A pane no selection could be
   // measured in (past SELECTOR_COMBINATION_LIMIT) is left to its all-rows probe.
   const selectionYDomains = (xOpts: Partial<RenderOptions>): NonNullable<SelectionDomains["figure"]> => {
-    const entry: SelectionDomains = forcesValueDomain(spec, opts) ? {} : selectionDomainsFor(inputRows, spec);
+    const entry: SelectionDomains = measuresAfresh(spec, opts) ? {} : selectionDomainsFor(inputRows, spec);
     if (entry.figure) return entry.figure;
     const byPane = new Map<string, PaneResult[]>();
-    for (const sel of measuredSelections(spec)) {
+    for (const sel of measuredSelections(spec, opts)) {
       const kept = filterRowsBySelections(spec, allRows, sel);
       for (const value of figurePaneValues(spec, kept, facetField)) {
         const p = selectionProbe(
@@ -1228,6 +1262,7 @@ export function renderFigure(
       figureLayers,
       drawnKeyRows(buildSeriesKeyRows(spec, figureSeries, figureColors, figureLayers, figureSeriesHatches(panePainted), firstPainted(paneFills))),
       firstFormatValue,
+      panes.flatMap((p) => p.dataInScope ?? []),
     );
 
     return {
@@ -1273,8 +1308,8 @@ export function renderFigure(
     // pane draws its own x-axis, so a pane with longer/rotated labels would otherwise sit lower.
     // Data width per column: the variable per-pane widths, else the single equal pane width.
     const perPaneDataW = perPaneWidths
-      ? perPaneWidths.map((w) => w - TBL_MARGIN_LEFT - TBL_MARGIN_RIGHT)
-      : Array.from({ length: columns }, () => (opts.width ?? availW) - TBL_MARGIN_LEFT - TBL_MARGIN_RIGHT);
+      ? perPaneWidths.map((w) => w - TBL_MARGIN_LEFT - paneMarginRight)
+      : Array.from({ length: columns }, () => (opts.width ?? availW) - TBL_MARGIN_LEFT - paneMarginRight);
     const { mode: ppXLabelMode, marginBottom: ppMarginBottom } = coordinateXLabels(perPaneDataW);
     // The panes share one x range (see sharesXRange), read off a probe render of each pane.
     const xProbes = sharesXRange(spec) ? allPaneValues.map(probePane) : [];
@@ -1383,10 +1418,11 @@ export function renderFigure(
   // 3b. Vertical categorical facets: coordinate the x-axis label layout so panes' baselines align
   //     (shared by both modes — see coordinateXLabels). Data width per column: the shared-mode
   //     column outer width minus its own left margin + the right margin.
-  const colDataW = colWidths.map((w, c) => w - (colMarginLeft[c] as number) - TBL_MARGIN_RIGHT);
+  const colDataW = colWidths.map((w, c) => w - (colMarginLeft[c] as number) - paneMarginRight);
   const { mode: forcedXLabelMode, marginBottom: forcedMarginBottom } = coordinateXLabels(colDataW);
   // 3c. x ticks (the shared x range is above, with the y probes); ticks fit the narrowest column.
-  const xTickValues = figureXTickValues(spec, probes);
+  //     Under `x_range: per-pane` each pane ticks its own values (filterPaneOpts, else renderPane's).
+  const xTickValues = ownXRange ? undefined : figureXTickValues(spec, probes);
   const xTickWidth = paneTickWidth(spec, colWidths, colMarginLeft, opts);
 
   // 4. Render each pane as its own single frame at its column's OUTER width + left margin, forcing

@@ -158,6 +158,9 @@ export function renderLegend(
   // value pills — keep seeing series keys only, while dimming treats both dimensions as ONE
   // universe: selecting anything dims everything that doesn't carry the selected key.
   const allAnnotations = safeItems.filter((i) => i.annotation).map((i) => i.series);
+  // `category_legend` rows (annotation dimension): each keys only the bars of its category, so a
+  // selection holding one always dims the bars no row keys, even when every row is selected.
+  const categoryKeys = new Set(safeItems.filter((i) => i.annotation && i.category).map((i) => i.series));
   const pinnedAnn = new Set<string>();
   let hoveredAnn: string | null = null;
   // `series_groups` rows: pins and hover hold the ROW key (`group:<index>`), so carried state and
@@ -196,9 +199,12 @@ export function renderLegend(
     if (hoveredAnn) activeAnn.add(hoveredAnn);
     // Series and annotations share ONE universe for dimming: a selection of either kind dims
     // everything else, which is what makes hovering "False negatives" spotlight the gold fills and
-    // rug blocks and drop the line back. Dim only for a strict subset (not all, not none).
+    // rug blocks and drop the line back. Dim only for a strict subset (not all, not none), or for any
+    // selection holding a category row.
     const selected = rows.size + activeAnn.size;
-    const dimColor = selected > 0 && selected < allSeries.length + allAnnotations.length;
+    const dimColor =
+      selected > 0 &&
+      (selected < allSeries.length + allAnnotations.length || [...activeAnn].some((k) => categoryKeys.has(k)));
     const dimShape = activeShape.size > 0 && activeShape.size < allShapes.length;
     if (svg) {
       // An element stays bright when EITHER of its keys is selected: a keyed `shading` fill carries
@@ -264,7 +270,7 @@ export function renderLegend(
     applyHighlight();
   };
 
-  for (const { series, label: displayLabel, color, colors: swatchColors, dashed = false, bold = false, markerShape, markerSymbol, hollow = false, nonInteractive, annotation = false, outlined = false, hatch } of safeItems) {
+  for (const { series, label: displayLabel, color, colors: swatchColors, dashed = false, vertical = false, bold = false, markerShape, markerSymbol, hollow = false, nonInteractive, annotation = false, outlined = false, hatch } of safeItems) {
     // Non-interactive rows (e.g. Total) are plain spans — they don't participate in
     // hover-dim / click-to-pin and carry no data-series attribute.
     const btn: HTMLElement = nonInteractive
@@ -286,6 +292,7 @@ export function renderLegend(
     const icon = iconFromLegendItem({
       color,
       dashed,
+      ...(vertical ? { vertical } : {}),
       ...(bold ? { bold } : {}),
       markerShape,
       ...(markerSymbol ? { markerSymbol } : {}),

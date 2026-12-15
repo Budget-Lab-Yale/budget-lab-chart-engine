@@ -22,8 +22,9 @@
 import { Plot } from "../vendor";
 import { markerInk } from "../marker-ink";
 import { TBL, TBL_VALUE_LABEL } from "../theme";
-import { isReversedDomain } from "../scales";
+import { groupThousands, isReversedDomain } from "../scales";
 import { valueLabelDecimals } from "../value-decimals";
+import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import {
   tblBandYAxis,
   horizontalValueAxisMargins,
@@ -101,12 +102,26 @@ export function makeValueFormatter(
   affixes: ValueAffixes,
   keepMinus: boolean,
   decimals?: number,
+  group = false,
+  axis?: Pick<ValueAxisFormat, "scale" | "group">,
 ): (d: number) => string {
+  if (axis) {
+    // `axis_units` (number-words.ts valueAxisFormat): each label in the axis's unit, grouped, its
+    // precision counted there. `axis_decimals` is the ticks', not the labels' (`valueLabels.decimals`).
+    const frac = valueLabelDecimals(values.map(axis.scale), decimals);
+    const grouped = group || axis.group;
+    return (d: number) => {
+      if (!Number.isFinite(d)) return "";
+      const s = axis.scale(keepMinus ? d : Math.abs(d)).toFixed(frac);
+      return applyValueAffixes(grouped ? groupThousands(s) : s, affixes);
+    };
+  }
   // Fixed precision when set; else the minimum the data needs, capped (value-decimals.ts).
   const maxFrac = valueLabelDecimals(values, decimals);
   return (d: number) => {
     if (!Number.isFinite(d)) return "";
-    return applyValueAffixes((keepMinus ? d : Math.abs(d)).toFixed(maxFrac), affixes);
+    const s = (keepMinus ? d : Math.abs(d)).toFixed(maxFrac);
+    return applyValueAffixes(group ? groupThousands(s) : s, affixes);
   };
 }
 
@@ -199,8 +214,10 @@ export function buildStackedMarks(
     .map((r) => r._y)
     .filter((v): v is number => Number.isFinite(v as number));
   // The net text keeps a negative net's minus (only text mode prints it; the dot carries no label).
-  const netFmt = makeValueFormatter([...netByCat.values()], affixes, true, spec.valueLabels?.decimals);
-  const segFmt = makeValueFormatter(allValues, affixes, false, spec.valueLabels?.decimals);
+  const group = spec.thousands_separator === true;
+  const axisFmt = valueAxisFormat(spec);
+  const netFmt = makeValueFormatter([...netByCat.values()], affixes, true, spec.valueLabels?.decimals, group, axisFmt);
+  const segFmt = makeValueFormatter(allValues, affixes, false, spec.valueLabels?.decimals, group, axisFmt);
 
   // --- Color: categorical (default) or monochromatic by stack position ---
   // For mono, segments are colored darkest-at-bottom → lightest-at-top by their VISUAL

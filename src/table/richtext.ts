@@ -161,6 +161,30 @@ export function splitBreaks(s: string): string[] {
   return segs;
 }
 
+/** A rich string as the pieces a character break may fall between: each math region (`\( … \)`,
+ *  `\[ … \]`, `$$ … $$`; an unterminated one runs to the end) whole, a `\$` escape and a `\\` break
+ *  each whole, and every other character alone. Joined, they give back `s`, and any run of them
+ *  draws as its own text does. */
+export function splitRichAtoms(s: string): string[] {
+  const atoms: string[] = [];
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === "\\" && (s[i + 1] === "\\" || s[i + 1] === "$")) { atoms.push(s.slice(i, i + 2)); i += 2; continue; }
+    const opener = openerAt(s, i);
+    if (opener != null) {
+      const close = s.indexOf(opener.close, i + opener.open.length);
+      const end = close < 0 ? s.length : close + opener.close.length;
+      atoms.push(s.slice(i, end));
+      i = end;
+      continue;
+    }
+    const ch = String.fromCodePoint(s.codePointAt(i)!);
+    atoms.push(ch);
+    i += ch.length;
+  }
+  return atoms;
+}
+
 /** Whitespace a wrapped line may break at: any whitespace EXCEPT the no-break space (U+00A0), which
  *  the browser never breaks at either — so the layout's wrap points match the live table's. */
 const WORD_SEP = /[^\S\u00a0]+/;
