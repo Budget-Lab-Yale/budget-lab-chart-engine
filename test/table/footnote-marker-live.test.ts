@@ -135,8 +135,8 @@ function expectSame(live: Geometry, png: Geometry, gapTolerance = 0.1): void {
   expect(live.rise).toBeGreaterThan(3); // the live marker is raised: the probe works
   expect(png.size).toBeCloseTo(live.size, 2);
   expect(png.rise).toBeCloseTo(live.rise, 1);
-  // Live box widths snap to 1/64 px layout units.
-  expect(Math.abs(png.advance - live.advance)).toBeLessThan(0.05);
+  // Live box widths snap to 1/64 px layout units; unhinted Linux Chromium differs by up to 4 of them.
+  expect(Math.abs(png.advance - live.advance)).toBeLessThan(0.1);
   expect(Math.abs(png.gap - live.gap)).toBeLessThan(gapTolerance);
 }
 
