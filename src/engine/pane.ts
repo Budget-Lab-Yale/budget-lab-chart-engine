@@ -1410,7 +1410,7 @@ function assemblePaneResult(
         return entries.map(({ i, x0 }) => {
           const p = pointsForPlot[i]!;
           const value = p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, groupY) : undefined;
-          const { w, h } = barCalloutBlock(substituteRowTokens(p.label, { ...p.rowTokens, value }), p.maxWidth ?? autoWrap, fs);
+          const { w, h } = barCalloutBlock(substituteRowTokens(p.label, { ...p.rowTokens, value }), p.maxWidth ?? autoWrap, p.fontSize ?? fs);
           return { cx: x0 + bw / 2, y: p.y as number, w, h };
         });
       };

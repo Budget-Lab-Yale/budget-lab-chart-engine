@@ -1218,10 +1218,10 @@ export function assemblePlot({
   const innerWForPx = width != null ? width - effMarginLeft - effMarginRight : null;
   const innerHForPx = height != null ? height - TBL_MARGIN_TOP - xOpts.marginBottom : null;
   // The frame hold: the shift that brings a callout's drawn text, at (`x`, `y`) svg px with this
-  // anchor, inside the plot frame (shiftIntoFrame). [0, 0] without the px geometry.
-  const holdShift = (lines: string[], x: number, y: number, anchor: "start" | "middle" | "end"): [number, number] =>
+  // anchor and font size, inside the plot frame (shiftIntoFrame). [0, 0] without the px geometry.
+  const holdShift = (lines: string[], x: number, y: number, anchor: "start" | "middle" | "end", fs: number = TBL.size.annotation): [number, number] =>
     innerWForPx != null && innerHForPx != null && innerHForPx > 0
-      ? shiftIntoFrame(calloutDrawnBox(lines, x, y, anchor, TBL.size.annotation), {
+      ? shiftIntoFrame(calloutDrawnBox(lines, x, y, anchor, fs), {
           x0: effMarginLeft,
           x1: effMarginLeft + innerWForPx,
           y0: TBL_MARGIN_TOP,
@@ -1391,7 +1391,7 @@ export function assemblePlot({
     // 0 it always did — and `anchor` reads the flip straight off dx, as it does an author's.
     const pos = positioned.get(pi);
     const placedDx = bar ? bar.dx : pos ? pos[0] : p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
-    const placedDy = bar ? (bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off) : (autoDy.get(pi) ?? pos?.[1] ?? defaultDy(p));
+    const placedDy = bar ? (bar.dir < 0 ? bar.off - DESCENDER_EM * (p.fontSize ?? TBL.size.annotation) : bar.off) : (autoDy.get(pi) ?? pos?.[1] ?? defaultDy(p));
     const anchor = bar ? "middle" : placedDx < 0 ? "end" : placedDx > 0 ? "start" : "middle";
     // The value the text is drawn at: the bar callout's anchor (its bar's end, or the bar or block it
     // clears), else the point.
@@ -1410,7 +1410,7 @@ export function assemblePlot({
     // Optional word-wrap to a max px width (Plot renders the "\n"s as multiple lines).
     // Hoisted above the leader so the leader can measure the label box it must start clear of.
     const labelText = bar
-      ? barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation).text
+      ? barCalloutBlock(p.label, bar.wrapPx, p.fontSize ?? TBL.size.annotation).text
       : p.maxWidth != null
         ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation)
         : p.label;
@@ -1423,7 +1423,7 @@ export function assemblePlot({
     let dy = placedDy;
     const at = bar ? null : calloutPx(p);
     if (at != null) {
-      const [sx, sy] = holdShift(labelText.split("\n"), at[0] + dx, at[1] + dy, anchor);
+      const [sx, sy] = holdShift(labelText.split("\n"), at[0] + dx, at[1] + dy, anchor, p.fontSize ?? TBL.size.annotation);
       dx += sx;
       dy += sy;
     }
@@ -1496,9 +1496,9 @@ export function assemblePlot({
           textAnchor: anchor,
           ...(barLineAnchor ? { lineAnchor: barLineAnchor } : {}),
           fill: pColor,
-          fontSize: TBL.size.annotation,
+          fontSize: p.fontSize ?? TBL.size.annotation,
           fontWeight: 600,
-          ...LABEL_HALO,
+          ...(p.halo === false ? {} : LABEL_HALO),
         }),
       );
       continue;
@@ -1513,9 +1513,9 @@ export function assemblePlot({
         textAnchor: anchor,
         ...(barLineAnchor ? { lineAnchor: barLineAnchor } : {}),
         fill: pColor,
-        fontSize: TBL.size.annotation,
+        fontSize: p.fontSize ?? TBL.size.annotation,
         fontWeight: 600,
-        ...LABEL_HALO,
+        ...(p.halo === false ? {} : LABEL_HALO),
       }),
     );
   }

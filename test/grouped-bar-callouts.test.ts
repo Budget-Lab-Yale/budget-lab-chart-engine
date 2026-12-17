@@ -115,3 +115,61 @@ describe("grouped-bar callout layout", () => {
     expect(absY(down)).toBeGreaterThan(bBottom);
   });
 });
+
+/** Attribute on the text or its nearest ancestor that sets it (Plot puts mark styles on the <g>). */
+function inherited(el: Element, attr: string): string | null {
+  for (let n: Element | null = el; n && n.tagName.toLowerCase() !== "svg"; n = n.parentElement) {
+    const v = n.getAttribute(attr);
+    if (v !== null) return v;
+  }
+  return null;
+}
+
+describe("callout halo and fontSize", () => {
+  it("keeps the white halo and house size by default, drops the halo and resizes when asked", () => {
+    const { svg } = renderChart(
+      spec([
+        { x: "G1", series: "a", label: "PLAIN" },
+        { x: "G1", series: "b", label: "BARE", halo: false, fontSize: 9, position: "below", color: "#FFFFFF" },
+        { x: "G2", y: 7, label: "BARE_UNSNAPPED", halo: false, fontSize: 9 },
+      ]),
+      rows,
+      { width: 720, height: 400, document },
+    );
+    const plain = textsNamed(svg, /^PLAIN$/)[0]!;
+    expect(inherited(plain, "stroke")).toBe("#FFFFFF");
+    expect(inherited(plain, "font-size")).not.toBe("9");
+    for (const name of [/^BARE$/, /^BARE_UNSNAPPED$/]) {
+      const t = textsNamed(svg, name)[0]!;
+      expect(inherited(t, "stroke")).toBeNull();
+      expect(inherited(t, "font-size")).toBe("9");
+    }
+  });
+});
+
+describe("callout fontSize in the bar layout", () => {
+  // Two adjacent bars of equal height, labels wide enough to overlap at the house 11px: the layout
+  // lifts the second over the first. At 6px they fit side by side, so both sit at one height.
+  const even: TidyRow[] = [
+    { time: "G1", series: "a", value: "5" },
+    { time: "G1", series: "b", value: "5" },
+  ] as TidyRow[];
+  const ys = (fontSize?: number): number[] => {
+    const extra = fontSize == null ? {} : { fontSize };
+    const { svg } = renderChart(
+      spec([
+        { x: "G1", series: "a", label: "WIDE_LABEL_A", ...extra },
+        { x: "G1", series: "b", label: "WIDE_LABEL_B", ...extra },
+      ]),
+      even,
+      { width: 240, height: 400, document },
+    );
+    return [/^WIDE_LABEL_A/, /^WIDE_LABEL_B/].map((re) => absY(textsNamed(svg, re)[0]!));
+  };
+  it("lifts an overlapping label at the house size, and not when fontSize makes it fit", () => {
+    const [a11, b11] = ys();
+    expect(Math.abs(a11! - b11!)).toBeGreaterThan(1);
+    const [a6, b6] = ys(6);
+    expect(Math.abs(a6! - b6!)).toBeLessThan(0.5);
+  });
+});

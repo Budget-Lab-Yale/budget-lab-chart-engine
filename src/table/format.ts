@@ -41,7 +41,7 @@ export function formatCell(value: number | null, rule: FormatRule): string {
   const suffix = rule.type === "percent" ? "%" + (rule.suffix ?? "") : (rule.suffix ?? "");
   const grouped = rule.thousands ? groupThousands(abs) : abs;
   const prefix = rule.prefix ?? "";
-  return `${sign < 0 ? "-" : ""}${prefix}${grouped}${suffix}`;
+  return `${sign < 0 ? "-" : sign > 0 && rule.showPlus ? "+" : ""}${prefix}${grouped}${suffix}`;
 }
 
 function groupThousands(numStr: string): string {
