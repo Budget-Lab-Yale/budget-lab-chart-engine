@@ -364,6 +364,10 @@ export interface PointCallout {
   /** Wrap the label to at most this width (px), breaking on spaces into multiple lines. Omit ⇒
    *  the label renders on one line. */
   maxWidth?: number;
+  /** `false` drops the white halo behind the label (white text inside a dark bar). Default true. */
+  halo?: boolean;
+  /** Label size (px). Default the annotation size (11). */
+  fontSize?: number;
   /** Small multiples only: scope this callout to the pane whose facet value equals `facet`. Omit
    *  ⇒ render in every pane. Ignored on a non-faceted chart. */
   facet?: string;

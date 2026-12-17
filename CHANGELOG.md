@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+### Added
+- Callouts on vertical grouped bars. A callout's `x` names the group (the `fx` facet). With
+  `series` and no `dx`, `dy` or `position`, it is laid out against that series' bar as on a
+  single-series bar: centred on it, 6px beyond its end, away from the baseline, and the value axis
+  grows to hold it. Without `series` it centres on the whole group at its `y`. They drew nothing.
+  No published figure changes: no archived grouped bar chart carries a callout.
+- `halo` and `fontSize` on `annotations.points` callouts. `halo: false` draws the label without the
+  white halo, so white text set inside a bar stays readable. `fontSize` (6 to 24 px) replaces the
+  house 11px; on vertical bar and stacked charts the bar layout sizes the label at it. No published
+  figure changes: both keys are new, and a callout without them draws as before.
+- `showPlus` on a table `FormatRule`: prints `+` before a value that rounds above zero, so a
+  numeric change column reads `+5.9` (the CSV's `+5.9` parses as 5.9 and lost its sign). Zero and
+  negatives are unchanged. No published table changes: the key is new.
+
 ## [1.23.0] - 2026-12-15
 
 ### Added
