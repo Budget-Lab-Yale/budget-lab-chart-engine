@@ -15,6 +15,55 @@ export interface BinSpec {
   thresholds?: number[];
 }
 
+/** The rounding error of the product `p = a * b` (Dekker's exact product, no fused multiply-add):
+ *  a * b === p + productError(a, b, p) exactly, at the magnitudes used below. */
+function productError(a: number, b: number, p: number): number {
+  const SPLIT = 134217729; // 2^27 + 1: halves a double into two 26-bit parts
+  const ca = SPLIT * a, ah = ca - (ca - a), al = a - ah;
+  const cb = SPLIT * b, bh = cb - (cb - b), bl = b - bh;
+  return ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+}
+
+/** ln n for an integer n >= 1, to about 1e-7: n halved into [1, 2), then the atanh series. Only a
+ *  2^-54 correction in `binWidthFactor` reads it, so that is far more precision than it needs. */
+function approxLn(n: number): number {
+  let m = n, halvings = 0;
+  while (m >= 2) { m /= 2; halvings++; }
+  const t = (m - 1) / (m + 1), s = t * t;
+  return halvings * 0.6931471805599453
+    + 2 * t * (1 + s * (1 / 3 + s * (1 / 5 + s * (1 / 7 + s * (1 / 9 + s / 11)))));
+}
+
+/** n^e for an integer n >= 1, where e is the double nearest -1/3: Freedman–Diaconis' n^(-1/3),
+ *  the same double in every JavaScript engine. `Math.pow` and `Math.cbrt` are not: the standard
+ *  leaves their last bit to the implementation, and one bit moves the count wherever the quotient
+ *  sits on a whole number. So this uses only + - * /, which IEEE 754 rounds one way everywhere. **Do
+ *  not swap in a Math function.**
+ *
+ *  Newton's iteration lands within a few ulps of the cube root's reciprocal; the last step adds the
+ *  residual measured in twice the working precision, which leaves the exactly rounded value (checked
+ *  against 45-digit arithmetic for every n to 100,000). e is 2^-54 / 3 above -1/3, which is what the
+ *  `approxLn` term is for. Keeping e, not a true -1/3, keeps the counts `Math.pow(n, -1 / 3)` gave;
+ *  it also errs on the wide side, so a quotient that is mathematically whole is not pushed over. */
+export function binWidthFactor(n: number): number {
+  let y = 1;
+  while (n * y * y * y > 2) y /= 2;
+  for (let i = 0; i < 8; i++) y += (y * (1 - n * y * y * y)) / 3;
+  const y2 = y * y, y2e = productError(y, y, y2);
+  const y3 = y2 * y, y3e = productError(y2, y, y3) + y2e * y;
+  const c = n * y3, ce = productError(n, y3, c) + n * y3e;
+  const residual = (1 - c) - ce;
+  return y + (y * (residual + approxLn(n) / 18014398509481984)) / 3; // 2^54
+}
+
+/** Sturges' ceil(log2 n) + 1 for an integer n >= 1, by doubling: exact, where `Math.log2` may miss a
+ *  power of two by a bit. */
+function sturgesBinCount(n: number): number {
+  let count = 1;
+  for (let reach = 1; reach < n; reach *= 2) count++;
+  return count;
+}
+
 /** Freedman–Diaconis bin count; falls back to Sturges when the IQR is 0. */
 function autoBinCount(values: number[]): number {
   const n = values.length;
@@ -27,8 +76,8 @@ function autoBinCount(values: number[]): number {
   };
   const iqr = q(0.75) - q(0.25);
   const min = sorted[0]!, max = sorted[sorted.length - 1]!;
-  if (iqr <= 0) return Math.max(1, Math.ceil(Math.log2(n) + 1)); // Sturges
-  const width = 2 * iqr * Math.pow(n, -1 / 3);
+  if (iqr <= 0) return sturgesBinCount(n);
+  const width = 2 * iqr * binWidthFactor(n);
   return Math.max(1, Math.ceil((max - min) / width));
 }
 
