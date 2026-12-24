@@ -79,14 +79,14 @@ describe("A8: a series-snapped callout on a stacked bar", () => {
 
   it("the callout's point is the drawn segment's outer edge", () => {
     // A pixel check, so the agreement is with what Plot drew rather than with the snap's own sum: a
-    // pinned connector callout's leader stops 6.6px short of its point.
+    // pinned connector callout's leader ends at its point.
     const s = stacked({ barStack: { stackOrder: ["C", "A", "B"] }, annotations: { points: [{ x: "2026", series: "C", label: "here", connector: true, dy: 40 }] } });
     // 2026 only: the mixed-sign year would add net dots.
     const { svg } = renderChart(s, CAT_ROWS.filter((r) => r.time === "2026"), OPTS);
     const top =Number(svg.querySelector('g[aria-label="bar"] rect[data-series="C"]')!.getAttribute("y"));
     const [leader, ...rest] = leaders(svg);
     expect(rest).toEqual([]);
-    expect(Math.abs(top - leader!.y1 - 6.6)).toBeLessThan(1);
+    expect(Math.abs(top - leader!.y1)).toBeLessThan(1);
   });
 
   it("the PNG export snaps the same way (it re-renders from the spec)", () => {

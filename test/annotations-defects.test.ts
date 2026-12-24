@@ -599,11 +599,11 @@ describe("a points callout's text stays inside the plot frame", () => {
     const nums = (path!.getAttribute("d") ?? "").match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number);
     const [gx, gy] = offsetOf(path!.parentElement);
     const [x1, y1, x2, y2] = [nums[0]! + gx, nums[1]! + gy, nums.at(-2)! + gx, nums.at(-1)! + gy];
-    // It leaves the moved label (below the point) and stops 6.6px short of the point, straight up.
+    // It leaves the moved label (below the point) and runs straight up to the point, which has no marker.
     const pointY = (svg as unknown as { scale: (n: string) => { apply: (v: number) => number } }).scale("y").apply(73519);
     expect(y1).toBeGreaterThan(y2);
     expect(y1).toBeLessThanOrEqual(box.y0 + 1);
-    near(y2, pointY + 6.6, 1);
+    near(y2, pointY, 1);
     near(x1, x2, 0.01);
   });
 
@@ -675,10 +675,10 @@ describe("a points callout's text stays inside the plot frame", () => {
       const ends = leaderEnds(svg);
       expect(ends, p.label).not.toBeNull();
       expect(crosses(box, ends!), `${p.label}: leader crosses its text`).toBe(false);
-      // It still ends 6.6px short of the point.
+      // It still ends at the point, which has no marker.
       const sc = svg as unknown as { scale: (n: string) => { apply: (v: unknown) => number } };
       const [px, py] = [sc.scale("x").apply(new Date(Number(p.x), 0, 1)), sc.scale("y").apply(p.y)];
-      near(Math.hypot(ends![2]! - px, ends![3]! - py), 6.6, 1);
+      near(Math.hypot(ends![2]! - px, ends![3]! - py), 0, 1);
     }
   });
 

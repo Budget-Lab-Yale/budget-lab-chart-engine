@@ -1102,26 +1102,6 @@ export function renderFigure(
   // each mode reads its shared ranges off. `binThresholds` is only ever set in shared mode
   // (figureBinThresholds), so a per-pane probe passes none unless a selector filters. Under a
   // filtering selector the probe reads every row of the pane. Each pane is probed at most once.
-  // Horizontal panes: what a pane is drawn with beyond the shared value axis (see the shared path below).
-  const hpWidths = hp ? sharedColumnWidths(availW, columns, HPANE_GAP, hp.gutter).colWidths : [];
-  const hpPaneOpts = (col: number, value: string): Partial<RenderOptions> => {
-    const series = hp!.series(value);
-    return {
-      width: hpWidths[col],
-      categoryGutter: col === 0 ? hp!.gutter : SHARED_LABELLESS_MARGIN_LEFT,
-      ...(col > 0 ? { hideCategoryLabels: true } : {}),
-      sharedRowOrder: hp!.order.categories,
-      // Sections: keyed and grouped as the figure decided, so every pane opens the same gaps.
-      sharedSectionKeyed: hp!.order.sectionKeyed,
-      ...(hp!.order.sectionOf ? { sharedSectionOf: hp!.order.sectionOf } : {}),
-      sharedSeries: series,
-      // What the pane draws: a pane coloured by its facet is one series, whatever the figure's count.
-      chartSeriesCount: series.length,
-    };
-  };
-  // The value axis grows for callouts beside the bars, so a figure with any probes its horizontal panes
-  // at the width and rows they are drawn with (every column has the same plot width).
-  const hpProbeOpts = (value: string): Partial<RenderOptions> => (hp && spec.annotations?.points?.length ? hpPaneOpts(0, value) : {});
   const probeCache = new Map<string, PaneResult>();
   const probePane = (value: string): PaneResult => {
     const cached = probeCache.get(value);
@@ -1136,7 +1116,6 @@ export function renderFigure(
         pane: true,
         paneFacetValue: value,
         ...(bins ? { binThresholds: bins } : {}),
-        ...hpProbeOpts(value),
       },
       "probe",
     );
@@ -1180,7 +1159,7 @@ export function renderFigure(
         const p = selectionProbe(
           spec,
           kept.filter((r) => (r[facetField] as string) === value),
-          { ...opts, height: effHeight, pane: true, paneFacetValue: value, ...filterPaneOpts(value), ...xOpts, ...hpProbeOpts(value) },
+          { ...opts, height: effHeight, pane: true, paneFacetValue: value, ...filterPaneOpts(value), ...xOpts },
         );
         if (p) byPane.set(value, [...(byPane.get(value) ?? []), p]);
       }
@@ -1397,7 +1376,23 @@ export function renderFigure(
   // every plot the same width (sharedColumnWidths with the label column as col 0's margin). Each pane
   // draws the figure's rows and series on the shared value axis; only the leftmost labels the rows.
   if (hp) {
-    const rendered = renderPanes((col, value) => ({ yDomain: sharedYDomain, ...hpPaneOpts(col, value) }));
+    const { colWidths: hpWidths } = sharedColumnWidths(availW, columns, HPANE_GAP, hp.gutter);
+    const rendered = renderPanes((col, value) => {
+      const series = hp.series(value);
+      return {
+        yDomain: sharedYDomain,
+        width: hpWidths[col],
+        categoryGutter: col === 0 ? hp.gutter : SHARED_LABELLESS_MARGIN_LEFT,
+        ...(col > 0 ? { hideCategoryLabels: true } : {}),
+        sharedRowOrder: hp.order.categories,
+        // Sections: keyed and grouped as the figure decided, so every pane opens the same gaps.
+        sharedSectionKeyed: hp.order.sectionKeyed,
+        ...(hp.order.sectionOf ? { sharedSectionOf: hp.order.sectionOf } : {}),
+        sharedSeries: series,
+        // What the pane draws: a pane coloured by its facet is one series, whatever the figure's count.
+        chartSeriesCount: series.length,
+      };
+    });
     const result = figureResult("shared", rendered, hpWidths);
     return {
       ...result,

@@ -50,9 +50,9 @@ const SINGLE_SLOT = "_v";
 export const NET_DOT_CLASS = "tbl-net-marker";
 
 // Net-dot radius: standalone chart, and a smaller radius for (narrow) small-multiples panes.
-const NET_DOT_R = 8;
-const NET_DOT_PANE_R = 5.6;
-const NET_DOT_STROKE_W = 2;
+export const NET_DOT_R = 8;
+export const NET_DOT_PANE_R = 5.6;
+export const NET_DOT_STROKE_W = 2;
 /** The height a standalone chart's net dot takes on its row (px): its diameter plus its outline. The
  *  height model (figure.ts) floors a fitted row pitch on it. Row-sized charts are never panes. */
 export const NET_DOT_ROW_PX = 2 * NET_DOT_R + NET_DOT_STROKE_W;

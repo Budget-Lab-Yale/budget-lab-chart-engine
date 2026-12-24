@@ -103,14 +103,14 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
     return true;
   };
 
-  it("draws the leader with `connector` omitted, from beside the label to just short of the line", () => {
+  it("draws the leader with `connector` omitted, from beside the label to the line itself", () => {
     for (const [where, chart] of both(line([{ x: "2010", y: 15, label: "On the line" }]), YEARS)) {
       expect(clearOfLine(chart, "On the line"), where).toBe(true);
       const [s, ...rest] = leaders(chart);
       expect(rest, where).toEqual([]);
       expect(s, where).toBeDefined();
       const px = linePoints(chart)[0]![10]!;
-      expect(Math.abs(Math.hypot(s!.x1 - px[0], s!.y1 - px[1]) - 6.6), where).toBeLessThan(0.8);
+      expect(Math.hypot(s!.x1 - px[0], s!.y1 - px[1]), where).toBeLessThan(0.8);
       const b = labelBox(chart, "On the line");
       expect(Math.hypot(Math.max(b.x0 - s!.x0, 0, s!.x0 - b.x1), Math.max(b.y0 - s!.y0, 0, s!.y0 - b.y1)), where).toBeLessThan(6);
     }
@@ -128,7 +128,7 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
       expect(clearOfLine(chart, "Second"), where).toBe(true);
       const [s] = leaders(chart);
       const px = linePoints(chart)[0]![1]!;
-      expect(Math.abs(Math.hypot(s!.x1 - px[0], s!.y1 - px[1]) - 6.6), where).toBeLessThan(0.8);
+      expect(Math.hypot(s!.x1 - px[0], s!.y1 - px[1]), where).toBeLessThan(0.8);
     }
   });
 
@@ -145,6 +145,8 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
     for (const [where, chart] of both(line(points), YEARS)) {
       expectClear(chart, labels, where);
       expect(leaders(chart).length, where).toBeGreaterThan(3);
+      const at = labels.map((_, i) => ({ x: linePoints(chart)[0]![8 + (i % 3)]![0], y: 14 + i / 10 }));
+      for (const s of leaders(chart)) expect(Math.min(...at.map((p) => Math.abs(p.x - s.x1))), where).toBeLessThan(0.8);
     }
   });
 
@@ -153,12 +155,44 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
     for (const [where, chart] of both(line(labels.map((label) => ({ x: "2010", y: 15, label }))), YEARS)) {
       expectClear(chart, labels, where);
       expect(leaders(chart).length, where).toBe(7);
+      const px = linePoints(chart)[0]![10]!;
+      for (const s of leaders(chart)) expect(Math.hypot(s.x1 - px[0], s.y1 - px[1]), `${where}: the leader reaches the line`).toBeLessThan(0.8);
+    }
+  });
+
+  it("where the line draws a marker at the point, the leader stops 2px clear of it", () => {
+    for (const [where, chart] of both(line([{ x: "2010", y: 15, label: "Marked" }], { points: true }), YEARS)) {
+      const [s] = leaders(chart);
+      const px = linePoints(chart)[0]![10]!;
+      expect(Math.abs(Math.hypot(px[0] - s!.x1, px[1] - s!.y1) - 6.6), where).toBeLessThan(0.8);
+    }
+  });
+
+  it("a pinned `connector: true` callout's leader reaches its point too, where no marker is drawn", () => {
+    for (const [where, chart] of both(line([{ x: "2010", y: 15, label: "Pinned", dx: 30, dy: -30, connector: true }]), YEARS)) {
+      const px = linePoints(chart)[0]![10]!;
+      const [s] = leaders(chart);
+      expect(Math.hypot(s!.x1 - px[0], s!.y1 - px[1]), where).toBeLessThan(0.8);
     }
   });
 
   it("the same spec always lands the same way", () => {
     const s = line([{ x: "2010", y: 15, label: "A" }, { x: "2010", y: 15, label: "B" }, { x: "2011", y: 15.5, label: "C" }]);
     expect(live(s, YEARS).outerHTML).toBe(live(s, YEARS).outerHTML);
+  });
+});
+
+describe("a leader to a stack's net dot", () => {
+  it("stops clear of the dot", () => {
+    const rows = rowsOf(["c", "s", "v"], ["A", "x", 10], ["A", "y", -4], ["B", "x", 6], ["B", "y", -5]);
+    const spec = { chartType: "stacked", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v", series: "s" }, annotations: { points: [{ x: "A", y: 6, label: "Net", dx: 60, dy: 40, connector: true }] } };
+    for (const [where, chart] of both(spec, rows)) {
+      const [s] = leaders(chart);
+      const d = circles(chart).reduce((m, c) => (Math.hypot(c.x - s!.x1, c.y - s!.y1) < Math.hypot(m.x - s!.x1, m.y - s!.y1) ? c : m));
+      const gap = Math.hypot(d.x - s!.x1, d.y - s!.y1) - d.r;
+      expect(gap, where).toBeGreaterThan(1);
+      expect(gap, where).toBeLessThan(5);
+    }
   });
 });
 
@@ -261,7 +295,7 @@ describe("callouts on horizontal charts", () => {
 
   it("with sections, it is level with its row below an opened section gap, and a repeated label draws on each row", () => {
     const rows = rowsOf(["g", "c", "v"], ["One", "Top", 9], ["One", "Mid", 5], ["Two", "Top", 7], ["Two", "Low", 3]);
-    const s = bar([{ x: "Low", y: 3, label: "Low note" }, { x: "Top", y: 7, label: "Top note" }], { columns: { x: "c", value: "v", section: "g" } });
+    const s = bar([{ x: "Low", y: 3, label: "Low note" }, { x: "Top", y: 9, label: "Top note" }], { columns: { x: "c", value: "v", section: "g" } });
     for (const [where, chart] of both(s, rows)) {
       const rects = barRects(chart);
       expect(Math.abs(mid(labelBox(chart, "Low note")) - mid(rects[3]!)), where).toBeLessThan(2);
@@ -269,23 +303,40 @@ describe("callouts on horizontal charts", () => {
       expect(tops.length, where).toBe(2);
       expect(Math.abs(mid(tops[0]!) - mid(rects[0]!)), where).toBeLessThan(2);
       expect(Math.abs(mid(tops[1]!) - mid(rects[2]!)), where).toBeLessThan(2);
+      // Each sits 6px past its OWN bar, though the callout's `y` is the other section's value.
+      expect(Math.abs(tops[0]!.x0 - rects[0]!.x1 - 6), where).toBeLessThan(0.8);
+      expect(Math.abs(tops[1]!.x0 - rects[2]!.x1 - 6), where).toBeLessThan(0.8);
+      expect(leaders(chart), where).toEqual([]);
     }
   });
 
-  it("in horizontal panes: only in the pane `facet` names, inside it, on one shared axis", () => {
+  it("a repeated category whose bars point opposite ways gets its callout at each bar's own end", () => {
+    const rows = rowsOf(["g", "c", "v"], ["One", "Top", 9], ["Two", "Top", -6]);
+    const s = bar([{ x: "Top", y: 9, label: "Note" }], { columns: { x: "c", value: "v", section: "g" } });
+    for (const [where, chart] of both(s, rows)) {
+      const rects = barRects(chart);
+      const [a, b] = [...chart.querySelectorAll("text")].filter((t) => t.textContent === "Note").map(textBox).sort((p, q) => p.y0 - q.y0);
+      expect(Math.abs(a!.x0 - rects[0]!.x1 - 6), where).toBeLessThan(0.8);
+      expect(Math.abs(rects[1]!.x0 - b!.x1 - 6), where).toBeLessThan(0.8);
+    }
+  });
+
+  it("in horizontal panes: only in the pane `facet` names, held inside it, on the axis the panes had", () => {
     const rows = rowsOf(["g", "c", "v"], ["One", "Top", 9], ["One", "Mid", 5], ["Two", "Top", 7], ["Two", "Mid", 3]);
     const s = bar([{ x: "Top", y: 9, label: "Only in One", facet: "One" }], { columns: { x: "c", value: "v", facet: "g" } });
-    const inPanes = (panes: Element[], where: string): void => {
+    const bare = { ...s, annotations: undefined };
+    const inPanes = (panes: Element[], without: Element[], where: string): void => {
       const has = panes.map((p) => [...p.querySelectorAll("text")].filter((t) => t.textContent === "Only in One").length);
       expect(has, where).toEqual([1, 0]);
       const b = labelBox(panes[0]!, "Only in One");
-      for (const r of barRects(panes[0]!)) expect(boxesMeet(r, b), where).toBe(false);
       expect(b.x1, where).toBeLessThanOrEqual(frameRight(panes[0]!) + 0.6);
-      const unit = panes.map((p, i) => (barRects(p)[0]!.x1 - barRects(p)[0]!.x0) / (i ? 7 : 9));
-      expect(unit[0]!, where).toBeCloseTo(unit[1]!, 0);
+      expect(b.x1, `${where}: held at the edge, not pushed further in`).toBeGreaterThan(frameRight(panes[0]!) - 4);
+      expect(panes.map(barRects), `${where}: the shared axis does not grow`).toEqual(without.map(barRects));
     };
-    inPanes(renderFigure(s as unknown as ChartSpec, rows, { document, width: 640, gridWidth: 640, height: 200 }).panes.map((p) => p.svg!), "live");
-    inPanes([...buildExportSvg(s as unknown as ChartSpec, rows).querySelectorAll('svg[class^="tblchart-p"]')], "export");
+    const liveOf = (x: Spec): Element[] => renderFigure(x as unknown as ChartSpec, rows, { document, width: 640, gridWidth: 640, height: 200 }).panes.map((p) => p.svg!);
+    const exportOf = (x: Spec): Element[] => [...buildExportSvg(x as unknown as ChartSpec, rows).querySelectorAll('svg[class^="tblchart-p"]')];
+    inPanes(liveOf(s), liveOf(bare), "live");
+    inPanes(exportOf(s), exportOf(bare), "export");
   });
 
   it("without `maxWidth` it wraps at 40% of the plot's width; `maxWidth` sets the width instead", () => {
@@ -331,3 +382,65 @@ describe("callouts on horizontal charts", () => {
   });
 });
 
+
+describe("callouts on a histogram stand clear of its bins", () => {
+  const ROWS = rowsOf(["x"], [1], [1.5], [2], [2.2], [3.4]);
+  const hist = (points: Point[], extra: Spec = {}): Spec => ({ chartType: "histogram", title: "t", xAxisType: "numeric", columns: { x: "x" }, histogram: { binWidth: 1 }, annotations: { points }, ...extra });
+  const bins = (chart: Element): Array<{ x0: number; x1: number; y0: number; y1: number }> =>
+    [...chart.querySelectorAll('g[aria-label="rect"] rect')].map((r) => {
+      const n = (k: string): number => Number(r.getAttribute(k));
+      return { x0: n("x"), x1: n("x") + n("width"), y0: n("y"), y1: n("y") + n("height") };
+    });
+  const top = (chart: Element): number => Number(chart.getAttribute("data-margin-top"));
+
+  it("6px above the tallest bin it spans, inside the plot, the value axis growing to fit", () => {
+    for (const [where, chart] of both(hist([{ x: "2", y: 2, label: "A here" }]), ROWS)) {
+      const b = labelBox(chart, "A here");
+      const under = bins(chart).filter((r) => r.x0 < b.x1 && r.x1 > b.x0);
+      expect(under.length, where).toBeGreaterThan(0);
+      expect(Math.abs(Math.min(...under.map((r) => r.y0)) - b.y1 - 6), where).toBeLessThan(0.8);
+      expect(b.y0, where).toBeGreaterThanOrEqual(top(chart) - 0.6);
+    }
+  });
+
+  it("stays centred on its own x, and one whose `y` is inside a bin goes above the bin", () => {
+    for (const [where, chart] of both(hist([{ x: "2.5", y: 0.5, label: "Mid" }]), ROWS)) {
+      const b = labelBox(chart, "Mid");
+      const second = bins(chart).sort((p, q) => p.x0 - q.x0)[1]!;
+      expect(Math.abs((b.x0 + b.x1) / 2 - (second.x0 + second.x1) / 2), where).toBeLessThan(1);
+      expect(b.y1, where).toBeLessThan(second.y0);
+    }
+  });
+
+  it("two at one x stack, and a pinned `yAxisPolicy.max` does not move", () => {
+    const pts = [{ x: "2", y: 2, label: "First" }, { x: "2", y: 2, label: "Second" }];
+    for (const [where, chart] of both(hist(pts), ROWS)) expectClear(chart, ["First", "Second"], where);
+    const height = (s: Spec): number => Math.min(...bins(live(s, ROWS)).map((r) => r.y0));
+    expect(height(hist(pts, { yAxisPolicy: { max: 2 } }))).toBe(height(hist([], { yAxisPolicy: { max: 2 }, annotations: undefined })));
+  });
+
+  it("on a date axis too", () => {
+    const rows = rowsOf(["x"], ["2024-01-05"], ["2024-01-20"], ["2024-02-10"], ["2024-02-11"], ["2024-03-02"]);
+    for (const [where, chart] of both(hist([{ x: "2024-02-15", y: 2, label: "Peak" }], { xAxisType: "temporal", histogram: { binWidth: "month" } }), rows)) {
+      const b = labelBox(chart, "Peak");
+      for (const r of bins(chart)) expect(boxesMeet(r, b), where).toBe(false);
+    }
+  });
+
+  it("without `maxWidth` it wraps at twice the widest bin, at least 100px", () => {
+    const rows = rowsOf(["x"], ...Array.from({ length: 21 }, (_, i) => [i]));
+    const label = "A long note that must wrap over a narrow bin";
+    const lines = (binWidth: number): number => {
+      const chart = live(hist([{ x: "10", y: 2, label }], { histogram: { binWidth } }), rows);
+      return [...chart.querySelectorAll("text")].find((t) => (t.textContent ?? "").startsWith("A long note"))!.querySelectorAll("tspan").length;
+    };
+    expect(lines(1)).toBeGreaterThan(1);
+    expect(lines(10)).toBe(0);
+  });
+
+  it("`dx`, `dy` and `position` callouts stay as written", () => {
+    const p = { x: "2.5", y: 0.5, label: "Set", dy: -5 };
+    const chart = live(hist([p]), ROWS);
+    expect(bins(chart).some((r) => boxesMeet(r, labelBox(chart, "Set")))).toBe(true);
+  });
+});
