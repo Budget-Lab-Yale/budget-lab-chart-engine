@@ -4,7 +4,7 @@
 // formatters). Generic across chart types — the line builder consumes `xField`.
 import { d3 } from "./vendor";
 import {
-  tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth,
+  tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, binEdgeTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth,
   tblBandXAxis, bandLabelMarginBottom, type BandLabelMode,
 } from "./axes";
 import { parseXValue, parseDate, parseQuarter, formatQuarter } from "../spec/parse-time";
@@ -196,7 +196,9 @@ function dateAdapter(cfg: {
         const xs = data.map((r) => +r._xd);
         xDomain = [new Date(d3.min(xs) as number), new Date(d3.max(xs) as number)];
       }
-      const ticks = dateAxisTicks(xDomain, tickWidth, sharedX?.scale, tickValues);
+      const ticks =
+        (histogramDomain && binEdgeTicks(data, histogramDomain, tickWidth)) ||
+        dateAxisTicks(xDomain, tickWidth, sharedX?.scale, tickValues);
       // axis:null/label:null so Plot draws NO native axis — the engine's tblTemporalXAxis marks are
       // the axis. Without this, xPlotOpts replaces the whole x-scale (assemble-plot merges by
       // assignment, not over the default) and Plot's native ticks render on top → doubled labels.
