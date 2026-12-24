@@ -288,6 +288,28 @@ export function thinTemporalTicks(candidates: Date[], dataWidth: number | undefi
   );
 }
 
+/** The most bins a date-axis histogram labels every edge of: a year of months. */
+const MAX_EDGE_LABELLED_BINS = 12;
+
+/** A date-axis histogram's ticks when they are its bin edges, or null for the axis' own cadence.
+ *  Every edge is a tick when all of these hold: at most MAX_EDGE_LABELLED_BINS bins; the bins tile
+ *  the drawn `span` with no hole; every edge is the first of a month (a tick's label names a month or
+ *  a year and no day, so any other edge would read as a date it is not); and every label clears the
+ *  next at `dataWidth`, by the measure the cadence is thinned by. All the edges or none: a partly
+ *  labelled set would read as wider bins. */
+export function binEdgeTicks(bins: Array<{ _x0?: number; _x1?: number }>, span: [number, number], dataWidth: number | undefined): Date[] | null {
+  // Series and stacked rows repeat a bin, so bins are counted by their left edge.
+  const right = new Map<number, number>();
+  for (const { _x0, _x1 } of bins) if (_x0 != null && _x1 != null) right.set(_x0, _x1);
+  if (!right.size || right.size > MAX_EDGE_LABELLED_BINS) return null;
+  const starts = [...right.keys()].sort((a, b) => a - b);
+  const edges = [...starts, span[1]];
+  if (edges[0] !== span[0] || starts.some((s, i) => right.get(s) !== edges[i + 1])) return null;
+  const ticks = edges.map((e) => new Date(e));
+  if (ticks.some((d) => d.getDate() !== 1)) return null;
+  return dataWidth! > 0 && !tickLabelsFit(ticks, span[1] - span[0], dataWidth!) ? null : ticks;
+}
+
 /** The narrowest label a date tick can draw: a month name, or a four-digit year. */
 function narrowestDateLabel(): number {
   const formatMonth = d3.timeFormat("%b");
