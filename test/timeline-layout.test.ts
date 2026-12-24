@@ -64,20 +64,14 @@ const inkOf = (l: TimelineLayout): [number, number] => {
   ];
   return [Math.min(...lo), Math.max(...hi)];
 };
-/** Where the ink of a vertical layout starts: a tenth of the width in, or half the spare width where
- *  that is less. A block with nothing left of its track starts 4px (V_EDGE) before its ink, hence
- *  the default tolerance. */
-const expectLeftMargin = (l: TimelineLayout, what = "", tolerance = 4): void => {
-  const [lo, hi] = inkOf(l);
-  expect(Math.abs(lo - Math.min((l.width - (hi - lo)) / 2, l.width / 10)), what).toBeLessThanOrEqual(tolerance + 1e-6);
-};
-/** Placing the block leaves a vertical layout's geometry relative to its track unchanged: `l` is the
- *  pinned layout `pinned` (captured before Ruling 43, re-captured at Task 16b), at its left margin,
- *  with its tick column against the block's left. */
-const expectPinnedUpToPlacement = (l: TimelineLayout, pinned: string): void => {
+/** Ruling 43 leaves a vertical layout's geometry relative to its track unchanged and only moves
+ *  the block: `l` is the pinned layout `pinned` (captured before Ruling 43, re-captured at Task
+ *  16b), centred, with its tick column against the block's left. */
+const expectPinnedUpToCentring = (l: TimelineLayout, pinned: string): void => {
   expect(JSON.stringify(relative(l))).toBe(JSON.stringify(relative(JSON.parse(pinned) as TimelineLayout)));
-  for (const k of l.ticks) expect(k.x).toBeCloseTo(inkOf(l)[0], 9);
-  expectLeftMargin(l, "", 0);
+  const [lo, hi] = inkOf(l);
+  for (const k of l.ticks) expect(k.x).toBeCloseTo(lo, 9);
+  expect(Math.abs((lo + hi) / 2 - l.width / 2)).toBeLessThanOrEqual(1e-6);
 };
 
 // The reference image: five milestones, 2026–2095.
@@ -719,14 +713,14 @@ describe("vertical layout", () => {
     const p = ev("2027", "a point on the rule", { id: 2 });
     const b = ev("2040", "b", { id: 3 });
     const l = v([a, c, p, b]);
-    expectPinnedUpToPlacement(l,
+    expectPinnedUpToCentring(l,
       '{"orientation":"vertical","width":360,"height":423,"fits":true,"order":[0,1,2,3],"rules":[{"x1":202.51,"y1":8,"x2":202.51,"y2":415}],"markers":[{"id":2,"category":"","cx":202.51,"cy":142.41314168377826,"projected":false},{"id":3,"category":"","cx":202.51,"cy":392,"projected":false}],"spans":[{"id":0,"category":"","x":198.51,"y":8,"w":8,"h":192.02628336755646,"projected":false,"fade":null},{"id":1,"category":"","x":188.51,"y":104.0394250513347,"w":8,"h":191.97371663244348,"projected":false,"fade":null}],"labels":[{"id":0,"category":"","box":{"x0":217.01,"y0":0,"x1":248.91199999999998,"y1":31},"lines":[{"role":"date","text":"2020","x":217.01,"y":13,"anchor":"start"},{"role":"title","text":"a","x":217.01,"y":28,"anchor":"start"}]},{"id":1,"category":"","box":{"x0":44.94999999999999,"y0":96.0394250513347,"x1":178.51,"y1":127.0394250513347},"lines":[{"role":"date","text":"2025","x":178.51,"y":109.0394250513347,"anchor":"end"},{"role":"title","text":"c, on the outer sub-track","x":178.51,"y":124.0394250513347,"anchor":"end"}]},{"id":2,"category":"","box":{"x0":217.01,"y0":134.41314168377826,"x1":315.05,"y1":165.41314168377826},"lines":[{"role":"date","text":"2027","x":217.01,"y":147.41314168377826,"anchor":"start"},{"role":"title","text":"a point on the rule","x":217.01,"y":162.41314168377826,"anchor":"start"}]},{"id":3,"category":"","box":{"x0":217.01,"y0":384,"x1":249.61399999999998,"y1":415},"lines":[{"role":"date","text":"2040","x":217.01,"y":397,"anchor":"start"},{"role":"title","text":"b","x":217.01,"y":412,"anchor":"start"}]}],"stems":[],"ticks":[],"laneLabels":[]}',
     );
   });
 
-  it("wraps the right column as if the rule were inset for balance, then keeps equal margins on a phone (Ruling 29)", () => {
+  it("wraps the right column as if the rule were inset for balance, then centres the block (Rulings 29, 43)", () => {
     // Wraps at every width tried, so its widest line fills the right column to within a word. That
-    // column is what the rule inset to 15% of the width leaves; the block it makes nearly fills the width.
+    // column is what the rule inset to 15% of the width leaves; the block it makes is centred.
     const long = Array.from({ length: 40 }, () => "word").join(" ");
     const colR = (width: number) => width - width * TL_GEOM.vTrackInsetShare - TL_GEOM.dotR - TL_GEOM.vLabelGap;
     for (const width of [280, 375, 440]) {
@@ -1545,13 +1539,14 @@ describe("vertical layout at narrow widths (side columns)", () => {
     expect(ticked.rules[0]!.x1 - ticked.ticks[0]!.x).toBeCloseTo(tw + need + gap + band, 9);
   });
 
-  it("starts a single-track vertical timeline with nothing on the left a tenth of the width in", () => {
-    // Point-only, no left column: the spare width past the left margin goes right of the block.
+  it("balances a single-track vertical timeline with nothing on the left: its block is centred (Rulings 29, 43)", () => {
+    // Point-only, no left column: the blank the balance inset leaves beside the right column is
+    // split evenly either side of the block (the 4px edge pad mirrored), not left of the rule.
     const l = v(SPREAD(), { width: 375 });
     expect(l.labels.some((lab) => lab.box.x0 < l.rules[0]!.x1)).toBe(false); // sanity: nothing on the left
     const [lo, hi] = inkOf(l);
-    expect(lo - 4).toBeCloseTo(37.5, 9);
-    expect(375 - hi).toBeGreaterThan(lo);
+    expect(lo - 4).toBeCloseTo(375 - hi - 4, 9);
+    expect(lo).toBeGreaterThan(20);
   });
 
   it("shrinks the balance inset to keep the right column's date-word floor, never below the natural extent (Ruling 29)", () => {
@@ -1564,7 +1559,7 @@ describe("vertical layout at narrow widths (side columns)", () => {
     const naturalRuleX = TL_GEOM.dotR + 4; // V_EDGE (4) + a marker radius: no left col, no ticks, no spans
     const fullInset = width * TL_GEOM.vTrackInsetShare;
     const wordFloor = timelineTextWidth(wordDate, LINE_STYLE.date.size, 700);
-    // The inset only sets the right column's wrap width (the block then hugs its content): the word
+    // The inset only sets the right column's wrap width (Ruling 43 then centres the block): the word
     // keeps its line, so the inset shrank to leave it room, and the block is exactly that wide.
     const z = l.labels.find((x) => x.lines[0]!.text === wordDate)!;
     expect(z.lines.filter((ln) => ln.role === "date")).toHaveLength(1);
@@ -2020,7 +2015,7 @@ describe("vertical lane columns (exactly two lanes)", () => {
   });
 });
 
-describe("vertical in wide space: readable text columns, near the left (E2, Ruling 32)", () => {
+describe("vertical in wide space: readable text columns, centred (E2, Ruling 32)", () => {
   const LANES = [{ key: "a", label: "Legislation" }, { key: "b", label: "Implementation" }];
   const v = (events: LayoutEvent[], o: Partial<TimelineLayoutInput> = {}) =>
     layoutTimeline(base(events, { orientation: "vertical", width: 1000, ...o }));
@@ -2052,6 +2047,13 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
     ];
     return [Math.min(...lo), Math.max(...hi)];
   };
+  // The block starts 4px (V_EDGE) left of a marker's edge when nothing is left of the track, so
+  // its ink can sit up to 2px right of the block's centre.
+  const expectInkCentred = (l: TimelineLayout): void => {
+    const [lo, hi] = inkOf(l);
+    expect(Math.abs((lo + hi) / 2 - l.width / 2)).toBeLessThanOrEqual(2 + 1e-9);
+    expect(lo).toBeGreaterThan(0);
+  };
   const lineTexts = (l: TimelineLayout) => l.labels.map((x) => x.lines.map((ln) => ln.text));
   const X_KEYS = new Set(["x", "x0", "x1", "x2", "cx"]);
   // Every x in `a` is `b`'s moved by `dx` (a stem point's first coordinate included); every other
@@ -2076,7 +2078,7 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
     walk(a, b, "", "layout");
   };
 
-  it("caps the right column at vTextColumnMax and starts the block a tenth of the width in", () => {
+  it("caps the right column at vTextColumnMax and centres the track and column in the width", () => {
     expect(cap).toBe(360);
     for (const axis of [false, true]) {
       const l = v([...SPREAD(), ev("2130", long)], { axis });
@@ -2087,15 +2089,16 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
       expect(widest).toBeGreaterThan(x0 + cap - 40);
       for (const lab of l.labels) expect(lab.box.x1 - lab.box.x0).toBeLessThanOrEqual(cap + 1e-9);
       // The block runs from the tick column (without one, from the marker's 4px edge pad, mirrored
-      // on the right) to the widest wrapped label, and starts a tenth of the width in.
+      // on the right) to the widest wrapped label, and sits in the middle of the width.
       const left = axis ? l.ticks[0]!.x : ruleX(l) - TL_GEOM.dotR - 4;
       if (axis) expect(l.ticks.length).toBeGreaterThanOrEqual(2);
-      expect(left).toBeCloseTo(100, 9);
+      expect((left + widest + (axis ? 0 : 4)) / 2).toBeCloseTo(500, 9);
+      expect(left).toBeGreaterThan(250);
       for (const t of l.ticks) expect(t.x).toBe(left);
     }
   });
 
-  it("moves the block by a tenth of any extra width, for every kind of vertical layout", () => {
+  it("adds extra width as equal margins on both sides, for every kind of vertical layout", () => {
     const outer = [
       ev("2020", "a", { endStr: "2030" }), ev("2025", `c, on the outer sub-track: ${long}`, { endStr: "2035" }),
       ev("2027", `a point on the rule ${long}`), ev("2040", "b"),
@@ -2108,12 +2111,11 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
       [TWO(), { lanes: LANES }],
       [TWO(), { lanes: LANES, axis: true }],
     ];
-    // From a width where every block's left margin is already the tenth.
     for (const [events, o] of cases) {
-      const a = v(events, { ...o, width: 1100 });
+      const a = v(events, { ...o, width: 1000 });
       const b = v(events, { ...o, width: 1600 });
       expect(b.width).toBe(1600);
-      expectShifted(b, a, 50);
+      expectShifted(b, a, 300);
     }
   });
 
@@ -2124,18 +2126,19 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
     // 40% of 1400 is 560: without the cap the column would take 560px of the unwrapped title.
     expect(leftLabel.box.x1 - leftLabel.box.x0).toBeLessThanOrEqual(cap + 1e-9);
     expect(leftLabel.box.x1 - leftLabel.box.x0).toBeGreaterThan(cap - 40);
-    expectLeftMargin(l);
-    // FIG7 swaps labels left (E1) in wide space as at a phone width.
+    // The ink (the long left label to the short right ones) is centred.
+    expectInkCentred(l);
+    // FIG7 swaps labels left (E1) in wide space as at a phone width, and is centred too.
     const f = v(FIG7(), { width: 1000 });
     expect(f.labels.some((x) => x.lines[0]!.anchor === "end")).toBe(true);
     for (const lab of f.labels) expect(lab.box.x1 - lab.box.x0).toBeLessThanOrEqual(cap + 1e-9);
-    expectLeftMargin(f);
+    expectInkCentred(f);
   });
 
-  it("caps both lane columns and keeps the two tracks with them", () => {
+  it("caps both lane columns and centres the two tracks", () => {
     const l = v(TWO(), { lanes: LANES });
     const [r0, r1] = [l.rules[0]!.x1, l.rules[1]!.x1];
-    expectLeftMargin(l);
+    expectInkCentred(l);
     for (const lab of l.labels) expect(lab.box.x1 - lab.box.x0).toBeLessThanOrEqual(cap + 1e-9);
     // Each lane's long title fills its capped column to within a word.
     const lane0 = l.labels.filter((x) => x.category === "a");
@@ -2175,7 +2178,7 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
     }
   });
 
-  it("hugs each column's widest line past the cap, without changing any wrap (Ruling 39)", () => {
+  it("hugs each column's widest line past the cap, so the ink is centred, without changing any wrap (Ruling 39)", () => {
     const outer = [ev("2020", "a", { endStr: "2030" }), ev("2025", "c, on the outer sub-track", { endStr: "2035" }), ev("2027", "a point"), ev("2040", "b")];
     const shortLanes = [A("2025", "Signed"), B("2026", "Rules", { endStr: "2027" }), A("2027", "Fix"), B("2028", "Effective")];
     const cases: Array<[LayoutEvent[], Partial<TimelineLayoutInput>]> = [
@@ -2184,7 +2187,7 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
     ];
     for (const [events, o] of cases) {
       const wide = v(events, { ...o, width: 1400 });
-      expectLeftMargin(wide);
+      expectInkCentred(wide);
       // From 900px (where 40% of the width no longer narrows the left column below the cap) every
       // width wraps each label exactly as 1400 does, and as a full 360px column would.
       for (let w = 900; w <= 1400; w += 10) expect(lineTexts(v(events, { ...o, width: w }))).toEqual(lineTexts(wide));
@@ -2195,7 +2198,7 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
     // A hugged lane name wraps as it would in a full column: on one line.
     const named = v(shortLanes, { lanes: [{ key: "a", label: "Legislation and statute" }, { key: "b", label: "Implementation" }], width: 1400 });
     expect(named.laneLabels.map((n) => n.lines.length)).toEqual([1, 1]);
-    expectLeftMargin(named);
+    expectInkCentred(named);
   });
 
   it("never lets a date unit widen a column past the cap: the unit is split, its dash kept (Ruling 40)", () => {
@@ -2222,13 +2225,12 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
     for (const x of lanes.labels) expect(x.box.x1 - x.box.x0).toBeLessThanOrEqual(cap + 1e-9);
   });
 
-  it("lays out at budgetWidth and places the block in width when it fits, else at width", () => {
+  it("lays out at budgetWidth and centres the block in width when it fits, else at width", () => {
     const events = [...SPREAD(), ev("2130", long)];
     const at560 = v(events, { width: 560, axis: true });
     const trimmed = v(events, { width: 440, budgetWidth: 560, axis: true });
     expect(trimmed.width).toBe(440);
-    expectShifted(trimmed, at560, trimmed.ticks[0]!.x - at560.ticks[0]!.x);
-    expectLeftMargin(trimmed);
+    expectShifted(trimmed, at560, -60);
     // Lane columns fill 560, which does not fit 420: laid out at 420 as if no budget were given.
     const two = TWO();
     expect(JSON.stringify(v(two, { width: 420, budgetWidth: 560, lanes: LANES }))).toBe(JSON.stringify(v(two, { width: 420, lanes: LANES })));
@@ -2255,7 +2257,7 @@ describe("vertical in wide space: readable text columns, near the left (E2, Ruli
   });
 });
 
-describe("vertical: every column hugs its placed content (Ruling 43)", () => {
+describe("vertical: every column hugs its placed content and the block is centred (Ruling 43)", () => {
   const LANES = [{ key: "a", label: "Legislation" }, { key: "b", label: "Implementation" }];
   const v = (events: LayoutEvent[], o: Partial<TimelineLayoutInput> = {}) =>
     layoutTimeline(base(events, { orientation: "vertical", width: 728, ...o }));
@@ -2278,12 +2280,13 @@ describe("vertical: every column hugs its placed content (Ruling 43)", () => {
     nextId = 0;
     return v(mk(), { ...base0, ...o });
   };
-  it("gives every kind of vertical layout the same left margin, cap binding or not, with the ticks against it", () => {
+  it("centres the ink of every kind of vertical layout, cap binding or not, with the ticks against it", () => {
     for (const name of Object.keys(DATA)) {
       for (const width of [375, 728, 800, 900, 1100]) {
         const l = make(name, { width });
-        expectLeftMargin(l, `${name} @${width}`);
-        for (const k of l.ticks) expect(k.x).toBeCloseTo(inkOf(l)[0], 9);
+        const [lo, hi] = inkOf(l);
+        expect(Math.abs((lo + hi) / 2 - width / 2), `${name} @${width}`).toBeLessThanOrEqual(2);
+        for (const k of l.ticks) expect(k.x).toBeCloseTo(lo, 9);
       }
     }
     // Short labels leave a narrow block: nothing reserves the unused column width.

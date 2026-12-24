@@ -36,13 +36,9 @@ export const TL_GEOM = {
   minSpanPx: 2,
   /** Single-track vertical, no left column: the rule is inset to this share of the width, for
    *  balance (Ruling 29), but only to set the right column's wrap width — the block then hugs its
-   *  content and is placed by vBlockInsetShare, so the inset itself never shows. Never applied when
-   *  a left column is present. */
+   *  content and is centred (Ruling 43), so the inset itself never shows. Never applied when a left
+   *  column is present. */
   vTrackInsetShare: 0.15,
-  /** Vertical: the finished block starts this share of the width in from the left, or half the spare
-   *  width where that is less (placeInWidth), so a wide chart has no empty left half and a chart the
-   *  block nearly fills keeps equal margins. */
-  vBlockInsetShare: 0.1,
   /** Live auto-switch: a chart narrower than this renders vertical regardless of fit. */
   autoVerticalMinWidth: 480,
   /** Live floor for a timeline's width (vertical reads down to a small phone). */
@@ -50,7 +46,7 @@ export const TL_GEOM = {
   /** Vertical: no text column (single-track right or left, or either lane column) ever wraps wider
    *  than this, for a readable line length (E2, Ruling 32). It is absolute, floors included (Ruling
    *  40): a date unit wider than it is split by hardBreakDate. Every column then hugs its widest
-   *  placed block (Ruling 43). */
+   *  placed block and the block is centred (Ruling 43). */
   vTextColumnMax: 360,
 } as const;
 
@@ -101,7 +97,7 @@ export interface TimelineLayoutInput {
   axis: boolean;
   labelWidth: number;
   maxRows: number;
-  /** Vertical only: lay the columns out as if the width were this, then place the block in
+  /** Vertical only: lay the columns out as if the width were this, then centre the block in
    *  `width` — if the block fits there; otherwise it is laid out at `width` as usual. The PNG
    *  export's portrait frame (E3) lays out at its widest chart area and trims the frame to the
    *  block. Absent: `width`. Horizontal ignores it. */
@@ -810,14 +806,14 @@ function vLeader(
  *      `max(natural, vTrackInsetShare of the width)`, capped so the right column never drops below
  *      its date-word floor (and the rule never moves left of the natural extent). A left column
  *      overrides this (so B never insets). The inset sets only the right column's wrap width: step 7
- *      trims it from the block.
+ *      trims it from the block, so its balance is the centring's even margins.
  *   Steps 1-6 set every wrap width, and so every label's lines; step 7 only moves things.
  *   7. The block (Ruling 43). Placement never depends on x, so it is measured after placement and
  *      every column hugs what it holds: it runs from the left column's widest placed block (with no
  *      left column, from V_EDGE short of the band, mirrored beyond the right column where it fits),
  *      the tick column moved in against it, to the right column's widest placed block. It is
- *      placed in the width by placeInWidth. Its extent changes only with some label's lines or side,
- *      so between such reflows the track moves continuously (at most half a pixel per pixel of width).
+ *      centred in the width (centreBlock). Its extent changes only with some label's lines or side,
+ *      so between such reflows the track moves continuously (half a pixel per pixel of width).
  *  A left date unit wider than 40% is split by hardBreakDate, so the left column never pushes the
  *  track off the frame; a right one is split to whatever the right column gets.
  *  The axis length is chosen so the taller side's whole stack fits — outer spans at the left width,
@@ -834,16 +830,15 @@ function layoutVertical(inp: TimelineLayoutInput): VBlockLayout {
   return b.swapped && b.layout.stems.length <= a.layout.stems.length ? b : a;
 }
 
-/** A vertical layout before it is placed in the width: everything it draws lies in [blockX0 (default 0), blockW],
+/** A vertical layout before centring: everything it draws lies in [blockX0 (default 0), blockW],
  *  each column hugging what it holds (Ruling 43). */
 interface VBlockLayout { layout: TimelineLayout; blockW: number; blockX0?: number }
 
-/** Moves every x in the layout so the block's left margin is vBlockInsetShare of `width`, or half
- *  the spare width where that is less, and sets the layout's width to `width`. */
-function placeInWidth({ layout: l, blockW, blockX0 = 0 }: VBlockLayout, width: number): TimelineLayout {
+/** E2, Ruling 43: moves every x in the layout so the block sits in the middle of `width`, and
+ *  sets the layout's width to `width`. */
+function centreBlock({ layout: l, blockW, blockX0 = 0 }: VBlockLayout, width: number): TimelineLayout {
   l.width = width;
-  const spare = width - (blockW - blockX0);
-  const dx = Math.min(spare / 2, TL_GEOM.vBlockInsetShare * width) - blockX0;
+  const dx = (width - blockW - blockX0) / 2;
   if (dx === 0) return l;
   for (const r of l.rules) { r.x1 += dx; r.x2 += dx; }
   for (const m of l.markers) m.cx += dx;
@@ -859,18 +854,18 @@ function placeInWidth({ layout: l, blockW, blockX0 = 0 }: VBlockLayout, width: n
 }
 
 /** Vertical (E2, E3): laid out at `budgetWidth` when that block fits `width`, else at `width`;
- *  either way placed in `width` by placeInWidth. */
-function layoutVerticalInWidth(inp: TimelineLayoutInput): TimelineLayout {
+ *  either way centred in `width`. */
+function layoutVerticalCentred(inp: TimelineLayoutInput): TimelineLayout {
   if (inp.budgetWidth !== undefined && inp.budgetWidth !== inp.width) {
     const r = layoutVertical({ ...inp, width: inp.budgetWidth });
-    if (r.blockW - (r.blockX0 ?? 0) <= inp.width) return placeInWidth(r, inp.width);
+    if (r.blockW - (r.blockX0 ?? 0) <= inp.width) return centreBlock(r, inp.width);
   }
-  return placeInWidth(layoutVertical(inp), inp.width);
+  return centreBlock(layoutVertical(inp), inp.width);
 }
 
 /** One single-track vertical attempt (see layoutVertical): `candidates` null is attempt A (no
  *  swaps), else attempt B with those main-track ids sizing the left column. Returns the layout
- *  (not yet placed in the width) and its block width, the main-track labels it displaced on the right, and whether
+ *  (uncentred) and its block width, the main-track labels it displaced on the right, and whether
  *  any main-track label went left. */
 function layoutSingleTrack(
   inp: TimelineLayoutInput, candidates: Set<number> | null,
@@ -1023,8 +1018,8 @@ function layoutSingleTrack(
   // column hugs what it holds: the block runs from the left column's widest placed block (with no
   // left column, from V_EDGE short of the band, which trims the balance inset), with the tick
   // column moved in against it, to the right column's widest placed block. With neither a left nor a
-  // tick column the V_EDGE pad is mirrored on the right, where it fits, so equal margins around the
-  // block are equal margins around the drawn marks.
+  // tick column the V_EDGE pad is mirrored on the right, where it fits, so the drawn marks sit in
+  // the block's middle.
   const sideBoxes = (left: boolean): Box[] => placedList.filter((p) => onLeft.has(p.id) === left).map((p) => p.box);
   const leftBoxes = sideBoxes(true);
   const inkL = leftBoxes.length ? Math.min(...leftBoxes.map((b) => b.x0)) : ruleX - band - V_EDGE;
@@ -1084,7 +1079,7 @@ const V_LANE_GAP = 32;
 /** Lane columns: a lane name ends (lane 0) or starts (lane 1) this far outside its rule. */
 const V_LANE_NAME_INSET = 6;
 
-/** Vertical with exactly two lanes (D3): two tracks side by side, each named at the top on its
+/** Vertical with exactly two lanes (D3): two tracks near the centre, each named at the top on its
  *  outer side. Lane 0's labels sit LEFT of its track, right-aligned; lane 1's RIGHT of its track,
  *  left-aligned. Each lane's overlapping spans take sub-tracks stacked OUTWARD from its rule (lane 0
  *  leftward, lane 1 rightward), so a lane's labels always sit on its outer side, beyond its band,
@@ -1108,7 +1103,7 @@ const V_LANE_NAME_INSET = 6;
  *      cap, and each lane name at what a full column of the cap's width would leave it (Ruling 39).
  *   5. The block (Ruling 43), as layoutVertical's step 7: each lane hugs what it holds — its placed
  *      labels, its name and its bars — the tick column moved in against lane 0, and the block is
- *      placed in the width by placeInWidth.
+ *      centred in the width.
  *  The shared date-word floor is capped at vTextColumnMax (Ruling 40).
  *  Lane names wrap to their side (the block's edge or tick column to 6px short of the rule) and the
  *  taller name block is reserved at the top: labels start below it (placeColumn's min-top) and the
@@ -1269,7 +1264,7 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
 }
 
 export function layoutTimeline(inp: TimelineLayoutInput): TimelineLayout {
-  return inp.orientation === "vertical" ? layoutVerticalInWidth(inp) : layoutHorizontal(inp);
+  return inp.orientation === "vertical" ? layoutVerticalCentred(inp) : layoutHorizontal(inp);
 }
 
 /** Vertical: the width the laid-out block needs at `inp.width` — its tick column, text columns,
@@ -1289,5 +1284,5 @@ export function plainFirstFitFits(inp: TimelineLayoutInput): boolean {
 /** Internal, for tests: a single-track vertical layout with no swaps (attempt A in layoutVertical),
  *  whose connector count `layoutTimeline`'s never exceeds (Ruling 34). */
 export function verticalNoSwapLayout(inp: TimelineLayoutInput): TimelineLayout {
-  return placeInWidth(layoutSingleTrack(inp, null), inp.width);
+  return centreBlock(layoutSingleTrack(inp, null), inp.width);
 }
