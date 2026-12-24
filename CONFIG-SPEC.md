@@ -368,6 +368,12 @@ never moves for a marker on these types.
 A line leaving the frame is honest but easy to misread as the end of the series, so pair a truncated
 axis with a note or an `annotations.yAxis` marker at the ceiling.
 
+**An axis with no span.** When every value of a bar, stacked, area, waterfall or histogram chart is 0,
+the value axis runs from 0 to 1 and no bar, bin or area is painted. `min` equal to `max` opens the
+same way on these types: the axis runs from that value up by 1, then nice'd outward. In a `shared`
+small-multiples figure, an all-zero waterfall, histogram or area pane takes the axis of the panes
+beside it.
+
 **Reversing the axis.** Set `min` **greater than** `max` to flip the value axis, so the numerically
 lower value sits at the top: `yAxisPolicy: { min: 0.0, max: -3.0 }` puts `-3.0` at the ceiling and
 `0.0` at the floor. Use it for indices where more-negative is worse (CFNAI, output gaps) and the
@@ -1165,7 +1171,7 @@ a month range (`July – September 2023`, or `July 2023 – March 2024` across y
 
 **Bin-width precedence:** `binWidth` > `bins` > **auto**. With neither set, the engine picks a bin
 count itself via the Freedman–Diaconis rule, falling back to Sturges' rule when the data's IQR is
-zero (e.g. a near-constant column).
+zero (e.g. a near-constant column). The count is computed the same way in every browser.
 
 **Pre-binned input.** Map `columns.x0` + `columns.x1` to the columns holding each row's bin lower/
 upper edge; `columns.value` (default `"value"`) supplies the bar height directly, and the engine
@@ -1213,7 +1219,7 @@ reuses `category_order` (or `x_order`); faceting reuses `columns.facet` + `small
 | `series_marker` | object | Per-series dot style: `filled` (solid series color) \| `hollow` (ring — series-color outline, and the center is a HOLE, so the connector stem and whatever the figure sits on show through it) \| `ink` (filled neutral ink). Unlisted series default to `filled`. Lets "static/ask" read hollow and "collected" filled. The legend swatch matches (a hollow series shows a ring). |
 | `connector` | object | Stem styling: `connector.color` (a palette name or a CSS color; see [Colors](#colors)), `connector.width` (px, default 1.5), `connector.style` (`solid` default \| `dashed` \| `dotted`). Default a subtle neutral line drawn behind the dots. A single-dot (or exactly-coincident) category draws no stem. |
 | `dot_radius` | number | Dot radius in px. Default 5. |
-| `gap_annotation` | boolean \| object | Label the numeric gap between two series on each stem. `true` uses the first two series in order; an object names them: `{ series_a, series_b, format? }`. `format` (else `value_format`) formats the number, to 1 decimal place unless it sets `decimals`. Default off. |
+| `gap_annotation` | boolean \| object | Label the numeric gap between two series on each stem. `true` uses the first two series in order; an object names them: `{ series_a, series_b, format? }`. `format` (else `value_format`) formats the number, to 1 decimal place unless it sets `decimals`. The label stays clear of the dots: see **Gap label placement** below. Default off. |
 | `value_axis_title` | string | Short caption on the value axis. |
 | `value_format` | object | Number format for values in labels: `{ decimals, prefix, suffix }` (e.g. `{ decimals: 1, suffix: "%" }`). Thousands group only under `thousands_separator`. A treemap uses the same field differently — thousands always grouped, `decimals` defaulting to 0; see [Treemap options](#treemap-options). |
 
@@ -1225,6 +1231,15 @@ Faceted vertical dumbbells share a common value scale by default (`small_multipl
 gives each pane its own). A horizontal dumbbell (orientation omitted included) has no panes:
 `columns.facet` is rejected there, and `columns.section` groups its rows on one value axis (see
 [Small multiples](#small-multiples)).
+
+**Gap label placement.** On a horizontal dumbbell the label sits on its row's own line: on the stem,
+centred between the two dots it measures, when it fits there and no other dot lies between them; else
+just right of the row's last dot; else, where the plot ends too soon, just left of its first dot. A
+row with room for neither takes its widest stretch between two dots, and a plot too narrow for that
+puts the label above the row. On a vertical dumbbell the label sits right of the stem, level with the
+gap's midpoint; where that would cover another column's dots, stem or label, or leave the plot, it
+goes left of the stem, else above the column's top dot, else below its bottom one, and stays on the
+right when none of those is free.
 
 **Hover & coordinated cursor.** Hovering anywhere in a category's band (a row for horizontal, a
 column for vertical) highlights that band and shows a tooltip listing each series' value. In a
