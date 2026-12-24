@@ -29,7 +29,7 @@ import {
   annotationValueGrouping,
 } from "./scales";
 import { barCalloutBlock } from "./annotation-paint";
-import { layoutBarCallouts, barCalloutDomain, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
+import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutDomain, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
 import { Plot, d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
 import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
@@ -47,7 +47,7 @@ import { binValues, histogramThresholds, normalizeBinned } from "./histogram-bin
 import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
-import { assemblePlot, withTickLabelHook, sidewaysLeaderDx, type ResolvedPointCallout } from "./assemble-plot";
+import { assemblePlot, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { type SeriesHatch } from "./hatch";
@@ -59,6 +59,7 @@ import {
   overlayTooltipLines,
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
+import { horizontalRows } from "./horizontal-rows";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
 import { endLabelsMarginRight } from "./marks/line";
 import { netDotsDrawn } from "./marks/stacked";
@@ -424,6 +425,9 @@ function annotationXs(
   ];
   return xs.filter((x): x is number => x != null);
 }
+
+/** A callout with the row it is drawn on, on a horizontal chart: the category's key (`_xc`). */
+type RowCallout = PointCallout & { _row?: string };
 
 /** The point callouts whose connector reaches sideways (`sidewaysLeaderDx`), as `{x, dxPx}` for
  *  `drawnDateDomain`. Same drawn-point filter as `annotationXs`. */
@@ -914,12 +918,26 @@ function assemblePaneResult(
     seriesNames,
     drawnStackOrder(spec, opts.stackOrder)?.filter((s) => seriesSet.has(s)),
   );
-  const resolvedPoints: PointCallout[] = [];
+  const resolvedPoints: RowCallout[] = [];
   // The single row each entry of `resolvedPoints` came from, by index — undefined for an explicit
   // x+y callout and for the stacked cumulative snap (a sum has no row). Read by the row-token
   // substitution below, which has to wait for xOpts (the `{x}` formatter lives there).
   const pointRows: Array<PreparedRow | undefined> = [];
-  for (const p of ann.points) {
+  // A horizontal chart's callout names its row by the category a reader sees, as `category_colors`
+  // does, so where that label repeats across sections it is drawn on each such row (`_row` is the
+  // row's key). On the horizontal panes' narrow fallback a `facet` keeps the rows of its own pane.
+  const annPoints: RowCallout[] = !valueAxisIsX(spec)
+    ? ann.points
+    : ann.points.flatMap((p): RowCallout[] => {
+        const keys = new Set<string>();
+        for (const r of dataInScope) {
+          if (r._xc == null || categoryText(r._xc) !== p.x) continue;
+          if (p.facet != null && opts.stackPaneOf && opts.stackPaneOf(r._section ?? "") !== p.facet) continue;
+          keys.add(r._xc);
+        }
+        return [...keys].map((k) => ({ ...p, _row: k }));
+      });
+  for (const p of annPoints) {
     // Past a pinned xAxisPolicy bound a callout is dropped like an unmatched one: the bound is hard,
     // so its dot, connector and label would sit off the frame (and it folds into no axis).
     if (p.point != null) {
@@ -939,7 +957,7 @@ function assemblePaneResult(
       pointRows.push(undefined);
       continue;
     }
-    const atX = dataInScope.filter((r) => r.time === p.x || String(r._xn ?? "") === p.x);
+    const atX = dataInScope.filter((r) => (p._row != null ? r._xc === p._row : r.time === p.x || String(r._xn ?? "") === p.x));
     const targetRank = seriesRank.get(p.series);
     let y: number | undefined;
     let snapped: PreparedRow | undefined;
@@ -1295,16 +1313,61 @@ function assemblePaneResult(
   // (`opts.yDomain`), whose figure builds the shared domain from probe panes that grow here. Grouped
   // bars draw no callouts and a waterfall keeps its own placement. A callout with its own `dx`,
   // `dy` or `position` is placed as written and takes no part. A `{value}` token is measured as written.
+  //
+  // A HORIZONTAL bar or stacked chart takes the same layout turned on its side: its frame is handed
+  // over with "up" pointing at the larger values (the px of a value is minus its svg x) and "across"
+  // running down the rows, so a callout sits beyond its bar's end, level with its row, and dodges
+  // sideways past a longer bar or another callout its lines reach. One moved out that way gets a
+  // leader back to its bar (barCalloutLeaders). The rows come from the mark layer, built here once
+  // for its margins and band alone.
+  // Each category's bar as drawn: [min(0, v), max(0, v)], or a stack's [negative sum, positive sum]
+  // ([0, 100] on a normalized stack).
+  const barExtents = (): Map<string, [number, number]> => {
+    const ext = new Map<string, [number, number]>();
+    for (const r of dataInScope) {
+      const c = r._xc;
+      const v = r._y;
+      if (c == null || v == null || !Number.isFinite(v)) continue;
+      const e = ext.get(c) ?? [0, 0];
+      if (chartType === "stacked") {
+        if (spec.barStack?.normalize === true) e[1] = 100;
+        else if (v >= 0) e[1] += v;
+        else e[0] += v;
+      } else {
+        e[0] = Math.min(e[0], v);
+        e[1] = Math.max(e[1], v);
+      }
+      ext.set(c, e);
+    }
+    return ext;
+  };
   const barSpotFor = new Map<number, BarCalloutSpot & { wrapPx: number }>();
+  const onItsSide = valueAxisIsX(spec);
   if (
     (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) &&
-    !valueAxisIsX(spec) &&
+    resolvedPoints.length > 0 &&
     spec.xAxisType === "categorical" &&
     opts.width != null &&
     height != null &&
     yDomain[1] !== yDomain[0]
   ) {
-    const mLeft = opts.marginLeft ?? TBL_MARGIN_LEFT;
+    const probe = onItsSide
+      ? markBuilderFor(chartType)(dataInScope, spec, {
+          xField: adapter.xField,
+          colors,
+          seriesNames,
+          yDomain,
+          ...(opts.pane ? { pane: true } : {}),
+          ...(opts.hideCategoryLabels ? { hideCategoryLabels: true } : {}),
+          ...(opts.categoryGutter != null ? { categoryGutter: opts.categoryGutter } : {}),
+          ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
+          ...(opts.sharedSectionOf ? { sharedSectionOf: opts.sharedSectionOf } : {}),
+          ...(opts.sharedSeries ? { sharedSeries: opts.sharedSeries } : {}),
+          ...(opts.stackPaneOf ? { stackPaneOf: opts.stackPaneOf } : {}),
+        })
+      : null;
+    const rows = probe ? horizontalRows(probe, height, opts.heightFromModel, xOpts.marginBottom) : null;
+    const mLeft = opts.marginLeft ?? probe?.marginLeft ?? TBL_MARGIN_LEFT;
     const mRight = marginRight ?? TBL_MARGIN_RIGHT;
     const { axis: _axis, label: _label, ...bandOpts } = (xOpts.xPlotOpts ?? {}) as Record<string, unknown>;
     // The band the bars draw on, rounded to whole px where Plot's render rounds it (its
@@ -1315,7 +1378,7 @@ function assemblePaneResult(
       const s = (opts.width - mRight - mLeft) / Math.max(1, m + 2 * VBAND_PADDING_OUTER);
       return (s - Math.floor(s)) * m;
     })();
-    const band = nCats > 0
+    const band = !onItsSide && nCats > 0
       ? (Plot.scale({
           x: {
             type: "band",
@@ -1328,40 +1391,31 @@ function assemblePaneResult(
         }) as { apply: (v: unknown) => number; bandwidth?: number; step?: number })
       : null;
     const fs = TBL.size.annotation;
-    const entries = band
-      ? resolvedPoints.flatMap((p, i) => {
-          if (p.dx != null || p.dy != null || p.position != null || p.x == null || !Number.isFinite(p.y as number)) return [];
-          const cat = xOpts.markerToX({ x: p.x });
-          const x0 = typeof cat === "string" ? band.apply(cat) : NaN;
-          return Number.isFinite(x0) ? [{ i, x0 }] : [];
-        })
-      : [];
-    if (band && entries.length) {
-      const bw = band.bandwidth ?? 0;
-      const step = band.step ?? bw / (1 - VBAND_PADDING_INNER);
-      const autoWrap = Math.max(BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES * step);
-      // Each category's bar as drawn: [min(0, v), max(0, v)], or a stack's [negative sum, positive sum]
-      // ([0, 100] on a normalized stack).
-      const ext = new Map<string, [number, number]>();
-      for (const r of dataInScope) {
-        const c = r._xc;
-        const v = r._y;
-        if (c == null || v == null || !Number.isFinite(v)) continue;
-        const e = ext.get(c) ?? [0, 0];
-        if (chartType === "stacked") {
-          if (spec.barStack?.normalize === true) e[1] = 100;
-          else if (v >= 0) e[1] += v;
-          else e[0] += v;
-        } else {
-          e[0] = Math.min(e[0], v);
-          e[1] = Math.max(e[1], v);
-        }
-        ext.set(c, e);
-      }
+    const bw = band?.bandwidth ?? 0;
+    // A category's bar across the value axis: its left and right edges, or its row's top and bottom.
+    const acrossOf = (cat: string): [number, number] | null => {
+      if (rows) return rows.row(cat);
+      const x0 = band ? band.apply(cat) : NaN;
+      return Number.isFinite(x0) ? [x0, x0 + bw] : null;
+    };
+    const entries = resolvedPoints.flatMap((p, i) => {
+      if (p.dx != null || p.dy != null || p.position != null || p.x == null || !Number.isFinite(p.y as number)) return [];
+      const cat = p._row ?? xOpts.markerToX({ x: p.x });
+      const at = typeof cat === "string" ? acrossOf(cat) : null;
+      return at ? [{ i, cat: cat as string, at }] : [];
+    });
+    if (entries.length) {
+      const step = band?.step ?? bw / (1 - VBAND_PADDING_INNER);
+      const autoWrap = Math.max(BAR_CALLOUT_MIN_WRAP, onItsSide ? (opts.width - mRight - mLeft) * HBAR_CALLOUT_WRAP_SHARE : BAR_CALLOUT_WRAP_PITCHES * step);
+      const ext = barExtents();
       const bars: BarSlot[] = [];
+      const ownEnd = new Map<string, BarSlot>();
       for (const [c, [lo, hi]] of ext) {
-        const x0 = band.apply(c);
-        if (Number.isFinite(x0)) bars.push({ x0, x1: x0 + bw, lo, hi });
+        const at = acrossOf(c);
+        if (!at) continue;
+        const slot: BarSlot = { x0: at[0], x1: at[1], lo, hi };
+        bars.push(slot);
+        ownEnd.set(c, slot);
       }
       // A stack's net total printed above it (stacked.ts, `netDisplay` resolving to text, outside a
       // figure pane) is an obstacle too: 12px bold text centred `TBL_VALUE_LABEL.gap` px past the
@@ -1373,13 +1427,20 @@ function assemblePaneResult(
         const netFmt = makeValueFormatter([...netByCat.values()], resolveValueAffixes(spec), true, spec.valueLabels?.decimals, spec.thousands_separator === true, valueAxisFormat(spec));
         const nfs = TBL_VALUE_LABEL.fontSize;
         // From the stack's end to the text's far edge: its cap height above, its descender below.
+        // Beside a horizontal stack: its width past the gap, measured per label below.
         const pad = ascending ? TBL_VALUE_LABEL.gap + (0.71 - 0.32) * nfs : TBL_VALUE_LABEL.gapBelow + (0.32 + 0.21) * nfs;
         for (const [c, net] of netByCat) {
-          const x0 = band.apply(c);
-          if (!Number.isFinite(x0)) continue;
+          const at = acrossOf(c);
+          if (!at) continue;
+          const mid = (at[0] + at[1]) / 2;
           const top = ext.get(c)?.[1] ?? 0;
           const w = measuredLabelWidth(netFmt(net), nfs) * 1.08;
-          bars.push({ x0: x0 + bw / 2 - w / 2, x1: x0 + bw / 2 + w / 2, lo: top, hi: top, pad, padDir: ascending ? -1 : 1 });
+          const across = onItsSide ? (CAP_EM + DESCENDER_EM) * nfs : w;
+          const reach = onItsSide ? TBL_VALUE_LABEL.gap + w : pad;
+          const slot: BarSlot = { x0: mid - across / 2, x1: mid + across / 2, lo: top, hi: top, pad: reach, padDir: ascending ? -1 : 1 };
+          bars.push(slot);
+          const own = ownEnd.get(c);
+          if (own) ownEnd.set(c, { ...own, pad: reach, padDir: ascending ? -1 : 1 });
         }
       }
       // Each block is measured from the label as drawn, `{value}` included, which formats through
@@ -1388,20 +1449,21 @@ function assemblePaneResult(
       const affixes = resolveValueAffixes(spec);
       const sizeCallouts = (ticks: number[]): BarCalloutIn[] => {
         const tickFmt = withTickLabelHook(makeTickFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec)), opts.hooks, { axis: "y", ticks, affixes });
-        return entries.map(({ i, x0 }) => {
+        return entries.map(({ i, at }) => {
           const p = pointsForPlot[i]!;
           const value = p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, groupY) : undefined;
           const { w, h } = barCalloutBlock(substituteRowTokens(p.label, { ...p.rowTokens, value }), p.maxWidth ?? autoWrap, fs);
-          return { cx: x0 + bw / 2, y: p.y as number, w, h };
+          const cx = (at[0] + at[1]) / 2;
+          // On its side: the lines (halo included) run across the rows, the text along the value axis.
+          return onItsSide
+            ? { cx, y: p.y as number, w: h + 2 * CALLOUT_HALO_RIM, h: w - 2 * CALLOUT_HALO_RIM }
+            : { cx, y: p.y as number, w, h };
         });
       };
-      const frameAt = (domain: [number, number]): BarFrame => ({
-        left: mLeft,
-        right: opts.width! - mRight,
-        top: TBL_MARGIN_TOP,
-        bottom: height - xOpts.marginBottom,
-        domain,
-      });
+      const frameAt = (domain: [number, number]): BarFrame =>
+        rows
+          ? { left: rows.top, right: rows.bottom, top: mRight - opts.width!, bottom: -mLeft, domain }
+          : { left: mLeft, right: opts.width! - mRight, top: TBL_MARGIN_TOP, bottom: height - xOpts.marginBottom, domain };
       // The axis grows only at an end the engine chose, and to at most twice the span it had: past
       // that the bars would flatten. Callouts that still do not fit are clamped inside the frame.
       const can = { raise: policy.max == null && opts.yDomain == null, lower: policy.min == null && opts.yDomain == null };
@@ -1441,6 +1503,11 @@ function assemblePaneResult(
         }
       }
       spots = layoutBarCallouts(callouts, bars, frameAt(yDomain), true);
+      if (onItsSide) {
+        const wanted = (k: number): boolean => pointsForPlot[entries[k]!.i]!.connector !== false;
+        const ends = entries.map(({ cat, at }, k): BarSlot => ownEnd.get(cat) ?? { x0: at[0], x1: at[1], lo: callouts[k]!.y, hi: callouts[k]!.y });
+        spots = barCalloutLeaders(callouts, spots, ends, bars, frameAt(yDomain)).map((s, k) => (wanted(k) ? s : spots[k]!));
+      }
       entries.forEach(({ i }, k) => {
         const p = pointsForPlot[i]!;
         barSpotFor.set(i, { ...spots[k]!, wrapPx: p.maxWidth ?? autoWrap });
@@ -1606,8 +1673,47 @@ function assemblePaneResult(
     if (markerReach) pointsForPlot[i] = { ...p, markerReach };
   });
 
+  // What a callout must not cover, in data coordinates: a line chart's lines, a dumbbell's stems and
+  // dots; and the markers that may sit under a callout's own point.
+  const calloutMarks = ((): CalloutMarks | undefined => {
+    if (!pointsForPlot.length) return undefined;
+    const xOf = (r: PreparedRow): number | string | null => (adapter.xField === "_xc" ? (r._xc ?? null) : adapter.xField === "_xd" ? (r._xd?.getTime() ?? null) : (r._xn ?? null));
+    const marks: CalloutMarks = { lines: [], markers: [], bars: [], avoidMarkers: chartType === "dumbbell" };
+    if (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) {
+      for (const [x, [lo, hi]] of barExtents()) marks.bars.push({ x, lo, hi });
+    }
+    if (chartType === "line") {
+      for (const s of seriesNames) {
+        const runs: Array<Array<[number | string, number]>> = [[]];
+        for (const r of dataInScope) {
+          if (r.series !== s) continue;
+          const x = xOf(r);
+          if (x == null || !Number.isFinite(r._y as number)) runs.push([]);
+          else runs[runs.length - 1]!.push([x, r._y as number]);
+        }
+        marks.lines.push(runs.filter((run) => run.length));
+      }
+    }
+    if (chartType === "scatter" || chartType === "dotplot" || chartType === "dumbbell" || (chartType === "line" && spec.points)) {
+      const reaches = new Map<string, MarkerReach | undefined>();
+      const stems = new Map<string, Array<[number | string, number]>>();
+      for (const r of dataInScope) {
+        const x = xOf(r);
+        if (x == null || !Number.isFinite(r._y as number)) continue;
+        const key = JSON.stringify([r.series, r._shape ?? ""]);
+        if (!reaches.has(key)) reaches.set(key, markerReachFor(r, r.series));
+        const reach = reaches.get(key);
+        if (reach) marks.markers.push({ x, y: r._y as number, reach });
+        if (chartType === "dumbbell") stems.set(String(x), [...(stems.get(String(x)) ?? []), [x, r._y as number]]);
+      }
+      for (const stem of stems.values()) if (stem.length > 1) marks.lines.push([stem.sort((a, b) => a[1] - b[1])]);
+    }
+    return marks;
+  })();
+
   const { svg, seriesHatches, seriesPainted } = assemblePlot({
     layers,
+    ...(calloutMarks ? { calloutMarks } : {}),
     yDomain,
     yTicks,
     valueAffixes,

@@ -5,7 +5,7 @@
 // crosshair/overlay layers to read.
 import { Plot } from "./vendor";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
-import { tblPlotDefaults, gridAndYLabels, wrapToWidth, fittedSectionGapPx, keepTickLabelsInside } from "./axes";
+import { tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, type PxBox } from "./axes";
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
@@ -20,7 +20,20 @@ import {
   X_BAND_CLASS,
 } from "./facet-chrome";
 import { annotationValueGrouping, domainBounds, makeTickFormatter } from "./scales";
-import { placePointCallouts, shiftIntoFrame, type CalloutBox, type BarCalloutSpot, DESCENDER_EM } from "./callout-placement";
+import {
+  placeCallouts,
+  calloutSpots,
+  onALine,
+  leaderLabelInset,
+  shiftIntoFrame,
+  CALLOUT_ROW_H,
+  DESCENDER_EM,
+  type BarCalloutSpot,
+  type CalloutAnchor,
+  type CalloutItem,
+  type CalloutSpot,
+} from "./callout-placement";
+import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
 import { resolveHatch, isHatchChar, hatchSvgPattern, type SeriesHatch } from "./hatch";
@@ -240,6 +253,19 @@ export interface ResolvedPointCallout extends PointCallout {
   /** A `position` callout's marker: how far the marker drawn at its point reaches on each side
    *  (pane.ts). Absent where nothing marks the point. */
   markerReach?: MarkerReach;
+  /** Horizontal charts: the key of the category row it is drawn on (pane.ts). */
+  _row?: string;
+}
+
+/** What the chart draws that callout placement reads, in data coordinates (pane.ts): `lines` as
+ *  unbroken runs of [x, value] (x a number, epoch ms or category), `markers` with their reach.
+ *  `avoidMarkers`: a label keeps clear of every marker, not only its own point's. */
+export interface CalloutMarks {
+  lines: Array<Array<Array<[number | string, number]>>>;
+  markers: Array<{ x: number | string; y: number; reach: MarkerReach }>;
+  /** Each category's bar or whole stack, as the value range it covers. */
+  bars: Array<{ x: string; lo: number; hi: number }>;
+  avoidMarkers: boolean;
 }
 
 export interface AssembleOptions {
@@ -256,6 +282,8 @@ export interface AssembleOptions {
    *  VALUES attached (pane.ts has the data). When present, used instead of spec.annotations.points
    *  so the resolved coordinates render. */
   points?: ResolvedPointCallout[];
+  /** The marks callout placement keeps labels clear of. Absent: none. */
+  calloutMarks?: CalloutMarks;
   /** The resolved x-axis domain as a numeric span [min,max] (ms for dates) — the coordinate space
    *  the marks are actually DRAWN in, so px estimates match what a reader sees. A date axis' span
    *  includes any marker, band or callout past the data (x-adapter.ts `drawnDateDomain`). Used to
@@ -343,6 +371,8 @@ const LEADER_END_INSET = MARK_POINT_R + 2;
 // clearance auto-placement keeps between a label and a callout's marker (LEADER_END_INSET); the
 // label's 1.5px halo then ends 0.5px clear of the marker.
 const POSITION_AIR = 2;
+/** A callout within this many px of a marker's centre is on that marker. */
+const ON_MARK_PX = 3;
 const REACH_KEY = { above: "up", below: "down", left: "left", right: "right" } as const;
 const markerReachOn = (reach: MarkerReach | undefined, side: keyof typeof REACH_KEY): number =>
   Math.max(MARK_POINT_R, reach ? reach[REACH_KEY[side]] : 0);
@@ -354,28 +384,6 @@ const defaultDy = (p: PointCallout): number => (p.dy != null ? -p.dy : p.connect
 
 /** Whether a leader from a label offset (dx, dy) px from its point has a shaft left once it starts
  *  `startInset` clear of the label and stops LEADER_END_INSET short of the point. */
-/**
- * How far along its leader a label's line starts from the label's anchor: to where the line toward
- * the point leaves the label's box, plus 2px of air (mirroring the gap left at the marker end). The
- * box is the label's lines (`lineW` px wide, anchored at the anchor by `anchor`) and one `rowH` row
- * per line, centred on the anchor. The label sits at (`dx`, `dy`) px from its point, so the line
- * runs toward (-dx, -dy). A centred label straight above or below its point gives up half its height;
- * one anchored by the edge facing its point gives up only the 2px; a label the frame hold moved
- * sideways off that geometry gives up whatever its box still covers of the line.
- */
-function leaderLabelInset(dx: number, dy: number, anchor: "start" | "middle" | "end", lineW: number, rows: number, rowH: number): number {
-  const halfH = (rows * rowH) / 2;
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return halfH + 2;
-  const ux = -dx / len;
-  const uy = -dy / len;
-  const x0 = anchor === "start" ? 0 : anchor === "end" ? -lineW : -lineW / 2;
-  const x1 = x0 + lineW;
-  const tx = ux > 0 ? x1 / ux : ux < 0 ? x0 / ux : Infinity;
-  const ty = uy !== 0 ? halfH / Math.abs(uy) : Infinity;
-  return Math.max(0, Math.min(tx, ty)) + 2;
-}
-
 function leaderShaftFits(dx: number, dy: number, startInset: number): boolean {
   return Math.hypot(dx, dy) - startInset - LEADER_END_INSET > 0;
 }
@@ -426,6 +434,7 @@ export function assemblePlot({
   colors,
   spec,
   points,
+  calloutMarks,
   xAxisDomain,
   width,
   height,
@@ -534,16 +543,11 @@ export function assemblePlot({
   // Lateral offset a point-callout label takes when the frame edge flips it off centre — the same
   // magnitude the xAxis/yAxis marker labels use for their own side placement (section 6a).
   const LABEL_FLIP_DX = 6;
-  /** Shortest shaft worth drawing. A leader is there to say WHICH point a label names; a hairline
-   *  does not, so placement puts a displaced leader-drawing label far enough out to earn this. */
-  const LEADER_MIN_SHAFT = 4;
-  /** What a displaced leader-drawing label owes BEYOND half its own height: the gap at the label's
-   *  edge, the gap at the marker, and a shaft long enough to read. */
-  const LEADER_CLEARANCE = 2 + LEADER_END_INSET + LEADER_MIN_SHAFT;
   const staggerDy = new Map<string, number>();
   // A vertical chart's categorical x: a category's centre px on the scale the plot draws (Plot's band
   // or point scale, built here from the same options and range), so a marker label can be fitted
   // before the render. Grouped bars draw their categories on `fx`. Null on any other axis.
+  let categoryBandPx = 0;
   const categoryPx = ((): ((c: string) => number | null) | null => {
     if (horizontal || width == null || spec.xAxisType !== "categorical") return null;
     const { axis: _axis, label: _label, ...opts } = (faceted
@@ -554,6 +558,7 @@ export function assemblePlot({
       apply: (v: unknown) => number;
       bandwidth?: number;
     };
+    categoryBandPx = scale.bandwidth ?? 0;
     return (c) => {
       const v = scale.apply(c);
       return Number.isFinite(v) ? v + (scale.bandwidth ?? 0) / 2 : null;
@@ -1196,60 +1201,62 @@ export function assemblePlot({
     }
   });
 
-  // 6b. Point-callout auto-placement. A callout with NO explicit dx/dy is movable: its label box is
-  //     estimated at the default offset (width from the longest line, one LABEL_ROW_H per line,
-  //     anchored like the drawn text) and colliding movable boxes are spread apart vertically; a callout with
-  //     an explicit dx or dy, or a `position`, is pinned and the others route around it. Same preconditions as the
-  //     connector below (numeric axis domain, known width/height) and the same estimate-based
-  //     geometry as the stagger above — getBBox would make live, PNG and SSR disagree. A box that
-  //     collides with nothing gets NO entry here, so it takes exactly today's default below and
-  //     every existing chart renders byte-identically.
+  // 6b. Point-callout placement (callout-placement.ts). Each callout is a point in svg px and a list of
+  //     spots its label may take, the first its default; the labels are then settled together, clear of
+  //     one another, of every callout's point, of their own marker and of the chart's lines, stems and
+  //     dots. An explicit `dx`, `dy` or `position` leaves one spot, so the label stays where it says and
+  //     the others route around it. All of it is estimated px geometry, as the stagger above is, so it
+  //     needs the rendered width and height; without them every label draws at its default offset.
   //
-  //     A movable label is also FLIPPED to the inside of its point when the centred box would run
-  //     off one side: `2025b (2025a–2026…` was cut off at the right in the 1.14.0 visual review. The
-  //     flip is decided here, before the vertical sweep, because it changes the box's horizontal
-  //     extent and therefore which labels are near enough to collide — one estimate has to feed
-  //     both or the sweep separates the wrong pair.
-  //
-  //     The two thresholds are deliberately ASYMMETRIC. On the right it is the CANVAS edge: a label
-  //     that would overhang only the empty right margin is not flipped, and the frame hold in 6c
+  //     The default is centred over the point, unless the frame's side makes it FLIP to the inside of
+  //     its point. The two thresholds are deliberately ASYMMETRIC. On the right it is the CANVAS edge:
+  //     a label that would overhang only the empty right margin is not flipped, and the frame hold
   //     shifts it inside by the least distance instead. On the left it is the inner FRAME edge,
   //     because the left margin is the y-tick-label gutter.
-  const innerWForPx = width != null ? width - effMarginLeft - effMarginRight : null;
-  const innerHForPx = height != null ? height - TBL_MARGIN_TOP - xOpts.marginBottom : null;
+  const rows = horizontal && height != null ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom) : null;
+  const frameLeft = horizontal ? (marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT) : effMarginLeft;
+  const innerWForPx = width != null ? width - frameLeft - effMarginRight : null;
+  const innerHForPx = height == null ? null : horizontal ? (rows ? rows.bottom - rows.top : null) : height - TBL_MARGIN_TOP - xOpts.marginBottom;
+  const frame =
+    innerWForPx != null && innerWForPx > 0 && innerHForPx != null && innerHForPx > 0
+      ? {
+          x0: frameLeft,
+          x1: frameLeft + innerWForPx,
+          y0: rows ? rows.top : TBL_MARGIN_TOP,
+          y1: (rows ? rows.top : TBL_MARGIN_TOP) + innerHForPx,
+        }
+      : null;
   // The frame hold: the shift that brings a callout's drawn text, at (`x`, `y`) svg px with this
   // anchor, inside the plot frame (shiftIntoFrame). [0, 0] without the px geometry.
-  const holdShift = (lines: string[], x: number, y: number, anchor: "start" | "middle" | "end"): [number, number] =>
-    innerWForPx != null && innerHForPx != null && innerHForPx > 0
-      ? shiftIntoFrame(calloutDrawnBox(lines, x, y, anchor, TBL.size.annotation), {
-          x0: effMarginLeft,
-          x1: effMarginLeft + innerWForPx,
-          y0: TBL_MARGIN_TOP,
-          y1: TBL_MARGIN_TOP + innerHForPx,
-        })
-      : [0, 0];
-  const ROW_OVERHANG = Math.max(0, calloutDrawnBox(["x"], 0, 0, "middle", TBL.size.annotation).y1 - LABEL_ROW_H / 2);
-  // A callout's point in svg px, where 6c can hold its label: a vertical chart (not grouped bars)
-  // with the px geometry. Null otherwise.
-  const calloutPx = (p: ResolvedPointCallout): [number, number] | null => {
-    if (p.x == null || !Number.isFinite(p.y as number) || horizontal || faceted) return null;
-    if (innerHForPx == null || !(innerHForPx > 0) || yDomain[1] === yDomain[0]) return null;
-    const mx = xOpts.markerToX({ x: p.x });
-    if (mx == null) return null;
-    const x =
-      typeof mx === "string"
-        ? (categoryPx?.(mx) ?? null)
-        : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0] && innerWForPx != null
-          ? effMarginLeft + (((typeof mx === "number" ? mx : mx.getTime()) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx
+  const holdShift = (lines: string[], x: number, y: number, anchor: CalloutAnchor): [number, number] =>
+    frame ? shiftIntoFrame(calloutDrawnBox(lines, x, y, anchor, TBL.size.annotation), frame) : [0, 0];
+  // A data coordinate in svg px: `x` a number, epoch ms or category (a horizontal chart's row key), `v`
+  // the value. Null where the chart draws no such place or has no px geometry (grouped bars included).
+  const dataPx = (x: number | string, v: number): [number, number] | null => {
+    if (!frame || faceted || yDomain[1] === yDomain[0]) return null;
+    const along = (v - yDomain[0]) / (yDomain[1] - yDomain[0]);
+    if (horizontal) {
+      const row = typeof x === "string" ? rows?.row(x) : null;
+      return row ? [frame.x0 + along * (frame.x1 - frame.x0), (row[0] + row[1]) / 2] : null;
+    }
+    const px =
+      typeof x === "string"
+        ? (categoryPx?.(x) ?? null)
+        : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0]
+          ? frame.x0 + ((x - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (frame.x1 - frame.x0)
           : null;
-    return x == null ? null : [x, TBL_MARGIN_TOP + ((yDomain[1] - (p.y as number)) / (yDomain[1] - yDomain[0])) * innerHForPx];
+    return px == null ? null : [px, TBL_MARGIN_TOP + ((yDomain[1] - v) / (yDomain[1] - yDomain[0])) * (frame.y1 - frame.y0)];
+  };
+  const calloutPx = (p: ResolvedPointCallout): [number, number] | null => {
+    if (p.x == null || !Number.isFinite(p.y as number)) return null;
+    const mx = p._row ?? xOpts.markerToX({ x: p.x });
+    return mx == null ? null : dataPx(mx instanceof Date ? mx.getTime() : mx, p.y as number);
   };
   // `position` callouts: the label on one side of its point, its glyphs' near edge POSITION_AIR px
   // beyond the marker's reach on that side, centred on the point along the other axis (left/right: Plot's middle
-  // line anchor on the point, the text anchored by the edge facing it). Decided once, here, so 6b's
-  // sweep and 6c's drawing use the same offset. Where the frame hold would bring the label onto its
-  // own marker on that side (a point on or near the frame edge it faces), it takes the opposite
-  // side, unless that covers the marker too.
+  // line anchor on the point, the text anchored by the edge facing it). Where the frame hold would
+  // bring the label onto its own marker on that side (a point on or near the frame edge it faces), it
+  // takes the opposite side, unless that covers the marker too.
   const sideOffset = (side: PositionSide, lines: string[], reach: MarkerReach | undefined): [number, number] => {
     const gap = markerReachOn(reach, side) + POSITION_AIR;
     if (side === "right") return [gap, 0];
@@ -1257,112 +1264,132 @@ export function assemblePlot({
     const g = calloutGlyphBox(lines, 0, 0, "middle", TBL.size.annotation);
     return [0, side === "above" ? -gap - g.y1 : gap - g.y0];
   };
+  const anchorOf = (dx: number): CalloutAnchor => (dx < 0 ? "end" : dx > 0 ? "start" : "middle");
+  /** Whether a label at (`dx`, `dy`) from its point, held inside the frame, covers the marker there. */
+  const coversMarker = (at: [number, number] | null, [dx, dy]: [number, number], lines: string[], reach: MarkerReach | undefined): boolean => {
+    if (at == null) return false;
+    const [sx, sy] = holdShift(lines, at[0] + dx, at[1] + dy, anchorOf(dx));
+    const b = calloutDrawnBox(lines, at[0] + dx + sx, at[1] + dy + sy, anchorOf(dx), TBL.size.annotation);
+    if (reach == null || reach.round) {
+      const nx = Math.min(Math.max(at[0], b.x0), b.x1);
+      const ny = Math.min(Math.max(at[1], b.y0), b.y1);
+      return Math.hypot(nx - at[0], ny - at[1]) < markerReachOn(reach, "above");
+    }
+    // A symbol: the box its reach spans.
+    return (
+      b.x0 < at[0] + markerReachOn(reach, "right") &&
+      b.x1 > at[0] - markerReachOn(reach, "left") &&
+      b.y0 < at[1] + markerReachOn(reach, "below") &&
+      b.y1 > at[1] - markerReachOn(reach, "above")
+    );
+  };
+  const textLines = pointsAnn.map((p) => (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label).split("\n"));
   const positioned = new Map<number, [number, number]>();
   pointsAnn.forEach((p, i) => {
     if (p.position == null) return;
-    const lines = (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label).split("\n");
     const at = calloutPx(p);
-    const coversOwnMarker = ([dx, dy]: [number, number]): boolean => {
-      if (at == null) return false;
-      const anchor = dx < 0 ? "end" : dx > 0 ? "start" : "middle";
-      const [sx, sy] = holdShift(lines, at[0] + dx, at[1] + dy, anchor);
-      const b = calloutDrawnBox(lines, at[0] + dx + sx, at[1] + dy + sy, anchor, TBL.size.annotation);
-      const reach = p.markerReach;
-      if (reach == null || reach.round) {
-        const nx = Math.min(Math.max(at[0], b.x0), b.x1);
-        const ny = Math.min(Math.max(at[1], b.y0), b.y1);
-        return Math.hypot(nx - at[0], ny - at[1]) < markerReachOn(reach, "above");
-      }
-      // A symbol: the box its reach spans.
-      return (
-        b.x0 < at[0] + markerReachOn(reach, "right") &&
-        b.x1 > at[0] - markerReachOn(reach, "left") &&
-        b.y0 < at[1] + markerReachOn(reach, "below") &&
-        b.y1 > at[1] - markerReachOn(reach, "above")
-      );
-    };
-    const own = sideOffset(p.position, lines, p.markerReach);
-    const other = sideOffset(OPPOSITE_SIDE[p.position], lines, p.markerReach);
-    positioned.set(i, coversOwnMarker(own) && !coversOwnMarker(other) ? other : own);
+    const own = sideOffset(p.position, textLines[i]!, p.markerReach);
+    const other = sideOffset(OPPOSITE_SIDE[p.position], textLines[i]!, p.markerReach);
+    positioned.set(i, coversMarker(at, own, textLines[i]!, p.markerReach) && !coversMarker(at, other, textLines[i]!, p.markerReach) ? other : own);
   });
-  const autoDy = new Map<number, number>();
-  const autoDx = new Map<number, number>();
-  // The callouts the sweep moved off the position it was handed: what earns a leader. `autoDy` also
-  // holds a label the frame hold alone moved, which does not.
-  const swept = new Set<number>();
-  if (xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0] && innerWForPx != null && innerHForPx != null && innerHForPx > 0 && yDomain[1] !== yDomain[0]) {
-    const boxes: CalloutBox[] = [];
-    const boxIdx: number[] = [];
-    const boxPy: number[] = [];
-    const boxDefault: number[] = [];
+
+  // Labels placement moved off their first spot, and the default spots it computed. A label that has
+  // no entry draws at its default offset.
+  const placedAt = new Map<number, CalloutSpot>();
+  // Px from a point's centre to where its leader stops.
+  const leaderEnd = new Map<number, number>();
+  if (frame && pointsAnn.length) {
+    const linesPx = (calloutMarks?.lines ?? []).map((runs) =>
+      runs.map((run) => run.map(([x, v]) => dataPx(x, v)).filter((q): q is [number, number] => q != null)).filter((run) => run.length),
+    );
+    const markersPx = (calloutMarks?.markers ?? []).flatMap((m) => {
+      const q = dataPx(m.x, m.y);
+      return q ? [{ x: q[0], y: q[1], reach: m.reach }] : [];
+    });
+    const widest = (r: MarkerReach): number => Math.max(r.up, r.down, r.left, r.right);
+    const barsPx = (calloutMarks?.bars ?? []).flatMap((m): PxBox[] => {
+      const a = dataPx(m.x, m.lo);
+      const b = dataPx(m.x, m.hi);
+      if (!a || !b) return [];
+      const row = horizontal ? rows?.row(m.x) : null;
+      return row
+        ? [{ x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: row[0], y1: row[1] }]
+        : [{ x0: a[0] - categoryBandPx / 2, x1: a[0] + categoryBandPx / 2, y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }];
+    });
+    const items: CalloutItem[] = [];
+    const itemOf: number[] = [];
     pointsAnn.forEach((p, i) => {
-      if (p.x == null || !Number.isFinite(p.y as number)) return;
-      const mx = xOpts.markerToX({ x: p.x });
-      if (mx == null || typeof mx === "string") return;
-      const xn = typeof mx === "number" ? mx : mx.getTime();
-      const px = effMarginLeft + ((xn - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * innerWForPx;
-      const py = TBL_MARGIN_TOP + ((yDomain[1] - (p.y as number)) / (yDomain[1] - yDomain[0])) * innerHForPx;
+      const at = p.barSpot ? null : calloutPx(p);
+      if (!at) return;
+      const [px, py] = at;
+      const lines = textLines[i]!;
+      // The marker drawn at the point, if the point is on one.
+      const marker = markersPx.find((m) => Math.hypot(m.x - px, m.y - py) <= ON_MARK_PX);
       const pos = positioned.get(i);
-      const fixed = p.dx != null || p.dy != null || pos != null;
-      const baseDy = pos ? pos[1] : defaultDy(p);
-      const text = p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label;
-      const lines = text.split("\n");
-      const w = Math.max(...lines.map((l) => l.length)) * LABEL_CHAR_PX;
-      // Flip a movable label that runs off ONE side: anchor it away from that side,
-      // LABEL_FLIP_DX to the inside of its point. Two ways to decline: a box that overruns both
-      // limits is wider than the space available, and a flipped box that would overrun the
-      // OPPOSITE limit has only traded which end is cut off (a label nearly as wide as the frame
-      // at the right edge lands past the left gutter once flipped). Both keep the centred default.
-      const rightLimit = effMarginLeft + innerWForPx + effMarginRight; // the canvas edge (= width)
-      const leftLimit = effMarginLeft; // the inner frame edge — the y-tick-label gutter starts here
+      const pinned = p.dx != null || p.dy != null || pos != null;
       let dx = pos ? pos[0] : (p.dx ?? 0);
-      if (!fixed) {
+      let dy = pos ? pos[1] : defaultDy(p);
+      if (!pinned && horizontal) [dx, dy] = sideOffset("right", lines, marker?.reach);
+      else if (!pinned) {
+        // The default clears the point's own marker: further up than its usual offset where it must.
+        if (marker) {
+          const b = calloutDrawnBox(lines, 0, dy, "middle", TBL.size.annotation);
+          if (b.y1 > -markerReachOn(marker.reach, "above")) [, dy] = sideOffset("above", lines, marker.reach);
+        }
+        // Flip a label that runs off ONE side: anchor it away from that side, LABEL_FLIP_DX to the
+        // inside of its point. Two ways to decline: a box that overruns both limits is wider than the
+        // space available, and a flipped box that would overrun the OPPOSITE limit has only traded
+        // which end is cut off. Both keep the centred default.
+        const w = Math.max(...lines.map((l) => l.length)) * LABEL_CHAR_PX;
+        const rightLimit = frame.x1 + effMarginRight; // the canvas edge (= width)
         const overRight = px + w / 2 > rightLimit;
-        const overLeft = px - w / 2 < leftLimit;
+        const overLeft = px - w / 2 < frame.x0; // the y-tick-label gutter
         if (overRight !== overLeft) {
           const flipped = overRight ? -LABEL_FLIP_DX : LABEL_FLIP_DX;
           const fLeft = flipped < 0 ? px + flipped - w : px + flipped;
-          if (fLeft >= leftLimit && fLeft + w <= rightLimit) dx = flipped;
+          if (fLeft >= frame.x0 && fLeft + w <= rightLimit) dx = flipped;
         }
-        if (dx !== 0) autoDx.set(i, dx);
       }
-      // The frame hold (6c), applied here too so the sweep separates the labels where they will be
-      // drawn: a label it would move is handed to the sweep already moved, a pinned one included.
-      // 6c recomputes the same shift from the same box, so the horizontal one needs no hand-off.
-      const [sx, sy] = holdShift(lines, px + dx, py + baseDy, dx < 0 ? "end" : dx > 0 ? "start" : "middle");
-      const left = (dx < 0 ? px + dx - w : dx > 0 ? px + dx : px - w / 2) + sx;
-      // `disk` is the callout's own point: no MOVED label may come to rest on any callout's marker.
-      // One row's push (LABEL_ROW_H) is more than the 12px connector default, so without this a
-      // swept label landed on its own dot and its leader shaft — shorter than the gap — vanished.
-      boxes.push({ x0: left, x1: left + w, y: py + baseDy + sy, h: lines.length * LABEL_ROW_H, fixed, wantsLeader: p.connector === true, disk: { x: px, y: py, r: LEADER_END_INSET } });
-      boxIdx.push(i);
-      boxPy.push(py);
-      boxDefault.push(py + baseDy);
+      const anchor = anchorOf(dx);
+      const [sx, sy] = holdShift(lines, px + dx, py + dy, anchor);
+      const g = calloutGlyphBox(lines, 0, 0, "middle", TBL.size.annotation);
+      // A pinned label's leader stops where it always has, but for a marker that reaches past there.
+      const reach = marker ? Math.max(MARK_POINT_R, widest(marker.reach)) : MARK_POINT_R;
+      const plainEnd = pinned && !horizontal && typeof xOpts.markerToX({ x: p.x! }) !== "string";
+      const base = { x: px, y: py, w: g.x1 - g.x0, up: -g.y0, down: g.y1, rows: lines.length, clear: plainEnd ? LEADER_END_INSET : reach + POSITION_AIR, marked: marker != null };
+      // A callout on a line has no mark of its own to sit beside, so its label always has a leader.
+      const onLine = spec.chartType === "line" && onALine(px, py, linesPx, LEADER_END_INSET);
+      const leader = p.connector === true || (p.connector !== false && (marker != null || onLine));
+      const home: CalloutSpot = { dx: dx + sx, dy: dy + sy, anchor, leader: pinned && p.connector === true, soft: 0 };
+      // Two `position` callouts on one point that would overprint: the first keeps its side.
+      const moves =
+        !pinned ||
+        (pos != null &&
+          items.some((o, k) => {
+            if (pointsAnn[itemOf[k]!]!.position == null || Math.hypot(o.x - px, o.y - py) > 0.5) return false;
+            const at0 = o.spots[0]!;
+            const a = calloutDrawnBox(textLines[itemOf[k]!]!, o.x + at0.dx, o.y + at0.dy, at0.anchor, TBL.size.annotation);
+            const b = calloutDrawnBox(lines, px + home.dx, py + home.dy, anchor, TBL.size.annotation);
+            return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+          }));
+      const free = moves
+        ? calloutSpots({ ...base, pinned: false }, { home: !pinned && onLine && leader ? null : home, leader, sideways: horizontal, beside: pos != null, frame })
+        : [home];
+      items.push({ ...base, pinned: !moves, spots: free.length ? free : [home] });
+      itemOf.push(i);
+      leaderEnd.set(i, base.clear);
     });
-    // The FRAME, not pre-inset centre bounds: placePointCallouts insets each label by its own
-    // half-height, so a `maxWidth`-wrapped or explicitly line-broken label is held in by its
-    // full height rather than by half of one row.
-    // The bottom bound gives up what a one-row label draws below its row (its descender and halo
-    // reach `ROW_OVERHANG` px past the row's lower half), so a label the sweep clamps there is also
-    // inside the frame hold and is not nudged onto the label above it afterwards.
-    const ys = placePointCallouts(boxes, {
-      gap: LABEL_GAP,
-      top: TBL_MARGIN_TOP,
-      bottom: TBL_MARGIN_TOP + innerHForPx - ROW_OVERHANG,
-      leaderClearance: LEADER_CLEARANCE,
-    });
-    ys.forEach((y, k) => {
-      if (y !== boxes[k]!.y) swept.add(boxIdx[k]!);
-      if (y !== boxDefault[k]) autoDy.set(boxIdx[k]!, y - boxPy[k]!);
-    });
+    placeCallouts(items, {
+      lines: linesPx,
+      bars: barsPx,
+      dots: calloutMarks?.avoidMarkers ? markersPx.map((m) => ({ x: m.x, y: m.y, r: widest(m.reach) })) : [],
+    }).forEach((k, j) => placedAt.set(itemOf[j]!, items[j]!.spots[k]!));
   }
 
   // 6c. Point callouts: a label at a data coordinate (x, y); y is explicit or resolved by pane.ts
-  //     (series-snap). With connector, draw a plain leader LINE from the label to the point — the
-  //     label offset (dx/dy px) is converted to a second data coordinate via the x/y extents so
-  //     the leader aims exactly at the point, then stops `LEADER_END_INSET` short of its centre.
-  //     No arrowhead: at these offsets the head was most of the mark, and the label's own
-  //     proximity already says which point is meant.
+  //     (series-snap), drawn at the spot 6b chose, with a plain leader LINE to its point where the
+  //     spot has one. No arrowhead: at these offsets the head was most of the mark, and the label's
+  //     own proximity already says which point is meant.
   for (let pi = 0; pi < pointsAnn.length; pi++) {
     const p = pointsAnn[pi]!;
     // `px` is a number/Date on a numeric/temporal axis, or the CATEGORY STRING on a band scale
@@ -1370,8 +1397,10 @@ export function assemblePlot({
     // A `point:` callout arrives with `x` filled in by pane.ts (or was dropped there); one that
     // reaches this loop without `x` has no anchor and draws nothing.
     if (p.x == null) continue;
-    const px = xOpts.markerToX({ x: p.x });
+    const px = p._row ?? xOpts.markerToX({ x: p.x });
     if (px == null || !Number.isFinite(p.y as number)) continue;
+    // Horizontal grouped bars draw no callouts, as vertical ones do not.
+    if (horizontal && ((layers.yScaleOpts as { domain?: unknown[] }).domain?.length ?? 0) > 1 && fyFaceted) continue;
     const py = p.y as number;
     // A callout that belongs to a series takes that series' colour, so the label reads as part of
     // the data it names rather than as detached chrome; an explicit `color:` still wins. A plain
@@ -1379,82 +1408,86 @@ export function assemblePlot({
     // the same map the marks are painted from, so a label cannot disagree with its own point.
     const pSeriesColor = p.series != null ? colors.get(p.series) : undefined;
     const pColor = resolveColorOr(p.color, pSeriesColor ?? TBL.color.heading);
-    // A vertical bar chart's callout, laid out by pane.ts (O31/D3): drawn at its anchor value, its
-    // lines centred on its block, the last line's descender (growing up) or the first line's cap
-    // height (growing down) `off` px from the anchor.
+    // A bar chart's callout, laid out by pane.ts (O31/D3): drawn at its anchor value, its near edge
+    // `off` px from it (on a vertical chart the last line's descender, growing up, or the first line's
+    // cap height, growing down).
     const bar = p.barSpot && typeof px === "string" ? p.barSpot : undefined;
-    const barLineAnchor = bar ? (bar.dir < 0 ? "bottom" : "top") : undefined;
-    // Default offset is slightly larger when a connector is drawn, so the leader has room. dy is
-    // + = UP, so negate the user's value for SVG (defaults are already SVG-up: -6 / -12). An
-    // auto-placed label (6b) overrides the default; an explicit dx/dy or `position` always wins. `autoDx` carries the frame
-    // -edge flip and holds an entry ONLY for a flipped label, so an unflipped one takes the same
-    // 0 it always did — and `anchor` reads the flip straight off dx, as it does an author's.
+    const spot = placedAt.get(pi);
     const pos = positioned.get(pi);
-    const placedDx = bar ? bar.dx : pos ? pos[0] : p.dx != null ? p.dx : (autoDx.get(pi) ?? 0);
-    const placedDy = bar ? (bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off) : (autoDy.get(pi) ?? pos?.[1] ?? defaultDy(p));
-    const anchor = bar ? "middle" : placedDx < 0 ? "end" : placedDx > 0 ? "start" : "middle";
+    let dx: number;
+    let dy: number;
+    let anchor: CalloutAnchor;
+    let barLineAnchor: "top" | "bottom" | undefined;
+    if (bar && horizontal) {
+      dx = -bar.off;
+      dy = bar.dx;
+      anchor = bar.dir < 0 ? "start" : "end";
+    } else if (bar) {
+      dx = bar.dx;
+      dy = bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off;
+      anchor = "middle";
+      barLineAnchor = bar.dir < 0 ? "bottom" : "top";
+    } else if (spot) ({ dx, dy, anchor } = spot);
+    else {
+      // No px geometry: the default offset. dy is + = UP, so the user's value is negated for SVG.
+      dx = pos ? pos[0] : (p.dx ?? (horizontal ? LEADER_END_INSET : 0));
+      dy = pos?.[1] ?? (horizontal && p.dy == null ? 0 : defaultDy(p));
+      anchor = anchorOf(dx);
+    }
     // The value the text is drawn at: the bar callout's anchor (its bar's end, or the bar or block it
     // clears), else the point.
     const ty = bar ? bar.anchor : py;
-    // A leader is drawn when the author POSITIONED the label (an explicit dx, dy or `position` — they
-    // asked for the connector and said where the label goes) or when the vertical sweep pushed the label off
-    // its default. A label still sitting 12px above its own point needs no line: at that distance
-    // the leader was ~5px of ink between two things already touching, which is what the 1.14.0
-    // visual review objected to. `swept` receives an entry ONLY for a callout the sweep actually
-    // moved (6b guards the `.add` behind an inequality), so membership IS "moved vertically" — the
-    // byte-identity guarantee and this gate are the same fact. Neither the frame-edge flip (`autoDx`:
-    // it shifts a label 6px sideways and leaves it hugging its point, where a leader is a ~7px stub
-    // that reads as noise) nor the frame hold is part of it. A fixed callout is never swept, so the
-    // `dx`/`dy` test is not redundant.
-    const leader = p.connector && (p.dx != null || p.dy != null || p.position != null || swept.has(pi));
-    // Optional word-wrap to a max px width (Plot renders the "\n"s as multiple lines).
-    // Hoisted above the leader so the leader can measure the label box it must start clear of.
-    const labelText = bar
-      ? barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation).text
-      : p.maxWidth != null
-        ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation)
-        : p.label;
-    // The text block stays inside the plot frame, never over an axis line, the tick labels or the
-    // axis titles around it: a block the placement above (an author's `y`, `dx` or `dy` included)
-    // would put past an edge moves inward by the least shift (shiftIntoFrame), its anchor kept, so a
-    // leader drawn from the moved label still ends at its point. A bar callout is laid out inside the
-    // frame already. Needs the px geometry, as placement does; a block that fits is not touched.
-    let dx = placedDx;
-    let dy = placedDy;
-    const at = bar ? null : calloutPx(p);
-    if (at != null) {
-      const [sx, sy] = holdShift(labelText.split("\n"), at[0] + dx, at[1] + dy, anchor);
-      dx += sx;
-      dy += sy;
-    }
-    // Where the leader leaves the LABEL, from the label's anchor at its final (held) offset. The
-    // anchor is the box's vertical CENTRE, so a leader drawn from it ran up through the label's own
-    // text — on a wrapped label, through every row of it (leaderLabelInset).
-    const labelLines = labelText.split("\n");
-    const leaderStartInset = leaderLabelInset(
-      dx,
-      dy,
-      anchor,
-      Math.max(...labelLines.map((l) => calloutLineWidth(l, TBL.size.annotation))),
-      labelLines.length,
-      LABEL_ROW_H,
-    );
-    // No room between the label's edge and the marker's ⇒ no shaft. Drawn as nothing, NOT as
-    // the dot below: that fallback is for an axis with no pixel geometry, where a pinned
-    // callout still needs its point marked. Here the label already touches its point, and a
-    // dot under it is the redundant mark the 1.14.0 review rejected.
-    const leaderFits = leaderShaftFits(dx, dy, leaderStartInset);
-    // A pixel-offset leader needs a numeric axis domain; the band (categorical) scale has none, so
-    // a category-anchored callout falls back to the simple dot (or no marker).
-    if (leader && typeof px !== "string" && xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0] && innerWForPx != null && innerHForPx != null) {
-      // Label position in DATA space: shift the point by the px offset using the per-px data deltas.
-      const dppx = (xAxisDomain[1] - xAxisDomain[0]) / innerWForPx;
-      const dppy = (yDomain[1] - yDomain[0]) / innerHForPx;
-      const baseN = typeof px === "number" ? px : px.getTime();
-      const labelN = baseN + dx * dppx;
-      const labelX = typeof px === "number" ? labelN : new Date(labelN);
-      const labelY = py - dy * dppy;
-      if (leaderFits) {
+    const labelLines = bar ? barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation).text.split("\n") : textLines[pi]!;
+    const labelText = labelLines.join("\n");
+    // Where the mark at (`v`, the callout's x) binds: a horizontal chart's value is on x and its row
+    // on y, or on the `fy` row facet with its one inner slot.
+    const bind = (v: number): { data: Record<string, unknown>; channels: Record<string, unknown> } =>
+      !horizontal
+        ? { data: { x: px, y: v }, channels: { x: "x", y: "y" } }
+        : fyFaceted
+          ? { data: { x: v, row: px, slot: (layers.yScaleOpts as { domain: unknown[] }).domain[0] }, channels: { x: "x", fy: "row", y: "slot" } }
+          : { data: { x: v, row: px }, channels: { x: "x", y: "row" } };
+    // A straight line `length` px long from (`fromX`, `fromY`) px off the callout's point, toward
+    // (`ux`, `uy`): for a scale with no data coordinate between its categories.
+    const pxLine = (v: number, fromX: number, fromY: number, ux: number, uy: number, length: number): void => {
+      const b = bind(v);
+      marks.push(
+        Plot.vector([b.data], {
+          ...b.channels,
+          dx: fromX,
+          dy: fromY,
+          length,
+          rotate: (Math.atan2(ux, -uy) * 180) / Math.PI,
+          anchor: "start",
+          shape: {
+            draw(context: { moveTo(x: number, y: number): void; lineTo(x: number, y: number): void }, l: number) {
+              context.moveTo(0, 0);
+              context.lineTo(0, -l);
+            },
+          },
+          stroke: pColor,
+          strokeWidth: 1,
+          strokeLinecap: "butt",
+        }),
+      );
+    };
+    if (bar) {
+      if (bar.leader != null) pxLine(ty, dx + (bar.dir < 0 ? -2 : 2), dy, bar.dir < 0 ? -1 : 1, 0, bar.leader);
+    } else if (spot?.leader) {
+      // From the label's box, 2px clear (leaderLabelInset), to just short of the point. No room
+      // between the two ⇒ no shaft: the label is already touching its point.
+      const startInset = leaderLabelInset(dx, dy, anchor, Math.max(...labelLines.map((l) => calloutLineWidth(l, TBL.size.annotation))), labelLines.length, CALLOUT_ROW_H);
+      const endInset = leaderEnd.get(pi) ?? LEADER_END_INSET;
+      const len = Math.hypot(dx, dy);
+      const length = len - startInset - endInset;
+      if (length > 0 && typeof px !== "string" && xAxisDomain != null && innerWForPx != null && innerHForPx != null) {
+        // Label position in DATA space: shift the point by the px offset using the per-px data deltas.
+        const dppx = (xAxisDomain[1] - xAxisDomain[0]) / innerWForPx;
+        const dppy = (yDomain[1] - yDomain[0]) / innerHForPx;
+        const baseN = typeof px === "number" ? px : px.getTime();
+        const labelN = baseN + dx * dppx;
+        const labelX = typeof px === "number" ? labelN : new Date(labelN);
+        const labelY = py - dy * dppy;
         marks.push(
           Plot.arrow([{ x1: labelX, y1: labelY, x2: px, y2: py }], {
             x1: "x1",
@@ -1467,22 +1500,25 @@ export function assemblePlot({
             // `insetEnd`, and the inset is the whole point of the gap. At headLength 0 Plot's arrow
             // renderer emits the bare `M x1,y1 L x2,y2` shaft and skips the head segment entirely.
             headLength: 0,
-            insetStart: leaderStartInset, // start clear of the label's own text
-            insetEnd: LEADER_END_INSET, // stop clear of the marker's outline, not inside it
+            insetStart: startInset, // start clear of the label's own text
+            insetEnd: endInset, // stop clear of the marker's outline, not inside it
           }),
         );
+      } else if (length > 0) {
+        const [ux, uy] = [-dx / len, -dy / len];
+        pxLine(py, dx + ux * startInset, dy + uy * startInset, ux, uy, length);
       }
-    } else if (leader) {
-      marks.push(Plot.dot([{ x: px, y: py }], { x: "x", y: "y", r: 3, fill: pColor }));
+    } else if (!spot && p.connector === true && (p.dx != null || p.dy != null || p.position != null)) {
+      // No px geometry to draw a leader with: a pinned callout's point is marked with a dot instead.
+      const b = bind(py);
+      marks.push(Plot.dot([b.data], { ...b.channels, r: 3, fill: pColor }));
     }
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the
     // declaration), so a LATER callout's leader cannot paint over an EARLIER callout's text.
-    // Pushed inline, callout N+1's shaft was drawn on top of callout N's label and the white
-    // halo could not rescue it — the module's own rule, which point callouts were not using.
+    const b = bind(ty);
     labelMarks.push(
-      Plot.text([{ x: px, y: ty, t: labelText }], {
-        x: "x",
-        y: "y",
+      Plot.text([{ ...b.data, t: labelText }], {
+        ...b.channels,
         text: "t",
         dx,
         dy,
@@ -1500,20 +1536,7 @@ export function assemblePlot({
   //    reference line, so no later stroke paints over them.
   marks.push(...labelMarks);
 
-  const requestedGaps = layers.fyScaleOpts && layers.sectionGaps?.before.length ? layers.sectionGaps : undefined;
-  // A host's explicit height too small for the rows plus full gaps shrinks the gaps
-  // (fittedSectionGapPx) rather than squeezing the rows to nothing. A height the engine's own model
-  // chose never does. The margins are the ones Plot is handed below.
-  const sectionGaps = requestedGaps && height != null && !heightFromModel
-    ? {
-        ...requestedGaps,
-        px: fittedSectionGapPx(
-          requestedGaps.px,
-          requestedGaps.before.length,
-          height - (layers.marginTop ?? 18) - (layers.marginBottom ?? xOpts.marginBottom ?? 24),
-        ),
-      }
-    : requestedGaps;
+  const sectionGaps = drawnSectionGaps(layers, height, heightFromModel, xOpts.marginBottom);
   const sectionGapTotal = sectionGaps ? sectionGaps.before.length * sectionGaps.px : 0;
   const plotOpts: Record<string, unknown> = {
     ...tblPlotDefaults({

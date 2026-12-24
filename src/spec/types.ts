@@ -334,7 +334,7 @@ export interface YAxisPolicy {
 /** A callout pointing at a data coordinate. Anchored EITHER by `x` (with `y`, or `series` to snap
  *  to that series' value at `x` — for a stacked area, the cumulative top through that series) OR by
  *  `point`, the `columns.point_label` cell of exactly one row, which then supplies x and y.
- *  `dx`/`dy` nudge the label from the point; `connector` draws a short leader line to it. */
+ *  `dx`/`dy` nudge the label from the point; `connector` controls the leader line to it. */
 export interface PointCallout {
   /** Data x of the point. Exactly one of `x` / `point` is required (validated). */
   x?: string;
@@ -360,6 +360,9 @@ export interface PointCallout {
   /** The side of its point the label sits on, at the marker clearance; pinned, like `dx`/`dy`, and
    *  exclusive of them (validated). */
   position?: "above" | "below" | "left" | "right";
+  /** Whether a leader line joins the label to its point. Omitted: when the point is on a mark and
+   *  placement moved the label away from it. `false` never draws one; `true` also draws one for a
+   *  callout with its own `dx`, `dy` or `position`. */
   connector?: boolean;
   /** Wrap the label to at most this width (px), breaking on spaces into multiple lines. Omit ⇒
    *  the label renders on one line. */
