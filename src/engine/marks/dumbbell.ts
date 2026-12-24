@@ -11,12 +11,20 @@ import { Plot } from "../vendor";
 import { TBL } from "../theme";
 import { resolveColor } from "../palette";
 import { minMax } from "../util";
-import { groupThousands } from "../scales";
 import { ownValue } from "../../spec/own-key";
 import { isHorizontalDumbbell } from "../../spec/dumbbell-orientation";
-import { tblBandYAxis, measuredLabelWidth, FACETED_CAT_LABEL_PX, CAT_LABEL_CLASS } from "../axes";
+import { tblBandYAxis, FACETED_CAT_LABEL_PX, CAT_LABEL_CLASS } from "../axes";
 import { LABEL_HALO } from "../assemble-plot";
-import { GAP_LABEL_LIFT, placeColumnGapLabels, placeRowGapLabel } from "./dumbbell-gap";
+import {
+  connectorWidth,
+  dumbbellDotRadius,
+  FILLED_STROKE_W,
+  gapLabelBoxes,
+  gapLabelChart,
+  GAP_LABEL_PX,
+  HOLLOW_STROKE_W,
+  type GapLabelChart,
+} from "./dumbbell-gap";
 import { markerInk, type MarkerInk, type MarkerStyle } from "../marker-ink";
 import {
   bandGutter,
@@ -27,47 +35,25 @@ import {
   HDUMBBELL_MARGIN_BOTTOM,
 } from "./category-band";
 import { rowEmissionOrder } from "./emission-order";
-import type { ChartSpec, ValueFormat } from "../../spec/types";
+import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
 const DEFAULT_CONNECTOR = TBL.color.annotationDim; // subtle stem behind the dots
-const DEFAULT_DOT_R = 5;
-/** The radius a dumbbell draws its dots at. */
-export const dumbbellDotRadius = (spec: ChartSpec): number => spec.dot_radius ?? DEFAULT_DOT_R;
+export { dumbbellDotRadius } from "./dumbbell-gap";
 // classNames so a post-render pass / test can find the connector and gap-label marks precisely
 // (the connector is a rule like a gridline; the gap label is text like the axis ticks).
 const CONNECTOR_CLASS = "tbl-dumbbell-connector";
 const GAP_LABEL_CLASS = "tbl-dumbbell-gap";
-/** A dot's outline: a hollow end's ring is drawn heavier than a filled dot's edge. */
-const HOLLOW_STROKE_W = 1.5;
-const FILLED_STROKE_W = 1;
-const DEFAULT_CONNECTOR_W = 1.5;
-const GAP_LABEL_PX = TBL.size.annotation - 0.5;
-/** Semibold allowance on `measuredLabelWidth` (Figtree's 500 advances): the labels draw at 600. */
-const GAP_LABEL_WIDTH_FACTOR = 1.03;
+/** On the gap-label group when a horizontal row's label had to go above its row (gapLabelsLifted). */
+const LIFTED_ATTR = "data-gap-lifted";
 
-/** A dot's painted radius: half the widest outline any series draws past `dot_radius`. */
-function dotReach(spec: ChartSpec): number {
-  const anyHollow = Object.values(spec.series_marker ?? {}).includes("hollow");
-  return dumbbellDotRadius(spec) + (anyHollow ? HOLLOW_STROKE_W : FILLED_STROKE_W) / 2;
-}
-
-/** How far a HORIZONTAL dumbbell row's own marks reach above and below the row's centre line (px):
- *  the dots (`dotReach`) and the connector (half its width). The height model (figure.ts) floors a
- *  fitted row pitch on it, so neighbouring rows' dots cannot meet. A gap label needs no room of its
- *  own: it sits on the row's line and is an em (10.5px) tall, inside the 16px a fitted row keeps for
- *  its category label. (Its last resort, above the row on a plot too narrow for it, is not counted.) */
-export function dumbbellRowExtent(spec: ChartSpec): { above: number; below: number } {
-  const half = Math.max(dotReach(spec), (spec.connector?.width ?? DEFAULT_CONNECTOR_W) / 2);
-  return { above: half, below: half };
-}
-
-/** One gap label: its category, the pair's values, and its text. */
-interface GapRow { cat: string; a: number; b: number; mid: number; text: string }
+/** Whether a drawn horizontal dumbbell lifted any gap label above its row, which depends on the drawn
+ *  scale. A fitted export asks a probe render, to leave those labels room (export-png.ts). */
+export const gapLabelsLifted = (svg: Element): boolean => svg.querySelector(`[${LIFTED_ATTR}]`) != null;
 
 /** The gap labels' Plot `render`: draws them where Plot would (at the pair's midpoint), then moves each
- *  to the spot dumbbell-gap.ts picks from the drawn scales. `valuesOf` gives every dot of a category. */
-function placeGapLabels(rows: GapRow[], categories: string[], valuesOf: (cat: string) => number[], spec: ChartSpec, horizontal: boolean) {
+ *  to its box (dumbbell-gap.ts gapLabelBoxes) under the drawn scales. */
+function placeGapLabels(chart: GapLabelChart) {
   type Scale = ((v: unknown) => number) & { bandwidth?: () => number };
   return (
     index: ArrayLike<number>,
@@ -79,43 +65,21 @@ function placeGapLabels(rows: GapRow[], categories: string[], valuesOf: (cat: st
   ): SVGGElement | null => {
     const g = next(index, scales, values, dims, context);
     if (!g) return g;
-    const reach = dotReach(spec);
-    const widthOf = (text: string): number => measuredLabelWidth(text, GAP_LABEL_PX) * GAP_LABEL_WIDTH_FACTOR;
-    const drawn = Array.from(index, (i) => ({ i, row: rows[i]! }));
-    const x0 = dims.marginLeft, x1 = dims.width - dims.marginRight;
-    let at: Array<{ x: number; y: number }>;
-    if (horizontal) {
-      at = drawn.map(({ i, row }) => {
-        const { centre, onRow } = placeRowGapLabel({
-          a: scales.x(row.a), b: scales.x(row.b), dots: valuesOf(row.cat).map((v) => scales.x(v)),
-          reach, width: widthOf(row.text), frame: [x0, x1],
-        });
-        return { x: centre, y: values.y[i]! - (onRow ? 0 : dumbbellDotRadius(spec) + GAP_LABEL_LIFT) };
-      });
-    } else {
-      // Plot adds half the band to the group's transform, so a column's centre is offset back by it.
-      const halfBand = (scales.x.bandwidth?.() ?? 0) / 2;
-      const column = (cat: string) => ({ x: scales.x(cat) + halfBand, dots: valuesOf(cat).map((v) => scales.y(v)) });
-      at = placeColumnGapLabels(
-        drawn.map(({ row }) => ({ ...column(row.cat), mid: (scales.y(row.a) + scales.y(row.b)) / 2, width: widthOf(row.text) })),
-        {
-          reach, em: GAP_LABEL_PX, stemHalf: (spec.connector?.width ?? DEFAULT_CONNECTOR_W) / 2,
-          columns: categories.map(column),
-          frame: { x0, x1, y0: dims.marginTop, y1: dims.height - dims.marginBottom },
-        },
-      ).map((p) => ({ x: p.x - halfBand, y: p.y }));
-    }
-    g.querySelectorAll("text").forEach((el, j) => el.setAttribute("transform", `translate(${at[j]!.x},${at[j]!.y})`));
+    // A sectioned chart renders one row (fy facet) at a time.
+    const drawn = Array.from(index);
+    const labels = drawn.map((i) => chart.labels[i]!);
+    const rowY = new Map(drawn.map((i) => [chart.labels[i]!.cat, values.y[i]!]));
+    // Plot adds half the band to the group's transform, so a column's centre is offset back by it.
+    const halfBand = chart.horizontal ? 0 : (scales.x.bandwidth?.() ?? 0) / 2;
+    const boxes = gapLabelBoxes({ ...chart, labels }, {
+      value: chart.horizontal ? scales.x : scales.y,
+      centre: chart.horizontal ? (cat) => rowY.get(cat)! : (cat) => scales.x(cat) + halfBand,
+      frame: { x0: dims.marginLeft, x1: dims.width - dims.marginRight, y0: dims.marginTop, y1: dims.height - dims.marginBottom },
+    });
+    g.querySelectorAll("text").forEach((el, j) => el.setAttribute("transform", `translate(${boxes[j]!.x - halfBand},${boxes[j]!.y})`));
+    if (boxes.some((b) => !b.onRow)) g.setAttribute(LIFTED_ATTR, "");
     return g;
   };
-}
-
-/** `{value}`-style number formatter for gap labels (pure — no locale, so goldens stay byte-stable).
- *  `group` (`thousands_separator`) commas the integer digits. */
-function fmtValue(v: number, f: ValueFormat | undefined, group: boolean): string {
-  const decimals = f?.decimals ?? 1;
-  const s = v.toFixed(decimals);
-  return `${f?.prefix ?? ""}${group ? groupThousands(s) : s}${f?.suffix ?? ""}`;
 }
 
 export function buildDumbbellMarks(
@@ -130,7 +94,7 @@ export function buildDumbbellMarks(
   // best down the left gutter.
   const horizontal = isHorizontalDumbbell(spec);
   const catFont = horizontal ? FACETED_CAT_LABEL_PX : TBL.size.axis;
-  const r = spec.dot_radius ?? DEFAULT_DOT_R;
+  const r = dumbbellDotRadius(spec);
 
   // Category (band) domain in data-encounter order — declaration/`category_order` is authoritative
   // (the pane already sorted dataInScope by category order upstream).
@@ -170,7 +134,7 @@ export function buildDumbbellMarks(
 
   const connCfg = spec.connector ?? {};
   const connColor = connCfg.color ? resolveColor(connCfg.color) ?? DEFAULT_CONNECTOR : DEFAULT_CONNECTOR;
-  const connWidth = connCfg.width ?? DEFAULT_CONNECTOR_W;
+  const connWidth = connectorWidth(spec);
   const connDash =
     connCfg.style === "dashed" ? "5 3" : connCfg.style === "dotted" ? "1 3" : undefined;
   // Category-axis binding. Sectioned horizontal puts each category on an `fy` facet row with a
@@ -233,47 +197,22 @@ export function buildDumbbellMarks(
   const overlay: unknown[] = [Plot.dot(dotData, dotOpts)];
 
   // --- Optional gap annotation: label |value(a) − value(b)| on each stem. ---
-  const gap = spec.gap_annotation;
-  if (gap) {
-    const seriesA = gap === true ? seriesNames[0] : gap.series_a;
-    const seriesB = gap === true ? seriesNames[1] : gap.series_b;
-    const gapFmt = (gap === true ? undefined : gap.format) ?? spec.value_format;
-    if (seriesA && seriesB) {
-      const valueAt = (cat: string, s: string): number | undefined => {
-        const row = data.find(
-          (d) => (d as unknown as Record<string, unknown>)[catField] === cat && d.series === s,
-        );
-        return Number.isFinite(row?._y as number) ? (row!._y as number) : undefined;
-      };
-      // The label annotates the GAP, not a point value competing with the value axis, so it is
-      // prefixed with a Δ: a small delta (e.g. "Δ1.7pp") must not be mistaken for a rate. Where it
-      // sits is dumbbell-gap.ts's rule, applied in the mark's `render`.
-      const gapRows = categories
-        .map((cat) => {
-          const a = valueAt(cat, seriesA);
-          const b = valueAt(cat, seriesB);
-          if (a == null || b == null || a === b) return null;
-          return { cat, a, b, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), gapFmt, spec.thousands_separator === true)}` };
-        })
-        .filter((g): g is GapRow => g != null);
-      if (gapRows.length) {
-        const valuesOf = (cat: string): number[] =>
-          dotData.filter((d) => (d as unknown as Record<string, unknown>)[catField] === cat).map((d) => d._y as number);
-        overlay.push(
-          Plot.text(gapRows, {
-            ...(horizontal ? { ...bandBind("cat"), x: "mid" } : { x: "cat", y: "mid" }),
-            text: (d: { text: string }) => d.text,
-            fill: TBL.color.muted,
-            fontSize: GAP_LABEL_PX,
-            fontWeight: 600,
-            className: GAP_LABEL_CLASS,
-            textAnchor: "middle",
-            ...LABEL_HALO, // breaks the stem and any gridline behind the glyphs
-            render: placeGapLabels(gapRows, categories, valuesOf, spec, horizontal),
-          }),
-        );
-      }
-    }
+  // Its text and place are dumbbell-gap.ts's.
+  const gapChart = gapLabelChart(data, spec, seriesNames, categories, (d) => (d as unknown as Record<string, string>)[catField]);
+  if (gapChart) {
+    overlay.push(
+      Plot.text(gapChart.labels, {
+        ...(horizontal ? { ...bandBind("cat"), x: "mid" } : { x: "cat", y: "mid" }),
+        text: (d: { text: string }) => d.text,
+        fill: TBL.color.muted,
+        fontSize: GAP_LABEL_PX,
+        fontWeight: 600,
+        className: GAP_LABEL_CLASS,
+        textAnchor: "middle",
+        ...LABEL_HALO, // breaks the stem and any gridline behind the glyphs
+        render: placeGapLabels(gapChart),
+      }),
+    );
   }
 
   // Resolved series → legend swatch color (ink dots read as ink; hollow/filled read as the series

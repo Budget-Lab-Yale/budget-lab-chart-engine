@@ -62,6 +62,20 @@ describe("a date-axis histogram labels its bin edges when they are few and fit",
     expect(monthTicks(draw(spec, [tiled[0]!, tiled[2]!]))).toEqual(["Jan", "Apr"]);
   });
 
+  it("pre-binned series that end one start's bin differently: the axis' own ticks, in any row order", () => {
+    const spec = { ...SPEC, columns: { x0: "a", x1: "b", value: "n", series: "s" } } as unknown as ChartSpec;
+    const bin = (s: string, a: number, b: number) => ({ s, a: String(+new Date(2023, a, 1)), b: String(+new Date(2023, b, 1)), n: "3" });
+    const orders = (rows: object[]) => [rows, [...rows].reverse()] as unknown as TidyRow[][];
+    for (const rows of orders([bin("A", 0, 2), bin("B", 0, 1), bin("B", 1, 3)])) {
+      expect(monthTicks(draw(spec, rows))).toEqual(["Jan", "Apr"]);
+      expect(monthTicks(buildExportSvg(spec, rows, {}))).toEqual(["Jan", "Apr"]);
+    }
+    // Series that share their bins still get every edge.
+    for (const rows of orders([bin("A", 0, 1), bin("A", 1, 3), bin("B", 0, 1), bin("B", 1, 3)])) {
+      expect(monthTicks(draw(spec, rows))).toEqual(["Jan", "Feb", "Apr"]);
+    }
+  });
+
   it("shared panes draw the same edges, fitted to the narrowest", () => {
     const spec = by("month", { columns: { x: "date", facet: "p" }, small_multiples: { columns: 2 } });
     const panes = renderFigure(spec, [...months(4, 0, { p: "a" }), ...months(2, 1, { p: "b" })], { width: 900, document }).panes;

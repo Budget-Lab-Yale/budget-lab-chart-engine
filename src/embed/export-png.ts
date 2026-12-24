@@ -12,6 +12,7 @@ import { horizontalPanes } from "../spec/facet-groups.js";
 import { HPANE_GAP, HPANE_TITLE_FONT_PX } from "../engine/horizontal-panes.js";
 import type { FigureRenderResult, LegendItem } from "../engine/index.js";
 import { horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../engine/figure.js";
+import { gapLabelsLifted } from "../engine/marks/dumbbell.js";
 import { timelineHeight, timelineExportFrame } from "../engine/marks/timeline.js";
 import { treemapHeight } from "../engine/marks/treemap.js";
 import { drawStatemap, statemapExtent, NO_DATA_LABEL } from "../engine/marks/statemap.js";
@@ -473,8 +474,8 @@ export interface ExportFrame {
    * keep their size, and a chart that already fits is unchanged, never expanded. The pitch stops at a floor that keeps labels
    * legible: 16px per category-label line (FIT_LABEL_LINE_PX), 15px per bar in the row
    * (FIT_MIN_PX_PER_BAR: a grouped row of three bars needs 45px), and the room the row's own marks
-   * reach above and below it plus 3px clear (a dumbbell's dots, connector and gap label; a diverging
-   * stack's net dot, 21px), whichever is largest. When the floor
+   * reach above and below it plus 3px clear (a dumbbell's dots and connector, and
+   * a gap label that had to go above its row; a diverging stack's net dot, 21px), whichever is largest. When the floor
    * binds the output comes out taller than `height`. On horizontal panes the marks of every pane count
    * (a pane with negatives may draw net dots where another draws none). No effect on any other chart or
    * figure.
@@ -804,8 +805,13 @@ export function buildExportSvg(
     // to fit, down to a legible floor (horizontalBarChartHeight's `maxHeight`). The room may be
     // fractional (chartTop can be), so a fitted chart lands on the frame height exactly.
     const rowsCap = rowSized && frame?.fitRows === true ? FH - chartTop - bottomH : undefined;
+    // Whether a gap label goes above its row depends on the x scale at this width and not on the
+    // height, so a render with no hooks (each must run once, on the chart returned) answers it.
+    const liftedLabels =
+      rowsCap !== undefined && spec.chartType === "dumbbell" && Boolean(spec.gap_annotation) &&
+      gapLabelsLifted(renderChart(spec, rows, { width: chartW, heightFromModel: true, ...finalPassOpts(finalInput, undefined) }).svg);
     contentHeight = rowSized
-      ? horizontalBarChartHeight(spec, drawnRows, rowsCap !== undefined ? { maxHeight: rowsCap } : {})
+      ? horizontalBarChartHeight(spec, drawnRows, rowsCap !== undefined ? { maxHeight: rowsCap, gapLabelsLifted: liftedLabels } : {})
       : isTimeline
         ? timelineHeight(spec, rows, chartW, undefined, tlFrame?.budgetWidth)
         : isTreemap
