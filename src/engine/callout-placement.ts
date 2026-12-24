@@ -45,6 +45,9 @@ export interface CalloutObstacles {
   lines: Array<Array<Array<[number, number]>>>;
   /** Bars and stacks. */
   bars: PxBox[];
+  /** Other text the chart prints (a dumbbell's gap labels), its halo included across but not up and down.
+   *  Counts as a label. */
+  texts: PxBox[];
   /** Markers other than the callouts' own points, `r` the px to keep clear of them. */
   dots: Array<{ x: number; y: number; r: number }>;
 }
@@ -216,6 +219,10 @@ export function placeCallouts(items: CalloutItem[], obstacles: CalloutObstacles)
       for (const segs of lineSegs) {
         if (segs.some((g) => segMeetsBox(g, wide))) own[3]++;
         if (shaft && segs.some((g) => segsMeet(shaft, g))) own[4] += COST_LEADER_OVER_LINE;
+      }
+      for (const b of obstacles.texts) {
+        if (boxesMeet(inflate(box, LABEL_AIR_X, 0), b)) own[0]++;
+        if (shaft && segMeetsBox(shaft, inflate(b, LEADER_AIR, LEADER_AIR))) own[2]++;
       }
       for (const b of obstacles.bars) {
         if (boxesMeet(box, b)) own[3]++;

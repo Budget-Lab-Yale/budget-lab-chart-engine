@@ -61,6 +61,8 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { horizontalRows } from "./horizontal-rows";
+import { gapLabelChart } from "./marks/dumbbell-gap";
+import { encounterCategories } from "./marks/category-band";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
 import { lonePoints } from "./marks/line";
 import { endLabelsMarginRight } from "./marks/line";
@@ -1765,6 +1767,10 @@ function assemblePaneResult(
         const reach = reaches.get(key);
         if (reach) marks.markers.push({ x, y: r._y as number, reach });
         if (chartType === "dumbbell") stems.set(String(x), [...(stems.get(String(x)) ?? []), [x, r._y as number]]);
+      }
+      if (chartType === "dumbbell") {
+        const gaps = gapLabelChart(dataInScope, spec, seriesNames, encounterCategories(dataInScope, "_xc"), (r) => r._xc);
+        if (gaps) marks.gapLabels = gaps;
       }
       for (const stem of stems.values()) if (stem.length > 1) marks.lines.push([stem.sort((a, b) => a[1] - b[1])]);
     }
