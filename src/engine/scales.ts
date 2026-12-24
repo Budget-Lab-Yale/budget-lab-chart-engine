@@ -41,6 +41,23 @@ export function isReversedDomain(domain: readonly [number, number]): boolean {
   return domain[0] > domain[1];
 }
 
+/** The chart types whose marks span from a baseline (bars, bins, waterfall steps, areas). */
+const BASELINE_TYPES: ReadonlySet<ChartType> = new Set<ChartType>(["bar", "stacked", "histogram", "waterfall", "area"]);
+
+/** A value axis with no span (its two ends equal: every value zero, or `yAxisPolicy.min` equal to
+ *  `max`) opened upward by 1, for the types drawn from a baseline; null when `domain` needs nothing.
+ *  Plot draws a bar over the WHOLE frame on a scale whose ends are equal, whatever its value, so an
+ *  all-zero waterfall or histogram painted full-height blocks. Opened, a zero draws at its true
+ *  height, none, on a baseline at the foot of the plot. A type that draws positions (line, scatter,
+ *  dot plot) keeps the collapsed axis: its points sit on their one value, mid-frame.
+ *
+ *  This is for the axis a chart DRAWS. A shared axis must be unioned from the unopened domains
+ *  (PaneResult.yDomainCollapsed), or an all-zero pane would stretch its neighbours' axis to 1. */
+export function openCollapsedDomain(domain: readonly [number, number], chartType: ChartType): [number, number] | null {
+  if (domain[0] !== domain[1] || !BASELINE_TYPES.has(chartType)) return null;
+  return [domain[0], loneOpenEnd(domain[0], 1, 1)];
+}
+
 export interface ResolveHardDomainOptions {
   /** `yAxisPolicy.min` — the axis' BOTTOM, which is its numeric ceiling when reversed. */
   min?: number;

@@ -172,7 +172,7 @@ export const FIT_MIN_PX_PER_BAR = Math.ceil(TBL_VALUE_LABEL.fontSize / (1 - HBAN
 export const FIT_ROW_CLEAR_PX = FIT_LABEL_LINE_PX - FACETED_CAT_LABEL_PX;
 
 /** The pitch (px) a row-sized chart's per-row MARKS need beyond its bars and labels, or 0: a horizontal
- *  dumbbell's dots, connector and gap label (dumbbellRowExtent), and a stack's net dot when it draws
+ *  dumbbell's dots and connector (dumbbellRowExtent), and a stack's net dot when it draws
  *  one (pane.ts singleChartDrawsNetDots: the renderer's own row prep, series scope and predicate). Each row's marks are centred on the row, so a row needs its own reach above
  *  the centre plus the reach below the centre of the row before it, plus FIT_ROW_CLEAR_PX. */
 function rowMarksPx(spec: ChartSpec, rows: TidyRow[]): number {
@@ -668,9 +668,12 @@ function isMonoStack(spec: ChartSpec): boolean {
  *  [top, floor] pairs is their intersection. The lone-bound pairs above are unioned as written.
  *  A probe left with nothing visible under a pinned x bound (`yNothingVisible`) has a fallback
  *  domain that says nothing about the data, so it is left out, as a selection that draws no row is;
- *  only when every probe is empty does the set take their fallback. */
+ *  only when every probe is empty does the set take their fallback.
+ *  A probe whose axis had no span contributes its one value, not the axis opened to draw it
+ *  (`yDomainCollapsed`): an all-zero pane beside one that reaches 0.2 shares a 0 to 0.2 axis. When
+ *  every probe is all-zero the union is [0, 0], which each pane opens as it draws. */
 function unionValueDomain(
-  all: Array<Pick<PaneResult, "yDomain" | "yDomainWithoutFallback" | "yNothingVisible">>,
+  all: Array<Pick<PaneResult, "yDomain" | "yDomainCollapsed" | "yDomainWithoutFallback" | "yNothingVisible">>,
 ): [number, number] {
   const visible = all.filter((p) => !p.yNothingVisible);
   const probes = visible.length ? visible : all;
@@ -681,7 +684,7 @@ function unionValueDomain(
   for (const p of probes) {
     const withoutFallback = anyAscends && p.yDomainWithoutFallback;
     if (!withoutFallback && isReversedDomain(p.yDomain)) reversed = true;
-    const [lo, hi] = withoutFallback || domainBounds(p.yDomain);
+    const [lo, hi] = withoutFallback || domainBounds(p.yDomainCollapsed ?? p.yDomain);
     if (lo < yLo) yLo = lo;
     if (hi > yHi) yHi = hi;
   }

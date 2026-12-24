@@ -14,7 +14,9 @@ import { minMax } from "../util";
 import { groupThousands } from "../scales";
 import { ownValue } from "../../spec/own-key";
 import { isHorizontalDumbbell } from "../../spec/dumbbell-orientation";
-import { tblBandYAxis, FACETED_CAT_LABEL_PX, CAT_LABEL_CLASS } from "../axes";
+import { tblBandYAxis, measuredLabelWidth, FACETED_CAT_LABEL_PX, CAT_LABEL_CLASS } from "../axes";
+import { LABEL_HALO } from "../assemble-plot";
+import { GAP_LABEL_LIFT, placeColumnGapLabels, placeRowGapLabel } from "./dumbbell-gap";
 import { markerInk, type MarkerInk, type MarkerStyle } from "../marker-ink";
 import {
   bandGutter,
@@ -40,30 +42,71 @@ const GAP_LABEL_CLASS = "tbl-dumbbell-gap";
 const HOLLOW_STROKE_W = 1.5;
 const FILLED_STROKE_W = 1;
 const DEFAULT_CONNECTOR_W = 1.5;
-/** The gap label sits this far beyond the dot radius from its stem (horizontal: above it). */
-const GAP_LABEL_LIFT = 5;
 const GAP_LABEL_PX = TBL.size.annotation - 0.5;
-/** Plot's text mark centres a line on its y with dy 0.32em (lineAnchor "middle"). A line's glyphs
- *  are taken to span 0.8em above the baseline to 0.2em below, the em box. */
-const PLOT_MIDDLE_DY_EM = 0.32;
-const EM_ABOVE_BASELINE = 0.8;
-const EM_BELOW_BASELINE = 0.2;
+/** Semibold allowance on `measuredLabelWidth` (Figtree's 500 advances): the labels draw at 600. */
+const GAP_LABEL_WIDTH_FACTOR = 1.03;
 
-/** How far a HORIZONTAL dumbbell row's own marks reach above and below the row's centre line (px),
- *  from the placement below: the dots (radius `dot_radius`, plus half the widest outline), the
- *  connector (half its width), and with `gap_annotation` the gap label, lifted `r + GAP_LABEL_LIFT`
- *  above the stem. The height model (figure.ts) floors a fitted row pitch on it, so neighbouring
- *  rows' dots and labels cannot meet. */
-export function dumbbellRowExtent(spec: ChartSpec): { above: number; below: number } {
-  const r = spec.dot_radius ?? DEFAULT_DOT_R;
+/** A dot's painted radius: half the widest outline any series draws past `dot_radius`. */
+function dotReach(spec: ChartSpec): number {
   const anyHollow = Object.values(spec.series_marker ?? {}).includes("hollow");
-  const dot = r + (anyHollow ? HOLLOW_STROKE_W : FILLED_STROKE_W) / 2;
-  const half = Math.max(dot, (spec.connector?.width ?? DEFAULT_CONNECTOR_W) / 2);
-  if (!spec.gap_annotation) return { above: half, below: half };
-  const baseline = -(r + GAP_LABEL_LIFT) + PLOT_MIDDLE_DY_EM * GAP_LABEL_PX;
-  return {
-    above: Math.max(half, -(baseline - EM_ABOVE_BASELINE * GAP_LABEL_PX)),
-    below: Math.max(half, baseline + EM_BELOW_BASELINE * GAP_LABEL_PX),
+  return dumbbellDotRadius(spec) + (anyHollow ? HOLLOW_STROKE_W : FILLED_STROKE_W) / 2;
+}
+
+/** How far a HORIZONTAL dumbbell row's own marks reach above and below the row's centre line (px):
+ *  the dots (`dotReach`) and the connector (half its width). The height model (figure.ts) floors a
+ *  fitted row pitch on it, so neighbouring rows' dots cannot meet. A gap label needs no room of its
+ *  own: it sits on the row's line and is an em (10.5px) tall, inside the 16px a fitted row keeps for
+ *  its category label. (Its last resort, above the row on a plot too narrow for it, is not counted.) */
+export function dumbbellRowExtent(spec: ChartSpec): { above: number; below: number } {
+  const half = Math.max(dotReach(spec), (spec.connector?.width ?? DEFAULT_CONNECTOR_W) / 2);
+  return { above: half, below: half };
+}
+
+/** One gap label: its category, the pair's values, and its text. */
+interface GapRow { cat: string; a: number; b: number; mid: number; text: string }
+
+/** The gap labels' Plot `render`: draws them where Plot would (at the pair's midpoint), then moves each
+ *  to the spot dumbbell-gap.ts picks from the drawn scales. `valuesOf` gives every dot of a category. */
+function placeGapLabels(rows: GapRow[], categories: string[], valuesOf: (cat: string) => number[], spec: ChartSpec, horizontal: boolean) {
+  type Scale = ((v: unknown) => number) & { bandwidth?: () => number };
+  return (
+    index: ArrayLike<number>,
+    scales: { x: Scale; y: Scale },
+    values: { x: ArrayLike<number>; y: ArrayLike<number> },
+    dims: { width: number; height: number; marginLeft: number; marginRight: number; marginTop: number; marginBottom: number },
+    context: unknown,
+    next: (...args: unknown[]) => SVGGElement | null,
+  ): SVGGElement | null => {
+    const g = next(index, scales, values, dims, context);
+    if (!g) return g;
+    const reach = dotReach(spec);
+    const widthOf = (text: string): number => measuredLabelWidth(text, GAP_LABEL_PX) * GAP_LABEL_WIDTH_FACTOR;
+    const drawn = Array.from(index, (i) => ({ i, row: rows[i]! }));
+    const x0 = dims.marginLeft, x1 = dims.width - dims.marginRight;
+    let at: Array<{ x: number; y: number }>;
+    if (horizontal) {
+      at = drawn.map(({ i, row }) => {
+        const { centre, onRow } = placeRowGapLabel({
+          a: scales.x(row.a), b: scales.x(row.b), dots: valuesOf(row.cat).map((v) => scales.x(v)),
+          reach, width: widthOf(row.text), frame: [x0, x1],
+        });
+        return { x: centre, y: values.y[i]! - (onRow ? 0 : dumbbellDotRadius(spec) + GAP_LABEL_LIFT) };
+      });
+    } else {
+      // Plot adds half the band to the group's transform, so a column's centre is offset back by it.
+      const halfBand = (scales.x.bandwidth?.() ?? 0) / 2;
+      const column = (cat: string) => ({ x: scales.x(cat) + halfBand, dots: valuesOf(cat).map((v) => scales.y(v)) });
+      at = placeColumnGapLabels(
+        drawn.map(({ row }) => ({ ...column(row.cat), mid: (scales.y(row.a) + scales.y(row.b)) / 2, width: widthOf(row.text) })),
+        {
+          reach, em: GAP_LABEL_PX, stemHalf: (spec.connector?.width ?? DEFAULT_CONNECTOR_W) / 2,
+          columns: categories.map(column),
+          frame: { x0, x1, y0: dims.marginTop, y1: dims.height - dims.marginBottom },
+        },
+      ).map((p) => ({ x: p.x - halfBand, y: p.y }));
+    }
+    g.querySelectorAll("text").forEach((el, j) => el.setAttribute("transform", `translate(${at[j]!.x},${at[j]!.y})`));
+    return g;
   };
 }
 
@@ -202,29 +245,32 @@ export function buildDumbbellMarks(
         );
         return Number.isFinite(row?._y as number) ? (row!._y as number) : undefined;
       };
-      // Place the label at the connector MIDPOINT (between the two dots), offset perpendicular to
-      // the stem, so it reads as a span annotation of the GAP — not as a point value competing with
-      // the value axis. Prefixed with a Δ so a small delta (e.g. "Δ1.7pp") isn't mistaken for a rate.
+      // The label annotates the GAP, not a point value competing with the value axis, so it is
+      // prefixed with a Δ: a small delta (e.g. "Δ1.7pp") must not be mistaken for a rate. Where it
+      // sits is dumbbell-gap.ts's rule, applied in the mark's `render`.
       const gapRows = categories
         .map((cat) => {
           const a = valueAt(cat, seriesA);
           const b = valueAt(cat, seriesB);
           if (a == null || b == null || a === b) return null;
-          return { cat, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), gapFmt, spec.thousands_separator === true)}` };
+          return { cat, a, b, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), gapFmt, spec.thousands_separator === true)}` };
         })
-        .filter((g): g is { cat: string; mid: number; text: string } => g != null);
+        .filter((g): g is GapRow => g != null);
       if (gapRows.length) {
-        const common = {
-          text: (d: { text: string }) => d.text,
-          fill: TBL.color.muted,
-          fontSize: GAP_LABEL_PX,
-          fontWeight: 600,
-          className: GAP_LABEL_CLASS,
-        };
+        const valuesOf = (cat: string): number[] =>
+          dotData.filter((d) => (d as unknown as Record<string, unknown>)[catField] === cat).map((d) => d._y as number);
         overlay.push(
-          horizontal
-            ? Plot.text(gapRows, { ...bandBind("cat"), ...common, x: "mid", textAnchor: "middle", dy: -(r + GAP_LABEL_LIFT) })
-            : Plot.text(gapRows, { ...common, x: "cat", y: "mid", textAnchor: "start", dx: r + GAP_LABEL_LIFT }),
+          Plot.text(gapRows, {
+            ...(horizontal ? { ...bandBind("cat"), x: "mid" } : { x: "cat", y: "mid" }),
+            text: (d: { text: string }) => d.text,
+            fill: TBL.color.muted,
+            fontSize: GAP_LABEL_PX,
+            fontWeight: 600,
+            className: GAP_LABEL_CLASS,
+            textAnchor: "middle",
+            ...LABEL_HALO, // breaks the stem and any gridline behind the glyphs
+            render: placeGapLabels(gapRows, categories, valuesOf, spec, horizontal),
+          }),
         );
       }
     }

@@ -343,7 +343,7 @@ const strokeOf = (el: Element): number => {
 };
 /** Each row's vertical reach: its dots (radius + half the outline), its connector (half its width) and
  *  its gap label's em box. Rows are found from the dots' centres; a connector or label belongs to the
- *  row it sits on (labels pair with rows in order: one per row, above it). */
+ *  row it sits on (one label per row, on the row's own line). */
 function dumbbellRows_(chart: Element): Box[] {
   const dots = [...chart.querySelectorAll('g[aria-label="dot"] circle')].map((c) => {
     const cy = translateY(c, chart) + Number(c.getAttribute("cy") ?? 0);
@@ -373,7 +373,7 @@ function dumbbellRows_(chart: Element): Box[] {
   if (labels.length) {
     expect(labels).toHaveLength(sorted.length);
     labels.forEach((l, i) => {
-      expect(l.bottom).toBeLessThan(centre(sorted[i]!)); // above its own stem
+      expect(Math.abs((l.top + l.bottom) / 2 - centre(sorted[i]!))).toBeLessThan(1); // on its own line
       extend(i, l.top, l.bottom);
     });
   }
@@ -413,20 +413,13 @@ describe("fitRows floor covers each row's own marks", () => {
     for (let i = 1; i < rows.length; i++) expect(rows[i]!.top - rows[i - 1]!.bottom).toBeGreaterThanOrEqual(3 - 0.01);
   });
 
-  it("gap_annotation, dot_radius 10: the floor (34px) is above the natural pitch, so the chart is left as it was", () => {
-    const spec = { ...DUMBBELL, dot_radius: 10, gap_annotation: true } as ChartSpec;
-    const fitted = buildExportSvg(spec, dumbbellRows(40), { frame });
-    expect(ser(fitted)).toBe(ser(buildExportSvg(spec, dumbbellRows(40), { frame: { ...frame, fitRows: false } })));
-    // No gap label crosses the connector of the row above it.
-    const chart = chartOf(fitted);
-    const conns = [...chart.querySelectorAll("g.tbl-dumbbell-connector line")]
-      .map((l) => translateY(l, chart) + Number(l.getAttribute("y1"))).sort((x, y) => x - y);
-    const labels = [...chart.querySelectorAll("g.tbl-dumbbell-gap text")].map((t) => textBox(t, chart)).sort((x, y) => x.top - y.top);
-    expect(labels).toHaveLength(40);
-    labels.forEach((l, i) => {
-      if (i > 0) expect(l.top).toBeGreaterThan(conns[i - 1]! + 0.75);
-      expect(l.bottom).toBeLessThan(conns[i]! - 0.75);
-    });
+  it("gap_annotation, dot_radius 10: a label adds nothing to the row pitch, and meets no neighbouring row", () => {
+    const spec = { ...DUMBBELL, dot_radius: 10 } as ChartSpec;
+    const labelled = { ...spec, gap_annotation: true } as ChartSpec;
+    const plain = buildExportSvg(spec, dumbbellRows(40), { frame });
+    const fitted = buildExportSvg(labelled, dumbbellRows(40), { frame });
+    expect(heightOf(fitted)).toBe(heightOf(plain));
+    expectNoOverlap(dumbbellRows_(chartOf(fitted)), "dumbbell rows with gap labels");
   });
 
   it.each([3, 5])("gap_annotation, dot_radius %i: no gap label meets the row above's connector or dots", (r) => {
@@ -436,11 +429,9 @@ describe("fitRows floor covers each row's own marks", () => {
     expectNoOverlap(rows, "dumbbell rows with gap labels");
   });
 
-  it("gap_annotation, dot_radius 3: compresses, but only to the label's floor (20px)", () => {
+  it("gap_annotation, dot_radius 3: compresses to the 16px label floor, as without it", () => {
     const spec = { ...DUMBBELL, dot_radius: 3, gap_annotation: true } as ChartSpec;
-    const rows = dumbbellRows_(chartOf(buildExportSvg(spec, dumbbellRows(40), { frame })));
-    // Label em box 3 + 5 + 0.48 x 10.5 above the stem, the dot 3.5 below, 3px clear: ceil(19.54).
-    expect(dumbbellPitch(rows)).toBe(20);
+    expect(dumbbellPitch(dumbbellRows_(chartOf(buildExportSvg(spec, dumbbellRows(40), { frame }))))).toBe(16);
   });
 
   it("a diverging stack's net dots (r 8, 2px outline) stop the pitch at 21px and never meet", () => {
