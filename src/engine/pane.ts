@@ -64,7 +64,7 @@ import { horizontalRows } from "./horizontal-rows";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
 import { lonePoints } from "./marks/line";
 import { endLabelsMarginRight } from "./marks/line";
-import { netDotsDrawn } from "./marks/stacked";
+import { netDotsDrawn, NET_DOT_R, NET_DOT_PANE_R, NET_DOT_STROKE_W } from "./marks/stacked";
 import { emptyPickerMessage } from "../spec/controls";
 import { renderEmptyPane } from "./empty-pane";
 import { valueAxisFormat } from "./number-words";
@@ -1325,11 +1325,16 @@ function assemblePaneResult(
   // bars draw no callouts and a waterfall keeps its own placement. A callout with its own `dx`,
   // `dy` or `position` is placed as written and takes no part. A `{value}` token is measured as written.
   //
+  // A HISTOGRAM takes it too, its bins the bars: the callout stays centred on its own x, which may
+  // fall anywhere in a bin, and clears every bin its lines span.
+  //
   // A HORIZONTAL bar or stacked chart takes the same layout turned on its side: its frame is handed
   // over with "up" pointing at the larger values (the px of a value is minus its svg x) and "across"
   // running down the rows, so a callout sits beyond its bar's end, level with its row, and dodges
   // sideways past a longer bar or another callout its lines reach. One moved out that way gets a
-  // leader back to its bar (barCalloutLeaders). The rows come from the mark layer, built here once
+  // leader back to its bar (barCalloutLeaders). A callout there starts at its own row's bar end,
+  // whatever its `y`: one `y` serves every row a repeated category names. Horizontal panes do not
+  // grow their shared axis; a callout that does not fit is held inside its pane. The rows come from the mark layer, built here once
   // for its margins and band alone.
   // Each category's bar as drawn: [min(0, v), max(0, v)], or a stack's [negative sum, positive sum]
   // ([0, 100] on a normalized stack).
@@ -1355,9 +1360,8 @@ function assemblePaneResult(
   const barSpotFor = new Map<number, BarCalloutSpot & { wrapPx: number }>();
   const onItsSide = valueAxisIsX(spec);
   if (
-    (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) &&
+    (((chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) && spec.xAxisType === "categorical") || chartType === "histogram") &&
     resolvedPoints.length > 0 &&
-    spec.xAxisType === "categorical" &&
     opts.width != null &&
     height != null &&
     yDomain[1] !== yDomain[0]
@@ -1409,17 +1413,32 @@ function assemblePaneResult(
       const x0 = band ? band.apply(cat) : NaN;
       return Number.isFinite(x0) ? [x0, x0 + bw] : null;
     };
+    // A histogram: its bins as drawn, one per series and bin, on the continuous x the plot spans.
+    const binSpan = chartType === "histogram" ? numericAxisDomain(xOpts.xPlotOpts?.domain) : undefined;
+    const binPx = (x: number): number => mLeft + ((x - binSpan![0]) / (binSpan![1] - binSpan![0])) * (opts.width! - mRight - mLeft);
+    const bins = !binSpan
+      ? []
+      : dataInScope.flatMap((r) =>
+          r._x0 != null && r._x1 != null && Number.isFinite(r._y as number)
+            ? [{ from: +r._x0, to: +r._x1, x0: binPx(+r._x0), x1: binPx(+r._x1), lo: Math.min(0, r._y as number), hi: Math.max(0, r._y as number) }]
+            : [],
+        );
     const entries = resolvedPoints.flatMap((p, i) => {
       if (p.dx != null || p.dy != null || p.position != null || p.x == null || !Number.isFinite(p.y as number)) return [];
       const cat = p._row ?? xOpts.markerToX({ x: p.x });
+      if (binSpan && cat != null && typeof cat !== "string") {
+        const x = binPx(+cat);
+        return Number.isFinite(x) ? [{ i, cat: "", at: [x, x] as [number, number] }] : [];
+      }
       const at = typeof cat === "string" ? acrossOf(cat) : null;
       return at ? [{ i, cat: cat as string, at }] : [];
     });
     if (entries.length) {
-      const step = band?.step ?? bw / (1 - VBAND_PADDING_INNER);
+      // A histogram's step is its widest bin.
+      const step = binSpan ? Math.max(0, ...bins.map((b) => b.x1 - b.x0)) : (band?.step ?? bw / (1 - VBAND_PADDING_INNER));
       const autoWrap = Math.max(BAR_CALLOUT_MIN_WRAP, onItsSide ? (opts.width - mRight - mLeft) * HBAR_CALLOUT_WRAP_SHARE : BAR_CALLOUT_WRAP_PITCHES * step);
       const ext = barExtents();
-      const bars: BarSlot[] = [];
+      const bars: BarSlot[] = bins.map(({ x0, x1, lo, hi }) => ({ x0, x1, lo, hi }));
       const ownEnd = new Map<string, BarSlot>();
       for (const [c, [lo, hi]] of ext) {
         const at = acrossOf(c);
@@ -1458,16 +1477,23 @@ function assemblePaneResult(
       // the value-axis ticks when it has no `value_format`, so it is measured again when they change.
       const groupY = annotationValueGrouping(spec, "y");
       const affixes = resolveValueAffixes(spec);
+      // Where a horizontal callout starts: its own bar's end. A stack with parts either side of zero has
+      // two, and the sign of the callout's `y` picks one.
+      const startOf = (cat: string, y: number): number => {
+        const own = ext.get(cat);
+        if (!own) return y;
+        return own[0] === 0 || (own[1] !== 0 && y >= 0) ? own[1] : own[0];
+      };
       const sizeCallouts = (ticks: number[]): BarCalloutIn[] => {
         const tickFmt = withTickLabelHook(makeTickFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec)), opts.hooks, { axis: "y", ticks, affixes });
-        return entries.map(({ i, at }) => {
+        return entries.map(({ i, at, cat }) => {
           const p = pointsForPlot[i]!;
           const value = p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, groupY) : undefined;
           const { w, h } = barCalloutBlock(substituteRowTokens(p.label, { ...p.rowTokens, value }), p.maxWidth ?? autoWrap, fs);
           const cx = (at[0] + at[1]) / 2;
           // On its side: the lines (halo included) run across the rows, the text along the value axis.
           return onItsSide
-            ? { cx, y: p.y as number, w: h + 2 * CALLOUT_HALO_RIM, h: w - 2 * CALLOUT_HALO_RIM }
+            ? { cx, y: startOf(cat, p.y as number), w: h + 2 * CALLOUT_HALO_RIM, h: w - 2 * CALLOUT_HALO_RIM }
             : { cx, y: p.y as number, w, h };
         });
       };
@@ -1477,7 +1503,8 @@ function assemblePaneResult(
           : { left: mLeft, right: opts.width! - mRight, top: TBL_MARGIN_TOP, bottom: height - xOpts.marginBottom, domain };
       // The axis grows only at an end the engine chose, and to at most twice the span it had: past
       // that the bars would flatten. Callouts that still do not fit are clamped inside the frame.
-      const can = { raise: policy.max == null && opts.yDomain == null, lower: policy.min == null && opts.yDomain == null };
+      const free = opts.yDomain == null && !(onItsSide && opts.pane);
+      const can = { raise: policy.max == null && free, lower: policy.min == null && free };
       const [lo0, hi0] = yDomain;
       const span0 = hi0 - lo0;
       const step0 = d3.tickStep(lo0, hi0, tickCount);
@@ -1707,6 +1734,13 @@ function assemblePaneResult(
     const marks: CalloutMarks = { lines: [], markers: [], bars: [], avoidMarkers: chartType === "dumbbell" };
     if (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) {
       for (const [x, [lo, hi]] of barExtents()) marks.bars.push({ x, lo, hi });
+    }
+    // A stack's net dots are markers a leader stops short of.
+    if (chartType === "stacked" && netDotsDrawn(spec, dataInScope, opts.chartSeriesCount ?? seriesNames.length)) {
+      const nets = new Map<string, number>();
+      for (const r of dataInScope) if (r._xc != null && Number.isFinite(r._y as number)) nets.set(r._xc, (nets.get(r._xc) ?? 0) + (r._y as number));
+      const r = (opts.pane ? NET_DOT_PANE_R : NET_DOT_R) + NET_DOT_STROKE_W / 2;
+      for (const [x, y] of nets) marks.markers.push({ x, y, reach: { up: r, down: r, left: r, right: r, round: true } });
     }
     if (chartType === "line") {
       for (const s of seriesNames) {

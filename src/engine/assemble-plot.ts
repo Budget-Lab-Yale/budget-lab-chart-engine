@@ -1377,7 +1377,10 @@ export function assemblePlot({
         : [home];
       items.push({ ...base, pinned: !moves, spots: free.length ? free : [home] });
       itemOf.push(i);
-      leaderEnd.set(i, base.clear);
+      // A marker at the point: the leader stops clear of it. None: it runs to the point itself (the
+      // placement above still tests it only as far as `clear`, so leaders to one point do not count as
+      // crossing there).
+      leaderEnd.set(i, marker ? base.clear : 0);
     });
     placeCallouts(items, {
       lines: linesPx,
@@ -1411,7 +1414,7 @@ export function assemblePlot({
     // A bar chart's callout, laid out by pane.ts (O31/D3): drawn at its anchor value, its near edge
     // `off` px from it (on a vertical chart the last line's descender, growing up, or the first line's
     // cap height, growing down).
-    const bar = p.barSpot && typeof px === "string" ? p.barSpot : undefined;
+    const bar = p.barSpot;
     const spot = placedAt.get(pi);
     const pos = positioned.get(pi);
     let dx: number;

@@ -606,9 +606,9 @@ describe("annotations.points — connector leader defaults", () => {
     expect(DOT_GROUPS(svg as SVGSVGElement)).toBe(0);
     const [s, ...rest] = leaders(svg);
     expect(rest).toEqual([]);
-    // 30px, less half a row and 2px at the label, and 6.6px at the point.
-    expect(Math.hypot(s!.x1 - s!.x0, s!.y1 - s!.y0)).toBeCloseTo(30 - (LABEL_ROW_H / 2 + 2) - (MARK_POINT_R + 2), 6);
+    // 30px, less half a row and 2px at the label: a bar draws no marker, so it runs to the point.
+    expect(Math.hypot(s!.x1 - s!.x0, s!.y1 - s!.y0)).toBeCloseTo(30 - (LABEL_ROW_H / 2 + 2), 6);
     const top = Math.min(...barRects(svg).filter((b) => b.x0 < 300).map((b) => b.y0));
-    expect(Math.abs(top - s!.y1 - (MARK_POINT_R + 2))).toBeLessThan(1);
+    expect(Math.abs(top - s!.y1)).toBeLessThan(1);
   });
 });
