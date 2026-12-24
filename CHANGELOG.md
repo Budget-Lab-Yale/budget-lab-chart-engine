@@ -6,6 +6,59 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+### Fixed
+Defects found by the LaTeX print port. All are on by default; none adds a spec key.
+- **A callout keeps clear of the mark it points at.** A point callout's own marker, a dumbbell's dots,
+  stems and gap labels, and on a line chart the series' lines are obstacles to its label. A label
+  that has to stand off its point gets a leader when `connector` is `true`, or when `connector` is
+  omitted and the point is on a marker or a line; `connector: false` still draws none. A leader runs
+  to the point itself when no marker is drawn there, and stops clear of a marker otherwise. Labels
+  and leaders are placed together, so a leader does not run through another label where an
+  arrangement without that exists.
+- **Callouts on horizontal bar and stacked charts are drawn.** They were accepted and not drawn. A
+  block starts 6 px past its own bar's end, clears longer bars and other blocks its lines reach, and
+  gets a level leader when it stands off. A single chart's value axis grows to fit; horizontal panes
+  keep their shared axis and hold the label inside the pane.
+- **Callouts on a histogram treat bins as bars:** the block sits 6 px clear above the bins its lines
+  span, and the value axis grows to fit.
+- **Two `position` callouts on one point no longer overprint.** The first keeps its side; the later
+  one moves to the nearest clear spot, with a leader when it stands off.
+- **Overlay labels stay inside the plot and apart.** A label that would be cut at the frame, or that
+  meets another overlay label or a dot, slides along its own line to the first clear place. A label
+  with `labelDx` or `labelDy` set (even to 0) never moves.
+- **A lone point in a `column` overlay draws a visible dot** (radius 3.6 px, 3.3 px in small
+  multiples, or 1.5 times the stroke width if larger), where it was a speck.
+- **An all-zero value axis paints nothing.** A waterfall or histogram whose values are all zero drew
+  full-height rectangles; the collapsed axis now opens to 0 to 1 (area charts too).
+- **The automatic histogram bin count is the same in every browser.** The Freedman-Diaconis width
+  used `Math.pow`, whose last bit differs between JavaScript engines; it is now computed with
+  correctly rounded arithmetic only. Against V8 the factor differs at 34 of the sample sizes 1 to
+  100,000, and a bin count can change only at those sizes.
+- **Dumbbell gap labels stay on their row and clear of the dots:** between the ends when it fits,
+  else beside the row's outer dot, else above the row. A fitted chart reserves room above a row only
+  when a label has to go there.
+- **A histogram on a date axis labels every bin edge** when it has at most 12 bins, every edge is
+  the first of a month, and each label has 8 px to the next. Otherwise ticks are as before.
+
+### Upgrading
+- **Callout placement** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found
+  by reading the specs, then rendered by main and by this branch, live at 728 px and 430 px and as
+  the PNG export's SVG). Four published figures move:
+  - `charts/trackers/deficit-management-scorecard/scorecard-scatter`: the callout "2025a" was lifted
+    above its dot with a leader; it now sits just below its dot with none. Nothing else moves.
+  - `charts/articles/2026/10/ecec-macro/funding-requirement-by-policy`,
+    `funding-requirement-universal` and `potential-gdp-financing-paths`: their pinned callouts'
+    leaders are 6.6 px longer and now reach the line, because no marker is drawn at the point. The
+    leader paths are the only difference.
+  - `etr-vintages` and `price-waterfall` are byte-identical.
+- **Everything else above** moves no published figure: all 98 `chart.yaml` files at 16ff2fc render
+  identically, live and in the PNG, for the value-axis, bin-count, gap-label and bin-edge changes
+  (no published spec is all zero, uses automatic bins, sets `gap_annotation`, or bins a date axis),
+  and the three published specs with overlays or a timeline are identical at every live width.
+- **Two goldens were re-recorded**, each moving only because of a fix named above:
+  `dumbbell-horizontal` (the gap label "Δ2.3%" moved from above its stem to the right of the row's
+  last dot) and `histogram-temporal-month` (gains the edge labels Feb, Mar and May).
+
 ## [1.23.0] - 2026-12-15
 
 ### Added
