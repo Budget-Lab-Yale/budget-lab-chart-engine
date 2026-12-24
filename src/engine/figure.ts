@@ -40,7 +40,7 @@ import {
   HPANE_GAP,
   type PaneRowOrder,
 } from "./horizontal-panes";
-import { dumbbellRowExtent } from "./marks/dumbbell";
+import { dumbbellRowExtent } from "./marks/dumbbell-gap";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
 import { rowBandGeometry, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import { horizontalLeftGutter, labelLineCount, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT } from "./axes";
@@ -172,12 +172,12 @@ export const FIT_MIN_PX_PER_BAR = Math.ceil(TBL_VALUE_LABEL.fontSize / (1 - HBAN
 export const FIT_ROW_CLEAR_PX = FIT_LABEL_LINE_PX - FACETED_CAT_LABEL_PX;
 
 /** The pitch (px) a row-sized chart's per-row MARKS need beyond its bars and labels, or 0: a horizontal
- *  dumbbell's dots and connector (dumbbellRowExtent), and a stack's net dot when it draws
+ *  dumbbell's dots, connector and lifted gap labels (dumbbellRowExtent), and a stack's net dot when it draws
  *  one (pane.ts singleChartDrawsNetDots: the renderer's own row prep, series scope and predicate). Each row's marks are centred on the row, so a row needs its own reach above
  *  the centre plus the reach below the centre of the row before it, plus FIT_ROW_CLEAR_PX. */
-function rowMarksPx(spec: ChartSpec, rows: TidyRow[]): number {
+function rowMarksPx(spec: ChartSpec, rows: TidyRow[], gapLabelsLifted = false): number {
   if (isHorizontalDumbbellSpec(spec)) {
-    const { above, below } = dumbbellRowExtent(spec);
+    const { above, below } = dumbbellRowExtent(spec, gapLabelsLifted);
     return Math.ceil(above + below + FIT_ROW_CLEAR_PX);
   }
   if (singleChartDrawsNetDots(spec, rows)) return Math.ceil(NET_DOT_ROW_PX + FIT_ROW_CLEAR_PX);
@@ -230,8 +230,10 @@ export function growsWithRows(spec: ChartSpec): boolean {
  *
  *  `maxHeight` (a framed export's `fitRows`; the live mount never passes it) compresses the row
  *  pitch of a chart taller than it so the chart is exactly `maxHeight` tall, down to the floor of
- *  minRowSlotPx (fitRowsUnder). It never makes a chart taller; `min_plot_height` still can. */
-export function horizontalBarChartHeight(spec: ChartSpec, rows: TidyRow[], opts: { maxHeight?: number } = {}): number {
+ *  minRowSlotPx (fitRowsUnder). It never makes a chart taller; `min_plot_height` still can.
+ *  `gapLabelsLifted` (dumbbell.ts, read from a render at the drawn width) has that floor clear a
+ *  dumbbell's gap labels above their rows. */
+export function horizontalBarChartHeight(spec: ChartSpec, rows: TidyRow[], opts: { maxHeight?: number; gapLabelsLifted?: boolean } = {}): number {
   spec = normalizeSpec(spec);
   const cols = resolveColumns(spec, rows);
   rows = inSectionOrder(spec, cols, rows);
@@ -293,7 +295,7 @@ function rowSizedHeight(
   spec: ChartSpec,
   rowSets: TidyRow[][],
   shape: { categories: string[]; nSeries: number; nSections: number; indented: boolean },
-  opts: { maxHeight?: number },
+  opts: { maxHeight?: number; gapLabelsLifted?: boolean },
 ): number {
   const { categories, nSeries, nSections } = shape;
   const nCats = Math.max(1, categories.length);
@@ -322,7 +324,7 @@ function rowSizedHeight(
   // height less the band's margins, the ones its builder hands assemblePlot. It wins over `maxHeight`.
   const floored = (h: number): number => applyMinPlotHeight(h, band.margins, 0, spec.min_plot_height);
   if (opts.maxHeight === undefined) return floored(natural);
-  const marksPx = Math.max(0, ...rowSets.map((rows) => rowMarksPx(spec, rows)));
+  const marksPx = Math.max(0, ...rowSets.map((rows) => rowMarksPx(spec, rows, opts.gapLabelsLifted)));
   return floored(fitRowsUnder(natural, opts.maxHeight, nCats, minRowSlotPx(barsPerCat, maxLabelLines, marksPx), gapsPx, band));
 }
 

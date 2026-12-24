@@ -1,7 +1,9 @@
 // A dumbbell's gap label stays clear of the dots and attached to its own row or column
 // (src/engine/marks/dumbbell-gap.ts): the placement rule case by case, in pixels.
 import { describe, expect, it } from "vitest";
-import { placeColumnGapLabels, placeRowGapLabel } from "../src/engine/marks/dumbbell-gap";
+import { gapLabelBoxes, gapLabelChart, placeColumnGapLabels, placeRowGapLabel } from "../src/engine/marks/dumbbell-gap";
+import type { PreparedRow } from "../src/engine/marks/index";
+import type { ChartSpec } from "../src/spec/types";
 
 describe("a horizontal row's gap label", () => {
   // reach 5.5, width 30. On a stem: 30 + 2 x (1.5 halo + 6 stem) between the dots' edges, so 56px of gap.
@@ -72,4 +74,29 @@ describe("a vertical chart's gap labels", () => {
     expect(at[0]).toEqual({ x: 255, y: 100 });
     expect(at[1]).toEqual({ x: 285, y: 80 - 11.5 });
   });
+});
+
+describe("gapLabelBoxes: where each label is, for whatever must keep clear of it", () => {
+  const rows = [["G", "A", 10], ["G", "B", 11], ["H", "A", 2], ["H", "B", 18], ["I", "A", 4]].map(([_xc, series, _y]) => ({ _xc, series, _y })) as unknown as PreparedRow[];
+  const chart = (spec: object) =>
+    gapLabelChart(rows, { chartType: "dumbbell", ...spec } as unknown as ChartSpec, ["A", "B"], ["G", "H", "I"], (r) => r._xc as string);
+  const at = { value: (v: number) => 100 + 20 * v, centre: (c: string) => ({ G: 30, H: 60, I: 90 })[c]!, frame: { x0: 100, x1: 500, y0: 0, y1: 120 } };
+
+  it("horizontal: a box per labelled row, beside a narrow gap and on a wide one", () => {
+    const [g, h, ...rest] = gapLabelBoxes(chart({ gap_annotation: true })!, at);
+    expect(rest).toEqual([]); // "I" has one dot, so no label
+    expect(g).toMatchObject({ cat: "G", y: 30, h: 10.5, onRow: true });
+    expect(g!.x - g!.w / 2).toBeCloseTo(100 + 20 * 11 + 5.5 + 5, 6);
+    expect(h).toMatchObject({ cat: "H", x: 300, y: 60, onRow: true });
+  });
+  it("a label lifted above its row says so, and its box is there", () => {
+    const [g] = gapLabelBoxes(chart({ gap_annotation: true })!, { ...at, value: (v) => 100 + v, frame: { ...at.frame, x1: 122 } });
+    expect(g).toMatchObject({ y: 20, onRow: false });
+  });
+  it("vertical: the value axis is y", () => {
+    const boxes = gapLabelBoxes(chart({ gap_annotation: true, orientation: "vertical" })!, { value: (v) => 200 - 10 * v, centre: (c) => ({ G: 100, H: 200, I: 300 })[c]!, frame: { x0: 0, x1: 400, y0: 0, y1: 200 } });
+    expect(boxes.map((b) => [b.cat, b.y])).toEqual([["G", 95], ["H", 100]]);
+    expect(boxes[0]!.x - boxes[0]!.w / 2).toBeCloseTo(100 + 5.5 + 5, 6);
+  });
+  it("null without gap_annotation", () => expect(chart({})).toBeNull());
 });

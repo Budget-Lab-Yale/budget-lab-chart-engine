@@ -1,11 +1,37 @@
-// Where a dumbbell's gap label goes. Pure pixel geometry: no DOM, no Plot. dumbbell.ts calls it from
-// the label mark's `render`, which has the real scales, so the live chart and the PNG export (which
-// re-renders the spec) place alike.
+// A dumbbell's gap labels: what each says and where it goes. No DOM, no Plot. dumbbell.ts draws them at
+// `gapLabelBoxes` from the label mark's `render`, which has the real scales, so the live chart and the
+// PNG export (which re-renders the spec) place alike. Anything that has to keep clear of a label asks
+// the same two functions, `gapLabelChart` then `gapLabelBoxes`.
 //
 // A label used to hang over its stem's midpoint whatever was there: rows are 22px apart, so it read as
 // belonging to either row, and a gap narrower than its label put it over the dots. Now a horizontal
 // row's label stays on the row's own line, and a vertical column's label moves off whatever its
 // default spot would cover.
+
+import { groupThousands } from "../scales";
+import { TBL } from "../theme";
+import { measuredLabelWidth } from "../axes";
+import { isHorizontalDumbbell } from "../../spec/dumbbell-orientation";
+import type { ChartSpec, ValueFormat } from "../../spec/types";
+import type { PreparedRow } from "./index";
+
+const DEFAULT_DOT_R = 5;
+/** The radius a dumbbell draws its dots at. */
+export const dumbbellDotRadius = (spec: ChartSpec): number => spec.dot_radius ?? DEFAULT_DOT_R;
+/** A dot's outline: a hollow end's ring is drawn heavier than a filled dot's edge. */
+export const HOLLOW_STROKE_W = 1.5;
+export const FILLED_STROKE_W = 1;
+const DEFAULT_CONNECTOR_W = 1.5;
+export const connectorWidth = (spec: ChartSpec): number => spec.connector?.width ?? DEFAULT_CONNECTOR_W;
+export const GAP_LABEL_PX = TBL.size.annotation - 0.5;
+/** Semibold allowance on `measuredLabelWidth` (Figtree's 500 advances): the labels draw at 600. */
+const GAP_LABEL_WIDTH_FACTOR = 1.03;
+
+/** A dot's painted radius: half the widest outline any series draws past `dot_radius`. */
+export function dotReach(spec: ChartSpec): number {
+  const anyHollow = Object.values(spec.series_marker ?? {}).includes("hollow");
+  return dumbbellDotRadius(spec) + (anyHollow ? HOLLOW_STROKE_W : FILLED_STROKE_W) / 2;
+}
 
 /** Clear px between a dot's painted edge and the glyphs of a label beside it. */
 export const GAP_LABEL_LIFT = 5;
@@ -62,7 +88,7 @@ export function placeRowGapLabel(r: RowGapInput): { centre: number; onRow: boole
   return { centre: Math.max(frame[0] + half, Math.min(mid, frame[1] - half)), onRow: false };
 }
 
-interface Box { x0: number; x1: number; y0: number; y1: number }
+export interface Box { x0: number; x1: number; y0: number; y1: number }
 
 export interface ColumnGapInput {
   /** The column's centre across the band, px. */
@@ -117,4 +143,113 @@ export function placeColumnGapLabels(labels: ColumnGapInput[], f: ColumnGapFrame
     taken.push(boxAt(spot));
     return spot;
   });
+}
+
+/** One gap label: its category, the pair's values, and its text. */
+export interface GapLabel { cat: string; a: number; b: number; mid: number; text: string }
+
+/** What placing a chart's gap labels needs, in data values. */
+export interface GapLabelChart {
+  horizontal: boolean;
+  /** The labels drawn, in category order: one per category whose pair both exist and differ. */
+  labels: GapLabel[];
+  /** Every category's dots. */
+  columns: Array<{ cat: string; values: number[] }>;
+  dotRadius: number;
+  reach: number;
+  stemHalf: number;
+}
+
+/** `{value}`-style number formatter for gap labels (pure: no locale, so goldens stay byte-stable).
+ *  `group` (`thousands_separator`) commas the integer digits. */
+function fmtValue(v: number, f: ValueFormat | undefined, group: boolean): string {
+  const decimals = f?.decimals ?? 1;
+  const s = v.toFixed(decimals);
+  return `${f?.prefix ?? ""}${group ? groupThousands(s) : s}${f?.suffix ?? ""}`;
+}
+
+/** The gap labels a dumbbell draws over its prepared rows, or null when it draws none.
+ *  `categories` in drawn order; `catOf` a row's category. */
+export function gapLabelChart(
+  data: PreparedRow[],
+  spec: ChartSpec,
+  seriesNames: string[],
+  categories: string[],
+  catOf: (row: PreparedRow) => string | undefined,
+): GapLabelChart | null {
+  const gap = spec.gap_annotation;
+  if (!gap) return null;
+  const seriesA = gap === true ? seriesNames[0] : gap.series_a;
+  const seriesB = gap === true ? seriesNames[1] : gap.series_b;
+  if (!seriesA || !seriesB) return null;
+  const format = (gap === true ? undefined : gap.format) ?? spec.value_format;
+  const valueAt = (cat: string, s: string): number | undefined => {
+    const row = data.find((d) => catOf(d) === cat && d.series === s);
+    return Number.isFinite(row?._y as number) ? (row!._y as number) : undefined;
+  };
+  // The label annotates the GAP, not a point value competing with the value axis, so it is
+  // prefixed with a Δ: a small delta (e.g. "Δ1.7pp") must not be mistaken for a rate.
+  const labels = categories
+    .map((cat) => {
+      const a = valueAt(cat, seriesA);
+      const b = valueAt(cat, seriesB);
+      if (a == null || b == null || a === b) return null;
+      return { cat, a, b, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), format, spec.thousands_separator === true)}` };
+    })
+    .filter((g): g is GapLabel => g != null);
+  if (!labels.length) return null;
+  return {
+    horizontal: isHorizontalDumbbell(spec),
+    labels,
+    columns: categories.map((cat) => ({
+      cat,
+      values: data.filter((d) => catOf(d) === cat && Number.isFinite(d._y as number)).map((d) => d._y as number),
+    })),
+    dotRadius: dumbbellDotRadius(spec),
+    reach: dotReach(spec),
+    stemHalf: connectorWidth(spec) / 2,
+  };
+}
+
+/** A placed gap label, px: its centre (`x`, `y`), its glyph width `w` and one-em height `h` (the halo's
+ *  1.5px rim is outside both). `onRow` is false only for a horizontal label lifted above its row. */
+export interface GapLabelBox { cat: string; x: number; y: number; w: number; h: number; onRow: boolean }
+
+/** Every label's box, in `chart.labels` order. `value` maps a value to px along the value axis,
+ *  `centre` a category to px at the centre of its band, and `frame` is the plot area. All in one
+ *  coordinate space, which the boxes come back in. */
+export function gapLabelBoxes(
+  chart: GapLabelChart,
+  at: { value: (v: number) => number; centre: (cat: string) => number; frame: Box },
+): GapLabelBox[] {
+  const { labels, columns, reach } = chart;
+  const h = GAP_LABEL_PX;
+  const width = labels.map((l) => measuredLabelWidth(l.text, GAP_LABEL_PX) * GAP_LABEL_WIDTH_FACTOR);
+  const dotsOf = new Map(columns.map((c) => [c.cat, c.values.map(at.value)]));
+  if (chart.horizontal) {
+    return labels.map((l, i) => {
+      const w = width[i]!;
+      const { centre, onRow } = placeRowGapLabel({
+        a: at.value(l.a), b: at.value(l.b), dots: dotsOf.get(l.cat)!, reach, width: w, frame: [at.frame.x0, at.frame.x1],
+      });
+      return { cat: l.cat, x: centre, y: at.centre(l.cat) - (onRow ? 0 : chart.dotRadius + GAP_LABEL_LIFT), w, h, onRow };
+    });
+  }
+  return placeColumnGapLabels(
+    labels.map((l, i) => ({ x: at.centre(l.cat), dots: dotsOf.get(l.cat)!, mid: (at.value(l.a) + at.value(l.b)) / 2, width: width[i]! })),
+    { reach, em: h, stemHalf: chart.stemHalf, columns: columns.map((c) => ({ x: at.centre(c.cat), dots: dotsOf.get(c.cat)! })), frame: at.frame },
+  ).map((p, i) => ({ cat: labels[i]!.cat, ...p, w: width[i]!, h, onRow: true }));
+}
+
+/** How far a HORIZONTAL dumbbell row's own marks reach above and below the row's centre line (px): the
+ *  dots (`dotReach`), the connector (half its width), and with `lifted` a gap label above its row
+ *  (placeRowGapLabel's last resort), as well as one on the next row's line. The height model (figure.ts)
+ *  floors a fitted row pitch on it, so neighbouring rows' marks cannot meet. Labels that all sit on
+ *  their rows need no room of their own: an em (10.5px) is inside the 16px a fitted row keeps for its
+ *  category label. */
+export function dumbbellRowExtent(spec: ChartSpec, lifted = false): { above: number; below: number } {
+  const half = Math.max(dotReach(spec), connectorWidth(spec) / 2);
+  if (!lifted) return { above: half, below: half };
+  const em = GAP_LABEL_PX / 2;
+  return { above: Math.max(half, dumbbellDotRadius(spec) + GAP_LABEL_LIFT + em), below: Math.max(half, em) };
 }

@@ -434,6 +434,45 @@ describe("fitRows floor covers each row's own marks", () => {
     expect(dumbbellPitch(dumbbellRows_(chartOf(buildExportSvg(spec, dumbbellRows(40), { frame }))))).toBe(16);
   });
 
+  // Alternate rows of narrow and wide gaps, on a plot no wider than the label needs: every label has to
+  // go above its row (dumbbell-gap.ts, the last resort), and the wide rows' dots flank it.
+  const LIFTED = { ...DUMBBELL, dot_radius: 5, gap_annotation: true, value_format: { suffix: " a very long gap label" } } as ChartSpec;
+  const liftedRows = (short = false) => Array.from({ length: 40 }, (_, i) => [
+    { cat: `Group ${i + 1}`, m: "Before", v: i % 2 ? "0" : "0.4" },
+    { cat: `Group ${i + 1}`, m: "After", v: i % 2 ? "1" : "0.6" },
+  ]).flat().filter((r) => !short || Number(r.cat.slice(6)) <= 3) as unknown as TidyRow[];
+  const narrow = { width: 320, height: 400, fitRows: true };
+  const dotCentres = (chart: Element) =>
+    [...new Set([...chart.querySelectorAll('g[aria-label="dot"] circle')].map((c) => translateY(c, chart) + Number(c.getAttribute("cy") ?? 0)))].sort((a, b) => a - b);
+
+  it.each([[5, false], [2, false], [5, true]] as const)("gap labels lifted above their rows (r %i, sections %s) clear the row above's dots and label", (r, sectioned) => {
+    const spec = { ...LIFTED, dot_radius: r, ...(sectioned ? { columns: { ...LIFTED.columns, section: "sec" } } : {}) } as ChartSpec;
+    const rows = liftedRows().map((d, i) => ({ ...d, sec: i < 40 ? "One" : "Two" })) as unknown as TidyRow[];
+    const chart = chartOf(buildExportSvg(spec, rows, { frame: narrow }));
+    const labels = [...chart.querySelectorAll("g.tbl-dumbbell-gap text")].map((l) => textBox(l, chart)).sort((a, b) => a.top - b.top);
+    const centres = dotCentres(chart);
+    expect(labels).toHaveLength(40);
+    expect(centres).toHaveLength(40);
+    expect((labels[1]!.top + labels[1]!.bottom) / 2).toBeLessThan(centres[1]! - 5); // lifted, or this tests nothing
+    for (let i = 1; i < 40; i++) expect(labels[i]!.top, `label ${i}`).toBeGreaterThanOrEqual(centres[i - 1]! + r + 0.5);
+    expectNoOverlap(labels, "lifted gap labels");
+  });
+
+  it("the room is reserved only when a label is lifted: the same rows in a wide frame fit at 16px", () => {
+    const centres = dotCentres(chartOf(buildExportSvg(LIFTED, liftedRows(), { frame: { ...narrow, width: 1280 } })));
+    expect(+(centres[1]! - centres[0]!).toFixed(3)).toBe(16);
+  });
+
+  it("a hook still runs once per label when the layout probe draws the chart first", () => {
+    const count = (fitRows: boolean): number => {
+      let n = 0;
+      buildExportSvg(LIFTED, liftedRows(true), { frame: { ...narrow, fitRows }, hooks: { afterRender: () => { n++; } } });
+      return n;
+    };
+    expect(count(true)).toBe(count(false));
+    expect(count(true)).toBeGreaterThan(0);
+  });
+
   it("a diverging stack's net dots (r 8, 2px outline) stop the pitch at 21px and never meet", () => {
     const spec = { ...BARS, chartType: "stacked", columns: { x: "cat", value: "v", series: "s" } } as ChartSpec;
     const rows = Array.from({ length: 40 }, (_, i) => [

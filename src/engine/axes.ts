@@ -293,14 +293,20 @@ const MAX_EDGE_LABELLED_BINS = 12;
 
 /** A date-axis histogram's ticks when they are its bin edges, or null for the axis' own cadence.
  *  Every edge is a tick when all of these hold: at most MAX_EDGE_LABELLED_BINS bins; the bins tile
- *  the drawn `span` with no hole; every edge is the first of a month (a tick's label names a month or
- *  a year and no day, so any other edge would read as a date it is not); and every label clears the
+ *  the drawn `span` with no hole and no overlap (one series' bins may not cut across another's);
+ *  every edge is the first of a month (a tick's label names a month or a year and no day, so any
+ *  other edge would read as a date it is not); and every label clears the
  *  next at `dataWidth`, by the measure the cadence is thinned by. All the edges or none: a partly
  *  labelled set would read as wider bins. */
 export function binEdgeTicks(bins: Array<{ _x0?: number; _x1?: number }>, span: [number, number], dataWidth: number | undefined): Date[] | null {
-  // Series and stacked rows repeat a bin, so bins are counted by their left edge.
+  // Series and stacked rows repeat a bin, so bins are counted by their left edge. Pre-binned series may
+  // give one start different ends: there is then no one set of bins to label.
   const right = new Map<number, number>();
-  for (const { _x0, _x1 } of bins) if (_x0 != null && _x1 != null) right.set(_x0, _x1);
+  for (const { _x0, _x1 } of bins) {
+    if (_x0 == null || _x1 == null) continue;
+    if ((right.get(_x0) ?? _x1) !== _x1) return null;
+    right.set(_x0, _x1);
+  }
   if (!right.size || right.size > MAX_EDGE_LABELLED_BINS) return null;
   const starts = [...right.keys()].sort((a, b) => a - b);
   const edges = [...starts, span[1]];

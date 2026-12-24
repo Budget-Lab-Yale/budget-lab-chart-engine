@@ -1176,8 +1176,9 @@ zero (e.g. a near-constant column). The count is computed the same way in every 
 **Bin-edge ticks on a date axis.** A temporal histogram of at most 12 bins puts an x tick on every
 bin edge when every edge is the first of a month (`binWidth: month`, `quarter` or `year`) and all the
 labels fit at the drawn width: four monthly bins from January read `Jan Feb Mar Apr May`. Otherwise,
-and with `week`, `day` or day-count bins, the axis picks its own ticks, as on any date axis. A
-numeric histogram's ticks are always the axis' own.
+and with `week`, `day` or day-count bins, the axis picks its own ticks, as on any date axis. So it does
+for pre-binned rows whose bins leave a hole, or where one series' bins cut across another's. A numeric
+histogram's ticks are always the axis' own.
 
 **Pre-binned input.** Map `columns.x0` + `columns.x1` to the columns holding each row's bin lower/
 upper edge; `columns.value` (default `"value"`) supplies the bar height directly, and the engine
