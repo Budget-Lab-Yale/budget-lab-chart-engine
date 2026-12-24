@@ -20,6 +20,7 @@ import {
   computeWaterfallYExtent,
   computeDumbbellValueExtent,
   computeDrawnValueExtent,
+  openCollapsedDomain,
   resolveHardDomain,
   fittedExtent,
   stackedExtent,
@@ -269,6 +270,10 @@ export interface PaneResult {
    *  have had without it, nice'd as `yDomain` is (reversed or [b, b]). Shared-mode probes read it:
    *  whenever another pane ascends on its own, the figure unions this in place of `yDomain`. */
   yDomainWithoutFallback?: [number, number];
+  /** Set only when this pane's own value axis had no span (every value zero) and was opened to be
+   *  drawn (scales.ts openCollapsedDomain): the [v, v] it had before. Shared-mode probes read it, so an
+   *  all-zero pane adds its value to the figure's axis and not the opened end. */
+  yDomainCollapsed?: [number, number];
   /** Set only under a pinned numeric x bound (`xAxisPolicy.min`/`max`) when nothing this pane fits
    *  its value axis to is left visible: every row past the bound, no line or area crossing it, and no
    *  marker, callout or overlay value. Its `yDomain` is then a fallback that says nothing about the
@@ -1190,6 +1195,11 @@ function assemblePaneResult(
     domain: opts.yDomain ?? hardDomain,
     tickCount,
   });
+  // An axis with no span is opened before anything is drawn on it, a shared one included: the union
+  // of all-zero panes is itself [0, 0].
+  const openedDomain = openCollapsedDomain(yDomain, chartType);
+  const yDomainCollapsed = openedDomain ? yDomain : undefined;
+  if (openedDomain) ({ domain: yDomain, ticks: yTicks } = computeYAxis(yForAxis, { domain: openedDomain, tickCount }));
 
   // Categorical x-axis: when horizontal labels would collide at this width, wrap multi-word
   // labels to two lines, or (if even wrapped labels overlap) rotate to 45°. Uses the DATA width
@@ -1636,6 +1646,7 @@ function assemblePaneResult(
     colors,
     valueAffixes,
     yDomain,
+    ...(yDomainCollapsed ? { yDomainCollapsed } : {}),
     ...(hardDomainWithoutFallback
       ? { yDomainWithoutFallback: niceDomain(hardDomainWithoutFallback, tickCount) }
       : {}),
