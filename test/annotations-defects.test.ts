@@ -473,7 +473,7 @@ describe("O31/D3: a bar callout belongs to its bar", () => {
 
   it("a line chart's callout keeps its default placement", () => {
     const lineRows = rowsOf(Array.from({ length: 6 }, (_, i) => ({ time: String(2010 + i), value: 10 + i })));
-    const spec = { chartType: "line", title: "t", xAxisType: "temporal", columns: { x: "time", value: "value" }, annotations: { points: [{ x: "2012", y: 12, label: "Here" }] } };
+    const spec = { chartType: "line", title: "t", xAxisType: "temporal", columns: { x: "time", value: "value" }, annotations: { points: [{ x: "2012", y: 14, label: "Here" }] } }; // off the line
     const t = textsMatching(render(spec, lineRows), /^Here$/)[0]!;
     expect(t.parentElement?.getAttribute("transform")).toMatch(/translate\(0\.5,-5\.5\)/);
   });

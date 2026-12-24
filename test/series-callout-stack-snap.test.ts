@@ -14,6 +14,7 @@ import { buildExportSvg } from "../src/embed/export-png";
 import { mountChart } from "../src/engine/render-live";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
+import { leaders } from "./helpers/callout-geometry";
 
 const OPTS = { width: 720, height: 400, document };
 
@@ -77,15 +78,15 @@ describe("A8: a series-snapped callout on a stacked bar", () => {
   });
 
   it("the callout's point is the drawn segment's outer edge", () => {
-    // A pixel check, so the agreement is with what Plot drew rather than with the snap's own sum. A
-    // pinned connector callout on a categorical axis marks its point with a small dot.
+    // A pixel check, so the agreement is with what Plot drew rather than with the snap's own sum: a
+    // pinned connector callout's leader stops 6.6px short of its point.
     const s = stacked({ barStack: { stackOrder: ["C", "A", "B"] }, annotations: { points: [{ x: "2026", series: "C", label: "here", connector: true, dy: 40 }] } });
     // 2026 only: the mixed-sign year would add net dots.
     const { svg } = renderChart(s, CAT_ROWS.filter((r) => r.time === "2026"), OPTS);
     const top =Number(svg.querySelector('g[aria-label="bar"] rect[data-series="C"]')!.getAttribute("y"));
-    const dots = [...svg.querySelectorAll('g[aria-label="dot"] circle')];
-    expect(dots.length).toBe(1);
-    expect(Number(dots[0]!.getAttribute("cy"))).toBeCloseTo(top, 0);
+    const [leader, ...rest] = leaders(svg);
+    expect(rest).toEqual([]);
+    expect(Math.abs(top - leader!.y1 - 6.6)).toBeLessThan(1);
   });
 
   it("the PNG export snaps the same way (it re-renders from the spec)", () => {

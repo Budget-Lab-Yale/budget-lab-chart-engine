@@ -507,28 +507,23 @@ describe("where point callouts are not drawn", () => {
   const cat = rowsOf([{ c: "A", v: 10, s: "x", f: "p" }, { c: "B", v: 20, s: "x", f: "p" }, { c: "A", v: 5, s: "y", f: "q" }, { c: "B", v: 8, s: "y", f: "q" }]);
   const one = rowsOf([{ c: "A", v: 10 }, { c: "B", v: 20 }]);
   const kinds = [{ position: "right" }, { dx: 10, dy: 5 }, {}];
-  const drawn = (spec: Record<string, unknown>, rows: TidyRow[], figure = false): number[] => {
-    if (figure) {
-      return renderFigure(spec as unknown as ChartSpec, rows, { document, width: 600, gridWidth: 600, height: 300 }).panes.map((p) => textsMatching(p.svg!, /^Callout$/).length);
-    }
-    return both(spec, rows).map(([chart]) => textsMatching(chart, /^Callout$/).length);
-  };
+  const drawn = (spec: Record<string, unknown>, rows: TidyRow[]): number[] =>
+    both(spec, rows).map(([chart]) => textsMatching(chart, /^Callout$/).length);
   const withCallout = (s: Record<string, unknown>, k: Record<string, unknown>) => ({ title: "t", xAxisType: "categorical", ...s, annotations: { points: [{ x: "B", y: 20, label: "Callout", ...k }] } });
 
-  it("a horizontal bar, stacked or dumbbell (horizontal panes included) and grouped bars in either orientation draw none, however placed", () => {
-    const none: Array<[string, Record<string, unknown>, TidyRow[], boolean?]> = [
-      ["horizontal bar", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v" } }, one],
-      ["horizontal stacked", { chartType: "stacked", orientation: "horizontal", columns: { x: "c", value: "v", series: "s" } }, cat],
-      ["dumbbell (horizontal by default)", { chartType: "dumbbell", columns: { category: "c", value: "v", series: "s" } }, cat],
-      ["horizontal panes", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v", facet: "f" } }, cat, true],
+  it("grouped bars in either orientation draw none, however placed; every other bar, stack and dumbbell draws them", () => {
+    const none: Array<[string, Record<string, unknown>, TidyRow[]]> = [
       ["grouped bars", { chartType: "bar", columns: { x: "c", value: "v", series: "s" } }, cat],
       ["horizontal grouped bars", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v", series: "s" } }, cat],
     ];
-    for (const [name, s, rows, fig] of none) {
-      for (const k of kinds) expect(drawn(withCallout(s, k), rows, fig), `${name} ${JSON.stringify(k)}`).toEqual([0, 0]);
+    for (const [name, s, rows] of none) {
+      for (const k of kinds) expect(drawn(withCallout(s, k), rows), `${name} ${JSON.stringify(k)}`).toEqual([0, 0]);
     }
-    // Control: the vertical forms draw it.
+    // Control.
     for (const [name, s, rows] of [
+      ["dumbbell (horizontal by default)", { chartType: "dumbbell", columns: { category: "c", value: "v", series: "s" } }, cat],
+      ["horizontal stacked", { chartType: "stacked", orientation: "horizontal", columns: { x: "c", value: "v", series: "s" } }, cat],
+      ["horizontal bar", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v" } }, one],
       ["bar", { chartType: "bar", columns: { x: "c", value: "v" } }, one],
       ["stacked", { chartType: "stacked", columns: { x: "c", value: "v", series: "s" } }, cat],
       ["vertical dumbbell", { chartType: "dumbbell", orientation: "vertical", columns: { category: "c", value: "v", series: "s" } }, cat],
