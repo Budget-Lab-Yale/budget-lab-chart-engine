@@ -205,7 +205,7 @@ export interface TimelineExportFrame {
  *  layout's block (verticalBlockWidth: each text column hugging its content, at most
  *  vTextColumnMax), rounded up and
  *  never below the live floor TL_GEOM.minLiveWidth — so the frame is 360-640px wide and hugs the
- *  timeline, which the layout centres in it. The legend always goes above the chart: a portrait
+ *  timeline, which the layout places in it. The legend always goes above the chart: a portrait
  *  frame is narrower than the card width at which the live card keeps a right-hand column.
  *
  *  Horizontal: the fixed `W` frame; the chart is `INNER_W`, minus the right-hand legend column when

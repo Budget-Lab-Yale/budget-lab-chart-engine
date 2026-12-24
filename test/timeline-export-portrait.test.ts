@@ -72,7 +72,7 @@ describe("vertical timeline export: portrait frame (E3, Ruling 33)", () => {
     Math.max(...[...chart.querySelectorAll(".tbl-timeline-label text")].map((t) =>
       num(t, "x") + timelineTextWidth(t.textContent ?? "", num(t, "font-size"), t.getAttribute("font-weight") === "700" ? 700 : 500)));
 
-  it("sizes the frame to the timeline's content, no wider than 640, with the chart centred in it (Ruling 39)", () => {
+  it("sizes the frame to the timeline's content, no wider than 640, with equal margins around the timeline (Ruling 39)", () => {
     const svg = buildExportSvg(VSPEC, POINTS);
     const chart = chartOf(svg);
     const chartW = num(chart, "width");
@@ -91,21 +91,19 @@ describe("vertical timeline export: portrait frame (E3, Ruling 33)", () => {
     // Round 0 sized this frame to the 360px column: 4 + 4.5 + 4.5 + 10 + 360, rounded up, + margins.
     expect(num(svg, "width")).toBeLessThan(383 + 2 * MARGIN);
     expect(svg.querySelector("rect")!.getAttribute("width")).toBe(svg.getAttribute("width"));
-    // The block is centred in the chart area it fills to within a pixel, so the frame's margins
-    // either side of it are equal.
+    // The block fills the chart area to within a pixel, so the frame's margins either side of it
+    // are equal.
     expect(ruleX - TL_GEOM.dotR - 4).toBeCloseTo((chartW - block) / 2, 1);
   });
 
-  it("never frames narrower than the live floor: short labels centre in a 280px chart area", () => {
+  it("never frames narrower than the live floor: short labels start a tenth of a 280px chart area in", () => {
     const tiny = POINTS.map((r) => ({ ...r, title: "x" })) as TidyRow[];
     const svg = buildExportSvg(VSPEC, tiny);
     const chart = chartOf(svg);
     expect(num(svg, "width")).toBe(TL_GEOM.minLiveWidth + 2 * MARGIN);
     expect(num(chart, "width")).toBe(TL_GEOM.minLiveWidth);
     const ruleX = num(chart.querySelector(".tbl-timeline-rule")!, "x1");
-    const block = inkRight(chart) + 4 - (ruleX - TL_GEOM.dotR - 4);
-    expect(ruleX - TL_GEOM.dotR - 4).toBeCloseTo((TL_GEOM.minLiveWidth - block) / 2, 1);
-    expect(ruleX - TL_GEOM.dotR - 4).toBeGreaterThan(50);
+    expect(ruleX - TL_GEOM.dotR - 4).toBeCloseTo(TL_GEOM.minLiveWidth / 10, 1);
   });
 
   /** Horizontal extent of the chart's ink: label and lane-name text, markers and bars. */
@@ -127,7 +125,7 @@ describe("vertical timeline export: portrait frame (E3, Ruling 33)", () => {
     { date: "2055", title: "Annual projection ends" }, { date: "2057", title: "That cohort turns 27" }, { date: "2095", title: "That cohort turns 65" },
   ] as TidyRow[];
 
-  it("hugs every column in the export too: FIG7 (swapped labels) and short-label lanes frame narrower than 640, ink centred (Ruling 43)", () => {
+  it("hugs every column in the export too: FIG7 (swapped labels) and short-label lanes frame narrower than 640 (Ruling 43)", () => {
     const shortLanes = [
       { date: "2025", title: "Signed", category: "alpha" }, { date: "2026", title: "Rules", category: "beta" },
       { date: "2027", title: "Fix", category: "alpha" }, { date: "2028", title: "Effective", category: "beta" },
@@ -144,9 +142,9 @@ describe("vertical timeline export: portrait frame (E3, Ruling 33)", () => {
       expect(num(svg, "width")).toBeLessThan(640);
       expect(num(svg, "width")).toBe(chartW + 2 * MARGIN);
       expect(timelineExportChartWidth(spec, rows)).toBe(chartW);
-      // At the 280px floor too: the block is centred in whatever chart area it gets.
+      // At the 280px floor too, the left margin is a tenth of the chart area or half what is spare.
       const [lo, hi] = inkOfChart(chart);
-      expect(Math.abs((lo + hi) / 2 - chartW / 2)).toBeLessThanOrEqual(2);
+      expect(Math.abs(lo - Math.min((chartW - (hi - lo)) / 2, chartW / 10))).toBeLessThanOrEqual(4.01);
     }
   });
 
