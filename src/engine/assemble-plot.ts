@@ -5,6 +5,7 @@
 // crosshair/overlay layers to read.
 import { Plot } from "./vendor";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
+import { gapLabelBoxes, type GapLabelChart } from "./marks/dumbbell-gap";
 import { tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, type PxBox } from "./axes";
 import {
   collapseFacetChrome,
@@ -26,6 +27,7 @@ import {
   onALine,
   leaderLabelInset,
   shiftIntoFrame,
+  CALLOUT_HALO_RIM,
   CALLOUT_ROW_H,
   DESCENDER_EM,
   type BarCalloutSpot,
@@ -266,6 +268,8 @@ export interface CalloutMarks {
   /** Each category's bar or whole stack, as the value range it covers. */
   bars: Array<{ x: string; lo: number; hi: number }>;
   avoidMarkers: boolean;
+  /** A dumbbell's gap labels, which callouts keep clear of as they do of one another. */
+  gapLabels?: GapLabelChart;
 }
 
 export interface AssembleOptions {
@@ -1316,6 +1320,19 @@ export function assemblePlot({
         ? [{ x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: row[0], y1: row[1] }]
         : [{ x0: a[0] - categoryBandPx / 2, x1: a[0] + categoryBandPx / 2, y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }];
     });
+    const gaps = calloutMarks?.gapLabels;
+    const texts: PxBox[] = [];
+    if (gaps) {
+      const anyCat = gaps.labels[0]!.cat;
+      const valueAt = (v: number): number => dataPx(anyCat, v)?.[horizontal ? 0 : 1] ?? NaN;
+      const centre = (cat: string): number => dataPx(cat, yDomain[0])?.[horizontal ? 1 : 0] ?? NaN;
+      // Halo included across, glyphs only up and down: a callout's own halo, on its side, is the room
+      // kept there, so one just above or below a dot is not refused for two halos touching.
+      const r = CALLOUT_HALO_RIM;
+      for (const b of gapLabelBoxes(gaps, { value: valueAt, centre, frame })) {
+        texts.push({ x0: b.x - b.w / 2 - r, x1: b.x + b.w / 2 + r, y0: b.y - b.h / 2, y1: b.y + b.h / 2 });
+      }
+    }
     const items: CalloutItem[] = [];
     const itemOf: number[] = [];
     pointsAnn.forEach((p, i) => {
@@ -1385,6 +1402,7 @@ export function assemblePlot({
     placeCallouts(items, {
       lines: linesPx,
       bars: barsPx,
+      texts,
       dots: calloutMarks?.avoidMarkers ? markersPx.map((m) => ({ x: m.x, y: m.y, r: widest(m.reach) })) : [],
     }).forEach((k, j) => placedAt.set(itemOf[j]!, items[j]!.spots[k]!));
   }

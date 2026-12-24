@@ -5,7 +5,7 @@ import { calloutSpots, leaderLabelInset, placeCallouts, CALLOUT_HALO_RIM, type C
 import { boxesMeet, segMeetsBox, type Box, type Seg } from "./helpers/callout-geometry";
 
 const FRAME = { x0: 0, x1: 600, y0: 0, y1: 300 };
-const NONE: CalloutObstacles = { lines: [], bars: [], dots: [] };
+const NONE: CalloutObstacles = { lines: [], bars: [], texts: [], dots: [] };
 const HOME: CalloutSpot = { dx: 0, dy: -12, anchor: "middle", leader: false, soft: 0 };
 const item = (x: number, y: number, o: Partial<CalloutItem> = {}, s: Partial<SpotOpts> = {}): CalloutItem => {
   const base = { x, y, w: 50, up: 4.3, down: 5.8, rows: 1, clear: 6.6, marked: false, pinned: false, ...o };
@@ -49,6 +49,18 @@ describe("placeCallouts", () => {
       expect(s, name).not.toEqual(HOME);
       expect(boxOf(c, s!), name).not.toEqual(atHome);
       for (const b of o.bars) expect(boxesMeet(boxOf(c, s!), b)).toBe(false);
+    }
+  });
+
+  it("other printed text counts as a label: nothing overlaps it and no leader runs through it", () => {
+    const c = item(100, 100);
+    // Everything near the point is taken, but for the right-hand way out.
+    const texts = [{ x0: 40, x1: 125, y0: 60, y1: 95 }, { x0: 40, x1: 125, y0: 105, y1: 140 }];
+    const [s] = place([c], { ...NONE, texts });
+    for (const b of texts) {
+      expect(boxesMeet(boxOf(c, s!), b)).toBe(false);
+      const shaft = shaftOf(c, s!);
+      if (shaft) expect(segMeetsBox(shaft, { x0: b.x0 + 25, x1: b.x1 - 25, y0: b.y0, y1: b.y1 })).toBe(false);
     }
   });
 

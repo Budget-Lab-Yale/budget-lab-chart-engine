@@ -182,6 +182,64 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
   });
 });
 
+describe("a callout keeps clear of a dumbbell's gap label", () => {
+  const gapped = (points: Point[], extra: Spec = {}): Spec => ({
+    chartType: "dumbbell", title: "t", xAxisType: "categorical", columns: { category: "c", value: "v", series: "s" },
+    gap_annotation: true, annotations: { points }, ...extra,
+  });
+  const gapBoxes = (chart: Element) => [...chart.querySelectorAll("text")].filter((t) => /^Δ/.test(t.textContent ?? "")).map(textBox);
+  const expectOff = (chart: Element, label: string, gaps: number, where: string): void => {
+    const g = gapBoxes(chart);
+    expect(g.length, where).toBe(gaps);
+    const b = labelBox(chart, label);
+    for (const o of g) {
+      expect(boxesMeet(b, o), `${where}: "${label}" on a gap label`).toBe(false);
+      for (const s of leaders(chart)) expect(segMeetsBox(s, o), `${where}: a leader through a gap label`).toBe(false);
+    }
+    for (const d of circles(chart)) expect(boxMeetsDisk(b, d), `${where}: "${label}" on a dot`).toBe(false);
+  };
+
+  it("horizontal: one category, its gap label beside the dot the callout names", () => {
+    const rows = rowsOf(["c", "s", "v"], ["G", "A", 10], ["G", "B", 11]);
+    const s = gapped([{ x: "G", y: 11, label: "Target" }], { yAxisPolicy: { min: 0, max: 20 } });
+    expectOff(live(s, rows, 720, 200), "Target", 1, "live");
+    expectOff(chartOf(buildExportSvg(s as unknown as ChartSpec, rows)), "Target", 1, "export");
+  });
+
+  it("horizontal: with room over the dot the label goes there, not across the row beside the other dot", () => {
+    const rows = rowsOf(["c", "s", "v"], ["G", "A", 10], ["G", "B", 11]);
+    const chart = live(gapped([{ x: "G", y: 11, label: "Target" }], { yAxisPolicy: { min: 0, max: 20 } }), rows, 720, 200);
+    const b = labelBox(chart, "Target");
+    const [, dotB] = circles(chart).sort((p, q) => p.x - q.x);
+    expect((b.x0 + b.x1) / 2).toBeCloseTo(dotB!.x, 0);
+    expect(b.y1).toBeLessThan(dotB!.y);
+    expect(leaders(chart)).toEqual([]);
+  });
+
+  it("horizontal, among other rows and in sections", () => {
+    const rows = rowsOf(["g", "c", "s", "v"], ["One", "P", "A", 2], ["One", "P", "B", 15], ["One", "Q", "A", 10], ["One", "Q", "B", 11], ["Two", "R", "A", 9], ["Two", "R", "B", 10]);
+    const points = [{ x: "Q", y: 11, label: "Near Q" }, { x: "R", y: 10, label: "Near R" }];
+    for (const columns of [{ category: "c", value: "v", series: "s" }, { category: "c", value: "v", series: "s", section: "g" }]) {
+      for (const [where, chart] of both(gapped(points, { columns, yAxisPolicy: { min: 0, max: 20 } }), rows)) {
+        for (const p of points) expectOff(chart, p.label, 3, `${where} ${"section" in columns ? "sectioned" : "plain"}`);
+      }
+    }
+  });
+
+  it("vertical: a callout whose default spot is under a gap label moves off it", () => {
+    // The gap labels stand right of each stem, level with its middle; the callout is centred just below there.
+    const rows = rowsOf(["c", "s", "v"], ["G", "A", 0], ["G", "B", 20], ["H", "A", 4], ["H", "B", 16]);
+    const s = gapped([{ x: "G", y: 9.6, label: "A wide target note" }], { orientation: "vertical" });
+    for (const [where, chart] of both(s, rows)) expectOff(chart, "A wide target note", 2, where);
+  });
+
+  it("a callout clear of every gap label stays where it was", () => {
+    const rows = rowsOf(["c", "s", "v"], ["G", "A", 2], ["G", "B", 15]);
+    const p = [{ x: "G", y: 15, label: "Far" }];
+    expect(labelBox(live(gapped(p), rows), "Far")).toEqual(labelBox(live(gapped(p, { gap_annotation: undefined }), rows), "Far"));
+  });
+});
+
 describe("a leader to a stack's net dot", () => {
   it("stops clear of the dot", () => {
     const rows = rowsOf(["c", "s", "v"], ["A", "x", 10], ["A", "y", -4], ["B", "x", 6], ["B", "y", -5]);
