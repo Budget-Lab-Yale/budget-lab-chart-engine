@@ -60,6 +60,7 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
+import { lonePoints } from "./marks/line";
 import { endLabelsMarginRight } from "./marks/line";
 import { netDotsDrawn } from "./marks/stacked";
 import { emptyPickerMessage } from "../spec/controls";
@@ -1565,23 +1566,38 @@ function assemblePaneResult(
       ...(xAxisDomain ? { xDomain: xAxisDomain } : {}),
     }).filter((o) => overlayDrawsInPane(o.facet, opts.paneFacetValue));
     overlayTooltips = overlayTooltipLines(spec.overlays, resolvedOverlays);
-    const om = buildOverlayMarks(resolvedOverlays, spec.overlays ?? [], {
+    const overlayFrame = {
       xField: adapter.xField as "_xn" | "_xd",
-    });
+      // The visible frame, so a label anchors on the part of the line that is on screen and a lone
+      // point past it draws no dot.
+      ...(xAxisDomain ? { xDomain: xAxisDomain } : {}),
+      yDomain,
+      ...(opts.pane ? { pane: true } : {}),
+    };
+    // The chart's own dots, which the overlay labels keep off: a scatter's markers, a line chart's
+    // `points`, or else the dots at its lone points (marks/line.ts).
+    const definedY = (r: PreparedRow): boolean => Number.isFinite(r._y);
+    const [dotRows, dotR]: [PreparedRow[], number] =
+      chartType === "scatter"
+        ? [layers.pointOrder ?? [], opts.pane ? MARK_POINT_PANE_R : MARK_POINT_R]
+        : chartType !== "line"
+          ? [[], 0]
+          : spec.points
+            ? [dataInScope.filter(definedY), opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R]
+            : [lonePoints(dataInScope, definedY), 1.5 * TBL.strokeWidth.solid];
+    const dots = dotRows.map((r) => ({
+      x: adapter.xField === "_xd" ? +(r._xd as Date) : (r._xn as number),
+      y: r._y as number,
+      r: dotR,
+    }));
+    const om = buildOverlayMarks(resolvedOverlays, spec.overlays ?? [], overlayFrame);
     layers.underlay.push(...om.underlay);
     layers.overlay.push(
       ...om.overlay,
       // Labels last within the overlay layer, so they paint over their own lines. They still sit
       // BELOW assemblePlot's annotation labels (pushed at its step 8) — correct precedence: an
       // `annotations` placement is the more deliberate one, and both are nudgeable.
-      ...buildOverlayLabelMarks(resolvedOverlays, {
-        xField: adapter.xField as "_xn" | "_xd",
-        // The visible frame, so a label anchors on the part of the line that is on screen.
-        ...(xAxisDomain ? { xDomain: xAxisDomain } : {}),
-        yDomain,
-        plotWidth,
-        plotHeight,
-      }),
+      ...buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots }, spec.overlays ?? []),
     );
     layers.tagging.push(...om.tagging);
   }

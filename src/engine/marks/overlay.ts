@@ -18,13 +18,17 @@ import { Plot } from "../vendor";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { annotationKey } from "../annotation-legend";
 import { LABEL_HALO } from "../assemble-plot";
-import { TBL } from "../theme";
+import { TBL, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
+import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
+import { placeOverlayLabels, type OverlayLabel, type OverlayLine, type PxPoint, type PxRect } from "../overlay-label-placement";
 import type { MarkLayers } from "./index";
 import type { ResolvedOverlay } from "../overlays";
 import type { Overlay } from "../../spec/types";
 
 export const OVERLAY_LINE_CLASS = "tbl-overlay-line";
 export const OVERLAY_BAND_CLASS = "tbl-overlay-band";
+/** The dot at a lone point of a `column` overlay. */
+export const OVERLAY_DOT_CLASS = "tbl-overlay-dot";
 
 /** Dash pattern, matching `annotations` reference lines rather than the data-line dash — an overlay
  *  is a statement about the data, not another series. */
@@ -32,17 +36,56 @@ const OVERLAY_DASH = "4 3";
 
 export interface OverlayMarkContext {
   xField: "_xn" | "_xd";
-  /** The frame the reader can actually see, used to keep an in-frame LABEL on the canvas. Omitted
-   *  ⇒ no filtering, which is the pre-1.13 behaviour (and what a caller with no resolved scales
-   *  gets). Only the label builder reads these; the LINE still draws over its full domain and is
-   *  clipped by the plot, as before. */
+  /** The frame the reader can actually see, used to keep an in-frame LABEL and a lone point's dot on
+   *  the canvas. Omitted ⇒ no filtering, which is the pre-1.13 behaviour (and what a caller with no
+   *  resolved scales gets). The LINE still draws over its full domain and is clipped by the plot. */
   xDomain?: [number, number];
   yDomain?: [number, number];
   /** Inner plot size in px. With the domains, this gives the line's SCREEN slope, which decides
    *  whether a label clears it by moving vertically or horizontally. Omitted ⇒ vertical, as before. */
   plotWidth?: number;
   plotHeight?: number;
+  /** Small-multiples pane: a lone point's dot takes the pane marker size. */
+  pane?: boolean;
+  /** The dots the chart draws for its own data, in data units (x numeric, epoch ms on a date axis):
+   *  labels keep off them. */
+  dots?: Array<{ x: number; y: number; r: number }>;
 }
+
+type DataPoint = { x: number; y: number };
+
+/** The unbroken runs of a resolved line: split at each `null` y. */
+function dataRuns(o: ResolvedOverlay): DataPoint[][] {
+  const runs: DataPoint[][] = [];
+  let run: DataPoint[] = [];
+  for (const p of o.points) {
+    if (p.y == null) {
+      if (run.length) runs.push(run);
+      run = [];
+      continue;
+    }
+    run.push({ x: p.x, y: p.y });
+  }
+  if (run.length) runs.push(run);
+  return runs;
+}
+
+/** The lone points of a `column` overlay that lie inside the frame: runs with no extent (one value
+ *  between blanks, or the same point repeated), whose path is a speck as wide as the stroke. A `fun`
+ *  sample left alone by a break is an artefact of the sampling, not a value, so it gets no dot. */
+function lonePointsOf(o: ResolvedOverlay, entry: Overlay | undefined, ctx: OverlayMarkContext): DataPoint[] {
+  if (entry?.column == null) return [];
+  const within = (v: number, d?: [number, number]): boolean => !d || (v >= Math.min(...d) && v <= Math.max(...d));
+  return dataRuns(o)
+    .filter((run) => run.every((p) => p.x === run[0]!.x && p.y === run[0]!.y))
+    .map((run) => run[0]!)
+    .filter((p) => within(p.x, ctx.xDomain) && within(p.y, ctx.yDomain));
+}
+
+/** Radius of a lone point's dot: a line chart's point marker (theme.ts), or 1.5x the stroke width, a
+ *  line chart's own rule for a lone point, where that is larger. */
+const loneDotRadius = (o: ResolvedOverlay, pane?: boolean): number =>
+  Math.max(pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R, 1.5 * o.strokeWidth);
 
 /** Numeric x → the adapter's own x units. Shared with the label builder. */
 export function toAxisX(x: number, xField: "_xn" | "_xd"): number | Date {
@@ -117,6 +160,9 @@ export function buildOverlayMarks(
   // at all. It is already sparse, so an unkeyed overlay's slot is undefined either way — this is not
   // a gate on which elements get tagged. Which of those is per-overlay: see `tagged` below.
   let anyAnnotation = false;
+  // The lone-point dots are a third mark, tagged like the ribbon: one entry a dot, in draw order.
+  const dotSeriesOrder: Array<string | undefined> = [];
+  const dotAnnotationOrder: Array<string | undefined> = [];
 
   resolved.forEach((o, i) => {
     const entry = entries[o.entryIndex];
@@ -179,6 +225,27 @@ export function buildOverlayMarks(
       combinedSeriesOrder.push(seriesTag);
       combinedAnnotationOrder.push(key);
     }
+
+    const lone = lonePointsOf(o, entry, ctx);
+    if (lone.length) {
+      overlay.push(
+        Plot.dot(lone.map((p) => ({ x: toAxisX(p.x, ctx.xField), y: p.y })), {
+          x: "x",
+          y: "y",
+          r: loneDotRadius(o, ctx.pane),
+          fill: o.color,
+          stroke: "#ffffff",
+          strokeWidth: 1,
+          className: OVERLAY_DOT_CLASS,
+          // A scatter's own marker beneath keeps its hover.
+          pointerEvents: "none",
+        }),
+      );
+      for (const _ of lone) {
+        dotSeriesOrder.push(seriesTag);
+        dotAnnotationOrder.push(key);
+      }
+    }
   });
 
   // Pushed UNCONDITIONALLY now. There is no chart-wide "does anything have an identity" question to
@@ -198,6 +265,14 @@ export function buildOverlayMarks(
       selector: `g.${OVERLAY_BAND_CLASS} path`,
       seriesOrder: bandSeriesOrder,
       ...(anyAnnotation ? { annotationOrder: bandAnnotationOrder } : {}),
+    });
+  }
+
+  if (dotSeriesOrder.length) {
+    tagging.push({
+      selector: `.${OVERLAY_DOT_CLASS} circle`,
+      seriesOrder: dotSeriesOrder,
+      ...(anyAnnotation ? { annotationOrder: dotAnnotationOrder } : {}),
     });
   }
 
@@ -297,6 +372,10 @@ function clipRunToFrame(
  *  +labelDx = right, +labelDy = UP. Text stays horizontal; rotating it to the line's angle reads
  *  worse at these sizes and does not survive a resize.
  *
+ *  That is the DEFAULT place. A label that would leave the plot there, or cover another overlay
+ *  label or a dot, moves along its own line (overlay-label-placement.ts), unless the author set
+ *  labelDx or labelDy.
+ *
  *  NOT clipped, per the standing decision on MarkContext.clipMarks: "annotations and reference
  *  markers are deliberately never clipped: a half-cut label reads worse than one sitting past the
  *  axis." The line and band it labels DO clip.
@@ -304,28 +383,43 @@ function clipRunToFrame(
 export function buildOverlayLabelMarks(
   resolved: ResolvedOverlay[],
   ctx: OverlayMarkContext,
+  entries: Overlay[] = [],
 ): unknown[] {
   const marks: unknown[] = [];
+  /** What placement needs of each label, in data units; `offset` is its ink relative to its anchor. */
+  const placed: Array<{ anchor: DataPoint; offset: PxRect; pinned: boolean; side: ResolvedOverlay["labelSide"]; line: number }> = [];
+  const lineRuns = resolved.map((o) => dataRuns(o).flatMap((r) => clipRunToFrame(r, ctx.xDomain, ctx.yDomain)));
+  const lineDots = resolved.map((o) =>
+    lonePointsOf(o, entries[o.entryIndex], ctx).map((p) => ({ ...p, r: loneDotRadius(o, ctx.pane) })),
+  );
+  type Scales = { x: (v: number | Date) => number; y: (v: number) => number };
+  /** Every label's move, with the plot's own scales. */
+  const shifts = (scales: Scales): Array<{ dx: number; dy: number }> => {
+    if (!ctx.xDomain || !ctx.yDomain) return placed.map(() => ({ dx: 0, dy: 0 }));
+    const px = (p: DataPoint): PxPoint => ({ x: scales.x(toAxisX(p.x, ctx.xField)), y: scales.y(p.y) });
+    const pxDot = (d: DataPoint & { r: number }) => ({ ...px(d), r: d.r });
+    const [a, b] = [px({ x: ctx.xDomain[0], y: ctx.yDomain[0] }), px({ x: ctx.xDomain[1], y: ctx.yDomain[1] })];
+    const frame = { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) };
+    const labels: OverlayLabel[] = placed.map((l) => {
+      const anchor = px(l.anchor);
+      const { x0, x1, y0, y1 } = l.offset;
+      return {
+        anchor, pinned: l.pinned, side: l.side, line: l.line,
+        box: { x0: anchor.x + x0, x1: anchor.x + x1, y0: anchor.y + y0, y1: anchor.y + y1 },
+      };
+    });
+    const lines: OverlayLine[] = lineRuns.map((runs, i) => ({ runs: runs.map((r) => r.map(px)), dots: lineDots[i]!.map(pxDot) }));
+    return placeOverlayLabels(labels, lines, (ctx.dots ?? []).map(pxDot), frame);
+  };
 
-  for (const o of resolved) {
+  for (const [line, o] of resolved.entries()) {
     // A keyed overlay's text moved to a legend row, so there is nothing in-frame to draw.
     if (!o.label) continue;
     // Per RUN, not over the flattened points: a `column` overlay's blank cell is a BREAK, and the
     // line is drawn as separate paths either side of it (see `runsOf`). Flattening first and then
     // clipping would invent a segment across the gap — two points outside the frame on opposite
     // sides would manufacture a crossing, and hang a label on a line that is not drawn there.
-    const runs: Array<Array<{ x: number; y: number }>> = [];
-    let run: Array<{ x: number; y: number }> = [];
-    for (const pt of o.points) {
-      if (pt.y == null) {
-        if (run.length) runs.push(run);
-        run = [];
-        continue;
-      }
-      run.push({ x: pt.x, y: pt.y });
-    }
-    if (run.length) runs.push(run);
-    const drawn = runs.flat();
+    const drawn = dataRuns(o).flat();
     if (!drawn.length) continue;
     // Anchor on the VISIBLE line, not the whole line. A line is sampled across its `domain`, which
     // routinely leaves the frame — a steep `domain: axis` fit exceeds the value axis, and an
@@ -336,7 +430,7 @@ export function buildOverlayLabelMarks(
     // nothing between, so filtering samples to the frame would leave one point (whichever end
     // happens to be inside) and drop the label at that end instead of where the line leaves the
     // view. Clipping produces the crossing point, which is where the visible line actually ends.
-    const visibleRuns = runs.flatMap((r) => clipRunToFrame(r, ctx.xDomain, ctx.yDomain));
+    const visibleRuns = lineRuns[line]!;
     const visible = visibleRuns.flat();
     // A label for a line the reader cannot see anywhere is the same defect as a legend row for a
     // line drawn nowhere, which validation already rejects.
@@ -433,6 +527,21 @@ export function buildOverlayLabelMarks(
       ? textAnchor === "start" ? steepGap : -steepGap
       : textAnchor === "start" ? 6 : textAnchor === "middle" ? 0 : -6;
 
+    const dx = o.labelDx != null ? o.labelDx : baseDx;
+    // labelDy is + = UP → subtract it from the side's base SVG dy.
+    const dy = baseDy - (o.labelDy ?? 0);
+    // The label's ink: the measured width plus the allowance for its heavier weight, one font size a
+    // line, centred on its position or (`bottom`) hanging below it.
+    const w = edgeLabelWidth(o.label) + FRAME_LABEL_EDGE_PAD;
+    const h = TBL.size.annotation * o.label.split("\n").length;
+    const x0 = dx - (textAnchor === "start" ? 0 : textAnchor === "end" ? w : w / 2);
+    const y0 = dy - (lineAnchor === "top" ? 0 : h / 2);
+    const index = placed.length;
+    placed.push({
+      anchor, offset: { x0, x1: x0 + w, y0, y1: y0 + h }, side: o.labelSide, line,
+      pinned: o.labelDx != null || o.labelDy != null,
+    });
+
     marks.push(
       Plot.text([{ x: toAxisX(anchor.x, ctx.xField), y: anchor.y, t: o.label }], {
         x: "x",
@@ -440,9 +549,20 @@ export function buildOverlayLabelMarks(
         text: "t",
         textAnchor,
         ...(lineAnchor ? { lineAnchor } : {}),
-        dx: o.labelDx != null ? o.labelDx : baseDx,
-        // labelDy is + = UP → subtract it from the side's base SVG dy.
-        dy: baseDy - (o.labelDy ?? 0),
+        dx,
+        dy,
+        // Runs once Plot has its scales, so the labels are placed on the frame as drawn, not on the
+        // nominal plot size. A label that stays returns nothing, which leaves the mark untouched.
+        initializer: (_data: unknown, _facets: unknown, _channels: unknown, scales: Scales) => {
+          const s = shifts(scales)[index]!;
+          if (s.dx === 0 && s.dy === 0) return {};
+          return {
+            channels: {
+              x: { value: [scales.x(toAxisX(anchor.x, ctx.xField)) + s.dx] },
+              y: { value: [scales.y(anchor.y) + s.dy] },
+            },
+          };
+        },
         fill: o.color,
         fontSize: TBL.size.annotation,
         fontWeight: 600,

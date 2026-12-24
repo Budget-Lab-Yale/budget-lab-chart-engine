@@ -96,7 +96,11 @@ describe("timeline live mount", () => {
     return [Math.min(...spans.map((s) => s[0])), Math.max(...spans.map((s) => s[1]))];
   };
 
-  it("centres an authored-vertical timeline's ink on a wide card, its text column capped at 360px (E2, Ruling 39)", () => {
+  /** Where a vertical timeline's ink starts: a tenth of the width in, or centred when the spare width
+   *  is under a fifth. (The marker's own 4px edge pad is within the callers' tolerance.) */
+  const leftMargin = (lo: number, hi: number, width: number): number => Math.min((width - (hi - lo)) / 2, width / 10);
+
+  it("places an authored-vertical timeline's ink a tenth of the way across a wide card, its text column capped at 360px (E2, Ruling 39)", () => {
     const long = "A title long enough to need two lines in a readable column but one line across a wide card";
     const rows = [
       { date: "2026", title: "Policy begins" }, { date: "2050", title: long },
@@ -106,13 +110,13 @@ describe("timeline live mount", () => {
     expect(Number(svg.getAttribute("width"))).toBe(1000);
     expect(orientationOf(svg)).toBe("vertical");
     const [lo, hi] = inkOf(svg);
-    expect(Math.abs((lo + hi) / 2 - 500)).toBeLessThanOrEqual(2);
+    expect(Math.abs(lo - leftMargin(lo, hi, 1000))).toBeLessThanOrEqual(4);
     expect(hi - lo).toBeLessThanOrEqual(360 + 23);
     const titleLines = [...svg.querySelectorAll(".tbl-timeline-label")][1]!.querySelectorAll('text[font-size="12"]');
     expect(titleLines).toHaveLength(2);
   });
 
-  it("centres the ink on wide cards whether or not a column reaches the cap: FIG7, lanes, a long left label (Ruling 43)", () => {
+  it("places the ink at the same left margin on wide cards whether or not a column reaches the cap: FIG7, lanes, a long left label (Ruling 43)", () => {
     const fig7 = [
       { date: "2026", title: "Policy begins" }, { date: "2030", title: "First cohort born under fully phased-in policy" },
       { date: "2055", title: "Annual projection ends" }, { date: "2057", title: "That cohort turns 27" }, { date: "2095", title: "That cohort turns 65" },
@@ -137,12 +141,12 @@ describe("timeline live mount", () => {
         document.body.replaceChildren();
         const svg = svgOf(mountAt(width, spec, rows));
         const [lo, hi] = inkOf(svg);
-        expect(Math.abs((lo + hi) / 2 - Number(svg.getAttribute("width")) / 2), `${name} @${width}`).toBeLessThanOrEqual(2);
+        expect(Math.abs(lo - leftMargin(lo, hi, Number(svg.getAttribute("width")))), `${name} @${width}`).toBeLessThanOrEqual(4);
       }
     }
   });
 
-  it("centres the ink on a 728px card with a left column and a tick column (Ruling 39)", () => {
+  it("places the ink at its left margin on a 728px card with a left column and a tick column (Ruling 39)", () => {
     const spec = { ...SPEC, orientation: "vertical", columns: { x: "date", end: "end", label: "title" }, timeline: { axis: true } } as ChartSpec;
     const rows = [
       { date: "2017-12-22", end: "2025-12-31", title: "TCJA individual provisions" },
@@ -155,7 +159,7 @@ describe("timeline live mount", () => {
     expect(svg.querySelectorAll(".tbl-timeline-label text[text-anchor=\"end\"]").length).toBeGreaterThan(0);
     expect(svg.querySelectorAll(".tbl-timeline-tick").length).toBeGreaterThan(0);
     const [lo, hi] = inkOf(svg);
-    expect(Math.abs((lo + hi) / 2 - Number(svg.getAttribute("width")) / 2)).toBeLessThanOrEqual(2);
+    expect(Math.abs(lo - leftMargin(lo, hi, Number(svg.getAttribute("width"))))).toBeLessThanOrEqual(4);
   });
 
   it("stays horizontal with auto_vertical: false", () => {
