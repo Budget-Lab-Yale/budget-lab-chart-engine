@@ -11,6 +11,7 @@ import { labelMovedToLegend, annotationKey } from "../annotation-legend";
 import type { ShadeXField } from "../shade";
 import { domainBounds } from "../scales";
 import type { ChartSpec } from "../../spec/types";
+import { dotsAt, type DrawnDot } from "./drawn-dots";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { splitProjectedRuns } from "./projected";
 import { groupEmissionOrder } from "./emission-order";
@@ -399,6 +400,7 @@ export function buildLineMarks(
   // per series over its whole row list, not per projected run: a projected run borrows its actual
   // neighbour, so a one-point run is not alone.
   const loneSeriesOrder: string[] = [];
+  const loneDots: DrawnDot[] = [];
   const pushLoneDots = (rows: PreparedRow[], strokeWidth: number): void => {
     if (spec.points) return;
     const lone = lonePoints(rows, definedY);
@@ -414,6 +416,7 @@ export function buildLineMarks(
       }),
     );
     loneSeriesOrder.push(...lone.map((r) => r.series));
+    loneDots.push(...dotsAt(lone, xField, strokeWidth * 1.5));
   };
 
   for (const tier of tiers) {
@@ -567,6 +570,7 @@ export function buildLineMarks(
     overlay,
     tagging,
     dashedNames,
+    dots: spec.points ? dotsAt(pointData, xField) : loneDots,
     ...(xScaleOpts ? { xScaleOpts } : {}),
     ...(symbolScaleOpts ? { symbolScaleOpts } : {}),
   };

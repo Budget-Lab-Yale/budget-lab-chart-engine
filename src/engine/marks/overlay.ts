@@ -87,6 +87,10 @@ function lonePointsOf(o: ResolvedOverlay, entry: Overlay | undefined, ctx: Overl
 const loneDotRadius = (o: ResolvedOverlay, pane?: boolean): number =>
   Math.max(pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R, 1.5 * o.strokeWidth);
 
+/** Every lone-point dot the overlays draw, in data units, for callouts. */
+export const overlayLoneDots = (resolved: ResolvedOverlay[], ctx: OverlayMarkContext, entries: Overlay[]): Array<DataPoint & { r: number }> =>
+  resolved.flatMap((o) => lonePointsOf(o, entries[o.entryIndex], ctx).map((p) => ({ ...p, r: loneDotRadius(o, ctx.pane) })));
+
 /** Numeric x → the adapter's own x units. Shared with the label builder. */
 export function toAxisX(x: number, xField: "_xn" | "_xd"): number | Date {
   return xField === "_xd" ? new Date(x) : x;

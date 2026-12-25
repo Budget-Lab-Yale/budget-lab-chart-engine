@@ -36,6 +36,7 @@ import { applyValueAffixes, resolveValueAffixes, applyValueLabelHook } from "../
 import type { ValueAffixes } from "../../spec/types";
 import type { ChartSpec } from "../../spec/types";
 import { resolveNetMode, drawsNetDots, stackedSegmentLabelsShown } from "../../spec/bar-stack";
+import type { DrawnDot } from "./drawn-dots";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { TOTAL_SERIES_KEY } from "../series-keys";
 import { categoryBand, encounterCategories, fyCategoryBandLayer, bandGutter, HSTACK_BAND_PADDING, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./category-band";
@@ -350,6 +351,7 @@ export function buildStackedMarks(
   // a negative (an all-positive pane resolves to text, which a pane never draws), so only those
   // panes' blocks do here.
   let dotRows = netRows;
+  let dots: DrawnDot[] = [];
   if (paneOf && netMode === "dot" && resolveNetMode(spec, false) !== "dot") {
     const negPanes = new Set(data.filter((d) => (d._y ?? 0) < 0).map(paneOf));
     const paneOfCat = new Map<string, string>();
@@ -407,6 +409,7 @@ export function buildStackedMarks(
     // The net value is shown on hover (the band tooltip's Total row), so no static label is drawn.
     const netDotR = pane ? NET_DOT_PANE_R : NET_DOT_R;
     const net = markerInk("net", "");
+    dots = dotRows.map((d) => ({ x: d._xc, y: d.net, r: netDotR + NET_DOT_STROKE_W / 2 }));
     const netDot = horizontal
       ? Plot.dot(dotRows, { ...rowChannels("_xc"), x: "net", r: netDotR, fill: net.fill, stroke: net.stroke, strokeWidth: NET_DOT_STROKE_W, className: NET_DOT_CLASS })
       : Plot.dot(dotRows, { x: "_xc", y: "net", r: netDotR, fill: net.fill, stroke: net.stroke, strokeWidth: NET_DOT_STROKE_W, className: NET_DOT_CLASS });
@@ -520,6 +523,7 @@ export function buildStackedMarks(
     return {
       underlay: [],
       overlay,
+      dots,
       tagging: [
         { selector: 'g[aria-label="bar"] rect', seriesOrder: rectSeriesOrder, fill: true },
         ...netTagging,
@@ -540,6 +544,7 @@ export function buildStackedMarks(
   return {
     underlay: [],
     overlay,
+    dots,
     tagging: [
       { selector: 'g[aria-label="bar"] rect', seriesOrder: rectSeriesOrder, fill: true },
       ...netTagging,

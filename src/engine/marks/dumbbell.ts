@@ -40,6 +40,7 @@ import {
 } from "./category-band";
 import { rowEmissionOrder } from "./emission-order";
 import type { ChartSpec } from "../../spec/types";
+import { dotsAt } from "./drawn-dots";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
 const DEFAULT_CONNECTOR = TBL.color.annotationDim; // subtle stem behind the dots
@@ -279,6 +280,7 @@ export function buildDumbbellMarks(
       return {
         underlay,
         overlay,
+        dots: dotsAt(dotData, catField),
         tagging: [dotTagging, catLabelTagging],
         dashedNames: new Set<string>(),
         yScaleOpts: { type: "band", domain: [SINGLE_SLOT], padding: 0, axis: null },
@@ -291,6 +293,7 @@ export function buildDumbbellMarks(
     return {
       underlay,
       overlay,
+      dots: dotsAt(dotData, catField),
       tagging: [dotTagging, catLabelTagging],
       dashedNames: new Set<string>(),
       yScaleOpts: { type: "band", domain: bandDomain, padding: HDUMBBELL_BAND_PADDING, axis: null },
@@ -307,6 +310,7 @@ export function buildDumbbellMarks(
   return {
     underlay,
     overlay,
+    dots: dotsAt(dotData, catField),
     tagging: [dotTagging, catLabelTagging],
     dashedNames: new Set<string>(),
     // Category band on `x`; adapter labels the categories (xAxisMarks left undefined).

@@ -451,6 +451,22 @@ export function sidewaysLeaderDx(p: PointCallout): number | null {
   return leaderShaftFits(p.dx, defaultDy(p), 2) ? p.dx : null;
 }
 
+/** What each point callout's label prints, its tokens filled in: the one place that is worked out, for the
+ *  drawn text and for everything that measures it. */
+export function calloutLabelPrinter(
+  spec: ChartSpec,
+  yTicks: number[],
+  affixes: ValueAffixes,
+  hooks: RenderHooks | undefined,
+): (p: ResolvedPointCallout) => string {
+  const tickFmt = withTickLabelHook(makeTickFormatter(yTicks, affixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, { axis: "y", ticks: yTicks, affixes });
+  const group = annotationValueGrouping(spec, "y");
+  return (p) => {
+    const value = Number.isFinite(p.y as number) && p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, group) : undefined;
+    return substituteRowTokens(p.label, { ...p.rowTokens, value });
+  };
+}
+
 /** Wrap a tick formatter with the caller's `tickLabel` hook. `null` from the hook means "engine
  *  default", so an un-hooked axis returns the formatter's own string unchanged and the output is
  *  byte-identical to not passing hooks at all. */
@@ -576,12 +592,9 @@ export function assemblePlot({
     m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt, groupY) } : m,
   );
   const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX, annotationXValue(spec)) } : m));
+  const printed = calloutLabelPrinter(spec, yTicks, valueAffixes, hooks);
   const pointsAnn = (points ?? ann.points).map((p: ResolvedPointCallout) => {
-    const value =
-      Number.isFinite(p.y as number) && p.label.includes("{value}")
-        ? formatAnnotationValue(p.y as number, p.value_format, yTickFallbackFmt, groupY)
-        : undefined;
-    const label = substituteRowTokens(p.label, { ...p.rowTokens, value });
+    const label = printed(p);
     return label === p.label ? p : { ...p, label };
   });
 
