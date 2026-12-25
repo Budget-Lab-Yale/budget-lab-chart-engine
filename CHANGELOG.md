@@ -15,6 +15,12 @@ Defects found by the LaTeX print port. All are on by default; none adds a spec k
   to the point itself when no marker is drawn there, and stops clear of a marker otherwise. Labels
   and leaders are placed together, so a leader does not run through another label where an
   arrangement without that exists.
+- **A pinned `connector: true` callout on a categorical x draws a leader,** where it drew a 3 px dot
+  on its point (bar, stacked, waterfall, dot plot, dumbbell, categorical line). A `position` callout
+  standing where its `position` puts it still draws none.
+- **A callout near the plot's side on a categorical area, line, dumbbell or dot plot** now anchors
+  away from that side; before, it was only held inside the plot.
+- **Callouts on horizontal dumbbells are drawn,** by the general rule above.
 - **Callouts on horizontal bar and stacked charts are drawn.** They were accepted and not drawn. A
   block starts 6 px past its own bar's end, clears longer bars and other blocks its lines reach, and
   gets a level leader when it stands off. A single chart's value axis grows to fit; horizontal panes
