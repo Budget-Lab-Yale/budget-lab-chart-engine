@@ -10,7 +10,7 @@ import { resolveHistogramBinIndex, staggerBarLabels } from "./layout-math";
 import {
   COORD_LABEL_DARK,
   COORD_PILL_H,
-  addCoordPill,
+  addBarPill,
   makeCoordGroup,
   addCoordRegion,
   addCoordAxisLabel,
@@ -356,7 +356,7 @@ export function attachSecondaryHistogramCursor(
         COORD_PILL_H,
       );
       valid.forEach((x, i) =>
-        addCoordPill(g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), x.rect.fill ?? colorFor(x.rect.series), weight),
+        addBarPill(svgEl, g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), x.rect.fill ?? colorFor(x.rect.series), weight, "y"),
       );
     }
 

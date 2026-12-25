@@ -22,6 +22,10 @@ import {
 } from "./facet-chrome";
 import { annotationValueGrouping, domainBounds, makeTickFormatter } from "./scales";
 import {
+  LineIndex,
+  boxAt,
+  nearestOnLines,
+  segsOf,
   placeCallouts,
   calloutSpots,
   onALine,
@@ -36,6 +40,9 @@ import {
   type CalloutSpot,
 } from "./callout-placement";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
+import { calloutCrowds, crowdColumns, dumbbellSpots } from "./callout-crowd";
+import { setCalloutBoxes } from "./callout-boxes";
+import { contrastText } from "./treemap-labels";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
 import { resolveHatch, isHatchChar, hatchSvgPattern, type SeriesHatch } from "./hatch";
@@ -255,6 +262,9 @@ export interface ResolvedPointCallout extends PointCallout {
   /** A `position` callout's marker: how far the marker drawn at its point reaches on each side
    *  (pane.ts). Absent where nothing marks the point. */
   markerReach?: MarkerReach;
+  /** A histogram callout that would stand behind another on its way to its point (pane.ts): the ones
+   *  with the same number are set in columns beside their points instead. */
+  fan?: number;
   /** Horizontal charts: the key of the category row it is drawn on (pane.ts). */
   _row?: string;
 }
@@ -268,8 +278,39 @@ export interface CalloutMarks {
   /** Each category's bar or whole stack, as the value range it covers. */
   bars: Array<{ x: string; lo: number; hi: number }>;
   avoidMarkers: boolean;
+  /** A histogram's bins, for callouts that stand beside their points. */
+  bins?: Array<{ x0: number; x1: number; lo: number; hi: number }>;
+  /** Whether a point (data coordinates) lies on a filled mark (a bar, a bin, an area), within `tol` px
+   *  of its edge given `perPx`, the values one px spans. */
+  onFill?: (x: number | string, v: number, tol: number) => boolean;
   /** A dumbbell's gap labels, which callouts keep clear of as they do of one another. */
   gapLabels?: GapLabelChart;
+}
+
+/** The group class of a callout printed inside its bar, its index appended. */
+const INSIDE_CLASS = "tbl-callout-inside";
+/** The radius of the dot at a leader's end where the chart draws nothing (px). */
+const CALLOUT_POINT_R = 2;
+const CALLOUT_POINT_CLASS = "tbl-callout-point";
+
+/** Prints each callout that stands inside a bar in white or navy, whichever reads better on the fill it
+ *  is over (treemap-labels.ts contrastText). Read off the drawn bars, so every way a bar is coloured counts. */
+function inkInsideCallouts(svg: SVGSVGElement, blocks: Array<{ className: string; box: PxBox }>): void {
+  if (!blocks.length) return;
+  const rects = [...svg.querySelectorAll('g[aria-label="bar"] rect')].map((el) => {
+    let [x, y] = [Number(el.getAttribute("x")), Number(el.getAttribute("y"))];
+    for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+      const m = /translate\(\s*(-?[\d.e+-]+)(?:[\s,]+(-?[\d.e+-]+))?/.exec(n.getAttribute("transform") ?? "");
+      if (m) [x, y] = [x + Number(m[1]), y + Number(m[2] ?? 0)];
+    }
+    return { el, x, y, w: Number(el.getAttribute("width")), h: Number(el.getAttribute("height")) };
+  });
+  for (const { className, box } of blocks) {
+    const [cx, cy] = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
+    const under = rects.find((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
+    const fill = under ? paintedFill(under.el, svg) : null;
+    if (fill) svg.querySelector(`.${className}`)?.setAttribute("fill", contrastText(fill));
+  }
 }
 
 export interface AssembleOptions {
@@ -1253,10 +1294,14 @@ export function assemblePlot({
           : null;
     return px == null ? null : [px, vMarginTop + ((yDomain[1] - v) / (yDomain[1] - yDomain[0])) * (frame.y1 - frame.y0)];
   };
+  const calloutX = (p: ResolvedPointCallout): number | string | null => {
+    const mx = p._row ?? (p.x == null ? null : xOpts.markerToX({ x: p.x }));
+    return mx == null ? null : mx instanceof Date ? mx.getTime() : mx;
+  };
   const calloutPx = (p: ResolvedPointCallout): [number, number] | null => {
     if (p.x == null || !Number.isFinite(p.y as number)) return null;
-    const mx = p._row ?? xOpts.markerToX({ x: p.x });
-    return mx == null ? null : dataPx(mx instanceof Date ? mx.getTime() : mx, p.y as number);
+    const mx = calloutX(p);
+    return mx == null ? null : dataPx(mx, p.y as number);
   };
   // `position` callouts: the label on one side of its point, its glyphs' near edge POSITION_AIR px
   // beyond the marker's reach on that side, centred on the point along the other axis (left/right: Plot's middle
@@ -1289,6 +1334,19 @@ export function assemblePlot({
       b.y1 > at[1] - markerReachOn(reach, "above")
     );
   };
+  /** The box a bar callout's block paints, its anchor value at `at`: halo included across, not up and down. */
+  const barBlockBox = (p: ResolvedPointCallout, at: [number, number]): PxBox => {
+    const bar = p.barSpot!;
+    const { w, h } = barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation);
+    const r = CALLOUT_HALO_RIM;
+    if (horizontal) {
+      const near = at[0] - bar.off;
+      const [x0, x1] = bar.dir < 0 ? [near, near + w] : [near - w, near];
+      return { x0: x0 - r, x1: x1 + r, y0: at[1] + bar.dx - h / 2, y1: at[1] + bar.dx + h / 2 };
+    }
+    const near = at[1] + bar.off;
+    return { x0: at[0] + bar.dx - w / 2 - r, x1: at[0] + bar.dx + w / 2 + r, y0: bar.dir < 0 ? near - h : near, y1: bar.dir < 0 ? near : near + h };
+  };
   const textLines = pointsAnn.map((p) => (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label).split("\n"));
   const positioned = new Map<number, [number, number]>();
   pointsAnn.forEach((p, i) => {
@@ -1304,6 +1362,13 @@ export function assemblePlot({
   const placedAt = new Map<number, CalloutSpot>();
   // Px from a point's centre to where its leader stops.
   const leaderEnd = new Map<number, number>();
+  // What a leader ends on when that is not its callout's own point: the px from the point to the nearest
+  // place on the line it stands just off.
+  const leaderTo = new Map<number, [number, number]>();
+  // The callouts whose leader would end on nothing: a small dot marks their point.
+  const bare = new Set<number>();
+  // Every callout's text as drawn, for the live hover (callout-boxes.ts).
+  const drawnBoxes: PxBox[] = [];
   if (frame && pointsAnn.length) {
     const linesPx = (calloutMarks?.lines ?? []).map((runs) =>
       runs.map((run) => run.map(([x, v]) => dataPx(x, v)).filter((q): q is [number, number] => q != null)).filter((run) => run.length),
@@ -1340,17 +1405,13 @@ export function assemblePlot({
       const bar = p.barSpot;
       const at = bar && calloutPx({ ...p, y: bar.anchor });
       if (!bar || !at) continue;
-      const { w, h } = barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation);
-      const r = CALLOUT_HALO_RIM;
-      if (horizontal) {
-        const near = at[0] - bar.off;
-        const [x0, x1] = bar.dir < 0 ? [near, near + w] : [near - w, near];
-        texts.push({ x0: x0 - r, x1: x1 + r, y0: at[1] + bar.dx - h / 2, y1: at[1] + bar.dx + h / 2 });
-      } else {
-        const near = at[1] + bar.off;
-        texts.push({ x0: at[0] + bar.dx - w / 2 - r, x1: at[0] + bar.dx + w / 2 + r, y0: bar.dir < 0 ? near - h : near, y1: bar.dir < 0 ? near : near + h });
-      }
+      texts.push(barBlockBox(p, at));
     }
+    const binsPx = (calloutMarks?.bins ?? []).flatMap((m): PxBox[] => {
+      const a = dataPx(m.x0, m.lo);
+      const b = dataPx(m.x1, m.hi);
+      return a && b ? [{ x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }] : [];
+    });
     const items: CalloutItem[] = [];
     const itemOf: number[] = [];
     pointsAnn.forEach((p, i) => {
@@ -1360,6 +1421,12 @@ export function assemblePlot({
       const lines = textLines[i]!;
       // The marker drawn at the point, if the point is on one.
       const marker = markersPx.find((m) => Math.hypot(m.x - px, m.y - py) <= ON_MARK_PX);
+      // Just off a line, the callout stands for the line: its leader, and its placement, go to the
+      // nearest place on it. Under half a px the point is on it as drawn.
+      const near = marker || spec.chartType !== "line" ? null : nearestOnLines(px, py, linesPx, LEADER_END_INSET);
+      const [tx, ty] = near && near.d >= 0.5 ? [near.x - px, near.y - py] : [0, 0];
+      if (tx || ty) leaderTo.set(i, [tx, ty]);
+      if (!marker && !near && !calloutMarks?.onFill?.(calloutX(p)!, p.y as number, (ON_MARK_PX * Math.abs(yDomain[1] - yDomain[0])) / (horizontal ? frame.x1 - frame.x0 : frame.y1 - frame.y0))) bare.add(i);
       const pos = positioned.get(i);
       const pinned = p.dx != null || p.dy != null || pos != null;
       let dx = pos ? pos[0] : (p.dx ?? 0);
@@ -1392,13 +1459,13 @@ export function assemblePlot({
       // whatever the symbol, so inside a triangle's, diamond's or star's tip.
       const reach = marker ? Math.max(MARK_POINT_R, widest(marker.reach)) : MARK_POINT_R;
       const plainEnd = pinned && !horizontal && typeof xOpts.markerToX({ x: p.x! }) !== "string";
-      const base = { x: px, y: py, w: g.x1 - g.x0, up: -g.y0, down: g.y1, rows: lines.length, clear: plainEnd ? LEADER_END_INSET : reach + POSITION_AIR, marked: marker != null };
+      const base = { x: px + tx, y: py + ty, w: g.x1 - g.x0, up: -g.y0, down: g.y1, rows: lines.length, clear: plainEnd ? LEADER_END_INSET : reach + POSITION_AIR, marked: marker != null };
       // A callout on a line has no mark of its own to sit beside, so its label always has a leader.
-      const onLine = spec.chartType === "line" && onALine(px, py, linesPx, LEADER_END_INSET);
+      const onLine = near != null || (spec.chartType === "line" && marker != null && onALine(px, py, linesPx, LEADER_END_INSET));
       const leader = p.connector === true || (p.connector !== false && (marker != null || onLine));
       // A `position` label where that puts it stands at its point: a shaft there would be a stub a few px
       // long. One the frame hold moved has a leader once there is room for it short of the point's marker.
-      const held = { dx: dx + sx, dy: dy + sy };
+      const held = { dx: dx + sx - tx, dy: dy + sy - ty };
       const stands =
         pos == null ||
         ((sx !== 0 || sy !== 0) &&
@@ -1415,6 +1482,16 @@ export function assemblePlot({
             const b = calloutDrawnBox(lines, px + home.dx, py + home.dy, anchor, TBL.size.annotation);
             return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
           }));
+      // A dumbbell's callout stands by its own dot and has no leader, unless its author placed it.
+      if (spec.chartType === "dumbbell" && moves) {
+        const mates = markersPx.filter((m) => (horizontal ? Math.abs(m.y - py) : Math.abs(m.x - px)) <= ON_MARK_PX);
+        const outer = (horizontal ? (["right", "left"] as const) : (["up", "down"] as const)).filter((side) =>
+          !mates.some((m) => (side === "right" ? m.x > px + 1 : side === "left" ? m.x < px - 1 : side === "up" ? m.y < py - 1 : m.y > py + 1)),
+        );
+        items.push({ ...base, pinned: false, spots: dumbbellSpots({ ...base, pinned: false }, { horizontal, outer, frame }) });
+        itemOf.push(i);
+        return;
+      }
       const free = moves
         ? calloutSpots({ ...base, pinned: false }, { home: !pinned && onLine && leader ? null : home, leader, sideways: horizontal, beside: pos != null, frame })
         : [home];
@@ -1425,12 +1502,41 @@ export function assemblePlot({
       // crossing there).
       leaderEnd.set(i, marker ? base.clear : 0);
     });
+    // Crowds are set in columns first; everything else is placed around them.
+    if (!horizontal && spec.chartType !== "dumbbell") {
+      const own = (j: number): ResolvedPointCallout => pointsAnn[itemOf[j]!]!;
+      const fans = [...new Set(items.flatMap((_, j) => own(j).fan ?? []))].map((n) => items.flatMap((_, j) => (own(j).fan === n ? [j] : [])));
+      const crowds = calloutCrowds(items, (j) => !items[j]!.pinned && own(j).position == null && own(j).connector !== false && own(j).fan == null);
+      if (fans.length || crowds.length) {
+        const lines = linesPx.map((runs) => new LineIndex(segsOf(runs)));
+        const taken = [...texts, ...items.filter((c) => c.pinned).map((c) => boxAt(c, c.spots[0]!))];
+        for (const group of [...fans, ...crowds]) {
+          const crowd = group.map((j) => items[j]!);
+          const spots = crowdColumns(crowd, {
+            frame,
+            lines,
+            // A fan's labels stand over the bins, not on them.
+            texts: own(group[0]!).fan != null ? [...taken, ...binsPx] : taken,
+            dots: items.flatMap((c, j) => (c.marked && !group.includes(j) ? [{ x: c.x, y: c.y, r: c.clear - 2 }] : [])),
+          });
+          if (!spots) continue;
+          group.forEach((j, k) => {
+            items[j] = { ...items[j]!, spots: [spots[k]!], pinned: true };
+            taken.push(boxAt(items[j]!, spots[k]!));
+          });
+        }
+      }
+    }
     placeCallouts(items, {
       lines: linesPx,
       bars: barsPx,
       texts,
       dots: calloutMarks?.avoidMarkers ? markersPx.map((m) => ({ x: m.x, y: m.y, r: widest(m.reach) })) : [],
-    }).forEach((k, j) => placedAt.set(itemOf[j]!, items[j]!.spots[k]!));
+    }).forEach((k, j) => {
+      const s = items[j]!.spots[k]!;
+      const [tx, ty] = leaderTo.get(itemOf[j]!) ?? [0, 0];
+      placedAt.set(itemOf[j]!, { ...s, dx: s.dx + tx, dy: s.dy + ty });
+    });
   }
 
   // 6c. Point callouts: a label at a data coordinate (x, y); y is explicit or resolved by pane.ts
@@ -1518,16 +1624,26 @@ export function assemblePlot({
         }),
       );
     };
+    // The small dot a leader ends on where the chart draws nothing at the point.
+    const pointDot = (): void => {
+      const b = bind(py);
+      marks.push(Plot.dot([b.data], { ...b.channels, r: CALLOUT_POINT_R, fill: pColor, className: CALLOUT_POINT_CLASS }));
+    };
     if (bar) {
-      if (bar.leader != null) pxLine(ty, dx + (bar.dir < 0 ? -2 : 2), dy, bar.dir < 0 ? -1 : 1, 0, bar.leader);
+      // From the block's near edge, 2px clear, straight to the point.
+      if (bar.toPoint && bar.leader != null) {
+        pxLine(py, 0, bar.dir * bar.leader, 0, -bar.dir, bar.leader);
+        if (!calloutMarks?.onFill?.(calloutX(p)!, py, 0)) pointDot();
+      } else if (bar.leader != null) pxLine(ty, dx + (bar.dir < 0 ? -2 : 2), dy, bar.dir < 0 ? -1 : 1, 0, bar.leader);
     } else if (spot?.leader) {
       // From the label's box, 2px clear (leaderLabelInset), to just short of the point. No room
       // between the two ⇒ no shaft: the label is already touching its point.
-      const startInset = leaderLabelInset(dx, dy, anchor, Math.max(...labelLines.map((l) => calloutLineWidth(l, TBL.size.annotation))), labelLines.length, CALLOUT_ROW_H);
+      const [tx, ty] = leaderTo.get(pi) ?? [0, 0];
+      const startInset = leaderLabelInset(dx - tx, dy - ty, anchor, Math.max(...labelLines.map((l) => calloutLineWidth(l, TBL.size.annotation))), labelLines.length, CALLOUT_ROW_H);
       const endInset = leaderEnd.get(pi) ?? LEADER_END_INSET;
-      const len = Math.hypot(dx, dy);
+      const len = Math.hypot(dx - tx, dy - ty);
       const length = len - startInset - endInset;
-      if (length > 0 && typeof px !== "string" && xAxisDomain != null && innerWForPx != null && innerHForPx != null) {
+      if (length > 0 && !tx && !ty && typeof px !== "string" && xAxisDomain != null && innerWForPx != null && innerHForPx != null) {
         // Label position in DATA space: shift the point by the px offset using the per-px data deltas.
         const dppx = (xAxisDomain[1] - xAxisDomain[0]) / innerWForPx;
         const dppy = (yDomain[1] - yDomain[0]) / innerHForPx;
@@ -1552,9 +1668,10 @@ export function assemblePlot({
           }),
         );
       } else if (length > 0) {
-        const [ux, uy] = [-dx / len, -dy / len];
+        const [ux, uy] = [(tx - dx) / len, (ty - dy) / len];
         pxLine(py, dx + ux * startInset, dy + uy * startInset, ux, uy, length);
       }
+      if (length > 0 && bare.has(pi)) pointDot();
     } else if (!spot && p.connector === true && (p.dx != null || p.dy != null || p.position != null)) {
       // No px geometry to draw a leader with: a pinned callout's point is marked with a dot instead.
       const b = bind(py);
@@ -1574,9 +1691,12 @@ export function assemblePlot({
         fill: pColor,
         fontSize: TBL.size.annotation,
         fontWeight: 600,
-        ...LABEL_HALO,
+        // On a bar's fill: no white halo, and the ink is chosen from the fill once it is drawn.
+        ...(bar?.inside ? { className: `${INSIDE_CLASS}-${pi}` } : LABEL_HALO),
       }),
     );
+    const at = calloutPx({ ...p, y: ty });
+    if (at) drawnBoxes.push(bar ? barBlockBox(p, at) : calloutDrawnBox(labelLines, at[0] + dx, at[1] + dy, anchor, TBL.size.annotation));
   }
 
   // 7. Annotation labels LAST — on top of every band rect, gridline, axis rule, data line and
@@ -1669,6 +1789,14 @@ export function assemblePlot({
   }
 
   const sectionGapRanges = sectionGaps ? spreadSections(svg, { before: sectionGaps.before, gapPx: sectionGaps.px }) : [];
+
+  // Not one of the chart's own dots, which the tagging below finds by their label.
+  svg.querySelectorAll(`.${CALLOUT_POINT_CLASS}`).forEach((g) => g.setAttribute("aria-label", "callout point"));
+  setCalloutBoxes(svg, drawnBoxes);
+  inkInsideCallouts(svg, pointsAnn.flatMap((p, i) => {
+    const at = p.barSpot?.inside ? calloutPx({ ...p, y: p.barSpot.anchor }) : null;
+    return at ? [{ className: `${INSIDE_CLASS}-${i}`, box: barBlockBox(p, at) }] : [];
+  }));
 
   // tblPlotDefaults always sets all four margins, so plotOpts carries a number for each.
   svg.dataset.marginLeft = String(plotOpts.marginLeft as number);

@@ -146,8 +146,17 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
     for (const [where, chart] of both(line(points), YEARS)) {
       expectClear(chart, labels, where);
       expect(leaders(chart).length, where).toBeGreaterThan(3);
-      const at = labels.map((_, i) => ({ x: linePoints(chart)[0]![8 + (i % 3)]![0], y: 14 + i / 10 }));
-      for (const s of leaders(chart)) expect(Math.min(...at.map((p) => Math.abs(p.x - s.x1))), where).toBeLessThan(0.8);
+      // The line runs 10 to 20 over 2000 to 2020, half a unit a year.
+      const run = linePoints(chart)[0]!;
+      const [a, b] = [run[0]!, run.at(-1)!];
+      const at = labels.map((_, i) => [run[8 + (i % 3)]![0], a[1] + ((4 + i / 10) / 10) * (b[1] - a[1])]);
+      const offLine = (x: number, y: number): number => Math.abs((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+      expect(leaders(chart), where).toHaveLength(labels.length);
+      for (const s of leaders(chart)) {
+        const d = Math.min(...at.map((p) => Math.hypot(p[0]! - s.x1, p[1]! - s.y1)));
+        // At its own point, or on the line within 6.6px of it.
+        expect(d < 0.8 || (d < 6.7 && offLine(s.x1, s.y1) < 0.8), where).toBe(true);
+      }
     }
   });
 
@@ -322,7 +331,7 @@ describe("a `position` callout that moves keeps clear of the chart's bar callout
     ["horizontal bars", { chartType: "bar", orientation: "horizontal", ...cat }, rows],
     ["stacks", { chartType: "stacked", ...cat, columns: { x: "c", value: "v", series: "s" } }, parts],
     ["horizontal stacks", { chartType: "stacked", orientation: "horizontal", ...cat, columns: { x: "c", value: "v", series: "s" } }, parts],
-    ["a histogram", { chartType: "histogram", title: "t", xAxisType: "numeric", columns: { bin_start: "a", bin_end: "b", value: "n" }, annotations: { points: points.map((p) => ({ ...p, x: 25 })) } }, bins],
+    ["a histogram", { chartType: "histogram", title: "t", xAxisType: "numeric", columns: { x0: "a", x1: "b", value: "n" }, annotations: { points: points.map((p) => ({ ...p, x: 25 })) } }, bins],
   ];
   for (const [name, s, rows] of cases) {
     it(name, () => {
@@ -460,7 +469,7 @@ describe("callouts on horizontal charts", () => {
     }
   });
 
-  it("in horizontal panes: only in the pane `facet` names, held inside it, on the axis the panes had", () => {
+  it("in horizontal panes: only in the pane `facet` names, inside its bar's end where there is no room past it, on the axis the panes had", () => {
     const rows = rowsOf(["g", "c", "v"], ["One", "Top", 9], ["One", "Mid", 5], ["Two", "Top", 7], ["Two", "Mid", 3]);
     const s = bar([{ x: "Top", y: 9, label: "Only in One", facet: "One" }], { columns: { x: "c", value: "v", facet: "g" } });
     const bare = { ...s, annotations: undefined };
@@ -468,8 +477,8 @@ describe("callouts on horizontal charts", () => {
       const has = panes.map((p) => [...p.querySelectorAll("text")].filter((t) => t.textContent === "Only in One").length);
       expect(has, where).toEqual([1, 0]);
       const b = labelBox(panes[0]!, "Only in One");
-      expect(b.x1, where).toBeLessThanOrEqual(frameRight(panes[0]!) + 0.6);
-      expect(b.x1, `${where}: held at the edge, not pushed further in`).toBeGreaterThan(frameRight(panes[0]!) - 4);
+      const end = Math.max(...barRects(panes[0]!).map((r) => r.x1));
+      expect(Math.abs(end - b.x1 - 6), `${where}: 6px inside the bar's end`).toBeLessThan(1.5);
       expect(panes.map(barRects), `${where}: the shared axis does not grow`).toEqual(without.map(barRects));
     };
     const liveOf = (x: Spec): Element[] => renderFigure(x as unknown as ChartSpec, rows, { document, width: 640, gridWidth: 640, height: 200 }).panes.map((p) => p.svg!);
