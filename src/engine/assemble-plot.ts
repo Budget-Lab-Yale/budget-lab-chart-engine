@@ -1333,6 +1333,22 @@ export function assemblePlot({
         texts.push({ x0: b.x - b.w / 2 - r, x1: b.x + b.w / 2 + r, y0: b.y - b.h / 2, y1: b.y + b.h / 2 });
       }
     }
+    // The callouts pane.ts laid out against their bars, for a `position` callout that has to move.
+    for (const p of pointsAnn) {
+      const bar = p.barSpot;
+      const at = bar && calloutPx({ ...p, y: bar.anchor });
+      if (!bar || !at) continue;
+      const { w, h } = barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation);
+      const r = CALLOUT_HALO_RIM;
+      if (horizontal) {
+        const near = at[0] - bar.off;
+        const [x0, x1] = bar.dir < 0 ? [near, near + w] : [near - w, near];
+        texts.push({ x0: x0 - r, x1: x1 + r, y0: at[1] + bar.dx - h / 2, y1: at[1] + bar.dx + h / 2 });
+      } else {
+        const near = at[1] + bar.off;
+        texts.push({ x0: at[0] + bar.dx - w / 2 - r, x1: at[0] + bar.dx + w / 2 + r, y0: bar.dir < 0 ? near - h : near, y1: bar.dir < 0 ? near : near + h });
+      }
+    }
     const items: CalloutItem[] = [];
     const itemOf: number[] = [];
     pointsAnn.forEach((p, i) => {
@@ -1370,14 +1386,22 @@ export function assemblePlot({
       const anchor = anchorOf(dx);
       const [sx, sy] = holdShift(lines, px + dx, py + dy, anchor);
       const g = calloutGlyphBox(lines, 0, 0, "middle", TBL.size.annotation);
-      // A pinned label's leader stops where it always has, but for a marker that reaches past there.
+      // On a numeric or date x a pinned label's leader stops LEADER_END_INSET from its marker's centre
+      // whatever the symbol, so inside a triangle's, diamond's or star's tip.
       const reach = marker ? Math.max(MARK_POINT_R, widest(marker.reach)) : MARK_POINT_R;
       const plainEnd = pinned && !horizontal && typeof xOpts.markerToX({ x: p.x! }) !== "string";
       const base = { x: px, y: py, w: g.x1 - g.x0, up: -g.y0, down: g.y1, rows: lines.length, clear: plainEnd ? LEADER_END_INSET : reach + POSITION_AIR, marked: marker != null };
       // A callout on a line has no mark of its own to sit beside, so its label always has a leader.
       const onLine = spec.chartType === "line" && onALine(px, py, linesPx, LEADER_END_INSET);
       const leader = p.connector === true || (p.connector !== false && (marker != null || onLine));
-      const home: CalloutSpot = { dx: dx + sx, dy: dy + sy, anchor, leader: pinned && p.connector === true, soft: 0 };
+      // A `position` label where that puts it stands at its point: a shaft there would be a stub a few px
+      // long. One the frame hold moved has a leader once there is room for it short of the point's marker.
+      const held = { dx: dx + sx, dy: dy + sy };
+      const stands =
+        pos == null ||
+        ((sx !== 0 || sy !== 0) &&
+          Math.hypot(held.dx, held.dy) - leaderLabelInset(held.dx, held.dy, anchor, Math.max(...lines.map((l) => calloutLineWidth(l, TBL.size.annotation))), lines.length, CALLOUT_ROW_H) - base.clear > 0);
+      const home: CalloutSpot = { ...held, anchor, leader: pinned && p.connector === true && stands, soft: 0 };
       // Two `position` callouts on one point that would overprint: the first keeps its side.
       const moves =
         !pinned ||

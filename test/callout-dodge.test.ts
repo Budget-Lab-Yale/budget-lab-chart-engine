@@ -9,6 +9,7 @@ import { buildExportSvg } from "../src/embed/export-png";
 import { mountChart } from "../src/engine/render-live";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
+import { translateOf } from "./helpers/geometry";
 import { barRects, boxesMeet, boxMeetsDisk, chartOf, circles, labelBox, leaders, linePoints, segMeetsBox, textBox } from "./helpers/callout-geometry";
 
 const realGetContext = HTMLCanvasElement.prototype.getContext;
@@ -252,6 +253,86 @@ describe("a leader to a stack's net dot", () => {
       expect(gap, where).toBeLessThan(5);
     }
   });
+});
+
+describe("a `position` callout with `connector: true`, not moved", () => {
+  const SIDES = ["above", "below", "left", "right"];
+  const cat = rowsOf(["c", "s", "v"], ["A", "x", 10], ["B", "x", 6], ["C", "x", 12]);
+  const num = rowsOf(["c", "v"], ["0", 10], ["5", 6], ["10", 12]);
+  const NAMES: Array<[string, Spec, TidyRow[], string | number]> = [
+    ["line", { chartType: "line", xAxisType: "numeric", columns: { x: "c", value: "v" } }, num, 5],
+    ["categorical line", { chartType: "line", xAxisType: "categorical", columns: { x: "c", value: "v" } }, cat, "B"],
+    ["area", { chartType: "area", xAxisType: "numeric", columns: { x: "c", value: "v" } }, num, 5],
+    ["bar", { chartType: "bar", xAxisType: "categorical", columns: { x: "c", value: "v" } }, cat, "B"],
+    ["horizontal bar", { chartType: "bar", orientation: "horizontal", xAxisType: "categorical", columns: { x: "c", value: "v" } }, cat, "B"],
+    ["stacked", { chartType: "stacked", xAxisType: "categorical", columns: { x: "c", value: "v", series: "s" } }, cat, "B"],
+  ];
+  for (const [name, s, rows, x] of NAMES) {
+    it(`${name}: no shaft on any side, with no marker at the point`, () => {
+      for (const position of SIDES) {
+        for (const [where, chart] of both({ title: "t", yAxisPolicy: { min: 0 }, ...s, annotations: { points: [{ x, y: 6, label: "Here", position, connector: true }] } }, rows)) {
+          expect(leaders(chart), `${where} ${position}`).toEqual([]);
+        }
+      }
+    });
+  }
+
+  it("one the frame hold moved well away keeps its leader, which runs to the point", () => {
+    const s = { title: "t", chartType: "line", xAxisType: "numeric", columns: { x: "c", value: "v" }, annotations: { points: [{ x: 10, y: 12, label: "A long label held off the edge", position: "above", connector: true }] } };
+    for (const [where, chart] of both(s, num)) {
+      const [l] = leaders(chart);
+      const end = linePoints(chart)[0]!.at(-1)!;
+      expect(Math.hypot(l!.x1 - end[0], l!.y1 - end[1]), where).toBeLessThan(1);
+    }
+  });
+});
+
+describe("a pinned leader to a shaped marker", () => {
+  it("stops 6.6px from the marker's centre on a numeric x, inside a triangle's, diamond's or star's tip", () => {
+    const rows = rowsOf(["x", "y", "g", "p"], ...["a", "b", "c", "d", "e", "f"].map((g, i) => [i + 1, 8, g, `p${g}`]));
+    let insideTip = 0;
+    for (const p of ["pa", "pb", "pc", "pd", "pe", "pf"]) {
+      const s = { chartType: "scatter", title: "t", xAxisType: "numeric", yAxisPolicy: { min: 0, max: 20 }, columns: { x: "x", value: "y", shape: "g", point_label: "p" }, annotations: { points: [{ point: p, label: "Here", dy: 30, connector: true }] } };
+      for (const [where, chart] of both(s, rows)) {
+        const [l] = leaders(chart);
+        // The marker under the leader: a symbol path, its top read off its vertices.
+        const marks = [...chart.querySelectorAll('g[aria-label="dot"] path')].map((m) => {
+          const [mx, my] = translateOf(m);
+          const n = (m.getAttribute("d") ?? "").match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number);
+          return { x: mx, y: my, up: -Math.min(...n.filter((_, i) => i % 2 === 1)) };
+        });
+        const mark = marks.reduce((a, m) => (Math.hypot(m.x - l!.x1, m.y - l!.y1) < Math.hypot(a.x - l!.x1, a.y - l!.y1) ? m : a), marks[0]!);
+        expect(marks.length, where).toBe(6);
+        expect(Math.hypot(mark.x - l!.x1, mark.y - l!.y1), `${where} ${p}`).toBeCloseTo(6.6, 1);
+        if (mark.up > 7) insideTip++;
+      }
+    }
+    expect(insideTip).toBe(6); // three symbols, live and export
+  });
+});
+
+describe("a `position` callout that moves keeps clear of the chart's bar callouts", () => {
+  const rows = rowsOf(["c", "v"], ["Alpha", 8], ["Beta", 12], ["Gamma", 5], ["Delta", 9]);
+  const points = [{ x: "Gamma", y: 5, label: "Auto label here" }, { x: "Gamma", y: 5, label: "First right", position: "right" }, { x: "Gamma", y: 5, label: "Second right", position: "right" }];
+  const cat = { title: "t", xAxisType: "categorical", columns: { x: "c", value: "v" }, annotations: { points } };
+  const parts = rowsOf(["c", "s", "v"], ["Alpha", "p", 8], ["Beta", "p", 12], ["Gamma", "p", 3], ["Gamma", "q", 2], ["Delta", "p", 9]);
+  const bins = rowsOf(["a", "b", "n"], [0, 10, 8], [10, 20, 12], [20, 30, 5], [30, 40, 9]);
+  const cases: Array<[string, Spec, TidyRow[]]> = [
+    ["vertical bars", { chartType: "bar", ...cat }, rows],
+    ["horizontal bars", { chartType: "bar", orientation: "horizontal", ...cat }, rows],
+    ["stacks", { chartType: "stacked", ...cat, columns: { x: "c", value: "v", series: "s" } }, parts],
+    ["horizontal stacks", { chartType: "stacked", orientation: "horizontal", ...cat, columns: { x: "c", value: "v", series: "s" } }, parts],
+    ["a histogram", { chartType: "histogram", title: "t", xAxisType: "numeric", columns: { bin_start: "a", bin_end: "b", value: "n" }, annotations: { points: points.map((p) => ({ ...p, x: 25 })) } }, bins],
+  ];
+  for (const [name, s, rows] of cases) {
+    it(name, () => {
+      for (const [where, chart] of both(s, rows)) {
+        const second = labelBox(chart, "Second right");
+        for (const other of ["Auto label here", "First right"]) expect(boxesMeet(second, labelBox(chart, other)), `${where}: on "${other}"`).toBe(false);
+        for (const l of leaders(chart)) expect(segMeetsBox(l, labelBox(chart, "Auto label here")), `${where}: a leader through it`).toBe(false);
+      }
+    });
+  }
 });
 
 describe("two `position` callouts on one point", () => {
