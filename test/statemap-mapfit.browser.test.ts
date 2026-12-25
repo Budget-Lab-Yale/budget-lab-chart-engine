@@ -1,5 +1,5 @@
-// Round 3 of the state map in Chromium, with real text measurement: California's callout left of
-// the outline at the gallery's card widths, and the PNG export's frame cut to what the map draws.
+// Round 3 of the state map in Chromium, with real text measurement: no callout's text touches a
+// state at the gallery's card widths, and the PNG export's frame cut to what the map draws.
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import type { Browser, Page } from "playwright";
@@ -42,16 +42,23 @@ beforeAll(async () => {
 afterAll(() => closeBrowser(browser), CLOSE_HOOK_TIMEOUT_MS);
 
 describe.skipIf(!HAS_BROWSER)("statemap round 3 in Chromium", () => {
-  it("on the outline at the gallery's card widths, California's callout text ends left of every state", async () => {
+  it("on the outline at the gallery's card widths, no callout's text touches a state's shape", async () => {
     for (const w of WIDTHS) {
-      const r = await page.evaluate((id) => {
+      const hits = await page.evaluate((id) => {
         const host = document.getElementById(id)!;
-        const ca = host.querySelector('g.statemap-callout[data-state="CA"] text')!.getBoundingClientRect();
-        const left = Math.min(...[...host.querySelectorAll("path.statemap-path")].map((p) => p.getBoundingClientRect().left));
-        return { right: ca.right, left, anchor: host.querySelector('g.statemap-callout[data-state="CA"] text')!.getAttribute("text-anchor") };
+        const boxes = [...host.querySelectorAll("g.statemap-callout text")].map((t) => t.getBoundingClientRect());
+        const paths = [...host.querySelectorAll<SVGPathElement>("path.statemap-path")];
+        const out: string[] = [];
+        for (const p of paths) {
+          const m = p.getScreenCTM()!;
+          for (let i = 0; i <= 300; i++) {
+            const q = p.getPointAtLength((p.getTotalLength() * i) / 300).matrixTransform(m);
+            if (boxes.some((b) => q.x > b.left && q.x < b.right && q.y > b.top && q.y < b.bottom)) { out.push(p.parentElement!.getAttribute("data-state")!); break; }
+          }
+        }
+        return { n: boxes.length, out };
       }, `m${w}`);
-      expect(r.anchor, `${w}px`).toBe("end");
-      expect(r.right, `${w}px`).toBeLessThan(r.left);
+      expect(hits, `${w}px`).toEqual({ n: 3, out: [] });
     }
   });
 

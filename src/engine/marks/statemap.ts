@@ -2,7 +2,7 @@
 // its row's value. `map.layout: tiles` (the default) draws one equal tile per state on the Data
 // Book's 12 x 8 grid (assets/us-states-tiles.ts), with its abbreviation in the fill's ink;
 // `map.layout: outline` draws the states' outlines (assets/us-states-outline.ts) scaled to the
-// width. `map.labels` adds up to three callouts around the map, on either layout. Drawn as
+// width. `map.labels` adds up to three callouts, on either layout (statemap-callouts.ts). Drawn as
 // hand-built SVG; the live mount and the PNG export both call renderStatemap at their width, so
 // nothing here is live-only except the keyboard and ARIA attributes `medium: "html"` adds. All text
 // is SVG <text> (HTML inside an SVG does not rasterise). The legend is drawn by the caller
@@ -14,8 +14,12 @@ import { buildColorScale, type ColorScale } from "../color-scale";
 import { NO_DATA_DASH, type ScaleFormatter } from "../scale-legend";
 import { US_STATES, matchState, type UsState } from "../us-states";
 import { STATE_TILES } from "../assets/us-states-tiles";
-import { OUTLINE_VIEWBOX, STATE_CENTROIDS, STATE_PATHS } from "../assets/us-states-outline";
-import { measuredLabelWidth } from "../axes";
+import { STATE_CENTROIDS, STATE_PATHS } from "../assets/us-states-outline";
+import { abbrCentre, layoutCallouts } from "./statemap-callouts";
+import {
+  CAP_CENTRE, SM_CALLOUT, SM_GEOM, SM_GRID_H, SM_GRID_W, SM_OUTLINE, abbrW, offshoreLabels, ringsOf,
+  type CalloutBox, type CalloutLayout, type Pt, type StatemapLayout,
+} from "./statemap-geometry";
 import { formatValue, hoverValueFormat } from "../live/hover-options";
 import { valueAxisFormat } from "../number-words";
 import { resolveValueAffixes } from "../util";
@@ -41,64 +45,17 @@ export const STATEMAP_PROXY_CLASS = "statemap-proxy";
 /** One `map.labels` callout: its leader, its end dot and its text. */
 export const STATEMAP_CALLOUT_CLASS = "statemap-callout";
 
-/** Tile geometry at full size: a 40px tile, 2px between tiles, 12 columns by 8 rows. A chart
- *  narrower than the grid scales all of it down alike. */
-export const SM_GEOM = { tile: 40, gap: 2, cols: 12, rows: 8, fontSize: 13, fontWeight: 500, radius: 2 } as const;
-/** The grid's full-size extent. */
-export const SM_GRID_W = SM_GEOM.cols * SM_GEOM.tile + (SM_GEOM.cols - 1) * SM_GEOM.gap;
-export const SM_GRID_H = SM_GEOM.rows * SM_GEOM.tile + (SM_GEOM.rows - 1) * SM_GEOM.gap;
 /** The no-data tile's dashed outline: the legend's no-data swatch's dash. */
 export { NO_DATA_DASH };
-/** Baseline below a box's centre that centres Figtree's cap height (0.7 em) in it. */
-const CAP_CENTRE = 0.35;
-
-/** Outline geometry. The map is the outline asset's 975 x 610 frame, at full size where the width
- *  allows and scaled down below that. Each state's abbreviation is `fontSize` px whatever the scale
- *  (shrinking it with the map made it unreadable on a card), and none is drawn on a map drawn at
- *  under `minLabelScale` of full size (about 439px wide), where they no longer fit their states.
- *  States meet along a white `border`. DC is a circle `dcRadius` px in radius at its centroid. */
-export const SM_OUTLINE = {
-  fontSize: 10, fontWeight: 500, minLabelScale: 0.45, border: 0.75, dcRadius: 3,
-  /** Distance between the baselines of two stacked offshore abbreviations, px. */
-  offshorePitch: 14,
-} as const;
-
-/** Abbreviation offsets, in outline-frame units, from the state's area centroid, for the states
- *  whose centroid reads badly: Michigan's falls in Lake Michigan between its two peninsulas,
- *  Florida's on the Gulf coast of the peninsula's neck and Louisiana's on its southern marshes. */
-export const OUTLINE_LABEL_NUDGE: Readonly<Record<string, readonly [number, number]>> = {
-  MI: [12, 18],
-  FL: [12, 4],
-  LA: [-8, -6],
-};
-
-/** The states too small to hold their abbreviation, labelled in the Atlantic instead: two stacked
- *  columns, each a fixed start point in outline-frame units and its states top to bottom (in their
- *  centroids' order, so the leaders do not cross), `SM_OUTLINE.offshorePitch` px apart. A thin
- *  leader runs from each label to its state's centroid. DC's is the label "DC" outside the coast. */
-export const OUTLINE_OFFSHORE: ReadonlyArray<{ readonly x: number; readonly y: number; readonly states: readonly string[] }> = [
-  { x: 938, y: 132, states: ["VT", "NH", "MA", "RI", "CT"] },
-  { x: 885, y: 232, states: ["NJ", "DE", "MD", "DC"] },
-];
-
-/** `map.labels` callouts, in the house callout style (annotation size and weight, heading ink, a
- *  white halo, a 1px leader). Each sits outside the map, `pad` px clear of it, in one of four
- *  margins: left or right (its text at most `maxWidth` px, and `maxShare` of the chart's width,
- *  before it wraps; callouts stacked in one margin are `gap` px apart), or a row above or below
- *  (`rowGap` px apart, each wrapped to an equal share of the width). The leader ends in a
- *  `dotRadius` dot on the state. Side margins narrow the map; they are not used where they would
- *  shrink it below its readable size (tiles under `minTile` px; an outline under
- *  SM_OUTLINE.minLabelScale, where it loses its abbreviations). `rowBias` is the extra cost, in
- *  full-size px, of a row over a side margin (see layoutCallouts), tilting a tie towards the side. */
-export const SM_CALLOUT = {
-  fontSize: TBL.size.annotation, fontWeight: 600, lineHeight: 13, gap: 6, pad: 14, maxWidth: 140, maxShare: 0.2,
-  dotRadius: 2.5, minTile: 28, rowGap: 12, rowBias: 4,
-} as const;
+export { layoutCallouts } from "./statemap-callouts";
+export {
+  OUTLINE_LABEL_NUDGE, OUTLINE_OFFSHORE, SM_CALLOUT, SM_GEOM, SM_GRID_H, SM_GRID_W, SM_OUTLINE,
+  type CalloutBox, type CalloutLayout, type CalloutSide, type MapFrame, type PlacedCallout, type StatemapLayout,
+} from "./statemap-geometry";
 
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 
-/** The layout a statemap draws: `map.layout`, default `tiles`. */
-export type StatemapLayout = "tiles" | "outline";
+/** `map.layout`, default `tiles`. */
 export function statemapLayout(spec: ChartSpec): StatemapLayout {
   return spec.map?.layout === "outline" ? "outline" : "tiles";
 }
@@ -307,62 +264,18 @@ export interface RenderStatemapOptions {
  *  model's order. Tiles: each group holds its tile and abbreviation; the grid is centred, at full
  *  size (40px tiles) where `width` allows and scaled down below that. Outline: each group holds its
  *  path (DC: its circle); the abbreviations, offshore labels and no-data dashes are drawn over all
- *  of them. `map.labels` callouts come last, around the map (layoutCallouts). */
+ *  of them. `map.labels` callouts come last (layoutCallouts). */
 export function renderStatemap(spec: ChartSpec, rows: TidyRow[], opts: RenderStatemapOptions): SVGSVGElement {
   return drawStatemap(spec, rows, opts).svg;
-}
-
-/** A callout's text width (px): Figtree's weight-500 advances, widened for the callout's 600. */
-const calloutWidth = (text: string): number => measuredLabelWidth(text, SM_CALLOUT.fontSize) * 1.04;
-
-/** A callout's lines: its text word-wrapped to `maxW` (a single longer word keeps its own line);
- *  a "\n" in the text is a hard break. */
-function wrapCallout(text: string, maxW: number): string[] {
-  const out: string[] = [];
-  for (const para of text.split("\n")) {
-    let cur = "";
-    for (const w of para.split(/\s+/).filter(Boolean)) {
-      const trial = cur ? `${cur} ${w}` : w;
-      if (!cur || calloutWidth(trial) <= maxW) cur = trial;
-      else {
-        out.push(cur);
-        cur = w;
-      }
-    }
-    if (cur) out.push(cur);
-  }
-  return out;
-}
-
-/** Spread boxes (`want`: the centre each wants, `h`: its extent) along a line, down a column or
- *  across a row, so none comes nearer the next than `gap`, then back from `limit`, then forward
- *  from 0: where each starts, in order. */
-function stackColumn(boxes: ReadonlyArray<{ want: number; h: number }>, gap: number, limit: number): number[] {
-  const tops = boxes.map((b) => b.want - b.h / 2);
-  for (let i = 1; i < tops.length; i++) tops[i] = Math.max(tops[i]!, tops[i - 1]! + boxes[i - 1]!.h + gap);
-  for (let i = tops.length - 1; i >= 0; i--) {
-    const floor = i === tops.length - 1 ? limit : tops[i + 1]! - gap;
-    tops[i] = Math.min(tops[i]!, floor - boxes[i]!.h);
-  }
-  for (let i = 0; i < tops.length; i++) tops[i] = Math.max(tops[i]!, i === 0 ? 0 : tops[i - 1]! + boxes[i - 1]!.h + gap);
-  return tops;
 }
 
 /** Scale an outline path's absolute M/L coordinates by `k` and move the frame's corner to (left, top). */
 const placePath = (d: string, k: number, left: number, top: number): string =>
   d.replace(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g, (_, x: string, y: string) => `${r2(left + Number(x) * k)},${r2(top + Number(y) * k)}`);
 
-/** Where the map is drawn: at `k` of full size, its frame's top left corner at (left, top). */
-export interface MapFrame { k: number; left: number; top: number }
-type Pt = readonly [number, number];
-/** A box, px: x0 to x1 across, y0 to y1 down. */
-export interface CalloutBox { x0: number; y0: number; x1: number; y1: number }
-
-const abbrW = (a: string): number => measuredLabelWidth(a, SM_OUTLINE.fontSize);
-
 /** The area of polygon `ring` inside `b`, signed by the ring's winding (so a hole subtracts):
  *  Sutherland-Hodgman, one box edge at a time. */
-function clippedArea(ring: Pt[], b: CalloutBox): number {
+function clippedArea(ring: readonly Pt[], b: CalloutBox): number {
   let poly = ring;
   for (const [axis, at, sign] of [[0, b.x0, 1], [0, b.x1, -1], [1, b.y0, 1], [1, b.y1, -1]] as const) {
     const next: Pt[] = [];
@@ -392,383 +305,7 @@ function abbrOnState(abbr: string, cx: number, cy: number, k: number): boolean {
   const hw = abbrW(abbr) / 2 / k;
   const hh = (CAP_CENTRE * SM_OUTLINE.fontSize) / k;
   const box: CalloutBox = { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
-  const rings = STATE_PATHS[abbr]!.split("M").filter(Boolean).map((ring) =>
-    ring.replace("Z", "").split("L").map((p): Pt => p.split(",").map(Number) as unknown as Pt));
-  return Math.abs(rings.reduce((sum, ring) => sum + clippedArea(ring, box), 0)) >= 2 * hw * hh;
-}
-
-/** The outline's offshore labels at frame `f`: each state's label start (its text's x, its centre's
- *  y). None on a map drawn under SM_OUTLINE.minLabelScale, which draws none. */
-function offshoreLabels(f: MapFrame): Map<string, [number, number]> {
-  const out = new Map<string, [number, number]>();
-  if (f.k < SM_OUTLINE.minLabelScale) return out;
-  for (const col of OUTLINE_OFFSHORE) {
-    const x0 = f.left + col.x * f.k;
-    const y0 = f.top + col.y * f.k;
-    col.states.forEach((a, i) => out.set(a, [x0, y0 + i * SM_OUTLINE.offshorePitch]));
-  }
-  return out;
-}
-
-/** An offshore label's box (its pointer box) and the start of its leader. */
-const offshoreBox = (a: string, [lx, ly]: readonly [number, number]): CalloutBox => {
-  const fs = SM_OUTLINE.fontSize;
-  return { x0: lx - 2, y0: ly - fs / 2 - 1, x1: lx + abbrW(a) + 2, y1: ly + fs / 2 + 1 };
-};
-
-/** The offshore labels drawn at frame `f`, each with its box and its leader (from 3px before the
- *  label to the state's centroid). */
-interface OffshoreMark { abbr: string; box: CalloutBox; p: Pt; q: Pt }
-function offshoreMarks(f: MapFrame): OffshoreMark[] {
-  return [...offshoreLabels(f)].map(([abbr, at]) => {
-    const c = STATE_CENTROIDS[abbr]!;
-    return { abbr, box: offshoreBox(abbr, at), p: [at[0] - 3, at[1]] as Pt, q: [f.left + c[0] * f.k, f.top + c[1] * f.k] as Pt };
-  });
-}
-
-/** Where a callout's leader ends on its state at frame `f`, for a callout on `side` of the map
- *  (`map`: the map's extent): `hw` px to the side of (x, y), or `hh` px above or below it, clear of
- *  the state's abbreviation; and whether a dot marks the end. A state labelled in the Atlantic is
- *  reached through its offshore label (the leader ends 3px past the label, whose own leader runs on
- *  to the state) from a side margin, and from a row where the straight line from the label's end
- *  to the row crosses no other offshore label or leader; otherwise the leader runs to the state
- *  itself, ending in a dot at its centroid (at the edge of DC's circle, with no dot). */
-interface CalloutAnchor { x: number; y: number; hw: number; hh: number; dot: boolean; lane?: boolean }
-function calloutAnchor(outline: boolean, abbr: string, f: MapFrame, side: CalloutSide, map: CalloutBox): CalloutAnchor {
-  if (!outline) {
-    const s = STATE_TILES[abbr]!;
-    const pitch = SM_GEOM.tile + SM_GEOM.gap;
-    // Beside (or below) the abbreviation, 5px (at full size) in from the tile's edge.
-    const reach = (SM_GEOM.tile / 2 - 5) * f.k;
-    return {
-      x: f.left + (s.col * pitch + SM_GEOM.tile / 2) * f.k, y: f.top + (s.row * pitch + SM_GEOM.tile / 2) * f.k,
-      hw: reach, hh: reach, dot: true,
-    };
-  }
-  const c = STATE_CENTROIDS[abbr]!;
-  const cx = f.left + c[0] * f.k;
-  const cy = f.top + c[1] * f.k;
-  // DC's own circle marks the end: the leader stops at its edge.
-  const dc: CalloutAnchor = { x: cx, y: cy, hw: SM_OUTLINE.dcRadius, hh: SM_OUTLINE.dcRadius, dot: false };
-  const off = offshoreLabels(f).get(abbr);
-  if (off) {
-    const end: Pt = [off[0] + abbrW(abbr) + 3, off[1]];
-    if (!isRow(side)) return { x: end[0], y: end[1], hw: 0, hh: 0, dot: false };
-    // From a row: the first of the label's end, the state, and a lane just right of the label's
-    // column whose straight line to the row crosses no other offshore label or leader.
-    const marks = offshoreMarks(f).filter((m) => m.abbr !== abbr);
-    const clear = (p: Pt): boolean => {
-      const row: Pt = [p[0], side === "top" ? map.y0 - 1 : map.y1 + 1];
-      return marks.every((m) => lengthInside(p, row, m.box) <= 0.01 && !segmentsMeet(p, row, m.p, m.q));
-    };
-    if (clear(end)) return { x: end[0], y: end[1], hw: 0, hh: 0, dot: false };
-    const state: CalloutAnchor = abbr === "DC" ? dc : { x: cx, y: cy, hw: 0, hh: 0, dot: true };
-    if (clear([state.x, side === "top" ? state.y - state.hh : state.y + state.hh])) return state;
-    const column = OUTLINE_OFFSHORE.find((c) => c.states.includes(abbr))!.states;
-    const laneX = Math.max(...offshoreMarks(f).filter((m) => column.includes(m.abbr)).map((m) => m.box.x1)) + 3;
-    if (clear([laneX, off[1]])) return { x: laneX, y: off[1], hw: 0, hh: 0, dot: false, lane: true };
-    return state;
-  }
-  if (abbr === "DC") return dc;
-  if (f.k < SM_OUTLINE.minLabelScale) return { x: cx, y: cy, hw: 0, hh: 0, dot: true };
-  const nudge = OUTLINE_LABEL_NUDGE[abbr] ?? [0, 0];
-  return {
-    x: cx + nudge[0] * f.k, y: cy + nudge[1] * f.k, hw: abbrW(abbr) / 2 + 5, hh: SM_OUTLINE.fontSize / 2 + 4, dot: true,
-  };
-}
-
-/** The west-coast states, whose callouts go in the left margin wherever it leaves the map readable
- *  (layoutCallouts), as the PNG's wider frame puts them, rather than in a row with a leader down
- *  over the map. Nevada and Hawaii are not among them: a leader from the left margin would cross
- *  California to Nevada, and Alaska on the outline to Hawaii. */
-const WEST_COAST: ReadonlySet<string> = new Set(["WA", "OR", "CA", "AK"]);
-
-/** The margins a callout can take. */
-export type CalloutSide = "left" | "right" | "top" | "bottom";
-const SIDES: readonly CalloutSide[] = ["left", "right", "top", "bottom"];
-const isRow = (s: CalloutSide): boolean => s === "top" || s === "bottom";
-/** The row nearer a state: `top` where its tile's centre (its centroid, on the outline) is in the
- *  map's upper half, else `bottom`. */
-function nearerRow(outline: boolean, abbr: string): CalloutSide {
-  const y = outline ? STATE_CENTROIDS[abbr]![1] : STATE_TILES[abbr]!.row * (SM_GEOM.tile + SM_GEOM.gap) + SM_GEOM.tile / 2;
-  return y < (outline ? OUTLINE_VIEWBOX.height : SM_GRID_H) / 2 ? "top" : "bottom";
-}
-/** A leader's nearest approach to point `c`, px. */
-function distanceTo(c: Pt, p: Pt, q: Pt): number {
-  const dx = q[0] - p[0];
-  const dy = q[1] - p[1];
-  const l2 = dx * dx + dy * dy;
-  const t = l2 ? Math.max(0, Math.min(1, ((c[0] - p[0]) * dx + (c[1] - p[1]) * dy) / l2)) : 0;
-  return Math.hypot(c[0] - p[0] - t * dx, c[1] - p[1] - t * dy);
-}
-/** Whether two callouts' leaders get in each other's way: they meet, or one passes within a pixel
- *  of the other's end dot. */
-const leadersClash = (p: PlacedCallout, q: PlacedCallout): boolean =>
-  segmentsMeet(p.from, p.to, q.from, q.to)
-  || (q.dot && distanceTo(q.to, p.from, p.to) < SM_CALLOUT.dotRadius + 1)
-  || (p.dot && distanceTo(p.to, q.from, q.to) < SM_CALLOUT.dotRadius + 1);
-
-/** One callout, placed: its margin, its lines, its text box, where its text is anchored, and its
- *  leader from `from` (3px off the box's edge facing its state) to `to` (on the state). */
-export interface PlacedCallout {
-  label: StatemapLabel;
-  side: CalloutSide;
-  lines: string[];
-  box: CalloutBox;
-  textX: number;
-  textAnchor: "start" | "middle" | "end";
-  from: Pt;
-  to: Pt;
-  dot: boolean;
-}
-
-/** The map's frame, the svg's height, and the callouts placed around the map. */
-export interface CalloutLayout {
-  frame: MapFrame;
-  /** The map's own extent: the full frame (natural size times k), tiles' empty corners included. */
-  map: CalloutBox;
-  height: number;
-  callouts: PlacedCallout[];
-}
-
-const cross = (o: Pt, a: Pt, b: Pt): number => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-/** Whether segments pq and rs meet (touching counts). */
-function segmentsMeet(p: Pt, q: Pt, r: Pt, s: Pt): boolean {
-  const d1 = cross(r, s, p);
-  const d2 = cross(r, s, q);
-  const d3 = cross(p, q, r);
-  const d4 = cross(p, q, s);
-  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
-  const on = (a: Pt, b: Pt, c: Pt): boolean =>
-    Math.min(a[0], b[0]) <= c[0] && c[0] <= Math.max(a[0], b[0]) && Math.min(a[1], b[1]) <= c[1] && c[1] <= Math.max(a[1], b[1]);
-  return (d1 === 0 && on(r, s, p)) || (d2 === 0 && on(r, s, q)) || (d3 === 0 && on(p, q, r)) || (d4 === 0 && on(p, q, s));
-}
-/** The length of segment pq inside box `b` (Liang-Barsky clipping). */
-function lengthInside(p: Pt, q: Pt, b: CalloutBox): number {
-  const dx = q[0] - p[0];
-  const dy = q[1] - p[1];
-  let t0 = 0;
-  let t1 = 1;
-  for (const [pp, qq] of [[-dx, p[0] - b.x0], [dx, b.x1 - p[0]], [-dy, p[1] - b.y0], [dy, b.y1 - p[1]]] as const) {
-    if (pp === 0) {
-      if (qq < 0) return 0;
-      continue;
-    }
-    const r = qq / pp;
-    if (pp < 0) {
-      if (r > t1) return 0;
-      if (r > t0) t0 = r;
-    } else {
-      if (r < t0) return 0;
-      if (r < t1) t1 = r;
-    }
-  }
-  return t1 > t0 ? (t1 - t0) * Math.hypot(dx, dy) : 0;
-}
-const overlaps = (a: CalloutBox, b: CalloutBox): boolean => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-
-/** The orders of `items`, the given order first. */
-function orders<T>(items: readonly T[]): T[][] {
-  if (items.length <= 1) return [[...items]];
-  return items.flatMap((first, i) => orders([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [first, ...rest]));
-}
-
-/** Lay out the `map.labels` callouts around the map at `width`. Each callout takes one of four
- *  margins: left or right of the map (stacked down the margin as near its state's height as it can
- *  be), or a row above or below it (across the row as near its state's x as it can be). Side
- *  margins narrow the map, which stays centred where the width allows and otherwise moves just far
- *  enough to clear them; a choice that would narrow it below its readable size (tiles under
- *  SM_CALLOUT.minTile px, an outline under SM_OUTLINE.minLabelScale) is not considered. Every
- *  choice of margins is tried (at most 4^3) and the one kept has, in turn: the fewest collisions
- *  (two leaders meeting, or one passing within a pixel of another's end dot; a leader through
- *  another callout's text or an offshore label, or across an offshore leader; two callouts' text
- *  overlapping); the fewest callouts in the row farther from their state (nearerRow); the most
- *  west-coast callouts (WEST_COAST) in the left margin; and the
- *  least leader over the map (the tiles on the tile grid, the frame on the outline), measured at
- *  full size, plus a quarter of its length off it and SM_CALLOUT.rowBias per callout in a row. The
- *  first such in the order left, right, top, bottom wins a tie. Within a margin callouts follow
- *  their states' order, unless that makes two of their leaders clash and another order does not.
- *  Where an outline still has a collision, its callouts are laid out again on a map just under
- *  SM_OUTLINE.minLabelScale, which draws no offshore labels, and that is kept if it has fewer.
- *  With no callouts the frame is the plain map's: full size and centred where the width allows,
- *  scaled to the width below that. */
-export function layoutCallouts(labels: readonly StatemapLabel[], layout: StatemapLayout, width: number): CalloutLayout {
-  const outline = layout === "outline";
-  const natW = outline ? OUTLINE_VIEWBOX.width : SM_GRID_W;
-  const natH = outline ? OUTLINE_VIEWBOX.height : SM_GRID_H;
-  const plainK = Math.min(1, width / natW);
-  if (!labels.length) {
-    const k = plainK;
-    const frame = { k, left: (width - natW * k) / 2, top: 0 };
-    return { frame, map: { x0: frame.left, y0: 0, x1: frame.left + natW * k, y1: natH * k }, height: Math.ceil(natH * k), callouts: [] };
-  }
-  const { pad, gap, rowGap, lineHeight } = SM_CALLOUT;
-  const cap = Math.min(SM_CALLOUT.maxWidth, Math.round(width * SM_CALLOUT.maxShare));
-  const readable = outline ? SM_OUTLINE.minLabelScale : SM_CALLOUT.minTile / SM_GEOM.tile;
-
-  type Scored = { lay: CalloutLayout; collisions: number; westOff: number; farRows: number; cost: number };
-  const attempt = (assign: readonly CalloutSide[], kCap = Infinity): Scored | null => {
-    const westOff = assign.filter((side, i) => side !== "left" && WEST_COAST.has(labels[i]!.state.abbr)).length;
-    const farRows = assign.filter((side, i) => isRow(side) && side !== nearerRow(outline, labels[i]!.state.abbr)).length;
-    const items = labels.map((label, i) => {
-      const side = assign[i]!;
-      const n = assign.filter((s) => s === side).length;
-      const lines = wrapCallout(label.text, isRow(side) ? (width - rowGap * (n - 1)) / n : cap);
-      return { label, side, lines, w: Math.max(...lines.map(calloutWidth)), h: lines.length * lineHeight };
-    });
-    const gutter = (side: CalloutSide): number => {
-      const ws = items.filter((it) => it.side === side).map((it) => it.w);
-      return ws.length ? Math.max(...ws) + pad : 0;
-    };
-    const gL = gutter("left");
-    const gR = gutter("right");
-    const beside = gL > 0 || gR > 0;
-    const k = Math.min(kCap, beside ? Math.min(1, Math.max(1, width - gL - gR) / natW) : plainK);
-    if (beside && k < readable) return null;
-    const height = (side: CalloutSide): number => Math.max(0, ...items.filter((it) => it.side === side).map((it) => it.h));
-    const top = height("top") > 0 ? height("top") + pad : 0;
-    const frameAt = (kk: number): { frame: MapFrame; map: CalloutBox } => {
-      const w = natW * kk;
-      const centred = (width - w) / 2;
-      const l = beside ? Math.min(Math.max(centred, gL), width - gR - w) : centred;
-      return { frame: { k: kk, left: l, top }, map: { x0: l, y0: top, x1: l + w, y1: top + natH * kk } };
-    };
-    // A row callout's lane beside the column of offshore labels must fit inside the svg: where it
-    // does not, the map narrows until it does (or until it drops its offshore labels).
-    const laneOut = (kk: number): boolean => {
-      const { frame: fr, map: mp } = frameAt(kk);
-      return items.some((it) => {
-        if (!isRow(it.side)) return false;
-        const a = calloutAnchor(outline, it.label.state.abbr, fr, it.side, mp);
-        return a.lane === true && a.x > width - 2;
-      });
-    };
-    if (outline && kCap === Infinity && gR === 0 && laneOut(k)) {
-      let lo = 0;
-      let hi = k;
-      for (let i = 0; i < 24; i++) {
-        const mid = (lo + hi) / 2;
-        if (laneOut(mid)) hi = mid;
-        else lo = mid;
-      }
-      return attempt(assign, lo);
-    }
-    const { frame, map } = frameAt(k);
-    const { left } = frame;
-    const mapW = natW * k;
-    const mapBottom = top + Math.ceil(natH * k);
-    const belowTop = mapBottom + pad;
-    const contentH = height("bottom") > 0 ? Math.ceil(belowTop + height("bottom")) : mapBottom;
-    let svgH = contentH;
-
-    type Item = (typeof items)[number];
-    type Entry = { it: Item; a: CalloutAnchor };
-    const end = (a: CalloutAnchor, side: CalloutSide): Pt =>
-      side === "left" ? [a.x - a.hw, a.y] : side === "right" ? [a.x + a.hw, a.y] : side === "top" ? [a.x, a.y - a.hh] : [a.x, a.y + a.hh];
-    const make = (e: Entry, box: CalloutBox, textX: number, textAnchor: PlacedCallout["textAnchor"], from: Pt): PlacedCallout => ({
-      label: e.it.label, side: e.it.side, lines: e.it.lines, box, textX, textAnchor, from, to: end(e.a, e.it.side), dot: e.a.dot,
-    });
-    // The first order of a margin's callouts whose leaders do not meet, else its states' order.
-    const settle = (entries: Entry[], place: (order: Entry[]) => PlacedCallout[]): PlacedCallout[] => {
-      let first: PlacedCallout[] | null = null;
-      for (const order of orders(entries)) {
-        const placed = place(order);
-        first ??= placed;
-        if (placed.every((p, i) => placed.every((q, j) => j <= i || !leadersClash(p, q)))) return placed;
-      }
-      return first!;
-    };
-    const entries = (side: CalloutSide): Entry[] => items
-      .filter((it) => it.side === side)
-      .map((it) => ({ it, a: calloutAnchor(outline, it.label.state.abbr, frame, side, map) }))
-      .sort((p, q) => (isRow(side) ? p.a.x - q.a.x : p.a.y - q.a.y));
-
-    const callouts: PlacedCallout[] = [];
-    for (const side of ["top", "bottom"] as const) {
-      const row = entries(side);
-      if (!row.length) continue;
-      callouts.push(...settle(row, (order) => {
-        const lefts = stackColumn(order.map((e) => ({ want: e.a.x, h: e.it.w })), rowGap, width);
-        return order.map((e, i) => {
-          const x0 = lefts[i]!;
-          const y0 = side === "top" ? top - pad - e.it.h : belowTop;
-          const box = { x0, y0, x1: x0 + e.it.w, y1: y0 + e.it.h };
-          const fx = Math.min(Math.max(e.a.x, box.x0), box.x1);
-          return make(e, box, x0 + e.it.w / 2, "middle", [fx, side === "top" ? box.y1 + 3 : box.y0 - 3]);
-        });
-      }));
-    }
-    for (const side of ["left", "right"] as const) {
-      const column = entries(side);
-      if (!column.length) continue;
-      const stackH = column.reduce((sum, e) => sum + e.it.h, 0) + gap * (column.length - 1);
-      svgH = Math.max(svgH, Math.ceil(stackH));
-      const limit = Math.max(contentH, Math.ceil(stackH));
-      const tx = side === "left" ? left - pad : left + mapW + pad;
-      callouts.push(...settle(column, (order) => {
-        const tops = stackColumn(order.map((e) => ({ want: e.a.y, h: e.it.h })), gap, limit);
-        return order.map((e, i) => {
-          const y0 = tops[i]!;
-          const x0 = side === "left" ? tx - e.it.w : tx;
-          const box = { x0, y0, x1: x0 + e.it.w, y1: y0 + e.it.h };
-          // Level with the state where the text's lines reach its height.
-          const fy = Math.min(Math.max(e.a.y, y0 + lineHeight / 2), box.y1 - lineHeight / 2);
-          return make(e, box, tx, side === "left" ? "end" : "start", [side === "left" ? tx + 3 : tx - 3, fy]);
-        });
-      }));
-    }
-
-    // Obstacles the map draws: the offshore labels and their leaders.
-    const marks = outline ? offshoreMarks(frame) : [];
-    // What a leader runs over: on the tile grid its tiles (not the grid's empty cells), on the
-    // outline its frame.
-    const pitch = (SM_GEOM.tile + SM_GEOM.gap) * k;
-    const ground: CalloutBox[] = outline ? [map] : Object.values(STATE_TILES).map((s) => ({
-      x0: left + s.col * pitch, y0: top + s.row * pitch, x1: left + s.col * pitch + SM_GEOM.tile * k, y1: top + s.row * pitch + SM_GEOM.tile * k,
-    }));
-    let collisions = 0;
-    let cost = 0;
-    callouts.forEach((p, i) => {
-      const len = Math.hypot(p.to[0] - p.from[0], p.to[1] - p.from[1]);
-      const over = ground.reduce((sum, b) => sum + lengthInside(p.from, p.to, b), 0);
-      cost += (over + (len - over) / 4) / k + (isRow(p.side) ? SM_CALLOUT.rowBias : 0);
-      if (p.box.x0 < -0.5 || p.box.x1 > width + 0.5) collisions++;
-      callouts.forEach((q, j) => {
-        if (j === i) return;
-        if (j > i && leadersClash(p, q)) collisions++;
-        if (j > i && overlaps(p.box, q.box)) collisions++;
-        if (lengthInside(p.from, p.to, q.box) > 0.01) collisions++;
-      });
-      for (const m of marks) {
-        if (lengthInside(p.from, p.to, m.box) > 0.01) collisions++;
-        if (m.abbr !== p.label.state.abbr && segmentsMeet(p.from, p.to, m.p, m.q)) collisions++;
-      }
-    });
-    return { lay: { frame, map, height: svgH, callouts }, collisions, westOff, farRows, cost };
-  };
-
-  const better = (got: Scored | null, than: Scored | null): boolean => got != null && (than == null
-    || got.collisions < than.collisions || (got.collisions === than.collisions
-      && (got.farRows < than.farRows || (got.farRows === than.farRows
-        && (got.westOff < than.westOff || (got.westOff === than.westOff && got.cost < than.cost))))));
-  const search = (kCap: number): Scored => {
-    let best: Scored | null = null;
-    for (let code = 0; code < SIDES.length ** labels.length; code++) {
-      const assign = labels.map((_, i) => SIDES[Math.floor(code / SIDES.length ** i) % SIDES.length]!);
-      const got = attempt(assign, kCap);
-      if (better(got, best)) best = got;
-    }
-    // Every choice of rows keeps a map no larger than the plain one, so one is always readable.
-    return best!;
-  };
-  const best = search(Infinity);
-  // Where the Atlantic labels leave no arrangement free of collisions, the outline is drawn just
-  // under the size at which it drops them, its callouts in rows.
-  if (outline && best.collisions > 0 && best.lay.frame.k >= SM_OUTLINE.minLabelScale) {
-    const small = search(SM_OUTLINE.minLabelScale * (1 - 1e-9));
-    if (small.collisions < best.collisions) return small.lay;
-  }
-  return best.lay;
+  return Math.abs(ringsOf(abbr).reduce((sum, ring) => sum + clippedArea(ring, box), 0)) >= 2 * hw * hh;
 }
 
 /** renderStatemap, with the model it drew (the live mount and the export draw the legend and wire
@@ -780,7 +317,7 @@ export function drawStatemap(
   const model = statemapModel(spec, rows);
   const width = Math.max(1, opts.width);
   const outline = model.layout === "outline";
-  // The callouts' margins come first: side margins narrow the map, a row above moves it down.
+  // The callouts come first: room kept beside the map narrows it, a text above it moves it down.
   const lay = layoutCallouts(model.labels, model.layout, width);
   const { k, left, top } = lay.frame;
 
@@ -895,13 +432,12 @@ export function drawStatemap(
           fill: "none", "pointer-events": "all", "aria-hidden": "true",
         }));
       } else if (labelled && !isDc) {
-        const nudge = OUTLINE_LABEL_NUDGE[s.abbr] ?? [0, 0];
-        const [cx, cy] = STATE_CENTROIDS[s.abbr]!;
+        const [cx, cy] = abbrCentre(s.abbr, lay.frame);
         // White ink is for a dark fill: off the state's shape it would be white on the white page. The
         // other inks (black, the no-data grey) read there too, and stay.
-        const lost = s.ink === tokens.structural.background && !abbrOnState(s.abbr, cx + nudge[0], cy + nudge[1], k);
+        const lost = s.ink === tokens.structural.background && !abbrOnState(s.abbr, (cx - left) / k, (cy - top) / k, k);
         const ink = lost ? TBL.color.heading : s.ink;
-        abbrs.push(text(centroid[0] + nudge[0] * k, centroid[1] + nudge[1] * k + CAP_CENTRE * fs, s.abbr, {
+        abbrs.push(text(cx, cy + CAP_CENTRE * fs, s.abbr, {
           "data-state": s.abbr, "text-anchor": "middle", "font-size": fs, "font-weight": SM_OUTLINE.fontWeight, fill: ink, "aria-hidden": "true",
           "pointer-events": "none",
         }));
