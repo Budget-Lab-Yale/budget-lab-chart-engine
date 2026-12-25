@@ -243,20 +243,21 @@ describe("xAxis labels wrap and stay inside (O16, D4)", () => {
     expect(cares.anchor).toBe("start");
   });
 
-  it("a horizontal bar's value-axis marker label is drawn as written", () => {
-    const spec = {
+  it("a horizontal bar's value-axis marker label is fitted at the svg's edge, and drawn as written inside it", () => {
+    const at = (x: number) => ({
       chartType: "bar",
       orientation: "horizontal",
       title: "t",
       xAxisType: "categorical",
       columns: { x: "c", value: "v" },
-      annotations: { xAxis: [{ x: 9, label: "CARES Act and related relief" }] },
-    } as unknown as ChartSpec;
+      annotations: { xAxis: [{ x, label: "CARES Act and related relief" }] },
+    }) as unknown as ChartSpec;
     const rows = ["A", "B", "C"].map((c, i) => ({ c, v: String(5 + i) })) as unknown as TidyRow[];
-    const svg = renderChart(spec, rows, { width: 507, height: 300, document }).svg;
-    const [l] = labelExtents(svg, /CARES/);
-    expect(l!.lines).toEqual(["CARES Act and related relief"]);
-    expect(l!.anchor).toBe("start");
+    const label = (x: number) => labelExtents(renderChart(at(x), rows, { width: 507, height: 300, document }).svg, /CARES/)[0]!;
+    expect(label(9).lines).toEqual(["CARES Act and", "related relief"]);
+    expect(label(9).right).toBeLessThanOrEqual(507);
+    expect(label(2).lines).toEqual(["CARES Act and related relief"]);
+    expect(label(2).anchor).toBe("start");
   });
 
   it("the C7 repro: every law label ends inside the 507 px svg, live", () => {
