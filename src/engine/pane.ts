@@ -17,7 +17,7 @@ import {
   computeYAxis,
   niceDomain,
   computeBarYExtent,
-  computeWaterfallYExtent,
+  computeWaterfallSteps, computeWaterfallYExtent,
   computeDumbbellValueExtent,
   computeDrawnValueExtent,
   openCollapsedDomain,
@@ -30,7 +30,7 @@ import {
   annotationValueGrouping,
 } from "./scales";
 import { barCalloutBlock } from "./annotation-paint";
-import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutDomain, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
+import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
 import { Plot, d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
 import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
@@ -1336,7 +1336,7 @@ function assemblePaneResult(
   // sideways past a longer bar or another callout its lines reach. One moved out that way gets a
   // leader back to its bar (barCalloutLeaders). A callout there starts at its own row's bar end,
   // whatever its `y`: one `y` serves every row a repeated category names. Horizontal panes do not
-  // grow their shared axis; a callout that does not fit is held inside its pane. The rows come from the mark layer, built here once
+  // grow their shared axis; a callout that does not fit goes inside its bar. The rows come from the mark layer, built here once
   // for its margins and band alone.
   // Each category's bar as drawn: [min(0, v), max(0, v)], or a stack's [negative sum, positive sum]
   // ([0, 100] on a normalized stack).
@@ -1359,7 +1359,28 @@ function assemblePaneResult(
     }
     return ext;
   };
+  // The outermost part of a category's bar on the side `up` (values above zero) names, [near zero, far
+  // end]: the whole bar, or a stack's last segment. Null where a stack prints its segments' values.
+  const barEndSegments = (): ((cat: string, up: boolean) => [number, number] | null) => {
+    const ext = barExtents();
+    if (chartType !== "stacked") return (cat, up) => { const e = ext.get(cat); return e ? (up ? [0, e[1]] : [0, e[0]]) : null; };
+    if (spec.valueLabels?.show === true) return () => null;
+    const order = drawnStackOrder(spec, opts.stackOrder);
+    const rank = order?.length ? stackRank(seriesNames, order) : null;
+    return (cat, up) => {
+      const rows = dataInScope.filter((r) => r._xc === cat && Number.isFinite(r._y as number) && (up ? (r._y as number) > 0 : (r._y as number) < 0));
+      if (rank) rows.sort((a, b) => (rank.get(a.series) ?? 0) - (rank.get(b.series) ?? 0));
+      const last = rows.at(-1);
+      const e = ext.get(cat);
+      if (!last || !e) return null;
+      const total = rows.reduce((t, r) => t + (r._y as number), 0);
+      const end = up ? e[1] : e[0];
+      return [end * (1 - (last._y as number) / total), end];
+    };
+  };
   const barSpotFor = new Map<number, BarCalloutSpot & { wrapPx: number }>();
+  // Histogram callouts set in columns beside their points (assemblePlot), by the group they are in.
+  const fanOf = new Map<number, number>();
   const onItsSide = valueAxisIsX(spec);
   if (
     (((chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) && spec.xAxisType === "categorical") || chartType === "histogram") &&
@@ -1486,12 +1507,14 @@ function assemblePaneResult(
         if (!own) return y;
         return own[0] === 0 || (own[1] !== 0 && y >= 0) ? own[1] : own[0];
       };
+      // The width each label wraps at, narrowed below for one that fits nowhere at its own.
+      const wraps = entries.map(({ i }) => pointsForPlot[i]!.maxWidth ?? autoWrap);
       const sizeCallouts = (ticks: number[]): BarCalloutIn[] => {
         const tickFmt = withTickLabelHook(makeTickFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec)), opts.hooks, { axis: "y", ticks, affixes });
-        return entries.map(({ i, at, cat }) => {
+        return entries.map(({ i, at, cat }, k) => {
           const p = pointsForPlot[i]!;
           const value = p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, groupY) : undefined;
-          const { w, h } = barCalloutBlock(substituteRowTokens(p.label, { ...p.rowTokens, value }), p.maxWidth ?? autoWrap, fs);
+          const { w, h } = barCalloutBlock(substituteRowTokens(p.label, { ...p.rowTokens, value }), wraps[k]!, fs);
           const cx = (at[0] + at[1]) / 2;
           // On its side: the lines (halo included) run across the rows, the text along the value axis.
           return onItsSide
@@ -1542,19 +1565,76 @@ function assemblePaneResult(
           spots = layoutBarCallouts(callouts, bars, frameAt(yDomain));
         }
       }
-      spots = layoutBarCallouts(callouts, bars, frameAt(yDomain), true);
+      // A bar's callout stands wholly outside its bar's end, or, where the frame has no room for it there,
+      // wholly inside; one that fits neither way is wrapped narrower, a step at a time, until it does.
+      // Only one that fits at no width is held at the frame's edge, over its bar's end if need be.
+      const insideSpots = new Map<number, BarCalloutSpot>();
+      const f = frameAt(yDomain);
+      const outside = (sizes: BarCalloutIn[]): Map<number, BarCalloutSpot> => {
+        const ks = sizes.flatMap((_, k) => (insideSpots.has(k) ? [] : [k]));
+        const laid = layoutBarCallouts(ks.map((k) => sizes[k]!), bars, f);
+        return new Map(ks.map((k, n) => [k, laid[n]!]));
+      };
+      if (!binSpan) {
+        const fits = (k: number, sizes: BarCalloutIn[], laid: Map<number, BarCalloutSpot>): boolean => barCalloutFits(sizes[k]!, laid.get(k)!, f);
+        const segmentOf = barEndSegments();
+        const within = (k: number, size: BarCalloutIn): BarCalloutSpot | null => {
+          const own = ownEnd.get(entries[k]!.cat);
+          const seg = segmentOf(entries[k]!.cat, callouts[k]!.y >= 0);
+          if (!own || !seg) return null;
+          const spot = insideBarSpot(size, own, seg, f, onItsSide);
+          if (!spot) return null;
+          // One callout to a bar's inside.
+          return [...insideSpots.keys()].some((j) => entries[j]!.cat === entries[k]!.cat) ? null : spot;
+        };
+        for (let k = 0; k < entries.length; k++) {
+          const laid = outside(callouts);
+          if (fits(k, callouts, laid)) continue;
+          const asIs = within(k, callouts[k]!);
+          if (asIs) {
+            insideSpots.set(k, asIs);
+            continue;
+          }
+          const others = [...laid.keys()].filter((j) => j !== k && fits(j, callouts, laid));
+          const from = wraps[k]!;
+          let was = `${callouts[k]!.w} ${callouts[k]!.h}`;
+          let done = false;
+          for (let w = Math.floor(from) - 2; w >= 20 && !done; w -= 2) {
+            wraps[k] = w;
+            const sizes = sizeCallouts(yTicks);
+            const now = `${sizes[k]!.w} ${sizes[k]!.h}`;
+            if (now === was) continue;
+            was = now;
+            const next = outside(sizes);
+            const spot = fits(k, sizes, next) && others.every((j) => fits(j, sizes, next)) ? null : within(k, sizes[k]!);
+            if (spot) insideSpots.set(k, spot);
+            else if (!(fits(k, sizes, next) && others.every((j) => fits(j, sizes, next)))) continue;
+            callouts = sizes;
+            done = true;
+          }
+          if (!done) wraps[k] = from;
+        }
+      }
+      const outKs = entries.flatMap((_, k) => (insideSpots.has(k) ? [] : [k]));
+      const held = layoutBarCallouts(outKs.map((k) => callouts[k]!), bars, f, true);
+      spots = entries.map((_, k) => insideSpots.get(k) ?? held[outKs.indexOf(k)]!);
+      if (binSpan) {
+        const { leaders, fans } = histogramCalloutLeaders(callouts, spots, f, (k) => pointsForPlot[entries[k]!.i]!.connector);
+        spots = spots.map((s, k) => (leaders.has(k) ? { ...s, toPoint: true as const, leader: leaders.get(k)! } : s));
+        fans.forEach((group, n) => group.forEach((k) => fanOf.set(entries[k]!.i, n)));
+      }
       if (onItsSide) {
-        const wanted = (k: number): boolean => pointsForPlot[entries[k]!.i]!.connector !== false;
+        const wanted = (k: number): boolean => pointsForPlot[entries[k]!.i]!.connector !== false && !insideSpots.has(k);
         const ends = entries.map(({ cat, at }, k): BarSlot => ownEnd.get(cat) ?? { x0: at[0], x1: at[1], lo: callouts[k]!.y, hi: callouts[k]!.y });
         spots = barCalloutLeaders(callouts, spots, ends, bars, frameAt(yDomain)).map((s, k) => (wanted(k) ? s : spots[k]!));
       }
       entries.forEach(({ i }, k) => {
-        const p = pointsForPlot[i]!;
-        barSpotFor.set(i, { ...spots[k]!, wrapPx: p.maxWidth ?? autoWrap });
+        if (!fanOf.has(i)) barSpotFor.set(i, { ...spots[k]!, wrapPx: wraps[k]! });
       });
     }
   }
   for (const [i, spot] of barSpotFor) pointsForPlot[i] = { ...pointsForPlot[i]!, barSpot: spot };
+  for (const [i, fan] of fanOf) pointsForPlot[i] = { ...pointsForPlot[i]!, fan };
 
   // The resolved x-axis domain as a numeric span, for anything that maps px <-> data against the
   // DRAWN axis: annotation-label stagger geometry and point-callout connectors (assemblePlot), and
@@ -1734,6 +1814,32 @@ function assemblePaneResult(
     if (!pointsForPlot.length) return undefined;
     const xOf = (r: PreparedRow): number | string | null => (adapter.xField === "_xc" ? (r._xc ?? null) : adapter.xField === "_xd" ? (r._xd?.getTime() ?? null) : (r._xn ?? null));
     const marks: CalloutMarks = { lines: [], markers: [], bars: [], avoidMarkers: chartType === "dumbbell" };
+    // The filled marks a leader may end on: bars, stacks, a waterfall's steps, bins and areas.
+    const spans = new Map<string, Array<[number, number]>>();
+    if (chartType === "stacked" || chartType === "bar") for (const [x, e] of barExtents()) spans.set(x, [e]);
+    if (chartType === "waterfall") for (const s of computeWaterfallSteps(dataInScope)) spans.set(s.cat, [[Math.min(s.base, s.top), Math.max(s.base, s.top)]]);
+    if (chartType === "histogram") {
+      marks.bins = dataInScope.flatMap((r) => (r._x0 != null && r._x1 != null && Number.isFinite(r._y as number) ? [{ x0: +r._x0, x1: +r._x1, lo: Math.min(0, r._y as number), hi: Math.max(0, r._y as number) }] : []));
+    }
+    const tops = new Map<number | string, number>();
+    if (chartType === "area") for (const r of dataInScope) {
+      const x = xOf(r);
+      if (x != null && Number.isFinite(r._y as number)) tops.set(x, (tops.get(x) ?? 0) + (r._y as number));
+    }
+    const topAt = (x: number | string): number | null => {
+      const own = tops.get(x);
+      if (own != null || typeof x === "string") return own ?? null;
+      const at = [...tops].filter((e): e is [number, number] => typeof e[0] === "number").sort((a, b) => a[0] - b[0]);
+      const k = at.findIndex(([v]) => v > x);
+      return k <= 0 ? null : at[k - 1]![1] + ((at[k]![1] - at[k - 1]![1]) * (x - at[k - 1]![0])) / (at[k]![0] - at[k - 1]![0]);
+    };
+    marks.onFill = (x, v, tol) => {
+      const inSpan = ([lo, hi]: [number, number]): boolean => v >= lo - tol && v <= hi + tol;
+      if (typeof x === "string" && spans.get(x)?.some(inSpan)) return true;
+      if (marks.bins?.some((b) => typeof x === "number" && x >= b.x0 && x <= b.x1 && inSpan([b.lo, b.hi]))) return true;
+      const top = topAt(x);
+      return top != null && inSpan([Math.min(0, top), Math.max(0, top)]);
+    };
     if (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) {
       for (const [x, [lo, hi]] of barExtents()) marks.bars.push({ x, lo, hi });
     }

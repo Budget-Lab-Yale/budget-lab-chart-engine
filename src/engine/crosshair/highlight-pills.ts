@@ -6,7 +6,9 @@ import {
   COORD_LABEL_DARK,
   TOTAL_PILL_COLOR,
   COORD_PILL_H,
+  addBarPill,
   addCoordPill,
+  insidePillCentre,
   coordPillWidth,
 } from "./coord-draw";
 import {
@@ -195,17 +197,17 @@ export function attachHighlightPills(
         for (const x of valid) {
           const yc = x.rect.y + x.rect.h / 2;
           if (opts.isStacked) {
-            addCoordPill(g, doc, x.rect.cx, yc, "middle", yFormat(x.v), pillColor(x.rect), weight);
+            addBarPill(svgEl, g, doc, x.rect.cx, yc, "middle", yFormat(x.v), pillColor(x.rect), weight, "x");
           } else {
             const tip = x.v >= 0 ? x.rect.x + x.rect.w : x.rect.x;
             const [anchor, ax] = x.v >= 0 ? (["start", tip + 6] as const) : (["end", tip - 6] as const);
-            addCoordPill(g, doc, ax, yc, anchor, yFormat(x.v), pillColor(x.rect), weight);
+            addBarPill(svgEl, g, doc, ax, yc, anchor, yFormat(x.v), pillColor(x.rect), weight, "x", insidePillCentre(tip, x.rect.w, x.v >= 0 ? -1 : 1, coordPillWidth(yFormat(x.v))));
           }
         }
       } else if (opts.isStacked) {
         const cys = spreadLabelYs(valid.map((x) => x.rect.y + x.rect.h / 2), COORD_PILL_H, mt, mt + plotH);
         segPillYByCat.set(category, cys);
-        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, cys[i]!, "middle", yFormat(x.v), pillColor(x.rect), weight));
+        valid.forEach((x, i) => addBarPill(svgEl, g, doc, x.rect.cx, cys[i]!, "middle", yFormat(x.v), pillColor(x.rect), weight, "y"));
       } else {
         const ys = staggerBarLabels(
           valid.map((x) => ({
@@ -216,7 +218,7 @@ export function attachHighlightPills(
           })),
           COORD_PILL_H,
         );
-        valid.forEach((x, i) => addCoordPill(g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), pillColor(x.rect), weight));
+        valid.forEach((x, i) => addBarPill(svgEl, g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), pillColor(x.rect), weight, "y", insidePillCentre(x.v >= 0 ? x.rect.y : x.rect.y + x.rect.h, x.rect.h, x.v >= 0 ? 1 : -1, COORD_PILL_H)));
       }
     }
 
@@ -245,7 +247,7 @@ export function attachHighlightPills(
             const dot = dots.reduce((a, b) => (Math.abs(b.cy - yc) < Math.abs(a.cy - yc) ? b : a));
             const toRight = dot.cx <= midX;
             const ax = toRight ? dot.cx + dot.r + 4 : dot.cx - dot.r - 4;
-            addCoordPill(g, doc, ax, dot.cy, toRight ? "start" : "end", yFormat(net), TOTAL_PILL_COLOR, weight);
+            addBarPill(svgEl, g, doc, ax, dot.cy, toRight ? "start" : "end", yFormat(net), TOTAL_PILL_COLOR, weight, "x");
           } else {
             const cx = rects[0]!.cx;
             const dot = dots.reduce((a, b) => (Math.abs(b.cx - cx) < Math.abs(a.cx - cx) ? b : a));
@@ -259,7 +261,7 @@ export function attachHighlightPills(
               below <= hiY && clear(below) ? below
               : above >= loY && clear(above) ? above
               : Math.min(Math.max(below <= hiY ? below : above, loY), hiY);
-            addCoordPill(g, doc, dot.cx, py, "middle", yFormat(net), TOTAL_PILL_COLOR, weight);
+            addBarPill(svgEl, g, doc, dot.cx, py, "middle", yFormat(net), TOTAL_PILL_COLOR, weight, "y");
           }
         }
       }

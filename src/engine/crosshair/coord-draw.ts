@@ -6,6 +6,7 @@ import { symbolPathD } from "../symbols";
 import { wrapBandLabel } from "../axes";
 import { findAxisLabelBox } from "./dom-geometry";
 import { timelineTextWidth } from "../timeline-text";
+import { calloutBoxesOf } from "../callout-boxes";
 
 // ---------------------------------------------------------------------------
 // Coordinated cursor — small-multiples cross-pane echo
@@ -87,6 +88,65 @@ export function addCoordDot(g: SVGGElement, doc: Document, cx: number, cy: numbe
   dot.setAttribute("stroke", color);
   dot.setAttribute("stroke-width", "1.5");
   g.appendChild(dot);
+}
+
+/** Px a moved pill keeps from the callout it moved for. */
+const PILL_CALLOUT_AIR = 2;
+
+/**
+ * Where a value pill goes so that it covers none of the chart's callouts: `at` itself when it is clear
+ * there, else the first of `others` that is, else the nearest clear place along `axis` within
+ * [0, `limit`], and `at` when there is none. Every place is the pill's CENTRE along `axis`; `cross` is
+ * its centre the other way. A chart with no callouts always gets `at`.
+ */
+function clearPillCentre(svgEl: Element, w: number, axis: "x" | "y", at: number, cross: number, limit: number, others: number[]): number {
+  const h = COORD_PILL_H;
+  const [half, halfCross] = axis === "x" ? [w / 2, h / 2] : [h / 2, w / 2];
+  const near = calloutBoxesOf(svgEl)
+    .map((b) => (axis === "x" ? { lo: b.x0, hi: b.x1, a: b.y0, b: b.y1 } : { lo: b.y0, hi: b.y1, a: b.x0, b: b.x1 }))
+    .filter((b) => b.a < cross + halfCross && b.b > cross - halfCross);
+  const clear = (c: number): boolean => near.every((b) => c + half <= b.lo || c - half >= b.hi);
+  if (clear(at)) return at;
+  const first = others.find(clear);
+  if (first != null) return first;
+  return (
+    near
+      .flatMap((b) => [b.lo - half - PILL_CALLOUT_AIR, b.hi + half + PILL_CALLOUT_AIR])
+      .filter((c) => c - half >= 0 && c + half <= limit && clear(c))
+      .sort((p, q) => Math.abs(p - at) - Math.abs(q - at))[0] ?? at
+  );
+}
+
+/** addCoordPill for a bar's pill, moved along the value axis off a callout it would cover: first to
+ *  `inside` (the pill's centre there), then to the nearest clear place (clearPillCentre). */
+export function addBarPill(
+  svgEl: SVGSVGElement,
+  g: SVGGElement,
+  doc: Document,
+  cx: number,
+  cy: number,
+  anchor: "start" | "middle" | "end",
+  text: string,
+  color: string,
+  weight: number,
+  axis: "x" | "y",
+  inside?: number | null,
+): void {
+  const w = coordPillWidth(text);
+  const mid = anchor === "start" ? cx - COORD_PILL_PAD_X + w / 2 : anchor === "end" ? cx + COORD_PILL_PAD_X - w / 2 : cx;
+  const box = svgEl.viewBox?.baseVal;
+  const limit = axis === "x" ? box?.width || Number(svgEl.getAttribute("width")) : box?.height || Number(svgEl.getAttribute("height"));
+  const at = axis === "x" ? mid : cy;
+  const c = clearPillCentre(svgEl, w, axis, at, axis === "x" ? cy : mid, limit, inside == null ? [] : [inside]);
+  if (c === at) addCoordPill(g, doc, cx, cy, anchor, text, color, weight);
+  else if (axis === "x") addCoordPill(g, doc, c, cy, "middle", text, color, weight);
+  else addCoordPill(g, doc, mid, c, "middle", text, color, weight);
+}
+
+/** The centre of a pill just inside a bar's end, or null where the bar is too short for it: `end` the
+ *  bar's end, `length` its length, `back` the way back to the baseline, `size` the pill's along the axis. */
+export function insidePillCentre(end: number, length: number, back: 1 | -1, size: number): number | null {
+  return length >= size + 4 ? end + back * (size / 2 + 2) : null;
 }
 
 /**

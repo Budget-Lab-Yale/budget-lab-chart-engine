@@ -41,11 +41,13 @@ import {
   type PaneRowOrder,
 } from "./horizontal-panes";
 import { dumbbellRowExtent } from "./marks/dumbbell-gap";
+import { dumbbellCalloutRowPx } from "./callout-crowd";
+import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
 import { rowBandGeometry, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
-import { horizontalLeftGutter, labelLineCount, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT } from "./axes";
+import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT } from "./axes";
 import type { BandLabelMode } from "./axes";
-import { TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
+import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
 import type { SeriesHatch } from "./hatch";
 import type { OverlayTooltipLine } from "./overlays";
 
@@ -115,13 +117,15 @@ export function horizontalBarHeight(opts: {
   /** Section breaks (sections − 1): each adds `sectionGapPx()`, not a band slot. */
   nSectionBreaks: number;
   maxLabelLines: number;
+  /** The least a row may be, for what is drawn on it (calloutRowPx). */
+  rowPx?: number;
   /** Extra top-margin px (sectioned charts reserve room for the first section header). */
   extraTopPx?: number;
 }): number {
   const { nCategories, nSeries, grouped, nSectionBreaks, maxLabelLines, extraTopPx = 0 } = opts;
   // Uniform band → every category slot is the same height; size it to the taller of the bar budget
   // and the wrapped-label budget so neither is clipped.
-  const slotPx = rowSlotPx(grouped ? Math.max(1, nSeries) : 1, maxLabelLines);
+  const slotPx = Math.max(opts.rowPx ?? 0, rowSlotPx(grouped ? Math.max(1, nSeries) : 1, maxLabelLines));
   // The rows get at least as much as the gaps, so the render never shrinks a gap at this height
   // (axes.ts fittedSectionGapPx).
   const gapsPx = Math.max(0, nSectionBreaks) * sectionGapPx();
@@ -182,6 +186,18 @@ function rowMarksPx(spec: ChartSpec, rows: TidyRow[], gapLabelsLifted = false): 
   }
   if (singleChartDrawsNetDots(spec, rows)) return Math.ceil(NET_DOT_ROW_PX + FIT_ROW_CLEAR_PX);
   return 0;
+}
+
+/** The row pitch (px) a horizontal dumbbell needs for the callouts the engine places on it (none with their
+ *  own `dx`, `dy` or `position`), or 0: a label that cannot stand past its dot goes over or under it
+ *  (callout-crowd.ts dumbbellSpots). Whether one must depends on the width, which the live height does not
+ *  have, so the room is kept for every such chart, live, exported and fitted alike. */
+function calloutRowPx(spec: ChartSpec, nRows: number): number {
+  if (!isHorizontalDumbbellSpec(spec)) return 0;
+  const placed = (spec.annotations?.points ?? []).filter((p) => p.dx == null && p.dy == null && p.position == null);
+  if (!placed.length) return 0;
+  const lines = Math.max(...placed.map((p) => (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label).split("\n").length));
+  return dumbbellCalloutRowPx(lines, TBL.size.annotation, CAP_EM + DESCENDER_EM, dumbbellRowExtent(spec).above, nRows, FIT_ROW_CLEAR_PX);
 }
 
 /** The smallest row slot (px) a fitted chart may compress to (FIT_LABEL_LINE_PX, FIT_MIN_PX_PER_BAR,
@@ -308,7 +324,9 @@ function rowSizedHeight(
     1,
   );
   const nSectionBreaks = Math.max(0, nSections - 1);
+  const rowPx = calloutRowPx(spec, nCats);
   const estimate = horizontalBarHeight({
+    rowPx,
     nCategories: nCats,
     nSeries,
     grouped,
@@ -319,12 +337,12 @@ function rowSizedHeight(
   const barsPerCat = grouped ? nSeries : 1;
   const gapsPx = nSectionBreaks * sectionGapPx();
   const band = rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0);
-  const natural = fitRowsHeight(estimate, nCats, rowSlotPx(barsPerCat, maxLabelLines), gapsPx, band);
+  const natural = fitRowsHeight(estimate, nCats, Math.max(rowPx, rowSlotPx(barsPerCat, maxLabelLines)), gapsPx, band);
   // `min_plot_height` (renderPane leaves a row-sized chart to this model): the plot area is the
   // height less the band's margins, the ones its builder hands assemblePlot. It wins over `maxHeight`.
   const floored = (h: number): number => applyMinPlotHeight(h, band.margins, 0, spec.min_plot_height);
   if (opts.maxHeight === undefined) return floored(natural);
-  const marksPx = Math.max(0, ...rowSets.map((rows) => rowMarksPx(spec, rows, opts.gapLabelsLifted)));
+  const marksPx = Math.max(rowPx, ...rowSets.map((rows) => rowMarksPx(spec, rows, opts.gapLabelsLifted)));
   return floored(fitRowsUnder(natural, opts.maxHeight, nCats, minRowSlotPx(barsPerCat, maxLabelLines, marksPx), gapsPx, band));
 }
 

@@ -102,17 +102,17 @@ export function leaderLabelInset(dx: number, dy: number, anchor: CalloutAnchor, 
   return Math.max(0, Math.min(tx, ty)) + LEADER_START_AIR;
 }
 
-type Seg = [number, number, number, number];
+export type Seg = [number, number, number, number];
 
 /** The box a label's text paints at a spot, halo included. */
-function boxAt(c: CalloutItem, s: CalloutSpot): PxBox {
+export function boxAt(c: CalloutItem, s: CalloutSpot): PxBox {
   const left = c.x + s.dx - (s.anchor === "start" ? 0 : s.anchor === "end" ? c.w : c.w / 2);
   const r = CALLOUT_HALO_RIM;
   return { x0: left - r, x1: left + c.w + r, y0: c.y + s.dy - c.up - r, y1: c.y + s.dy + c.down + r };
 }
 
 /** The leader's shaft at a spot, or null when the spot draws none or it has no room. */
-function shaftAt(c: CalloutItem, s: CalloutSpot): Seg | null {
+export function shaftAt(c: CalloutItem, s: CalloutSpot): Seg | null {
   if (!s.leader) return null;
   const len = Math.hypot(s.dx, s.dy);
   const start = leaderLabelInset(s.dx, s.dy, s.anchor, c.w + 2 * CALLOUT_HALO_RIM, c.rows, CALLOUT_ROW_H);
@@ -121,13 +121,13 @@ function shaftAt(c: CalloutItem, s: CalloutSpot): Seg | null {
   return [...at(len - start), ...at(c.clear)];
 }
 
-const inflate = (b: PxBox, dx: number, dy: number): PxBox => ({ x0: b.x0 - dx, x1: b.x1 + dx, y0: b.y0 - dy, y1: b.y1 + dy });
-const boxesMeet = (a: PxBox, b: PxBox): boolean => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+export const inflate = (b: PxBox, dx: number, dy: number): PxBox => ({ x0: b.x0 - dx, x1: b.x1 + dx, y0: b.y0 - dy, y1: b.y1 + dy });
+export const boxesMeet = (a: PxBox, b: PxBox): boolean => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 const boxMeetsDisk = (b: PxBox, x: number, y: number, r: number): boolean =>
   Math.hypot(x - Math.min(Math.max(x, b.x0), b.x1), y - Math.min(Math.max(y, b.y0), b.y1)) < r;
 
 /** Does the segment touch the box? Liang-Barsky clip. */
-function segMeetsBox([ax, ay, bx, by]: Seg, b: PxBox): boolean {
+export function segMeetsBox([ax, ay, bx, by]: Seg, b: PxBox): boolean {
   let t0 = 0;
   let t1 = 1;
   const dx = bx - ax;
@@ -148,7 +148,7 @@ function segMeetsBox([ax, ay, bx, by]: Seg, b: PxBox): boolean {
 const side = (ax: number, ay: number, bx: number, by: number, x: number, y: number): number =>
   Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax));
 /** Do two segments cross or touch? */
-function segsMeet(a: Seg, b: Seg): boolean {
+export function segsMeet(a: Seg, b: Seg): boolean {
   if (Math.max(a[0], a[2]) < Math.min(b[0], b[2]) || Math.max(b[0], b[2]) < Math.min(a[0], a[2])) return false;
   if (Math.max(a[1], a[3]) < Math.min(b[1], b[3]) || Math.max(b[1], b[3]) < Math.min(a[1], a[3])) return false;
   return side(...a, b[0], b[1]) * side(...a, b[2], b[3]) <= 0 && side(...b, a[0], a[1]) * side(...b, a[2], a[3]) <= 0;
@@ -161,7 +161,7 @@ const distToSeg = (x: number, y: number, [ax, ay, bx, by]: Seg): number => {
 };
 
 /** Each run's segments; a run of one vertex is a segment of no length. */
-const segsOf = (runs: Array<Array<[number, number]>>): Seg[] =>
+export const segsOf = (runs: Array<Array<[number, number]>>): Seg[] =>
   runs.flatMap((r) => (r.length === 1 ? [[...r[0]!, ...r[0]!] as Seg] : r.slice(1).map((p, i) => [...r[i]!, ...p] as Seg)));
 
 /** Px of x one bucket of a LineIndex covers. */
@@ -206,6 +206,21 @@ export class LineIndex {
     }
     return false;
   }
+}
+
+/** The point of the lines nearest (`x`, `y`), or null when none is within `tol` px. */
+export function nearestOnLines(x: number, y: number, lines: CalloutObstacles["lines"], tol: number): { x: number; y: number; d: number } | null {
+  let best: { x: number; y: number; d: number } | null = null;
+  for (const runs of lines) {
+    for (const [ax, ay, bx, by] of segsOf(runs)) {
+      const l2 = (bx - ax) ** 2 + (by - ay) ** 2;
+      const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l2));
+      const [nx, ny] = [ax + t * (bx - ax), ay + t * (by - ay)];
+      const d = Math.hypot(x - nx, y - ny);
+      if (d <= tol && (!best || d < best.d)) best = { x: nx, y: ny, d };
+    }
+  }
+  return best;
 }
 
 /** Whether (`x`, `y`) lies on one of the lines, within `tol` px. */
@@ -525,6 +540,10 @@ export interface BarCalloutSpot {
   anchor: number;
   off: number;
   dir: 1 | -1;
+  /** The block stands inside its bar, back from the bar's end, and takes an ink legible on the fill. */
+  inside?: true;
+  /** Histograms: the leader (`leader` px long) runs straight from the block to the callout's own point. */
+  toPoint?: true;
 }
 
 /** `v` held inside the frame's domain: a bar past a pinned end is drawn to the frame's edge. */
@@ -743,4 +762,71 @@ export function barCalloutLeaders(callouts: BarCalloutIn[], spots: BarCalloutSpo
     const overBar = bars.some((o) => o.x0 < cross && o.x1 > cross && Math.min(pxOf(o.lo, f), pxOf(o.hi, f)) < b && Math.max(pxOf(o.lo, f), pxOf(o.hi, f)) > a);
     return overBlock || overBar ? s : { ...s, leader: length };
   });
+}
+
+/** Whether a laid-out block is inside the frame's top and bottom, its halo included. */
+export function barCalloutFits(c: BarCalloutIn, s: BarCalloutSpot, f: BarFrame): boolean {
+  const near = pxOf(s.anchor, f) + s.off;
+  const far = near + s.dir * c.h;
+  return Math.min(near, far) >= f.top + BAR_CALLOUT_HALO_RIM - 1e-6 && Math.max(near, far) <= f.bottom - BAR_CALLOUT_HALO_RIM + 1e-6;
+}
+
+/** Px a block inside a bar keeps from the bar's long sides, and from the near end of what it stands in. */
+const INSIDE_PAD = 1;
+const INSIDE_NEAR = 2;
+
+/**
+ * A block standing inside its bar: centred across it, its near edge BAR_CALLOUT_GAP px back from the
+ * bar's end, growing toward the baseline. `segment` is the part of the bar it must fit in (values,
+ * [near zero, far end]: the whole bar, or a stack's outermost segment). Null when it does not fit.
+ */
+export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean): BarCalloutSpot | null {
+  const near = pxOf(segment[0], f);
+  const end = pxOf(segment[1], f);
+  const dir: 1 | -1 = end < near ? 1 : -1; // back from the end, toward the baseline
+  const across = onItsSide ? c.w - 2 * CALLOUT_HALO_RIM : c.w;
+  if (across + 2 * INSIDE_PAD > own.x1 - own.x0) return null;
+  if (BAR_CALLOUT_GAP + c.h + INSIDE_NEAR > Math.abs(near - end)) return null;
+  return { dx: (own.x0 + own.x1) / 2 - c.cx, anchor: inDomain(segment[1], f), off: dir * BAR_CALLOUT_GAP, dir, inside: true };
+}
+
+/**
+ * Histogram callouts with `connector: true` that stand off their point (more than a touching block's
+ * BAR_CALLOUT_GAP, by enough for a shaft). `leaders`: the length of a straight leader from 2px off the
+ * block to the point, where nothing is in its way. `fans`: where another callout is, the callouts to
+ * set in columns beside the point instead, the ones in the way included (unless `connector: false`).
+ */
+export function histogramCalloutLeaders(
+  callouts: BarCalloutIn[],
+  spots: BarCalloutSpot[],
+  f: BarFrame,
+  connector: (k: number) => boolean | undefined,
+): { leaders: Map<number, number>; fans: number[][] } {
+  const nearOf = (k: number): number => pxOf(spots[k]!.anchor, f) + spots[k]!.off;
+  const leaders = new Map<number, number>();
+  const group = new Map<number, number>();
+  callouts.forEach((c, k) => {
+    if (connector(k) !== true) return;
+    const s = spots[k]!;
+    const point = pxOf(c.y, f);
+    const length = s.dir * (nearOf(k) - point) - BAR_LEADER_AIR;
+    if (length + BAR_LEADER_AIR <= BAR_CALLOUT_GAP + 1e-6 || length < LEADER_MIN_SHAFT || Math.abs(s.dx) >= c.w / 2) return;
+    const [a, b] = [Math.min(point, nearOf(k)), Math.max(point, nearOf(k))];
+    const inTheWay = callouts.flatMap((o, j) => {
+      if (j === k || Math.abs(o.cx + spots[j]!.dx - c.cx) >= o.w / 2 + CALLOUT_HALO_RIM) return [];
+      const far = nearOf(j) + spots[j]!.dir * o.h;
+      return Math.min(nearOf(j), far) < b && Math.max(nearOf(j), far) > a ? [j] : [];
+    });
+    if (!inTheWay.length) {
+      leaders.set(k, length);
+      return;
+    }
+    const members = [k, ...inTheWay.filter((j) => connector(j) !== false)];
+    const id = Math.min(...members.map((j) => group.get(j) ?? j));
+    const old = new Set(members.flatMap((j) => group.get(j) ?? []));
+    for (const [j, g] of group) if (old.has(g)) group.set(j, id);
+    for (const j of members) group.set(j, id);
+  });
+  for (const k of group.keys()) leaders.delete(k);
+  return { leaders, fans: [...new Set(group.values())].map((g) => [...group].flatMap(([k, h]) => (h === g ? [k] : [])).sort((p, q) => p - q)) };
 }
