@@ -68,7 +68,7 @@ import { netDotsDrawn } from "./marks/stacked";
 import { emptyPickerMessage } from "../spec/controls";
 import { renderEmptyPane } from "./empty-pane";
 import { valueAxisFormat } from "./number-words";
-import { stackRank, drawnStackOrder } from "./marks/stack-order";
+import { stackRank, drawnStackOrder, onBandRun } from "./marks/stack-order";
 import { areaVisibleExtent, lineBoundaryYs } from "./pinned-x-extent";
 
 export interface RenderOptions {
@@ -1920,27 +1920,11 @@ function assemblePaneResult(
     if (chartType === "histogram") {
       marks.bins = dataInScope.flatMap((r) => (r._x0 != null && r._x1 != null && Number.isFinite(r._y as number) ? [{ x0: +r._x0, x1: +r._x1, lo: Math.min(0, r._y as number), hi: Math.max(0, r._y as number) }] : []));
     }
-    const tops = new Map<number | string, number>();
-    if (chartType === "area") for (const r of dataInScope) {
-      const x = xOf(r);
-      if (x == null) continue;
-      // NaN where every series is blank: the area has a gap there, up to the x on each side.
-      if (Number.isFinite(r._y as number)) tops.set(x, (tops.get(x) || 0) + (r._y as number));
-      else if (!tops.has(x)) tops.set(x, NaN);
-    }
-    const topAt = (x: number | string): number | null => {
-      const own = tops.get(x);
-      if (own != null || typeof x === "string") return own ?? null;
-      const at = [...tops].filter((e): e is [number, number] => typeof e[0] === "number").sort((a, b) => a[0] - b[0]);
-      const k = at.findIndex(([v]) => v > x);
-      return k <= 0 ? null : at[k - 1]![1] + ((at[k]![1] - at[k - 1]![1]) * (x - at[k - 1]![0])) / (at[k]![0] - at[k - 1]![0]);
-    };
     marks.onFill = (x, v, tol) => {
       const inSpan = ([lo, hi]: [number, number]): boolean => v >= lo - tol && v <= hi + tol;
       if (typeof x === "string" && spans.get(x)?.some(inSpan)) return true;
       if (marks.bins?.some((b) => typeof x === "number" && x >= b.x0 && x <= b.x1 && inSpan([b.lo, b.hi]))) return true;
-      const top = topAt(x);
-      return top != null && inSpan([Math.min(0, top), Math.max(0, top)]);
+      return onBandRun(layers.bandRuns ?? [], x, v, tol);
     };
     if (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) {
       for (const [x, [lo, hi]] of barExtents()) marks.bars.push({ x, lo, hi });

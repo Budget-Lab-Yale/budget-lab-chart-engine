@@ -213,6 +213,34 @@ describe("a blank value in an area", () => {
   });
 });
 
+describe("a callout leader's end over an area with a gap", () => {
+  const cells = (b2: Cell, extra: Array<[Cell, string, Cell]> = []): TidyRow[] =>
+    rows([[1, "A", 1], [2, "A", 1], [3, "A", 1], [1, "B", 10], [2, "B", b2], [3, "B", 10], ...extra]);
+  const at = (x: string, y: number): ChartSpec =>
+    withSpec({ annotations: { points: [{ x, y, label: "Here", connector: true, dx: 45, dy: 45 }] } });
+  const endDots = (spec: ChartSpec, data: TidyRow[]): number[] =>
+    both(spec, data).map(([, svg]) => svg.querySelectorAll(".tbl-callout-point circle").length);
+
+  it("gets a dot in the empty space of either side of one series' gap, and at the blank", () => {
+    for (const x of ["1.5", "2", "2.5"]) expect(endDots(at(x, 5), cells(null)), x).toEqual([1, 1]);
+  });
+
+  it("gets none on a band: the other series' in the gap, or either with no blank (control)", () => {
+    expect(endDots(at("1.5", 0.5), cells(null))).toEqual([0, 0]);
+    expect(endDots(at("1.5", 5), cells(10))).toEqual([0, 0]);
+  });
+
+  it("follows a band that rests on the one below, and each sign's own stack", () => {
+    // C is 4 tall over the gap: its band runs 11-15 at x 1 to 1-5 at x 2, so 6-10 at x 1.5.
+    const c: Array<[Cell, string, Cell]> = [[1, "C", 4], [2, "C", 4], [3, "C", 4]];
+    expect(endDots(at("1.5", 8), cells(null, c))).toEqual([0, 0]);
+    expect(endDots(at("1.5", 4), cells(null, c))).toEqual([1, 1]);
+    const mixed = rows([[1, "A", 6], [2, "A", 6], [1, "B", -5], [2, "B", -5]]);
+    expect(endDots(at("1.5", 4), mixed)).toEqual([0, 0]);
+    expect(endDots(at("1.5", -3), mixed)).toEqual([0, 0]);
+  });
+});
+
 describe("area rows out of x order", () => {
   const SORTED: Array<[Cell, string, Cell]> = [
     [1, "B", 2], [2, "B", 3], [3, "B", 2], [1, "A", 1], [2, "A", 2], [3, "A", 4],
