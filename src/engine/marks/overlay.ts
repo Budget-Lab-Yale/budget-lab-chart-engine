@@ -394,7 +394,7 @@ export function buildOverlayLabelMarks(
   );
   type Scales = { x: (v: number | Date) => number; y: (v: number) => number };
   /** Every label's move, with the plot's own scales. */
-  const shifts = (scales: Scales): Array<{ dx: number; dy: number }> => {
+  const place = (scales: Scales): Array<{ dx: number; dy: number }> => {
     if (!ctx.xDomain || !ctx.yDomain) return placed.map(() => ({ dx: 0, dy: 0 }));
     const px = (p: DataPoint): PxPoint => ({ x: scales.x(toAxisX(p.x, ctx.xField)), y: scales.y(p.y) });
     const pxDot = (d: DataPoint & { r: number }) => ({ ...px(d), r: d.r });
@@ -410,6 +410,12 @@ export function buildOverlayLabelMarks(
     });
     const lines: OverlayLine[] = lineRuns.map((runs, i) => ({ runs: runs.map((r) => r.map(px)), dots: lineDots[i]!.map(pxDot) }));
     return placeOverlayLabels(labels, lines, (ctx.dots ?? []).map(pxDot), frame);
+  };
+  // Every label's initializer asks, and Plot hands them all the same scales object: place them once.
+  let last: { scales: Scales; moves: Array<{ dx: number; dy: number }> } | undefined;
+  const shifts = (scales: Scales): Array<{ dx: number; dy: number }> => {
+    if (last?.scales !== scales) last = { scales, moves: place(scales) };
+    return last.moves;
   };
 
   for (const [line, o] of resolved.entries()) {

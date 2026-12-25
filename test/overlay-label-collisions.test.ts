@@ -2,7 +2,7 @@
 //
 // Overlay labels stay inside the plot and clear of each other and of the chart's dots (print-port
 // item B5). A label that already does is not moved.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { OVERLAY_LABEL_CLASS } from "../src/engine/marks/overlay";
@@ -10,6 +10,12 @@ import { edgeLabelWidth } from "../src/engine/annotation-paint";
 import { placeOverlayLabels, type OverlayLabel, type OverlayLine } from "../src/engine/overlay-label-placement";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
+
+// Counts the calls; the placement itself is the real one.
+vi.mock("../src/engine/overlay-label-placement", async (original) => {
+  const m = await original<typeof import("../src/engine/overlay-label-placement")>();
+  return { ...m, placeOverlayLabels: vi.fn(m.placeOverlayLabels) };
+});
 
 interface B { text: string; x0: number; x1: number; y0: number; y1: number }
 const translate = (el: Element | null): [number, number] => {
@@ -141,6 +147,31 @@ describe("overlay labels: inside the plot, clear of each other and of dots (B5)"
     for (const l of ls) for (const d of dots(png)) expect(covers(l, d)).toBe(false);
   });
 
+  it("passes over a nearer place that would cross another overlay line", () => {
+    // A dot above the end of y = 7. Alone, the label goes just under its line; with a second line at
+    // 6.7 running through that place, it slides along its own line instead.
+    const rows = [...ROWS, { x: "9.6", y: "7.3" }] as unknown as TidyRow[];
+    const flat = { slope: 0, intercept: 7, domain: "axis", label: "Level" };
+    const alone = labels(renderChart(spec([flat]), rows, OPTS).svg)[0]!;
+    const { svg } = renderChart(spec([flat, { slope: 0, intercept: 6.7, domain: "axis" }]), rows, OPTS);
+    const y = (svg as unknown as { scale: (n: string) => { apply: (v: number) => number } }).scale("y").apply(7);
+    expect(alone.y0).toBeGreaterThan(y);
+    const l = labels(svg)[0]!;
+    expect(l.y1).toBeLessThan(y);
+    expect(l.x1).toBeLessThan(alone.x1);
+    expectClean(svg, frameOf(svg));
+  });
+
+  it("places all the labels once a render, however many there are", () => {
+    const s = spec([k(3.2, { label: "First" }), k(3, { label: "Second" }), k(2.8, { label: "Third" })]);
+    vi.mocked(placeOverlayLabels).mockClear();
+    renderChart(s, ROWS, OPTS);
+    expect(placeOverlayLabels).toHaveBeenCalledTimes(1);
+    // A second render, at another width, places them afresh.
+    renderChart(s, ROWS, { ...OPTS, width: 360 });
+    expect(placeOverlayLabels).toHaveBeenCalledTimes(2);
+  });
+
   it("still draws every label, inside the plot, when nothing fits", () => {
     const many = Array.from({ length: 14 }, (_, i) => k(9 + i / 100, { label: `A label far too long to share this frame ${i}` }));
     const { svg } = renderChart(spec(many, { yAxisPolicy: { min: 0, max: 12 } }), ROWS, { ...OPTS, width: 300, height: 160 });
@@ -193,6 +224,22 @@ describe("placeOverlayLabels: the rule in pixels", () => {
     const free = label(150, 0, { anchor: { x: 378, y: 150 } });
     const [, m] = place([{ x: 374, y: 160, r: 4 }], [over, free], [short]);
     expect(m).toEqual({ dx: 0, dy: 150 + 3 - 137.5 });
+  });
+
+  it("looks no further along the line than the frame's width plus its height", () => {
+    // Flat to x 200, then ten zigzags to a label at the right end; dots everywhere past x 140. The
+    // clear stretch is 87px of flat line beyond the zigzags. The frame's reach is 400 + 300.
+    const zigzag = (height: number): OverlayLine => ({
+      runs: [[{ x: 0, y: 150 }, ...Array.from({ length: 11 }, (_, i) => ({ x: 200 + 20 * i, y: 150 - (i % 2) * height }))]],
+      dots: [],
+    });
+    const cloud: Array<{ x: number; y: number; r: number }> = [];
+    for (let x = 140; x <= 400; x += 10) for (let y = 0; y <= 300; y += 10) cloud.push({ x, y, r: 5 });
+    const right = (height: number): number => 394 + place(cloud, [label(150, 0)], [zigzag(height)])[0]!.dx;
+    // 40px zigzags are 447px of line: the clear stretch is within reach, and is taken.
+    expect(right(40)).toBeLessThanOrEqual(133);
+    // 100px ones are 1020px: it is out of reach, so the label stays among the dots.
+    expect(right(100)).toBeGreaterThan(140);
   });
 
   it("pushes a label inside the frame even when its line offers no place there", () => {
