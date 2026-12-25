@@ -105,9 +105,12 @@ function crosses(line: OverlayLine, b: PxRect): boolean {
 interface Place extends PxPoint { steep: boolean }
 
 /** The label's own anchor, then the points STEP, 2 STEP, 3 STEP ... away along the drawn line, the one
- *  toward the line's start before the one toward its end, until both ends are passed. Runs count end
- *  to end, the breaks between them as nothing. */
-function placesAlong(line: OverlayLine, anchor: PxPoint): Place[] {
+ *  toward the line's start before the one toward its end, until both ends are passed or the next is more
+ *  than `reach` away. Runs count end to end, the breaks between them as nothing.
+ *
+ *  `reach` keeps the search linear in the data: a noisy line's length grows with its rows, and every
+ *  place is tested against every vertex and dot. */
+function placesAlong(line: OverlayLine, anchor: PxPoint, reach: number): Place[] {
   const segs: Array<{ a: PxPoint; b: PxPoint; from: number; len: number }> = [];
   let total = 0;
   let at = 0;
@@ -135,7 +138,7 @@ function placesAlong(line: OverlayLine, anchor: PxPoint): Place[] {
     const t = (d - s.from) / s.len;
     places.push({ x: s.a.x + t * (s.b.x - s.a.x), y: s.a.y + t * (s.b.y - s.a.y), steep: steepOf(s) });
   };
-  for (let d = STEP; at - d >= 0 || at + d <= total; d += STEP) {
+  for (let d = STEP; d <= reach && (at - d >= 0 || at + d <= total); d += STEP) {
     if (at - d >= 0) pointAt(at - d);
     if (at + d <= total) pointAt(at + d);
   }
@@ -196,8 +199,10 @@ export function placeOverlayLabels(
   labels.forEach((l, i) => {
     if (settled[i]) return;
     const line = lines[l.line]!;
+    // The frame's width plus its height: no line that only rises or only falls is longer than that.
+    const reach = frame.x1 - frame.x0 + (frame.y1 - frame.y0);
     let best: { box: PxRect; cost: [number, number, number] } | null = null;
-    search: for (const [k, place] of placesAlong(line, l.anchor).entries()) {
+    search: for (const [k, place] of placesAlong(line, l.anchor, reach).entries()) {
       for (const box of boxesAt(place, k === 0, l, line, frame)) {
         if (outside(box, frame)) continue;
         const [onLabels, onDots] = count(box, PAD);
