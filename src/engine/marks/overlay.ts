@@ -396,14 +396,16 @@ export function buildOverlayLabelMarks(
   const lineDots = resolved.map((o) =>
     lonePointsOf(o, entries[o.entryIndex], ctx).map((p) => ({ ...p, r: loneDotRadius(o, ctx.pane) })),
   );
-  type Scales = { x: (v: number | Date) => number; y: (v: number) => number };
+  type Scale<V> = ((v: V) => number) & { range: () => number[] };
+  type Scales = { x: Scale<number | Date>; y: Scale<number> };
   /** Every label's move, with the plot's own scales. */
   const place = (scales: Scales): Array<{ dx: number; dy: number }> => {
     if (!ctx.xDomain || !ctx.yDomain) return placed.map(() => ({ dx: 0, dy: 0 }));
     const px = (p: DataPoint): PxPoint => ({ x: scales.x(toAxisX(p.x, ctx.xField)), y: scales.y(p.y) });
     const pxDot = (d: PxDot): PxDot => ({ ...d, ...px(d) });
-    const [a, b] = [px({ x: ctx.xDomain[0], y: ctx.yDomain[0] }), px({ x: ctx.xDomain[1], y: ctx.yDomain[1] })];
-    const frame = { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) };
+    // The scales' ranges, not their mapped domains: a domain whose ends are equal maps to one pixel.
+    const [xs, ys] = [scales.x.range(), scales.y.range()];
+    const frame = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
     const labels: OverlayLabel[] = placed.map((l) => {
       const anchor = px(l.anchor);
       const { x0, x1, y0, y1 } = l.offset;
