@@ -22,6 +22,11 @@
 //              plus 14px).
 //   Text       beside, wrapped at the cap (140px, or a fifth of the chart), above or below at the
 //              chart's width; within the map's height also above or below at the cap, at WRAP more.
+//   Tries      a callout's search in one frame goes no further than the leader length at which it has
+//              tried SM_PLACE.tries boxes, counting every box within the bounds whether it fits or
+//              not. That length is finished, and the places found so far are all it has; a frame that
+//              needs more is one where that callout does not fit. This bounds the work for very tall
+//              or wide texts; ordinary ones never reach it.
 //   Obstacles  the box, grown by CLEAR on every side, meets no tile (or outlined state), abbreviation,
 //              offshore label, offshore leader or DC circle, nor another callout's box; grown by
 //              LEADER_CLEAR, no other callout's leader. A leader crosses no offshore label, no other
@@ -41,7 +46,7 @@
 //              cost the same the first wins: the plain one, room at the right, at the left, at both.
 //   Widening   the map of the frame kept then takes back whatever room the texts left over beside it
 //              (the callouts placed in the same order), at most eight times, while that costs less.
-//   Relaxed    when that finds nothing, all of it again with leaders free to cross other offshore
+//   Relaxed    when no frame holds them all, all of it again with leaders free to cross other offshore
 //              leaders, other called out states, and tiles aslant; then, where the plain outline is at
 //              k = 0.45 or more, on a plain outline just under 0.45 (no offshore labels), as free;
 //              then the margins around the map (statemap-margins.ts).
@@ -72,6 +77,10 @@ export const SM_PLACE = {
   giveUp: 3,
   /** Room kept free beside the map, past the text's width. */
   room: 28,
+  /** The boxes one callout tries in one frame before its search stops lengthening the leader. Counted
+   *  per frame and not over the whole layout, so the result does not depend on how many places the
+   *  search happened to ask for. The parity inputs need at most 15,509. */
+  tries: 20000,
   /** Costs this near are equal: rounding never chooses between two places. */
   same: 0.01,
 } as const;
@@ -442,9 +451,11 @@ function placesOf(
 
   let pending: Place[] = [];
   let made = 0;
+  let tried = 0;
   const tryPlace = (
     side: CalloutSide, e: LeaderEnd, text: Text, extra: number, len: number, x0: number, y0: number, shift: number, straight: Straight,
   ): void => {
+    tried++;
     const box = { x0, y0, x1: x0 + text.w, y1: y0 + text.h };
     const grows = Math.max(0, map.y0 - y0) + Math.max(0, box.y1 - map.y1);
     if (grows > 0 && (extra > 0 || !isRow(side))) return;
@@ -528,6 +539,7 @@ function placesOf(
         if (!open.length) return null;
         const at = len;
         open = open.filter((o) => level(o, at));
+        if (tried >= SM_PLACE.tries) open = [];
         len += stepAt(len);
         // No leader of this length or more costs under it.
         const floor = open.length ? len : Infinity;

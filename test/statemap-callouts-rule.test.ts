@@ -199,6 +199,24 @@ describe("state map callouts: the leader reaches the state (E2)", () => {
   });
 });
 
+describe("state map callouts: the search is bounded", () => {
+  const three = (layout: StatemapLayout, width: number, set: string[], text: string): CalloutLayout =>
+    layoutCallouts(set.map((abbr) => ({ state: { abbr }, text })) as unknown as StatemapLabel[], layout, width);
+  it("very tall texts do not stall it (they took 4s and more without the bound)", () => {
+    three("outline", 700, ["IL"], "Illinois"); // builds the land raster
+    const from = performance.now();
+    const l = three("outline", 720, ["KY", "MO", "NC"], "A\n".repeat(100));
+    expect(performance.now() - from).toBeLessThan(2000);
+    expect(l.callouts.map((c) => c.lines.length)).toEqual([100, 100, 100]);
+  });
+
+  it("a callout tries at most SM_PLACE.tries boxes a frame: where none of those fit, the margins take over", () => {
+    // Without the bound a place turns up in the relaxed pass, after seconds.
+    const text = `${"some words that wrap ".repeat(4)}\n`.repeat(14);
+    expect(three("tiles", 1300, ["IL", "SC", "GA"], text).placed).toBe("margins");
+  });
+});
+
 describe("Hawaii on the outline (E3)", () => {
   const spec = (labels: unknown[] = []): ChartSpec =>
     ({ chartType: "statemap", title: "t", data: "d.csv", map: { layout: "outline", labels } }) as unknown as ChartSpec;
@@ -234,6 +252,16 @@ describe("Hawaii on the outline (E3)", () => {
     expect(move(1)).toBeCloseTo(0, 9);
     expect(move(0.45)).toBeGreaterThan(0.4);
     for (let k = 0.45; k <= 1; k += 0.01) expect(move(k), k.toFixed(2)).toBeLessThanOrEqual(5);
+  });
+
+  it("in the fallback margins its callout ends by its abbreviation instead, as in print (CONFIG-SPEC map.labels)", () => {
+    const text = "A state has rising returns ".repeat(5);
+    const l = layoutCallouts(["HI", "MA", "RI"].map((abbr) => ({ state: { abbr }, text })) as unknown as StatemapLabel[], "outline", 480);
+    expect(l.placed).toBe("margins");
+    const c = l.callouts.find((x) => x.label.state.abbr === "HI")!;
+    const y = l.frame.top + STATE_CENTROIDS.HI![1] * l.frame.k;
+    expect(c.to[0]).toBeCloseTo(l.frame.left + STATE_CENTROIDS.HI![0] * l.frame.k, 6);
+    expect(Math.abs(c.to[1] - y)).toBeCloseTo(SM_OUTLINE.fontSize / 2 + 4, 6);
   });
 
   it("a callout on it ends on the Big Island from every side", () => {

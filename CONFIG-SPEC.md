@@ -1674,12 +1674,14 @@ better arrangement: it then narrows, or moves, only as far as the callouts need,
 readable size (tiles of 28px, or an outline at the 45% at which it drops its abbreviations). A text
 above or below that stands past the map's edge makes the chart taller by what stands past it.
 
-Long texts for several close or small states can leave no such arrangement. Then, in turn, leaders may
+Long texts for several close or small states can leave no such arrangement, or one too far off to
+search for (texts of dozens of lines). Then, in turn, leaders may
 also cross Atlantic leaders, other states with callouts, and tiles at a slant; the outline is drawn
 just under 45% of full size, without its abbreviations, where it would have been larger; and the
-callouts go in margins outside the map, a column at its left or right or a row above or below, where
-leaders can cross and a leader to an Atlantic label can end just right of the column of labels, level
-with its own. Shorter texts avoid all three. A callout is never a pointer target: where its leader or dot crosses
+callouts go in margins outside the map, a column at its left or right or a row above or below. In the
+margins the rules above for clearances, crossings and leaders do not hold: leaders can cross and lean
+further, one to an Atlantic label can end just right of the column of labels, level with its own, and
+Hawaii's on an outline ends by its abbreviation's place, in the water, not on the Big Island. Shorter texts avoid all three. A callout is never a pointer target: where its leader or dot crosses
 a state, pointing there points at the state. The same on screen and in the PNG export.
 
 **Breaks and legend.** The scale's breaks come from the values drawn. With a filtering title
