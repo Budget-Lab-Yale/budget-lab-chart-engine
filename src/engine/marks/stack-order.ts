@@ -81,3 +81,41 @@ export function areaStack(drawRows: readonly PreparedRow[]): Map<PreparedRow, { 
   }
   return out;
 }
+
+/** One unbroken piece of an area's band: its base and top at each x (epoch ms on a date axis). */
+export type BandRun = Array<{ x: number | string; y1: number; y2: number }>;
+
+/** The pieces of band an area draws, from its rows in `areaDrawRows` order and their `areaStack`: each
+ *  series' rows joined along x, broken at a blank or at an x with no position. A piece at one x has no
+ *  width and is left out. */
+export function areaBandRuns(
+  drawRows: readonly PreparedRow[],
+  stack: ReadonlyMap<PreparedRow, { y1: number; y2: number }>,
+  xField: string,
+): BandRun[] {
+  const bySeries = new Map<string, BandRun[]>();
+  for (const r of drawRows) {
+    let runs = bySeries.get(r.series);
+    if (!runs) bySeries.set(r.series, (runs = [[]]));
+    const v = (r as unknown as Record<string, unknown>)[xField];
+    const x = v instanceof Date ? v.getTime() : (v as number | string | null | undefined);
+    const at = stack.get(r);
+    if (!at || x == null || (typeof x === "number" && !Number.isFinite(x))) runs.push([]);
+    else runs.at(-1)!.push({ x, ...at });
+  }
+  return [...bySeries.values()].flat().filter((run) => run.some((q) => q.x !== run[0]!.x));
+}
+
+/** Whether the value `v` at `x` lies on one of the bands `runs`, or within `tol` of its edge. */
+export function onBandRun(runs: readonly BandRun[], x: number | string, v: number, tol: number): boolean {
+  const within = (a: number, b: number): boolean => v >= Math.min(a, b) - tol && v <= Math.max(a, b) + tol;
+  return runs.some((run) =>
+    run.some((p, i) => {
+      if (p.x === x) return within(p.y1, p.y2);
+      const q = run[i + 1];
+      if (!q || typeof x !== "number" || typeof p.x !== "number" || typeof q.x !== "number" || !(p.x < x && x < q.x)) return false;
+      const t = (x - p.x) / (q.x - p.x);
+      return within(p.y1 + (q.y1 - p.y1) * t, p.y2 + (q.y2 - p.y2) * t);
+    }),
+  );
+}

@@ -3,6 +3,7 @@
 // the engine (data prep, axes, assemble, render) is chart-type agnostic.
 import type { GapLabelChart } from "./dumbbell-gap";
 import type { DrawnDot } from "./drawn-dots";
+import type { BandRun } from "./stack-order";
 import type { ChartSpec, ChartType } from "../../spec/types";
 import type { NetMode } from "../../spec/bar-stack";
 import type { BandLabelMode } from "../axes";
@@ -234,6 +235,8 @@ export interface MarkLayers {
   pointOrder?: PreparedRow[];
   /** Every dot this layer draws (drawn-dots.ts), for callouts. */
   dots?: DrawnDot[];
+  /** The pieces of band an area draws, for callouts: what a leader may end on. */
+  bandRuns?: BandRun[];
   /** Optional: faceted-group band scale options (vertical grouped bars use `fx`). */
   fxScaleOpts?: Record<string, unknown>;
   /** Optional: faceted-group band scale options for HORIZONTAL grouped bars, which facet

@@ -8,7 +8,7 @@ import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { dotsAt, type DrawnDot } from "./drawn-dots";
 import { splitProjectedRuns } from "./projected";
-import { areaDrawRows, areaStack, stackSequence } from "./stack-order";
+import { areaBandRuns, areaDrawRows, areaStack, stackSequence } from "./stack-order";
 import { lonePoints } from "./line";
 import { clampSpanToPinnedX } from "../../spec/x-bounds";
 import { MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
@@ -38,6 +38,7 @@ export function buildAreaMarks(
   // A copy: the hover, the downloaded data and the callouts read `data` in its own order.
   const sorted = areaDrawRows(data, stackSeq, xField);
   const blank = (r: PreparedRow): boolean => !Number.isFinite(r._y);
+  const stack = areaStack(sorted);
 
   // A blank adds nothing to the stack and leaves a gap in its own band; the bands above rest on the
   // bands below it there. Plot's stack gives a blank row a zero-height place at the positive total, and
@@ -181,7 +182,6 @@ export function buildAreaMarks(
   const dots: DrawnDot[] = [];
   const dotSeries: string[] = [];
   if (dotRows.length) {
-    const stack = areaStack(sorted);
     const top = (r: PreparedRow): number => stack.get(r)!.y2;
     const r = ctx.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R;
     for (const hollow of [false, true]) {
@@ -215,6 +215,7 @@ export function buildAreaMarks(
     overlay,
     tagging,
     dashedNames: new Set<string>(),
+    bandRuns: areaBandRuns(sorted, stack, xField),
     ...(veil.length ? { veil } : {}),
     ...(overVeil.length ? { overVeil } : {}),
     ...(dots.length ? { dots } : {}),
