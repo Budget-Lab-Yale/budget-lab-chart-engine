@@ -185,8 +185,8 @@ export interface MarkLayers {
    *  until after both — absent veil (the overwhelming majority of charts) keeps today's exact
    *  push order, so non-area / non-projected output stays byte-identical. */
   veil?: unknown[];
-  /** Marks painted right after `veil`, at full strength over it: an area's dots, then the
-   *  in-frame overlay labels (pane.ts). The overlays' lines stay in `overlay`, under it. */
+  /** Marks painted right after `veil`, at full strength over it: the in-frame overlay labels
+   *  (pane.ts). The overlays' lines stay in `overlay`, under it. */
   overVeil?: unknown[];
   /** Post-render data-series tagging. For each entry, the elements matched by `selector`
    *  (in DOM order) are tagged data-series from `seriesOrder` by index. When `shapeOrder` is

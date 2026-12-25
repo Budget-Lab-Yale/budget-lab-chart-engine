@@ -7,7 +7,7 @@
 //
 // Only reached when a bound is pinned (`pinnedXBounds` non-null), which keeps every other chart off
 // this path and byte-identical.
-import { areaDrawRows, areaStack, stackSequence } from "./marks/stack-order";
+import { areaLayout, stackSequence } from "./marks/stack-order";
 import type { PreparedRow } from "./marks/index";
 
 export interface XBounds {
@@ -79,18 +79,16 @@ export function lineBoundaryYs(rows: readonly PreparedRow[], b: XBounds): number
 /** A stacked area's visible extent: its stack tops and bottoms at the x values inside the bounds and,
  *  where a series' band runs across a bound, its top and bottom there; zero always, as the stack is
  *  drawn from it. Null when nothing is visible. The rows and the stack are the ones marks/area.ts
- *  draws (stack-order.ts areaDrawRows, areaStack). */
+ *  draws (stack-order.ts areaLayout). */
 export function areaVisibleExtent(
   rows: readonly PreparedRow[],
   seriesNames: readonly string[],
   stackOrder: readonly string[] | undefined,
   b: XBounds,
 ): { min: number; max: number } | null {
-  const sorted = areaDrawRows(rows, stackSequence(seriesNames, stackOrder), "_xn");
-  const stack = areaStack(sorted);
+  const { rows: sorted, stack } = areaLayout(rows, stackSequence(seriesNames, stackOrder), "_xn");
   const vals: number[] = [];
   for (const g of bySeries(sorted).values()) {
-    // A blank has no stack value, so nothing is joined across it: the band has a gap there.
     for (const edge of ["y1", "y2"] as const) {
       const pts = g.map((r) => ({ x: r._xn as number, y: stack.get(r)?.[edge] }));
       for (const p of pts) if (finite(p.y) && xInsideBounds(p.x, b)) vals.push(p.y);

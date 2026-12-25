@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 //
 // Area charts: an overlay label over the projected fade, the projected mark of a chart with one x, a
-// blank as a gap in its band, and rows out of x order. Each checked live and in the PNG's re-render.
+// blank as zero thickness in its band, and rows out of x order. Each checked live and in the PNG's re-render.
 import { describe, it, expect } from "vitest";
-import { renderChart } from "../src/engine/index";
+import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -111,25 +111,18 @@ describe("an area chart with one x, projected", () => {
     }
   });
 
-  it("the same where the only other x is blank, or spells the same number another way", () => {
-    for (const other of [[2021, "A", null, 1], ["2020.0", "B", 2, 1]] as Array<[Cell, string, Cell, Cell]>) {
-      for (const [, svg] of both(spec, rows([[2020, "A", 3, 1], other]))) {
-        expect(svg.querySelectorAll('g[aria-label="rect"]')).toHaveLength(0);
-        expect(dots(svg).length).toBeGreaterThan(0);
-        expect(dots(svg).every(hollow)).toBe(true);
-      }
+  it("the same where another row spells the same number another way", () => {
+    for (const [, svg] of both(spec, rows([[2020, "A", 3, 1], ["2020.0", "B", 2, 1]]))) {
+      expect(svg.querySelectorAll('g[aria-label="rect"]')).toHaveLength(0);
+      expect(dots(svg)).toHaveLength(2);
+      expect(dots(svg).every(hollow)).toBe(true);
     }
   });
 
-  it("a lone projected value beside a blank is hollow too, and over the veil", () => {
-    const data = rows([
-      [1, "A", 3], [2, "A", 3], [3, "A", 3, 1], [4, "A", 3, 1],
-      [1, "B", 1], [2, "B", 1], [3, "B", null, 1], [4, "B", 2, 1],
-    ]);
-    for (const [, svg] of both(spec, data)) {
-      expect(dots(svg)).toHaveLength(1);
-      expect(hollow(dots(svg)[0]!)).toBe(true);
-      expect(follows(veils(svg)[0]!, dots(svg)[0]!)).toBe(true);
+  it("a blank at a second x gives the band a width, so it fades there and draws no dot", () => {
+    for (const [, svg] of both(spec, rows([[2020, "A", 3, 1], [2021, "A", null, 1]]))) {
+      expect(veils(svg)).toHaveLength(1);
+      expect(dots(svg)).toHaveLength(0);
     }
   });
 
@@ -138,66 +131,187 @@ describe("an area chart with one x, projected", () => {
   });
 });
 
+/** A band's base and top in px at `x` px, off its drawn outline (out along the top, back along the base).
+ *  `x` must not be one of the band's own vertices. */
+const spanAt = (p: Element, x: number): [number, number] | undefined => {
+  const parts = pieces(p);
+  expect(parts).toHaveLength(1);
+  const v = parts[0]!;
+  const n = v.length / 2;
+  const at = (leg: Array<[number, number]>): number | undefined => {
+    const i = leg.findIndex((q, k) => k > 0 && leg[k - 1]![0] < x && x < q[0]);
+    if (i < 0) return undefined;
+    const [a, b] = [leg[i - 1]!, leg[i]!];
+    return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
+  };
+  const top = at(v.slice(0, n));
+  const base = at(v.slice(n).reverse());
+  return top == null || base == null ? undefined : [Math.min(top, base), Math.max(top, base)];
+};
+/** No white space and no overlap anywhere in the stack: at every x sampled across it, the bands run edge
+ *  to edge from end to end, and 0 lies among them. */
+const expectSolid = (svg: Element, label: string): void => {
+  const all = bands(svg);
+  const xs = all.flatMap((p) => pieces(p).flat().map((q) => q[0]));
+  const [lo, hi] = [Math.min(...xs), Math.max(...xs)];
+  const zero = (svg as unknown as { scale?: (n: string) => { apply(v: number): number } }).scale?.("y").apply(0);
+  for (let i = 0; i < 97; i++) {
+    const x = lo + ((hi - lo) * (i + 0.4871)) / 97;
+    const spans = all.map((p) => spanAt(p, x));
+    expect(spans.every(Boolean), `${label}: every band spans x ${x}`).toBe(true);
+    const s = (spans as Array<[number, number]>).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    for (let k = 1; k < s.length; k++) expect(Math.abs(s[k]![0] - s[k - 1]![1]), `${label}: at x ${x}`).toBeLessThan(0.05);
+    if (zero != null) {
+      expect(s[0]![0], label).toBeLessThan(zero + 0.05);
+      expect(s.at(-1)![1], label).toBeGreaterThan(zero - 0.05);
+    }
+  }
+};
+const ORDERS = [["A", "B", "C"], ["A", "C", "B"], ["B", "A", "C"], ["B", "C", "A"], ["C", "A", "B"], ["C", "B", "A"]];
+/** One row per cell, x 1, 2, 3...; `undefined` leaves the row out. */
+const table = (t: Record<string, Array<number | null | undefined>>): TidyRow[] =>
+  rows(Object.entries(t).flatMap(([s, vs]) => vs.flatMap((v, i) => (v === undefined ? [] : [[i + 1, s, v] as [Cell, string, Cell]]))));
+
 describe("a blank value in an area", () => {
-  const STACK = rows([
-    [1, "A", 3], [2, "A", 4], [3, "A", 3], [4, "A", 5], [5, "A", 4],
-    [1, "B", 2], [2, "B", 2], [3, "B", null], [4, "B", 3], [5, "B", 2],
-    [1, "C", 1], [2, "C", 2], [3, "C", 2], [4, "C", 1], [5, "C", 2],
-  ]);
+  const STACK = table({ A: [3, 4, 3, 5, 4], B: [2, 2, null, 3, 2], C: [1, 2, 2, 1, 2] });
 
-  it("breaks its own band and leaves the others whole; the band above rests on the one below", () => {
+  const SOLID: Record<string, TidyRow[]> = {
+    "a blank mid-run": STACK,
+    "blanks at both ends": table({ A: [3, 4, 3, 5], B: [null, 2, 2, null], C: [1, 2, 2, 1] }),
+    "blanks in a row, and in two series at one x": table({ A: [3, 4, 3, 5, 6], B: [2, null, null, 2, 3], C: [1, 2, null, 1, 1] }),
+    "a value between blanks": table({ A: [3, 4, 3, 5, 6], B: [2, null, 4, null, 3], C: [1, 2, 2, 1, 1] }),
+    "all negative": table({ A: [-3, -4, -3, -5], B: [-2, -2, null, -3], C: [-1, -2, -2, -1] }),
+    "all negative, with zeros": table({ A: [-3, -4, -3, -5], B: [-2, 0, -2, 0], C: [-1, -2, 0, -1] }),
+    "mixed signs": table({ A: [3, 4, 3, 5], B: [-2, -2, null, -3], C: [1, null, 2, 1] }),
+    "a sign change across blanks": table({ A: [3, 4, 3, 5, 4], B: [2, null, null, -3, -2], C: [-1, -2, -2, -1, -2] }),
+    "a sign change across a zero": table({ A: [3, 4, 3], B: [2, 0, -3], C: [1, 2, 2] }),
+    "rows left out": table({ A: [3, 4, 1, 5, 4], B: [2, 2, undefined, 3, 2], C: [undefined, 2, 2, 1, undefined] }),
+  };
+  for (const [name, data] of Object.entries(SOLID)) {
+    it(`leaves no white space in any stack order: ${name}`, () => {
+      for (const order of ORDERS) {
+        for (const [where, svg] of both(withSpec({ series_order: order }), data)) {
+          expect(bands(svg)).toHaveLength(3);
+          expectSolid(svg, `${where} ${order}`);
+        }
+        // The order a legend click restacks to.
+        const live = renderChart(AREA, data, { ...OPTS, stackOrder: order }).svg as unknown as Element;
+        expect(bands(live).map((p) => p.getAttribute("data-series"))).toEqual(order);
+        expectSolid(live, `restacked ${order}`);
+      }
+    });
+  }
+
+  it("keeps each band's outline the same length in every order, so a restack can slide it", () => {
+    for (const data of Object.values(SOLID)) {
+      const counts = ORDERS.map((stackOrder) => {
+        const svg = renderChart(AREA, data, { ...OPTS, stackOrder }).svg as unknown as Element;
+        return ["A", "B", "C"].map((s) => pieces(band(svg, s))[0]!.length);
+      });
+      for (const c of counts) expect(c).toEqual(counts[0]);
+    }
+  });
+
+  it("the band tapers to nothing at its own place, from the x on each side, and the one above follows", () => {
     for (const [where, svg] of both(AREA, STACK)) {
-      expect(["A", "B", "C"].map((s) => pieces(band(svg, s)).length), where).toEqual([1, 2, 1]);
-      const b = pieces(band(svg, "B"));
-      const [a] = pieces(band(svg, "A"));
-      const [c] = pieces(band(svg, "C"));
-      // B's pieces cover x 1-2 and 4-5 only.
-      near(Math.max(...b[0]!.map((p) => p[0])), a![1]![0]);
-      near(Math.min(...b[1]!.map((p) => p[0])), a![3]![0]);
-      // At x 3 C's base (the return leg of its outline) is A's top.
-      near(c![7]![0], a![2]![0]);
-      near(c![7]![1], a![2]![1]);
+      const [a, b, c] = ["A", "B", "C"].map((s) => pieces(band(svg, s))[0]!);
+      expect([a!.length, b!.length, c!.length], where).toEqual([10, 10, 10]);
+      // Vertex 2 is x 3 on the way out (top), vertex 7 is x 3 on the way back (base).
+      for (const v of [b![2]!, b![7]!, c![7]!]) {
+        near(v[0], a![2]![0]);
+        near(v[1], a![2]![1]);
+      }
+      expect(c![7]![1] - c![2]![1]).toBeGreaterThan(5);
+      expect(dots(svg)).toHaveLength(0);
     }
   });
 
-  it("a stack of negatives leaves the gap too, and does not reach up to 0", () => {
-    const data = rows([
-      [1, "A", -2], [2, "A", -1], [3, "A", -3], [4, "A", -2],
-      [1, "B", -3], [2, "B", -4], [3, "B", null], [4, "B", -2],
-      [5, "A", -2], [5, "B", -2],
-    ]);
-    for (const [, svg] of both(AREA, data)) {
-      const b = pieces(band(svg, "B"));
-      expect(b).toHaveLength(2);
-      const zero = pieces(band(svg, "A"))[0]!.at(-1)![1];
-      for (const p of b.flat()) expect(p[1]).toBeGreaterThan(zero + 1);
+  it("in a stack of negatives the place is under the bands above it, not at 0, for a zero too", () => {
+    for (const empty of [null, 0]) {
+      for (const [, svg] of both(AREA, table({ A: [-2, -1, -3, -2], B: [-3, -4, empty, -2] }))) {
+        const a = pieces(band(svg, "A"))[0]!;
+        const b = pieces(band(svg, "B"))[0]!;
+        near(b[2]![1], a[2]![1]);
+        expect(b[2]![1]).toBeGreaterThan(a.at(-1)![1] + 5);
+      }
     }
   });
 
-  it("a value between two blanks draws a dot at the top of its band, tagged with its series", () => {
-    const data = rows([
-      [1, "A", 3], [2, "A", 4], [3, "A", 3], [4, "A", 5],
-      [1, "B", 2], [2, "B", null], [3, "B", 2], [4, "B", null],
-    ]);
-    for (const [, svg] of both(AREA, data)) {
-      const ds = dots(svg);
-      // x 1 is alone too: the blank at x 2 is its only neighbour.
-      expect(ds.map((d) => d.getAttribute("data-series"))).toEqual(["B", "B"]);
+  it("a value between two blanks is a peak, with no dot", () => {
+    for (const [, svg] of both(AREA, table({ A: [3, 4, 3, 5], B: [null, null, 2, null] }))) {
       const a = pieces(band(svg, "A"))[0]!;
-      near(Number(ds[1]!.getAttribute("cx")), a[2]![0]);
-      expect(Number(ds[1]!.getAttribute("cy"))).toBeLessThan(a[2]![1] - 5);
+      const b = pieces(band(svg, "B"))[0]!;
+      expect(dots(svg)).toHaveLength(0);
+      for (const i of [0, 1, 3]) near(b[i]![1], a[i]![1]);
+      expect(b[2]![1]).toBeLessThan(a[2]![1] - 5);
     }
-  });
-
-  it("no dot where nothing is blank: a series with one row draws as it did", () => {
-    for (const [, svg] of both(AREA, rows([[1, "A", 3], [2, "A", 4], [2, "B", 1]]))) expect(dots(svg)).toHaveLength(0);
   });
 
   it("an all-blank series draws no path, and the others keep their own tags", () => {
-    const data = rows([[1, "A", null], [2, "A", null], [1, "B", 1], [2, "B", 2], [1, "C", 1], [2, "C", 2]]);
+    const data = table({ A: [null, null], B: [1, 2], C: [1, 2] });
     for (const [, svg] of both(withSpec({ series_order: ["A", "B", "C"] }), data)) {
       expect(bands(svg).map((p) => p.getAttribute("data-series"))).toEqual(["B", "C"]);
       expect(svg.querySelectorAll('g[aria-label="area"] path')).toHaveLength(2);
+    }
+  });
+
+  it("the same on date and category axes", () => {
+    const at = (names: string[]) => (STACK as unknown as Array<{ x: string }>).map((r) => ({ ...r, x: names[Number(r.x) - 1]! })) as unknown as TidyRow[];
+    const axes: Array<[string, string[]]> = [
+      ["temporal", ["2020", "2021", "2022", "2023", "2024"]],
+      ["categorical", ["v", "z", "w", "y", "u"]],
+    ];
+    for (const [xAxisType, names] of axes) {
+      for (const drop of [false, true]) {
+        const data = at(names).filter((r) => !drop || (r as unknown as { v: string }).v !== "");
+        for (const [where, svg] of both(withSpec({ xAxisType }), data)) expectSolid(svg, `${where} ${xAxisType}`);
+      }
+    }
+  });
+
+  it("in each pane of a small-multiples figure", () => {
+    const data = ["p", "q"].flatMap((pane) =>
+      (table({ A: [3, 4, 3, 5], B: pane === "p" ? [2, null, 2, 3] : [2, 2, 2, null], C: [1, 2, 2, 1] }) as unknown as object[]).map((r) => ({ ...r, pane })),
+    ) as unknown as TidyRow[];
+    const spec = withSpec({ columns: { x: "x", series: "s", value: "v", facet: "pane" }, small_multiples: { columns: 2 } });
+    const live = Array.from((renderFigure(spec, data, OPTS) as unknown as { panes: Array<{ svg: Element }> }).panes).map((p) => p.svg);
+    expect(live).toHaveLength(2);
+    for (const svg of live) expectSolid(svg, "pane");
+    const png = Array.from((buildExportSvg(spec, data, {}) as unknown as Element).querySelectorAll('g[aria-label="area"]'));
+    expect(png).toHaveLength(2);
+    for (const g of png) expectSolid(g, "exported pane");
+  });
+
+  it("a legend click restacks with no white space, and settles there", async () => {
+    const m = mountHover(AREA, STACK);
+    const row = Array.from(document.querySelectorAll<HTMLElement>("[data-series]")).find(
+      (e) => e.getAttribute("data-series") === "B" && !e.closest("svg"),
+    )!;
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 600));
+    const svg = document.querySelector('g[aria-label="area"]')!.closest("svg")!;
+    expect(bands(svg).map((p) => p.getAttribute("data-series"))).toEqual(["B", "A", "C"]);
+    expectSolid(svg, "clicked");
+    m.teardown();
+  });
+
+  it("under a pinned x range the y-axis fits the taper where the bound cuts it", () => {
+    // B grows from nothing at x 20 to 20 at x 30, so the stack is 1 + 10 at the bound.
+    const data = rows([[10, "A", 1], [20, "A", 1], [30, "A", 1], [10, "B", null], [20, "B", null], [30, "B", 20]]);
+    const dom = (renderChart(withSpec({ xAxisPolicy: { max: 25 } }), data, OPTS).svg as unknown as { scale(n: string): { domain: number[] } }).scale("y").domain;
+    expect(dom[1]).toBeGreaterThanOrEqual(11);
+    expect(dom[1]).toBeLessThan(21);
+  });
+
+  it("a series callout with no y points at the band's own place, negatives included", () => {
+    const spec = withSpec({ annotations: { points: [{ x: "3", series: "B", label: "Here", connector: true, dx: 60, dy: 40 }] } });
+    for (const empty of [null, 0]) {
+      const data = table({ A: [-2, -1, -3, -2], B: [-3, -4, empty, -2] });
+      const draw = (s: ChartSpec): string[] => both(s, data).map(([, svg]) => svg.outerHTML);
+      const at = (y: number): ChartSpec =>
+        withSpec({ annotations: { points: [{ x: "3", y, series: "B", label: "Here", connector: true, dx: 60, dy: 40 }] } });
+      expect(draw(spec)).toEqual(draw(at(-3)));
+      expect(draw(spec)).not.toEqual(draw(at(0)));
     }
   });
 
@@ -213,7 +327,7 @@ describe("a blank value in an area", () => {
   });
 });
 
-describe("a callout leader's end over an area with a gap", () => {
+describe("a callout leader's end over an area with a blank", () => {
   const cells = (b2: Cell, extra: Array<[Cell, string, Cell]> = []): TidyRow[] =>
     rows([[1, "A", 1], [2, "A", 1], [3, "A", 1], [1, "B", 10], [2, "B", b2], [3, "B", 10], ...extra]);
   const at = (x: string, y: number): ChartSpec =>
@@ -221,20 +335,17 @@ describe("a callout leader's end over an area with a gap", () => {
   const endDots = (spec: ChartSpec, data: TidyRow[]): number[] =>
     both(spec, data).map(([, svg]) => svg.querySelectorAll(".tbl-callout-point circle").length);
 
-  it("gets a dot in the empty space of either side of one series' gap, and at the blank", () => {
-    for (const x of ["1.5", "2", "2.5"]) expect(endDots(at(x, 5), cells(null)), x).toEqual([1, 1]);
+  it("follows the taper: a dot over it, none inside it", () => {
+    // The stack's top runs from 11 at x 1 to 1 at x 2: 6 at x 1.5.
+    for (const x of ["1.5", "2.5"]) {
+      expect(endDots(at(x, 8), cells(null)), x).toEqual([1, 1]);
+      expect(endDots(at(x, 4), cells(null)), x).toEqual([0, 0]);
+      expect(endDots(at(x, 8), cells(10)), x).toEqual([0, 0]);
+    }
+    expect(endDots(at("2", 5), cells(null))).toEqual([1, 1]);
   });
 
-  it("gets none on a band: the other series' in the gap, or either with no blank (control)", () => {
-    expect(endDots(at("1.5", 0.5), cells(null))).toEqual([0, 0]);
-    expect(endDots(at("1.5", 5), cells(10))).toEqual([0, 0]);
-  });
-
-  it("follows a band that rests on the one below, and each sign's own stack", () => {
-    // C is 4 tall over the gap: its band runs 11-15 at x 1 to 1-5 at x 2, so 6-10 at x 1.5.
-    const c: Array<[Cell, string, Cell]> = [[1, "C", 4], [2, "C", 4], [3, "C", 4]];
-    expect(endDots(at("1.5", 8), cells(null, c))).toEqual([0, 0]);
-    expect(endDots(at("1.5", 4), cells(null, c))).toEqual([1, 1]);
+  it("follows each sign's own stack", () => {
     const mixed = rows([[1, "A", 6], [2, "A", 6], [1, "B", -5], [2, "B", -5]]);
     expect(endDots(at("1.5", 4), mixed)).toEqual([0, 0]);
     expect(endDots(at("1.5", -3), mixed)).toEqual([0, 0]);

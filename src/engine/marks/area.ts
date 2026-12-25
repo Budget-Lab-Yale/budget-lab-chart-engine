@@ -8,13 +8,11 @@ import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { dotsAt, type DrawnDot } from "./drawn-dots";
 import { splitProjectedRuns } from "./projected";
-import { areaBandRuns, areaDrawRows, areaStack, stackSequence } from "./stack-order";
-import { lonePoints } from "./line";
+import { areaBandRuns, areaLayout, stackSequence } from "./stack-order";
 import { clampSpanToPinnedX } from "../../spec/x-bounds";
 import { MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
 
-/** Stamped on the dots an area draws: at a single x under `points`, and at a value between blanks
- *  (see buildAreaMarks). */
+/** Stamped on the dots an area with a single x draws under `points` (see buildAreaMarks). */
 export const AREA_POINT_CLASS = "tbl-area-point";
 
 /** Ring width of a projected (hollow) dot. */
@@ -36,26 +34,13 @@ export function buildAreaMarks(
 
   // Rows bottom series first (Plot stacks z groups in first-appearance order), each series along x.
   // A copy: the hover, the downloaded data and the callouts read `data` in its own order.
-  const sorted = areaDrawRows(data, stackSeq, xField);
-  const blank = (r: PreparedRow): boolean => !Number.isFinite(r._y);
-  const stack = areaStack(sorted);
+  const layout = areaLayout(data, stackSeq, xField);
+  const { rows: sorted, stack } = layout;
 
-  // A blank adds nothing to the stack and leaves a gap in its own band; the bands above rest on the
-  // bands below it there. Plot's stack gives a blank row a zero-height place at the positive total, and
-  // the area mark ignores `defined`, so the band would pinch through it: blank the stacked channels
-  // instead. Only with a blank, so any other area is handed to Plot as it always was.
-  type Column = { transform: (data: unknown) => ArrayLike<number> };
-  const gapped = <T extends object>(stacked: T): T => {
-    const cut = (c: Column): Column => ({
-      ...c,
-      transform: (d) => Array.from(c.transform(d), (v, i) => (blank(sorted[i]!) ? NaN : v)),
-    });
-    const { y1, y2 } = stacked as unknown as { y1: Column; y2: Column };
-    return { ...stacked, y1: cut(y1), y2: cut(y2) };
-  };
+  // Plot stacks the rows itself unless some series has an empty place in the stack (areaLayout), which
+  // Plot would put at the positive total whatever its series' own place.
   const band = {
     x: xField,
-    y: "_y",
     z: "series",
     fill: "series",
     // Hairline separator between stacked bands (and a clean edge on a single fill): white,
@@ -71,15 +56,19 @@ export function buildAreaMarks(
   // Single filled band (one series) vs stacked bands (many): the same areaY call covers both —
   // with one z group it fills to the zero baseline.
   const overlay: unknown[] = [
-    Plot.areaY(sorted, sorted.some(blank) ? gapped(Plot.stackY(band)) : band),
+    Plot.areaY(
+      sorted,
+      layout.tapered
+        ? { ...band, y1: (r: PreparedRow) => stack.get(r)!.y1, y2: (r: PreparedRow) => stack.get(r)!.y2 }
+        : { ...band, y: "_y" },
+    ),
   ];
 
   const xKey = (r: PreparedRow): unknown => {
     const v = (r as unknown as Record<string, unknown>)[xField];
     return v instanceof Date ? v.getTime() : v;
   };
-  const drawn = sorted.filter((r) => !blank(r));
-  const oneX = drawn.every((r) => xKey(r) === xKey(drawn[0]!));
+  const oneX = sorted.every((r) => xKey(r) === xKey(sorted[0]!));
   /** Each x, and whether every row there is flagged projected. */
   const byX = new Map<unknown, { x: unknown; allProjected: boolean }>();
   for (const r of data) {
@@ -104,11 +93,10 @@ export function buildAreaMarks(
   // ACTUAL x exactly like the line's dashed connector does (an edge run — no adjacent actual x on
   // that side, e.g. a trailing forecast — clamps to the run's own x extent).
   //
-  // With values at one x only there is no stretch of band to fade, so no veil: the dots there draw
+  // With one x only there is no stretch of band to fade, so no veil: the dots there draw
   // hollow instead (below). (A veil at one x has no width, and Plot spans the whole frame with a rect
   // on an axis of one value.)
   const veil: unknown[] = [];
-  const overVeil: unknown[] = [];
   if (spec.projected_field && ctx.yDomain && !oneX) {
     const [y1, y2] = ctx.yDomain;
     const entries = Array.from(byX.values());
@@ -164,21 +152,15 @@ export function buildAreaMarks(
 
   // Plot emits one <path> per z group in STACK order; tag each with its series so legend
   // hover/pin/dim maps correctly even after a restack. A series with no value draws no path.
-  const present = stackSeq.filter((s) => sorted.some((r) => r.series === s && !blank(r)));
+  const present = stackSeq.filter((s) => sorted.some((r) => r.series === s));
   const tagging: MarkLayers["tagging"] = [{ selector: 'g[aria-label="area"] path', seriesOrder: present, fill: true as const }];
 
   // `points` on an area whose rows all share one x (an explorer range of one year sets it,
   // spec/controls.ts): the bands have no width there, so each series' stack top draws as a dot of
-  // its colour, emitted in stack order. So does a value with a blank on each side of it (or a blank and
-  // the series' end), whose piece of band has no width either. Any other area draws no dots, `points`
-  // or not.
-  const hasBlank = new Set(sorted.filter(blank).map((r) => r.series));
-  const dotRows =
-    spec.points === true && oneX ? drawn : lonePoints(sorted, (r) => !blank(r)).filter((r) => hasBlank.has(r.series));
-  // A dot where every series is projected is hollow, as a projected timeline event is, and no dot is
-  // under the veil, whose edge would cut one in half.
+  // its colour, emitted in stack order. Any other area draws no dots, `points` or not.
+  const dotRows = spec.points === true && oneX ? sorted.filter((r) => Number.isFinite(r._y)) : [];
+  // A dot where every series is projected is hollow, as a projected timeline event is.
   const isHollow = (r: PreparedRow): boolean => byX.get(xKey(r))!.allProjected;
-  const dotLayer = veil.length ? overVeil : overlay;
   const dots: DrawnDot[] = [];
   const dotSeries: string[] = [];
   if (dotRows.length) {
@@ -187,7 +169,7 @@ export function buildAreaMarks(
     for (const hollow of [false, true]) {
       const group = dotRows.filter((d) => isHollow(d) === hollow);
       if (!group.length) continue;
-      dotLayer.push(
+      overlay.push(
         Plot.dot(group, {
           x: xField,
           y: top,
@@ -215,9 +197,8 @@ export function buildAreaMarks(
     overlay,
     tagging,
     dashedNames: new Set<string>(),
-    bandRuns: areaBandRuns(sorted, stack, xField),
+    bandRuns: areaBandRuns(layout, xField),
     ...(veil.length ? { veil } : {}),
-    ...(overVeil.length ? { overVeil } : {}),
     ...(dots.length ? { dots } : {}),
     ...(xScaleOpts ? { xScaleOpts } : {}),
   };
