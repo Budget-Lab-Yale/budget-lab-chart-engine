@@ -42,11 +42,13 @@ export const HDUMBBELL_MARGIN_BOTTOM = 22;
  *  (bar.ts, stacked.ts, dumbbell.ts, and fyCategoryBandLayer below), for the height model
  *  (figure.ts). `margins` is the top plus bottom margin; `inner` and `outer` the band's padding
  *  fractions. Over n rows drawn in rowsPx, Plot's band step is rowsPx / max(1, n − inner + 2·outer),
- *  rounded down to whole px when that wastes at most 30px in all (its autoScaleRound). */
+ *  rounded down to whole px when that wastes at most 30px in all (its autoScaleRound). `minTop` is the
+ *  least top margin a dumbbell's gap-column header needs (pane.ts singleChartGapHeaderPx). */
 export function rowBandGeometry(
   chartType: ChartSpec["chartType"],
   xAxisTicks: ChartSpec["x_axis_ticks"],
   sectioned: boolean,
+  minTop = 0,
 ): { margins: number; inner: number; outer: number } {
   const rows = { inner: HBAND_PADDING_INNER, outer: HBAND_PADDING_OUTER };
   if (sectioned) {
@@ -55,10 +57,10 @@ export function rowBandGeometry(
       sectioned: true,
       topHeaderLift: sectionHeaderLift(FACETED_CAT_LABEL_PX),
     });
-    return { margins: m.marginTop + m.marginBottom, ...rows };
+    return { margins: Math.max(m.marginTop, minTop) + m.marginBottom, ...rows };
   }
   if (chartType === "dumbbell") {
-    return { margins: TBL_MARGIN_TOP + HDUMBBELL_MARGIN_BOTTOM, inner: HDUMBBELL_BAND_PADDING, outer: HDUMBBELL_BAND_PADDING };
+    return { margins: Math.max(TBL_MARGIN_TOP, minTop) + HDUMBBELL_MARGIN_BOTTOM, inner: HDUMBBELL_BAND_PADDING, outer: HDUMBBELL_BAND_PADDING };
   }
   const m = horizontalValueAxisMargins(xAxisTicks);
   return {

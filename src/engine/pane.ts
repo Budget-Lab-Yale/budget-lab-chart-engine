@@ -61,7 +61,7 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { horizontalRows } from "./horizontal-rows";
-import { gapLabelChart } from "./marks/dumbbell-gap";
+import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
 import { lonePoints } from "./marks/line";
@@ -187,6 +187,9 @@ export interface RenderOptions {
    *  series_order). A pane's own list can undercount it. Read by the stacked builder's net dot
    *  (spec/bar-stack.ts drawsNetDots). Absent (single chart) → the pane's own distinct count. */
   chartSeriesCount?: number;
+  /** Vertical dumbbell panes whose gap labels stand over the plot: the lines every pane keeps for
+   *  them, so the panes' plots align (figure.ts). */
+  gapRowLines?: GapRowLines;
   /** Histogram small multiples (shared mode): the bin thresholds computed ONCE by the figure
    *  orchestrator over ALL in-scope rows, so every pane bins to the SAME edges (and therefore
    *  shares one continuous x-domain). Threaded into `binValues`/`computeThresholds` as the
@@ -292,6 +295,8 @@ export interface PaneResult {
    *  set, plus the chart's affixes). Carried so a `{value}` token in a keyed annotation's legend
    *  label reads exactly as the in-frame label would have. */
   formatValue: (v: number) => string;
+  /** Set when gap labels stand over or beside the plot: the lines they take (see gapRowLines above). */
+  gapRowLines?: GapRowLines;
   dataInScope: PreparedRow[];
   /** Continuous x-axis only: the extent of this pane's parsed x values, and the domain Plot drew
    *  its x scale over (wider when a marker or band reaches past the data). Small-multiples probes
@@ -707,6 +712,26 @@ export function singleChartDrawsNetDots(spec: ChartSpec, rows: TidyRow[]): boole
   return netDotsDrawn(spec, dataInScope, seriesNames.length);
 }
 
+function dumbbellGapLabels(
+  spec: ChartSpec,
+  seriesNames: string[],
+  dataInScope: PreparedRow[],
+  opts?: Parameters<typeof gapLabelChart>[5],
+): GapLabelChart | null {
+  return gapLabelChart(dataInScope, spec, seriesNames, encounterCategories(dataInScope, "_xc"), (r) => r._xc, opts);
+}
+
+/** The top margin (px) the header of a SINGLE horizontal dumbbell's gap column needs, or 0 without one,
+ *  for the height model (figure.ts): renderPane's own row prep and series scope. Pure, no DOM. */
+export function singleChartGapHeaderPx(spec: ChartSpec, rows: TidyRow[]): number {
+  spec = normalizeSpec(spec);
+  if (spec.chartType !== "dumbbell" || !spec.gap_annotation || !spec.xAxisType) return 0;
+  const cols = resolveColumns(spec, rows);
+  const data = prepareRows(spec, rows, cols, makeXAdapter(spec.xAxisType, spec.xAxisPolicy, undefined, spec.tooltip_x_format));
+  const { seriesNames, dataInScope } = scopeToSeries(spec, data);
+  return gapAsideRoom(dumbbellGapLabels(spec, seriesNames, dataInScope)).top;
+}
+
 /** Series order. When series_order is set it acts as both filter and order. Mirrored by
  *  validateChartData's keyed-callout "drawn nowhere" rules (src/spec/validate.ts) — change both. */
 function scopeToSeries(spec: ChartSpec, data: PreparedRow[]): { seriesNames: string[]; dataInScope: PreparedRow[] } {
@@ -895,8 +920,22 @@ function assemblePaneResult(
   // `end_labels`: the right margin holds the widest line-end name, over every series the chart can
   // draw (`paletteSeries`: a filtering selector's every option, a figure's every pane), so the frame
   // does not move between options. Undefined (every other chart) leaves the caller's margin as it was.
-  const marginRight =
+  const baseMarginRight =
     endLabelsMarginRight(spec, opts.paletteSeries ?? seriesNames, opts.marginRight ?? TBL_MARGIN_RIGHT) ?? opts.marginRight;
+  // A dumbbell's gap labels: with three or more series they take a column of the right margin, or
+  // lines of the top one.
+  const gapLabels =
+    spec.chartType === "dumbbell"
+      ? dumbbellGapLabels(spec, seriesNames, dataInScope, {
+          seriesCount: opts.chartSeriesCount ?? seriesNames.length,
+          plot: { width: opts.width ?? 720, marginLeft: opts.marginLeft ?? TBL_MARGIN_LEFT, marginRight: baseMarginRight ?? TBL_MARGIN_RIGHT },
+          ...(opts.gapRowLines ? { lines: opts.gapRowLines } : {}),
+        })
+      : null;
+  const gapRoom = gapAsideRoom(gapLabels);
+  const marginRight = gapRoom.right ? (baseMarginRight ?? TBL_MARGIN_RIGHT) + gapRoom.right : baseMarginRight;
+  /** A vertical chart's top margin. */
+  const marginTop = opts.gapRowLines ? gapRowTop(opts.gapRowLines) : Math.max(TBL_MARGIN_TOP, gapRoom.top);
 
   // Y-axis: fold CI band bounds into the computed range when present, plus any horizontal
   // reference-line (yAxisPolicy.markers) values so a marker at/beyond the data extent gets a
@@ -1281,7 +1320,7 @@ function assemblePaneResult(
   // (figure.ts horizontalBarChartHeight) carries the floor instead.
   const height =
     opts.heightFromModel && opts.height != null && !valueAxisIsX(spec)
-      ? applyMinPlotHeight(opts.height, TBL_MARGIN_TOP, xOpts.marginBottom, spec.min_plot_height)
+      ? applyMinPlotHeight(opts.height, marginTop, xOpts.marginBottom, spec.min_plot_height)
       : opts.height;
 
   // Row-token VALUES for point-callout labels, computed HERE (the rows and the x formatter are
@@ -1572,7 +1611,7 @@ function assemblePaneResult(
   const effWidth = opts.width ?? 720;
   const effHeight = height ?? 320;
   const plotWidth = effWidth - TBL_MARGIN_LEFT - TBL_MARGIN_RIGHT;
-  const plotHeight = effHeight - TBL_MARGIN_TOP - xOpts.marginBottom;
+  const plotHeight = effHeight - marginTop - xOpts.marginBottom;
 
   // Point charts: the shape-encoding channel (resolveShapeNames); `shapeIsSeries` flags the
   // redundant case (shape column == series column) so the symbol scale + legend collapse to a
@@ -1627,6 +1666,9 @@ function assemblePaneResult(
     ...(opts.pane ? { pane: true } : {}),
     // The figure's distinct drawn series (set only by renderFigure): a count a pane can undercount.
     ...(opts.chartSeriesCount != null ? { chartSeriesCount: opts.chartSeriesCount } : {}),
+    ...(gapLabels ? { gapLabels } : {}),
+    ...(marginTop !== TBL_MARGIN_TOP ? { marginTop } : {}),
+    ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
     // The figure's series list (set only by renderFigure): per-series marker symbols index it.
     ...(opts.paletteSeries ? { paletteSeries: opts.paletteSeries } : {}),
     ...(opts.paletteShapes ? { paletteShapes: opts.paletteShapes } : {}),
@@ -1768,10 +1810,7 @@ function assemblePaneResult(
         if (reach) marks.markers.push({ x, y: r._y as number, reach });
         if (chartType === "dumbbell") stems.set(String(x), [...(stems.get(String(x)) ?? []), [x, r._y as number]]);
       }
-      if (chartType === "dumbbell") {
-        const gaps = gapLabelChart(dataInScope, spec, seriesNames, encounterCategories(dataInScope, "_xc"), (r) => r._xc);
-        if (gaps) marks.gapLabels = gaps;
-      }
+      if (gapLabels) marks.gapLabels = gapLabels;
       for (const stem of stems.values()) if (stem.length > 1) marks.lines.push([stem.sort((a, b) => a[1] - b[1])]);
     }
     return marks;
@@ -1824,6 +1863,7 @@ function assemblePaneResult(
       affixes: valueAffixes,
     }),
     dataInScope,
+    ...(gapLabels?.aside ? { gapRowLines: { rows: gapLabels.aside.rows, headerRows: gapLabels.aside.headerRows } } : {}),
     ...(xExtent ? { xDataExtent: xExtent } : {}),
     ...(xExtent ? { xScaleDomain: numericAxisDomain((svg as any).scale?.("x")?.domain) ?? xExtent } : {}),
     layers,

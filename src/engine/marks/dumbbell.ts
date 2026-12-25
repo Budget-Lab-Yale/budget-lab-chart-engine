@@ -8,7 +8,7 @@
 // labels for the vertical path) is added by assemblePlot; horizontal supplies its own y band +
 // left-gutter category labels (signaled by yScaleOpts, exactly like horizontal bars).
 import { Plot } from "../vendor";
-import { TBL } from "../theme";
+import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "../theme";
 import { resolveColor } from "../palette";
 import { minMax } from "../util";
 import { ownValue } from "../../spec/own-key";
@@ -16,13 +16,17 @@ import { isHorizontalDumbbell } from "../../spec/dumbbell-orientation";
 import { tblBandYAxis, FACETED_CAT_LABEL_PX, CAT_LABEL_CLASS } from "../axes";
 import { LABEL_HALO } from "../assemble-plot";
 import {
+  ASIDE_EDGE_PAD,
   connectorWidth,
   dumbbellDotRadius,
   FILLED_STROKE_W,
+  gapAsideRoom,
+  gapHeaderLift,
   gapLabelBoxes,
-  gapLabelChart,
+  GAP_HEADER_LINE_HEIGHT,
   GAP_LABEL_PX,
   HOLLOW_STROKE_W,
+  X_BAND,
   type GapLabelChart,
 } from "./dumbbell-gap";
 import { markerInk, type MarkerInk, type MarkerStyle } from "../marker-ink";
@@ -44,6 +48,7 @@ export { dumbbellDotRadius } from "./dumbbell-gap";
 // (the connector is a rule like a gridline; the gap label is text like the axis ticks).
 const CONNECTOR_CLASS = "tbl-dumbbell-connector";
 const GAP_LABEL_CLASS = "tbl-dumbbell-gap";
+const GAP_HEADER_CLASS = "tbl-dumbbell-gap-header";
 /** On the gap-label group when a horizontal row's label had to go above its row (gapLabelsLifted). */
 const LIFTED_ATTR = "data-gap-lifted";
 
@@ -68,13 +73,15 @@ function placeGapLabels(chart: GapLabelChart) {
     // A sectioned chart renders one row (fy facet) at a time.
     const drawn = Array.from(index);
     const labels = drawn.map((i) => chart.labels[i]!);
+    const aside = chart.aside && !chart.horizontal ? { ...chart.aside, levels: drawn.map((i) => chart.aside!.levels[i]!) } : chart.aside;
     const rowY = new Map(drawn.map((i) => [chart.labels[i]!.cat, values.y[i]!]));
     // Plot adds half the band to the group's transform, so a column's centre is offset back by it.
     const halfBand = chart.horizontal ? 0 : (scales.x.bandwidth?.() ?? 0) / 2;
-    const boxes = gapLabelBoxes({ ...chart, labels }, {
+    const boxes = gapLabelBoxes({ ...chart, labels, ...(aside ? { aside } : {}) }, {
       value: chart.horizontal ? scales.x : scales.y,
       centre: chart.horizontal ? (cat) => rowY.get(cat)! : (cat) => scales.x(cat) + halfBand,
       frame: { x0: dims.marginLeft, x1: dims.width - dims.marginRight, y0: dims.marginTop, y1: dims.height - dims.marginBottom },
+      marginRight: dims.marginRight,
     });
     g.querySelectorAll("text").forEach((el, j) => el.setAttribute("transform", `translate(${boxes[j]!.x - halfBand},${boxes[j]!.y})`));
     if (boxes.some((b) => !b.onRow)) g.setAttribute(LIFTED_ATTR, "");
@@ -198,18 +205,38 @@ export function buildDumbbellMarks(
 
   // --- Optional gap annotation: label |value(a) − value(b)| on each stem. ---
   // Its text and place are dumbbell-gap.ts's.
-  const gapChart = gapLabelChart(data, spec, seriesNames, categories, (d) => (d as unknown as Record<string, string>)[catField]);
+  const gapChart = ctx.gapLabels;
+  const gapRoom = gapAsideRoom(gapChart);
   if (gapChart) {
+    const ink = { fill: TBL.color.muted, fontSize: GAP_LABEL_PX, fontWeight: 600 };
+    if (gapChart.aside) {
+      // One header: on a sectioned chart it belongs to the first row's facet, like a section header.
+      const [frameAnchor, textAnchor, dx] = horizontal
+        ? (["top-right", "end", TBL_MARGIN_RIGHT + gapRoom.right - ASIDE_EDGE_PAD] as const)
+        : (["top-left", "start", -(ctx.marginLeft ?? TBL_MARGIN_LEFT)] as const);
+      overlay.push(
+        Plot.text([gapChart.aside.header.join("\n")], {
+          ...(sectioned ? { fy: () => band.drawnOrder[0] } : {}),
+          text: (d: string) => d,
+          frameAnchor,
+          textAnchor,
+          lineAnchor: "bottom",
+          lineHeight: GAP_HEADER_LINE_HEIGHT,
+          dx,
+          dy: -gapHeaderLift(gapChart),
+          ...ink,
+          className: GAP_HEADER_CLASS,
+        }),
+      );
+    }
     overlay.push(
       Plot.text(gapChart.labels, {
         ...(horizontal ? { ...bandBind("cat"), x: "mid" } : { x: "cat", y: "mid" }),
         text: (d: { text: string }) => d.text,
-        fill: TBL.color.muted,
-        fontSize: GAP_LABEL_PX,
-        fontWeight: 600,
+        ...ink,
         className: GAP_LABEL_CLASS,
         textAnchor: "middle",
-        ...LABEL_HALO, // breaks the stem and any gridline behind the glyphs
+        ...(gapChart.aside ? {} : LABEL_HALO), // breaks the stem and any gridline behind the glyphs
         render: placeGapLabels(gapChart),
       }),
     );
@@ -238,6 +265,9 @@ export function buildDumbbellMarks(
   if (horizontal) {
     const gutter = bandGutter(categories, catFont, sectioned);
 
+    const withHeaderRoom = <T extends { marginTop?: number }>(l: T): T =>
+      gapRoom.top ? { ...l, marginTop: Math.max(l.marginTop ?? TBL_MARGIN_TOP, gapRoom.top) } : l;
+
     if (sectioned) {
       // fy-facet topology (identical to horizontal bars): category band on `fy`, a single inner-y
       // slot for the dots, value on `x`. Headers + labels, the header lift, the section gap and the
@@ -252,7 +282,7 @@ export function buildDumbbellMarks(
         tagging: [dotTagging, catLabelTagging],
         dashedNames: new Set<string>(),
         yScaleOpts: { type: "band", domain: [SINGLE_SLOT], padding: 0, axis: null },
-        ...fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: undefined }),
+        ...withHeaderRoom(fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: undefined })),
         seriesColors,
       };
     }
@@ -269,6 +299,7 @@ export function buildDumbbellMarks(
       // One value-tick row. Left to the categorical x adapter, this was the VERTICAL category-label
       // margin, which grows to fit wrapped or rotated labels the horizontal chart never draws there.
       marginBottom: HDUMBBELL_MARGIN_BOTTOM,
+      ...withHeaderRoom({}),
       seriesColors,
     };
   }
@@ -278,9 +309,9 @@ export function buildDumbbellMarks(
     overlay,
     tagging: [dotTagging, catLabelTagging],
     dashedNames: new Set<string>(),
-    // Category band on `x`; adapter labels the categories (xAxisMarks left undefined). Slightly
-    // larger outer pad so end dots don't kiss the frame.
-    xScaleOpts: { paddingInner: 0.2, paddingOuter: 0.3 },
+    // Category band on `x`; adapter labels the categories (xAxisMarks left undefined).
+    xScaleOpts: X_BAND,
+    ...(ctx.marginTop != null ? { marginTop: ctx.marginTop } : {}),
     seriesColors,
   };
 }

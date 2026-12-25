@@ -1,5 +1,6 @@
 // Dumbbell gap labels measured in real Chromium with the embedded Figtree, live and in the PNG
-// export's SVG: no label's glyphs touch a dot or leave the plot, and each sits on its own row. The
+// export's SVG: no label's glyphs touch a dot or leave the plot (or, with three or more series, enter
+// it or leave the svg), and each sits on its own row. The
 // width the placement works from is an estimate (axes.ts measuredLabelWidth), so this is what shows
 // the estimate holds.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -27,6 +28,9 @@ const CASES: Case[] = [
   { name: "long labels", n: 3, spec: { ...BASE, thousands_separator: true, value_format: { decimals: 2, prefix: "$", suffix: "k" } },
     rows: rows({ North: { A: 1200, B: 3650.5 }, East: { A: 150, B: 2900 }, West: { A: 2400, B: 2550 } }) },
   { name: "three ends, reordered", n: 4, rows: THREE, spec: { ...BASE, series_order: ["C", "A", "B"] } },
+  { name: "vertical, three ends", n: 4, spec: VERTICAL, rows: THREE },
+  { name: "vertical, twelve columns of three", n: 12, widths: [390, 560], spec: { ...VERTICAL, value_format: { decimals: 0, suffix: "pp" } },
+    rows: rows(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`G${i + 1}`, { A: 10 + (i % 3), B: 24, C: 17 }]))) },
   { name: "vertical, twelve crowded columns", n: 12, widths: [560, 760], spec: VERTICAL, rows: columns(12) },
   { name: "vertical, six columns", n: 6, widths: [360], spec: VERTICAL, rows: columns(6) },
 ];
@@ -34,7 +38,7 @@ const CASES: Case[] = [
 interface R { x0: number; x1: number; y0: number; y1: number; name: string }
 let browser: Browser;
 
-async function measure(c: Case, width: number): Promise<Array<{ where: string; labels: R[]; dots: R[]; frame: R }>> {
+async function measure(c: Case, width: number): Promise<Array<{ where: string; labels: R[]; dots: R[]; frame: R; svg: R; header: R[] }>> {
   const page = await browser.newPage();
   try {
     await page.setContent(
@@ -67,7 +71,12 @@ async function measure(c: Case, width: number): Promise<Array<{ where: string; l
           const r = d.getBoundingClientRect();
           return { x0: r.left, x1: r.right, y0: r.top, y1: r.bottom, name: `${d.getAttribute("data-category")}/${d.getAttribute("data-series")}` };
         });
-        return { where, labels, dots, frame: { x0: a.x, x1: b.x, y0: a.y, y1: b.y, name: "frame" } };
+        const s = svg.getBoundingClientRect();
+        const header = [...svg.querySelectorAll("g.tbl-dumbbell-gap-header text")].map((h) => {
+          const r = h.getBoundingClientRect();
+          return { x0: r.left, x1: r.right, y0: r.top, y1: r.bottom, name: "header" };
+        });
+        return { where, labels, dots, header, svg: { x0: s.left, x1: s.right, y0: s.top, y1: s.bottom, name: "svg" }, frame: { x0: a.x, x1: b.x, y0: a.y, y1: b.y, name: "frame" } };
       });
     }, { spec: c.spec, rows: c.rows, width });
   } finally {
@@ -87,8 +96,19 @@ describe.skipIf(!HAS_BROWSER)("dumbbell gap labels, measured in Chromium", () =>
       m.labels.forEach((l, i) => {
         for (const d of m.dots) expect(meets(l, d), `${m.where}: "${l.name}" meets dot ${d.name}`).toBe(false);
         for (const o of m.labels.slice(i + 1)) expect(meets(l, o), `${m.where}: "${l.name}" meets "${o.name}"`).toBe(false);
-        expect(l.x0, `${m.where} "${l.name}" left`).toBeGreaterThanOrEqual(m.frame.x0 - 0.5);
-        expect(l.x1, `${m.where} "${l.name}" right`).toBeLessThanOrEqual(m.frame.x1 + 0.5);
+        const three = c.rows.some((r) => r.s === "C");
+        expect(m.header).toHaveLength(three ? 1 : 0);
+        if (three) {
+          expect(meets(l, m.frame), `${m.where} "${l.name}" is in the plot`).toBe(false);
+          expect(meets(l, m.header[0]!), `${m.where} "${l.name}" meets the header`).toBe(false);
+          for (const b of [l, m.header[0]!]) {
+            expect(b.x0, `${m.where} "${b.name}" left`).toBeGreaterThanOrEqual(m.svg.x0 - 0.5);
+            expect(b.x1, `${m.where} "${b.name}" right`).toBeLessThanOrEqual(m.svg.x1 + 0.5);
+          }
+        } else {
+          expect(l.x0, `${m.where} "${l.name}" left`).toBeGreaterThanOrEqual(m.frame.x0 - 0.5);
+          expect(l.x1, `${m.where} "${l.name}" right`).toBeLessThanOrEqual(m.frame.x1 + 0.5);
+        }
         if (c.spec.orientation === "vertical") return;
         const rows = [...new Set(m.dots.map((d) => (d.y0 + d.y1) / 2))];
         expect(Math.min(...rows.map((y) => Math.abs(y - (l.y0 + l.y1) / 2))), `${m.where} "${l.name}" off its row`).toBeLessThan(1);

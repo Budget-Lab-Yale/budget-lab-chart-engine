@@ -295,7 +295,8 @@ const MAX_EDGE_LABELLED_BINS = 12;
  *  Every edge is a tick when all of these hold: at most MAX_EDGE_LABELLED_BINS bins; the bins tile
  *  the drawn `span` with no hole and no overlap (one series' bins may not cut across another's);
  *  every edge is the first of a month (a tick's label names a month or a year and no day, so any
- *  other edge would read as a date it is not); and every label clears the
+ *  other edge would read as a date it is not); no month repeats without a January between (only a
+ *  January tick prints a year, so 1 July of three years would read "Jul Jul Jul"); and every label clears the
  *  next at `dataWidth`, by the measure the cadence is thinned by. All the edges or none: a partly
  *  labelled set would read as wider bins. */
 export function binEdgeTicks(bins: Array<{ _x0?: number; _x1?: number }>, span: [number, number], dataWidth: number | undefined): Date[] | null {
@@ -313,6 +314,13 @@ export function binEdgeTicks(bins: Array<{ _x0?: number; _x1?: number }>, span: 
   if (edges[0] !== span[0] || starts.some((s, i) => right.get(s) !== edges[i + 1])) return null;
   const ticks = edges.map((e) => new Date(e));
   if (ticks.some((d) => d.getDate() !== 1)) return null;
+  const sinceJanuary = new Set<number>();
+  for (const d of ticks) {
+    const month = d.getMonth();
+    if (month === 0) sinceJanuary.clear();
+    else if (sinceJanuary.has(month)) return null;
+    else sinceJanuary.add(month);
+  }
   return dataWidth! > 0 && !tickLabelsFit(ticks, span[1] - span[0], dataWidth!) ? null : ticks;
 }
 

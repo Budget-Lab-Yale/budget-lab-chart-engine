@@ -24,7 +24,7 @@ import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
-import { renderPane, paneXValues, singleChartDrawsNetDots, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
+import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartGapHeaderPx, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
 import { figureSeriesColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
@@ -308,17 +308,20 @@ function rowSizedHeight(
     1,
   );
   const nSectionBreaks = Math.max(0, nSections - 1);
+  // A dumbbell's gap-column header taller than the top margin adds the difference, not squeezed rows.
+  const minTop = Math.max(0, ...rowSets.map((rows) => singleChartGapHeaderPx(spec, rows)));
+  const band = rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0, minTop);
+  const gapHeaderPx = band.margins - rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0).margins;
   const estimate = horizontalBarHeight({
     nCategories: nCats,
     nSeries,
     grouped,
     nSectionBreaks,
     maxLabelLines,
-    extraTopPx: nSections > 0 ? SECTION_HEADER_TOP_PX : 0,
+    extraTopPx: (nSections > 0 ? SECTION_HEADER_TOP_PX : 0) + gapHeaderPx,
   });
   const barsPerCat = grouped ? nSeries : 1;
   const gapsPx = nSectionBreaks * sectionGapPx();
-  const band = rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0);
   const natural = fitRowsHeight(estimate, nCats, rowSlotPx(barsPerCat, maxLabelLines), gapsPx, band);
   // `min_plot_height` (renderPane leaves a row-sized chart to this model): the plot area is the
   // height less the band's margins, the ones its builder hands assemblePlot. It wins over `maxHeight`.
@@ -1194,24 +1197,28 @@ export function renderFigure(
     const panePainted: Array<Map<string, SeriesHatch>> = [];
     const paneFills: Array<Map<string, string>> = [];
     const paneShapes: Array<string[] | undefined> = [];
+    const paneOpts = (value: string, i: number): RenderOptions => ({
+      ...opts,
+      height: effHeight,
+      pane: true,
+      paneFacetValue: value,
+      paletteSeries: figureSeries,
+      ...(figureShapes ? { paletteShapes: figureShapes } : {}),
+      chartSeriesCount,
+      ...filterPaneOpts(value),
+      ...modeOpts(i % columns, value),
+    });
+    // Gap labels over the plot take as many lines as their own pane needs, so every pane keeps the most
+    // any one does, read from a render with no hooks (each must run once, on the panes returned).
+    const gapLines =
+      spec.chartType === "dumbbell" && spec.gap_annotation
+        ? paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), hooks: undefined }, `p${i}`).gapRowLines ?? [])
+        : [];
+    const gapRowLines = gapLines.length
+      ? { rows: Math.max(...gapLines.map((l) => l.rows)), headerRows: Math.max(...gapLines.map((l) => l.headerRows)) }
+      : undefined;
     const panes: FigurePane[] = paneValues.map((value, i) => {
-      const col = i % columns;
-      const p = renderPane(
-        spec,
-        paneRowsOf(value),
-        {
-          ...opts,
-          height: effHeight,
-          pane: true,
-          paneFacetValue: value,
-          paletteSeries: figureSeries,
-          ...(figureShapes ? { paletteShapes: figureShapes } : {}),
-          chartSeriesCount,
-          ...filterPaneOpts(value),
-          ...modeOpts(col, value),
-        },
-        `p${i}`,
-      );
+      const p = renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), ...(gapRowLines ? { gapRowLines } : {}) }, `p${i}`);
       if (i === 0) {
         firstLayers = p.layers;
         firstFormatValue = p.formatValue;

@@ -1177,8 +1177,9 @@ zero (e.g. a near-constant column). The count is computed the same way in every 
 bin edge when every edge is the first of a month (`binWidth: month`, `quarter` or `year`) and all the
 labels fit at the drawn width: four monthly bins from January read `Jan Feb Mar Apr May`. Otherwise,
 and with `week`, `day` or day-count bins, the axis picks its own ticks, as on any date axis. So it does
-for pre-binned rows whose bins leave a hole, or where one series' bins cut across another's. A numeric
-histogram's ticks are always the axis' own.
+for pre-binned rows whose bins leave a hole, where one series' bins cut across another's, or where two
+edges would print the same month with no January edge between them to carry the year (fiscal years from
+1 July). A numeric histogram's ticks are always the axis' own.
 
 **Pre-binned input.** Map `columns.x0` + `columns.x1` to the columns holding each row's bin lower/
 upper edge; `columns.value` (default `"value"`) supplies the bar height directly, and the engine
@@ -1226,7 +1227,7 @@ reuses `category_order` (or `x_order`); faceting reuses `columns.facet` + `small
 | `series_marker` | object | Per-series dot style: `filled` (solid series color) \| `hollow` (ring — series-color outline, and the center is a HOLE, so the connector stem and whatever the figure sits on show through it) \| `ink` (filled neutral ink). Unlisted series default to `filled`. Lets "static/ask" read hollow and "collected" filled. The legend swatch matches (a hollow series shows a ring). |
 | `connector` | object | Stem styling: `connector.color` (a palette name or a CSS color; see [Colors](#colors)), `connector.width` (px, default 1.5), `connector.style` (`solid` default \| `dashed` \| `dotted`). Default a subtle neutral line drawn behind the dots. A single-dot (or exactly-coincident) category draws no stem. |
 | `dot_radius` | number | Dot radius in px. Default 5. |
-| `gap_annotation` | boolean \| object | Label the numeric gap between two series on each stem. `true` uses the first two series in order; an object names them: `{ series_a, series_b, format? }`. `format` (else `value_format`) formats the number, to 1 decimal place unless it sets `decimals`. The label stays clear of the dots: see **Gap label placement** below. Default off. |
+| `gap_annotation` | boolean \| object | Label the numeric gap between two series in each category. `true` uses the first two series in order; an object names them: `{ series_a, series_b, format? }`. `format` (else `value_format`) formats the number, to 1 decimal place unless it sets `decimals`. It is the absolute difference, printed `Δ2.3`. Where it goes, and the header a chart of three or more series gives it: see **Gap label placement** below. Default off. |
 | `value_axis_title` | string | Short caption on the value axis. |
 | `value_format` | object | Number format for values in labels: `{ decimals, prefix, suffix }` (e.g. `{ decimals: 1, suffix: "%" }`). Thousands group only under `thousands_separator`. A treemap uses the same field differently — thousands always grouped, `decimals` defaulting to 0; see [Treemap options](#treemap-options). |
 
@@ -1239,7 +1240,18 @@ gives each pane its own). A horizontal dumbbell (orientation omitted included) h
 `columns.facet` is rejected there, and `columns.section` groups its rows on one value axis (see
 [Small multiples](#small-multiples)).
 
-**Gap label placement.** On a horizontal dumbbell the label sits on its row's own line: on the stem,
+**Gap label placement: three or more series.** Among three dots a label does not say which two it
+measures, so all the labels stand outside the plot under a header that names the pair:
+`Gap, <series_a> to <series_b>`, by `series_labels` name, in the order `gap_annotation` gives them
+(under `true`, the first two series in order). On a horizontal dumbbell they are a column at the right
+edge, one label on each row, and the plot gives up the column's width; a long header wraps. On a
+vertical dumbbell they are a row over the plot, each above its own column, with the header above them
+at the left; labels too wide for their columns take a second or third line, and
+overlap past that. Two equal values print
+their zero (`Δ0.0`), and a category missing either value prints nothing. In small multiples the count
+is the figure's series, each pane has its own header, and the panes' plots stay aligned.
+
+**Gap label placement: two series.** Two equal values get no label. On a horizontal dumbbell the label sits on its row's own line: on the stem,
 centred between the two dots it measures, when it fits there and no other dot lies between them; else
 just right of the row's last dot; else, where the plot ends too soon, just left of its first dot. A
 row with room for neither takes its widest stretch between two dots, and a plot too narrow for that
