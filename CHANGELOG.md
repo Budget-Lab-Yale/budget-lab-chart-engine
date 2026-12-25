@@ -70,6 +70,30 @@ Axes, histograms and dumbbell gap labels:
   vertical chart) under the header "Gap, A to B" naming the pair measured. Equal values print a
   zero there.
 
+Area charts:
+- **A blank value leaves a gap in its series' band.** It used to pinch the band to the stack's
+  total, and in an all-negative stack the band jumped to 0. The bands above rest on the band below
+  at that x. A value with a blank on each side draws as a dot.
+- **Rows out of x order are drawn in x order.** They drew a band that folded over itself. Hover,
+  downloaded data and series order are unchanged.
+- **A projection at a single x no longer fades the whole plot.** With fewer than two x values no
+  fade is drawn; an area's dots at an x where every row is projected are hollow.
+- **An overlay label inside the projected stretch is drawn over the fade** at full strength; the
+  overlay's line stays under it.
+
+Timelines, markers and state maps:
+- **A horizontal timeline breaks a title or description word wider than `timeline.label_width`:**
+  after a hyphen or slash the word already has where one fits, else with an added hyphen between
+  letters. Dates never break. Fewer rows are needed, so a timeline that switched to vertical for
+  lack of rows can stay horizontal.
+- **A vertical timeline draws a leader only for a label pushed at least 4.5 px,** where a push of
+  just over 0.5 px drew a dash about 1 px long.
+- **Value-axis marker labels on horizontal bar, stacked and dumbbell charts are fitted to the plot's
+  edge,** as on vertical charts; one near the right edge was cut off.
+- **A state abbreviation on the outline map that lies mostly off its state (Hawaii) is never white:**
+  where its ink would be white it takes the heading colour.
+- **A state map with no values shows only "No data"** in its legend, not a class labelled 0.
+
 ### Upgrading
 - **Callouts** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found by
   reading the specs, then rendered by main and by this branch, live at 728 px and 430 px and as the
@@ -87,6 +111,9 @@ Axes, histograms and dumbbell gap labels:
   identically, live and in the PNG, for the value-axis, bin-count, gap-label and bin-edge changes
   (no published spec is all zero, uses automatic bins, sets `gap_annotation`, or bins a date axis),
   and the published specs with overlays are identical at every live width.
+- **Area, timeline, marker and state-map fixes** move no published figure: no published spec is an
+  area chart or a state map, and the two published timelines and two published horizontal charts
+  with value-axis markers render identically, live at 728 px and 375 px and in the PNG.
 - **Two goldens were re-recorded**, each moving only because of a fix named above:
   `dumbbell-horizontal`, a three-series chart (its gap labels moved to the headed column, with a
   narrower plot and 13 px more top margin) and `histogram-temporal-month` (gains the edge labels
