@@ -22,6 +22,8 @@ export interface CalloutSpot {
 export interface CalloutItem {
   x: number;
   y: number;
+  /** Where its leader ends, when that is not (`x`, `y`): a line's data point close by. */
+  end?: { x: number; y: number };
   w: number;
   up: number;
   down: number;
@@ -154,7 +156,7 @@ export function segsMeet(a: Seg, b: Seg): boolean {
   return side(...a, b[0], b[1]) * side(...a, b[2], b[3]) <= 0 && side(...b, a[0], a[1]) * side(...b, a[2], a[3]) <= 0;
 }
 
-const distToSeg = (x: number, y: number, [ax, ay, bx, by]: Seg): number => {
+export const distToSeg = (x: number, y: number, [ax, ay, bx, by]: Seg): number => {
   const l2 = (bx - ax) ** 2 + (by - ay) ** 2;
   const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l2));
   return Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay));
@@ -206,18 +208,44 @@ export class LineIndex {
     }
     return false;
   }
+  /** Whether the straight line `s` crosses or touches the line (segsMeet, segment by segment). Each bucket
+   *  is tested only over the part of `s` inside it: where the two meet, they share that bucket. */
+  meets(s: Seg): boolean {
+    const [ax, ay, bx, by] = s[0] <= s[2] ? s : [s[2], s[3], s[0], s[1]];
+    const slope = bx > ax ? (by - ay) / (bx - ax) : 0;
+    const last = bucketOf(bx + 1e-6);
+    for (let k = bucketOf(ax - 1e-6); k <= last; k++) {
+      const b = this.buckets.get(k);
+      if (!b) continue;
+      let [from, to] = [ay, by];
+      if (bx > ax && k > BUCKET_MIN && k < BUCKET_MAX) {
+        from = ay + slope * (Math.max(ax, k * BUCKET_PX - 1e-6) - ax);
+        to = ay + slope * (Math.min(bx, (k + 1) * BUCKET_PX + 1e-6) - ax);
+      }
+      const y0 = Math.min(from, to) - 1e-6;
+      const y1 = Math.max(from, to) + 1e-6;
+      if (b.y0 > y1 || b.y1 < y0) continue;
+      for (const g of b.segs) if ((g[1] <= y1 || g[3] <= y1) && (g[1] >= y0 || g[3] >= y0) && segsMeet(s, g)) return true;
+    }
+    return false;
+  }
 }
 
-/** The point of the lines nearest (`x`, `y`), or null when none is within `tol` px. */
-export function nearestOnLines(x: number, y: number, lines: CalloutObstacles["lines"], tol: number): { x: number; y: number; d: number } | null {
-  let best: { x: number; y: number; d: number } | null = null;
-  for (const runs of lines) {
+/** The point of the lines nearest (`x`, `y`) and the line it is on, or null when none is within `tol` px.
+ *  `own`, the callout's own line where it names one, is taken over another as near to within half a px. */
+export function nearestOnLines(x: number, y: number, lines: CalloutObstacles["lines"], tol: number, own = -1): { x: number; y: number; d: number; line: number } | null {
+  if (lines[own]) {
+    const [mine, any] = [nearestOnLines(x, y, [lines[own]!], tol), nearestOnLines(x, y, lines, tol)];
+    return mine && mine.d <= any!.d + 0.5 ? { ...mine, line: own } : any;
+  }
+  let best: { x: number; y: number; d: number; line: number } | null = null;
+  for (const [line, runs] of lines.entries()) {
     for (const [ax, ay, bx, by] of segsOf(runs)) {
       const l2 = (bx - ax) ** 2 + (by - ay) ** 2;
       const t = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l2));
       const [nx, ny] = [ax + t * (bx - ax), ay + t * (by - ay)];
       const d = Math.hypot(x - nx, y - ny);
-      if (d <= tol && (!best || d < best.d)) best = { x: nx, y: ny, d };
+      if (d <= tol && (!best || d < best.d)) best = { x: nx, y: ny, d, line };
     }
   }
   return best;
@@ -275,10 +303,9 @@ export function placeCallouts(items: CalloutItem[], obstacles: CalloutObstacles)
         if (j !== i && shaft && Math.hypot(o.x - c.x, o.y - c.y) >= 1 && distToSeg(o.x, o.y, shaft) < o.clear) own[4] += COST_LEADER_OVER_DOT;
       });
       const wide = inflate(box, LINE_AIR, LINE_AIR);
-      const along = shaft && { x0: Math.min(shaft[0], shaft[2]), x1: Math.max(shaft[0], shaft[2]), y0: Math.min(shaft[1], shaft[3]), y1: Math.max(shaft[1], shaft[3]) };
       for (const line of lineSegs) {
         if (line.some(wide, (g) => segMeetsBox(g, wide))) own[3]++;
-        if (shaft && along && line.some(along, (g) => segsMeet(shaft, g))) own[4] += COST_LEADER_OVER_LINE;
+        if (shaft && line.meets(shaft)) own[4] += COST_LEADER_OVER_LINE;
       }
       for (const b of obstacles.texts) {
         if (boxesMeet(inflate(box, LABEL_AIR_X, 0), b)) own[0]++;
@@ -561,9 +588,9 @@ const pxOf = (v: number, f: BarFrame): number => {
  * end of any other bar under the block's width that reaches further, so it never overlaps a bar.
  * Blocks are then placed nearest the baseline first, and one that would overlap a block already
  * placed moves past it, BAR_CALLOUT_STACK_GAP px beyond. Nothing here keeps a block inside the
- * frame's top and bottom: barCalloutDomain says how far the value axis must grow for that.
+ * frame's top and bottom, and blocks already set (`fixed`, inside their bars) are kept clear of the same way: barCalloutDomain says how far the value axis must grow for that.
  */
-export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: BarFrame, clamp = false): BarCalloutSpot[] {
+export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: BarFrame, clamp = false, fixed: Array<{ c: BarCalloutIn; spot: BarCalloutSpot }> = []): BarCalloutSpot[] {
   const ascending = f.domain[1] >= f.domain[0];
   type Placed = { x0: number; x1: number; y0: number; y1: number; spot: BarCalloutSpot; h: number };
   const start = callouts.map((c) => {
@@ -592,7 +619,12 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
     return { x0, x1, dx: bx - c.cx, dir, anchor, pad, near: edge + dir * BAR_CALLOUT_GAP };
   });
   const order = start.map((_, i) => i).sort((a, b) => start[a]!.dir * start[a]!.near - start[b]!.dir * start[b]!.near || a - b);
-  const placed: Placed[] = [];
+  const placed: Placed[] = fixed.map(({ c, spot }) => {
+    const near = pxOf(spot.anchor, f) + spot.off;
+    const mid = c.cx + spot.dx;
+    return { x0: mid - c.w / 2, x1: mid + c.w / 2, y0: Math.min(near, near + spot.dir * c.h), y1: Math.max(near, near + spot.dir * c.h), spot, h: c.h };
+  });
+  const kept = [...placed];
   const spots: BarCalloutSpot[] = new Array(callouts.length);
   for (const i of order) {
     const s = start[i]!;
@@ -625,7 +657,7 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
     placed.push({ x0: s.x0, x1: s.x1, y0, y1, spot, h });
     spots[i] = spot;
   }
-  return clamp ? clampBarCallouts(callouts, spots, start, f) : spots;
+  return clamp ? clampBarCallouts(callouts, spots, start, f, kept) : spots;
 }
 
 /**
@@ -642,6 +674,7 @@ function clampBarCallouts(
   spots: BarCalloutSpot[],
   start: Array<{ x0: number; x1: number }>,
   f: BarFrame,
+  fixed: Array<{ x0: number; x1: number; y0: number; y1: number }>,
 ): BarCalloutSpot[] {
   const out = spots.map((s) => ({ ...s }));
   const yOf = (i: number): [number, number] => {
@@ -682,8 +715,10 @@ function clampBarCallouts(
     const home = yOf(i)[0];
     for (let k = 0; k <= out.length; k++) {
       const j = out.findIndex((_, j) => j !== i && settled[j] && hits(i, j));
-      if (j < 0) break;
-      const [b0, b1] = yOf(j);
+      const [a0, a1] = yOf(i);
+      const inside = fixed.find((b) => start[i]!.x0 < b.x1 + g && b.x0 < start[i]!.x1 + g && a0 < b.y1 + g && b.y0 < a1 + g);
+      if (j < 0 && !inside) break;
+      const [b0, b1] = j >= 0 ? yOf(j) : [inside!.y0, inside!.y1];
       const h = callouts[i]!.h;
       const next = out[i]!.dir < 0 ? b1 + BAR_CALLOUT_STACK_GAP : b0 - BAR_CALLOUT_STACK_GAP - h;
       if (next < top - 1e-6 || next + h > bottom + 1e-6) {
@@ -723,11 +758,11 @@ export function barCalloutDomain(
     const a = inDomain(s.anchor, f);
     if (s.dir < 0 && can.raise) {
       // px(a) + far >= top, px(a) = top + (hi - a) / (hi - lo) * H.
-      const fr = -far / H;
-      if (fr > 0 && fr < 1 && pxOf(a, f) + far < f.top - 1e-9) needHi = Math.max(needHi, (a - fr * lo) / (1 - fr));
+      const fr = (BAR_CALLOUT_HALO_RIM - far) / H;
+      if (fr > 0 && fr < 1 && pxOf(a, f) + far < f.top + BAR_CALLOUT_HALO_RIM - 1e-6) needHi = Math.max(needHi, (a - fr * lo) / (1 - fr));
     } else if (s.dir > 0 && can.lower) {
-      const fr = far / H;
-      if (fr > 0 && fr < 1 && pxOf(a, f) + far > f.bottom + 1e-9) needLo = Math.min(needLo, (a - fr * hi) / (1 - fr));
+      const fr = (far + BAR_CALLOUT_HALO_RIM) / H;
+      if (fr > 0 && fr < 1 && pxOf(a, f) + far > f.bottom - BAR_CALLOUT_HALO_RIM + 1e-6) needLo = Math.min(needLo, (a - fr * hi) / (1 - fr));
     }
   });
   return needHi > hi || needLo < lo ? [needLo, needHi] : null;
@@ -771,6 +806,12 @@ export function barCalloutFits(c: BarCalloutIn, s: BarCalloutSpot, f: BarFrame):
   return Math.min(near, far) >= f.top + BAR_CALLOUT_HALO_RIM - 1e-6 && Math.max(near, far) <= f.bottom - BAR_CALLOUT_HALO_RIM + 1e-6;
 }
 
+/** A callout this near its bar's end (px), or short of it, is at the end. */
+const AT_BAR_END_PX = 3;
+/** Whether a callout at value `v` starts at its bar's end `end`, and not further out than it. */
+export const atBarEnd = (v: number, end: number, f: BarFrame): boolean =>
+  Math.abs(v) <= Math.abs(end) || Math.abs(pxOf(v, f) - pxOf(end, f)) <= AT_BAR_END_PX;
+
 /** Px a block inside a bar keeps from the bar's long sides, and from the near end of what it stands in. */
 const INSIDE_PAD = 1;
 const INSIDE_NEAR = 2;
@@ -778,16 +819,17 @@ const INSIDE_NEAR = 2;
 /**
  * A block standing inside its bar: centred across it, its near edge BAR_CALLOUT_GAP px back from the
  * bar's end, growing toward the baseline. `segment` is the part of the bar it must fit in (values,
- * [near zero, far end]: the whole bar, or a stack's outermost segment). Null when it does not fit.
+ * [near zero, far end]: the whole bar, or a stack's outermost segment). `past` px of blocks already in it,
+ * from its end, come first. Null when it does not fit.
  */
-export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean): BarCalloutSpot | null {
+export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean, past = 0): BarCalloutSpot | null {
   const near = pxOf(segment[0], f);
   const end = pxOf(segment[1], f);
   const dir: 1 | -1 = end < near ? 1 : -1; // back from the end, toward the baseline
   const across = onItsSide ? c.w - 2 * CALLOUT_HALO_RIM : c.w;
   if (across + 2 * INSIDE_PAD > own.x1 - own.x0) return null;
-  if (BAR_CALLOUT_GAP + c.h + INSIDE_NEAR > Math.abs(near - end)) return null;
-  return { dx: (own.x0 + own.x1) / 2 - c.cx, anchor: inDomain(segment[1], f), off: dir * BAR_CALLOUT_GAP, dir, inside: true };
+  if (BAR_CALLOUT_GAP + past + c.h + INSIDE_NEAR > Math.abs(near - end)) return null;
+  return { dx: (own.x0 + own.x1) / 2 - c.cx, anchor: inDomain(segment[1], f), off: dir * (BAR_CALLOUT_GAP + past), dir, inside: true };
 }
 
 /**

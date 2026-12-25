@@ -7,9 +7,9 @@ import {
   LineIndex,
   boxAt,
   boxesMeet,
+  distToSeg,
   inflate,
   segMeetsBox,
-  segsMeet,
   shaftAt,
   type CalloutItem,
   type CalloutSpot,
@@ -20,6 +20,9 @@ import {
 export const CROWD_MIN = 5;
 /** Two callouts are near when their labels, centred on their points, would come this close (px). */
 const CROWD_NEAR = 8;
+/** A crowd's points span at most this far each way (px): many labels on a few close points, not labels
+ *  spread along a series. */
+const CROWD_SPAN = 100;
 /** Px between a column's labels (halo to halo), the widest that fits first. */
 const CROWD_GAPS = [14, 10, 6, 3];
 /** A column stands off the crowd's outermost point by this share of the column's height, between these
@@ -35,17 +38,24 @@ const ROW_STEP = 2;
 const COST_COVERS_TEXT = 4000;
 const COST_COVERS_MARK = 2000;
 const COST_LEADER_CROSSES = 500;
+/** A leader keeps this far (px) from another callout's point: the small dot's radius and half its own
+ *  width, so the two do not touch. A marker drawn there counts by its own reach (`dots`). */
+const LEADER_POINT_AIR = 2.5;
 /** Per callout by which one column is longer than the other. */
 const COST_UNEVEN = 10;
 
-/** The crowds among `items`: groups of at least CROWD_MIN joined through near neighbours, each in the
- *  list's order. `joins` says which callouts may be in one. */
+/** The crowds among `items`: groups of at least CROWD_MIN joined through near neighbours, their points
+ *  within CROWD_SPAN of one another across and down, each in the list's order. Two groups that would span more
+ *  stay apart. `joins` says which callouts may be in one. */
 export function calloutCrowds(items: CalloutItem[], joins: (i: number) => boolean): number[][] {
   const near = items.map((c) => ({ x0: c.x - c.w / 2, x1: c.x + c.w / 2, y0: c.y - (c.up + c.down) / 2, y1: c.y + (c.up + c.down) / 2 }));
   const group = items.map((_, i) => (joins(i) ? i : -1));
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
       if (group[i]! < 0 || group[j]! < 0 || group[i] === group[j] || !boxesMeet(inflate(near[i]!, CROWD_NEAR, CROWD_NEAR), near[j]!)) continue;
+      const both = items.filter((_, k) => group[k] === group[i] || group[k] === group[j]);
+      const span = (of: (c: CalloutItem) => number): number => Math.max(...both.map(of)) - Math.min(...both.map(of));
+      if (span((c) => c.x) > CROWD_SPAN || span((c) => c.y) > CROWD_SPAN) continue;
       const [to, from] = [Math.min(group[i]!, group[j]!), Math.max(group[i]!, group[j]!)];
       group.forEach((g, k) => { if (g === from) group[k] = to; });
     }
@@ -58,23 +68,32 @@ export interface CrowdAround {
   lines: LineIndex[];
   /** Text already placed, halo included. */
   texts: PxBox[];
-  /** Markers a label may not cover. */
+  /** Every marker drawn, the crowd's own included: labels and leaders keep off them. */
   dots: Array<{ x: number; y: number; r: number }>;
 }
 
 type Column = { cost: number; dy: number[]; order: number[]; dx: number };
 
-/** One column of labels, `order` from the top, all with the edge facing the crowd at `edge`. */
-function layColumn(crowd: CalloutItem[], members: number[], side: -1 | 1, edge: number, gap: number, a: CrowdAround): Column | null {
+/** One column of labels, `order` from the top, all with the edge facing the crowd at `edge`. `known` keeps
+ *  what each label costs at each row, which depends only on the side and the edge, between columns. */
+function layColumn(crowd: CalloutItem[], members: number[], side: -1 | 1, edge: number, gap: number, a: CrowdAround, known: Map<string, Float64Array>): Column | null {
   const rows = Math.floor((a.frame.y1 - a.frame.y0) / ROW_STEP) + 1;
+  const points = [...a.dots, ...crowd.filter((c) => !c.marked).map((c) => ({ ...endOf(c), r: LEADER_POINT_AIR }))];
   const yAt = (r: number): number => a.frame.y0 + r * ROW_STEP;
   const spotOf = (m: number, y: number): CalloutSpot => ({ dx: edge - crowd[m]!.x, dy: y - crowd[m]!.y, anchor: side < 0 ? "end" : "start", leader: true, soft: 0 });
-  const costs = new Map<number, Float64Array>();
   const costOf = (m: number): Float64Array => {
-    let c = costs.get(m);
+    const key = `${m} ${side} ${edge}`;
+    let c = known.get(key);
     if (c) return c;
     c = new Float64Array(rows).fill(Infinity);
     const item = crowd[m]!;
+    const end = endOf(item);
+    // Only what the column or a leader to it can reach.
+    const [from, to] = side < 0 ? [edge - item.w - 9, item.x + 9] : [item.x - 9, edge + item.w + 9];
+    const inReach = (o: { x: number }): boolean => o.x > from && o.x < to;
+    // Another callout's point is in a leader's way; one its own leader ends at is not.
+    const others = points.filter((o) => inReach(o) && Math.hypot(o.x - end.x, o.y - end.y) > 1);
+    const dots = a.dots.filter(inReach);
     for (let r = 0; r < rows; r++) {
       const spot = spotOf(m, yAt(r));
       const box = boxAt(item, spot);
@@ -82,19 +101,23 @@ function layColumn(crowd: CalloutItem[], members: number[], side: -1 | 1, edge: 
       let cost = Math.abs(yAt(r) - item.y);
       const wide = inflate(box, 3, 3);
       const shaft = shaftAt(item, spot);
-      const along = shaft && spanOf(shaft);
       for (const t of a.texts) {
         if (boxesMeet(wide, t)) cost += COST_COVERS_TEXT;
         if (shaft && segMeetsBox(shaft, t)) cost += COST_LEADER_CROSSES;
       }
       for (const l of a.lines) {
         if (l.some(wide, (g) => segMeetsBox(g, wide))) cost += COST_COVERS_MARK;
-        if (shaft && along && l.some(along, (g) => segsMeet(shaft, g))) cost += COST_LEADER_CROSSES;
+        if (shaft && l.meets(shaft)) cost += COST_LEADER_CROSSES;
       }
-      for (const d of a.dots) if (Math.hypot(d.x - clamp(d.x, box.x0, box.x1), d.y - clamp(d.y, box.y0, box.y1)) < d.r) cost += COST_COVERS_MARK;
+      if (shaft) {
+        const [top, bottom] = [Math.min(shaft[1], end.y), Math.max(shaft[1], end.y)];
+        const drawn: Seg = [shaft[0], shaft[1], end.x, end.y];
+        for (const o of others) if (o.y + o.r > top && o.y - o.r < bottom && distToSeg(o.x, o.y, drawn) < o.r) cost += COST_LEADER_CROSSES;
+      }
+      for (const d of dots) if (d.y + d.r > box.y0 && d.y - d.r < box.y1 && Math.hypot(d.x - clamp(d.x, box.x0, box.x1), d.y - clamp(d.y, box.y0, box.y1)) < d.r) cost += COST_COVERS_MARK;
       c[r] = cost;
     }
-    costs.set(m, c);
+    known.set(key, c);
     return c;
   };
   // The rows that cost least with `order` kept and `gap` between neighbours.
@@ -144,8 +167,9 @@ function layColumn(crowd: CalloutItem[], members: number[], side: -1 | 1, edge: 
   return col;
 }
 
+/** Where a callout's leader ends: its marker's centre, where it has one. */
+export const endOf = (c: CalloutItem): { x: number; y: number } => ({ x: c.end?.x ?? c.x, y: c.end?.y ?? c.y });
 const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(v, lo), hi);
-const spanOf = (s: Seg): PxBox => ({ x0: Math.min(s[0], s[2]), x1: Math.max(s[0], s[2]), y0: Math.min(s[1], s[3]), y1: Math.max(s[1], s[3]) });
 /** Whether two segments cross at a point inside both (leaders that share an end do not). */
 const crosses = (a: Seg, b: Seg): boolean => {
   const turn = (px: number, py: number, qx: number, qy: number, x: number, y: number): number => {
@@ -177,15 +201,23 @@ export function crowdColumns(crowd: CalloutItem[], a: CrowdAround): CalloutSpot[
   const splits = Array.from({ length: n + 1 }, (_, k) => k).sort((p, q) => Math.abs(2 * p - n) - Math.abs(2 * q - n) || q - p);
   type Laid = { cost: number; cols: Array<[-1 | 1, Column]> };
   let best = null as Laid | null;
+  const known = new Map<string, Float64Array>();
   for (const gap of CROWD_GAPS) {
+    // The two orders split points that share no x the same way, so most columns come up twice.
+    const laid = new Map<string, Column | null>();
     const column = (members: number[], side: -1 | 1): Column | null => {
+      const key = `${side} ${[...members].sort((i, j) => i - j).join()}`;
+      if (!laid.has(key)) laid.set(key, layOut(members, side));
+      return laid.get(key)!;
+    };
+    const layOut = (members: number[], side: -1 | 1): Column | null => {
       const tall = members.reduce((h, m) => h + crowd[m]!.up + crowd[m]!.down + 2 * CALLOUT_HALO_RIM + gap, -gap);
       const w = Math.max(...members.map((m) => crowd[m]!.w)) + CALLOUT_HALO_RIM;
       const room = side < 0 ? x0 - w - a.frame.x0 : a.frame.x1 - w - x1;
       if (room < COLUMN_OFF_LEAST) return null;
       const off = Math.min(room, clamp(tall * COLUMN_OFF_SHARE, COLUMN_OFF_MIN, COLUMN_OFF_MAX));
       const down = [...members].sort((i, j) => crowd[i]!.y - crowd[j]!.y || i - j);
-      return layColumn(crowd, down, side, side < 0 ? x0 - off : x1 + off, gap, a);
+      return layColumn(crowd, down, side, side < 0 ? x0 - off : x1 + off, gap, a, known);
     };
     for (const way of ways) {
       for (const k of splits) {
@@ -194,7 +226,7 @@ export function crowdColumns(crowd: CalloutItem[], a: CrowdAround): CalloutSpot[
         const uneven = COST_UNEVEN * Math.abs(n - 2 * k);
         if (best && uneven >= best.cost) continue;
         const l = left.length ? column(left, -1) : null;
-        if (left.length && !l) continue;
+        if ((left.length && !l) || (best && uneven + (l?.cost ?? 0) >= best.cost)) continue;
         const r = right.length ? column(right, 1) : null;
         if (right.length && !r) continue;
         const cost = uneven + (l?.cost ?? 0) + (r?.cost ?? 0);

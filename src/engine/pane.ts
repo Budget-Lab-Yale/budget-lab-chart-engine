@@ -30,7 +30,7 @@ import {
   annotationValueGrouping,
 } from "./scales";
 import { barCalloutBlock } from "./annotation-paint";
-import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
+import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
 import { Plot, d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
 import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
@@ -1609,9 +1609,10 @@ function assemblePaneResult(
       // Only one that fits at no width is held at the frame's edge, over its bar's end if need be.
       const insideSpots = new Map<number, BarCalloutSpot>();
       const f = frameAt(yDomain);
+      const insideBlocks = () => [...insideSpots].map(([k, spot]) => ({ c: callouts[k]!, spot }));
       const outside = (sizes: BarCalloutIn[]): Map<number, BarCalloutSpot> => {
         const ks = sizes.flatMap((_, k) => (insideSpots.has(k) ? [] : [k]));
-        const laid = layoutBarCallouts(ks.map((k) => sizes[k]!), bars, f);
+        const laid = layoutBarCallouts(ks.map((k) => sizes[k]!), bars, f, false, insideBlocks());
         return new Map(ks.map((k, n) => [k, laid[n]!]));
       };
       if (!binSpan) {
@@ -1621,14 +1622,18 @@ function assemblePaneResult(
           const own = ownEnd.get(entries[k]!.cat);
           const seg = segmentOf(entries[k]!.cat, callouts[k]!.y >= 0);
           if (!own || !seg) return null;
-          const spot = insideBarSpot(size, own, seg, f, onItsSide);
-          if (!spot) return null;
-          // One callout to a bar's inside.
-          return [...insideSpots.keys()].some((j) => entries[j]!.cat === entries[k]!.cat) ? null : spot;
+          // Past the callouts already inside this end of the bar.
+          const past = [...insideSpots.keys()].filter((j) => entries[j]!.cat === entries[k]!.cat && callouts[j]!.y >= 0 === callouts[k]!.y >= 0);
+          return insideBarSpot(size, own, seg, f, onItsSide, past.reduce((t, j) => t + callouts[j]!.h + BAR_CALLOUT_STACK_GAP, 0));
         };
         for (let k = 0; k < entries.length; k++) {
           const laid = outside(callouts);
           if (fits(k, callouts, laid)) continue;
+          // One its author put further out than its bar's end stays by its own `y`. On a horizontal chart
+          // every callout starts at its bar's end.
+          const own = ownEnd.get(entries[k]!.cat);
+          const up = callouts[k]!.y >= 0;
+          if (!onItsSide && own && !atBarEnd(callouts[k]!.y, up ? Math.max(0, own.hi) : Math.min(0, own.lo), f)) continue;
           const asIs = within(k, callouts[k]!);
           if (asIs) {
             insideSpots.set(k, asIs);
@@ -1655,7 +1660,7 @@ function assemblePaneResult(
         }
       }
       const outKs = entries.flatMap((_, k) => (insideSpots.has(k) ? [] : [k]));
-      const held = layoutBarCallouts(outKs.map((k) => callouts[k]!), bars, f, true);
+      const held = layoutBarCallouts(outKs.map((k) => callouts[k]!), bars, f, true, insideBlocks());
       spots = entries.map((_, k) => insideSpots.get(k) ?? held[outKs.indexOf(k)]!);
       if (binSpan) {
         const { leaders, fans } = histogramCalloutLeaders(callouts, spots, f, (k) => pointsForPlot[entries[k]!.i]!.connector);
@@ -1784,6 +1789,7 @@ function assemblePaneResult(
   // `overlays[].tooltip: true` lines for the live hover card, populated inside the block below (the
   // one place the pane-filtered, domain-cropped lines exist). Empty on every chart with no overlays.
   let overlayTooltips: OverlayTooltipLine[] = [];
+  let overlayRuns: Array<Array<[number, number]>> = [];
   if (spec.overlays?.length && adapter.xField !== "_xc") {
     // `domain: "axis"` means the drawn x-scale domain. See `xAxisDomain` above.
     const resolvedOverlays = resolveOverlays(spec, dataInScope, {
@@ -1793,6 +1799,14 @@ function assemblePaneResult(
       legendActive: spec.legend !== false,
       ...(xAxisDomain ? { xDomain: xAxisDomain } : {}),
     }).filter((o) => overlayDrawsInPane(o.facet, opts.paneFacetValue));
+    overlayRuns = resolvedOverlays.flatMap((o) => {
+      const runs: Array<Array<[number, number]>> = [[]];
+      for (const q of o.points) {
+        if (q.y == null) runs.push([]);
+        else runs.at(-1)!.push([q.x, q.y]);
+      }
+      return runs.filter((run) => run.length > 1);
+    });
     overlayTooltips = overlayTooltipLines(spec.overlays, resolvedOverlays);
     const overlayFrame = {
       xField: adapter.xField as "_xn" | "_xd",
@@ -1855,7 +1869,7 @@ function assemblePaneResult(
   const calloutMarks = ((): CalloutMarks | undefined => {
     if (!pointsForPlot.length) return undefined;
     const xOf = (r: PreparedRow): number | string | null => (adapter.xField === "_xc" ? (r._xc ?? null) : adapter.xField === "_xd" ? (r._xd?.getTime() ?? null) : (r._xn ?? null));
-    const marks: CalloutMarks = { lines: [], markers: [], bars: [], avoidMarkers: chartType === "dumbbell" };
+    const marks: CalloutMarks = { lines: [], markers: [], bars: [], avoidMarkers: chartType === "dumbbell", overlays: overlayRuns };
     // The filled marks a leader may end on: bars, stacks, a waterfall's steps, bins and areas.
     const spans = new Map<string, Array<[number, number]>>();
     if (chartType === "stacked" || chartType === "bar") for (const [x, e] of barExtents()) spans.set(x, [e]);
@@ -1893,6 +1907,7 @@ function assemblePaneResult(
       for (const [x, y] of nets) marks.markers.push({ x, y, reach: { up: r, down: r, left: r, right: r, round: true } });
     }
     if (chartType === "line") {
+      marks.lineEnds = { series: seriesNames, r: opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R };
       for (const s of seriesNames) {
         const runs: Array<Array<[number | string, number]>> = [[]];
         for (const r of dataInScope) {

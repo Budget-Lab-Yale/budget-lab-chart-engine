@@ -191,7 +191,8 @@ function rowMarksPx(spec: ChartSpec, rows: TidyRow[], gapLabelsLifted = false): 
 /** The row pitch (px) a horizontal dumbbell needs for the callouts the engine places on it (none with their
  *  own `dx`, `dy` or `position`), or 0: a label that cannot stand past its dot goes over or under it
  *  (callout-crowd.ts dumbbellSpots). Whether one must depends on the width, which the live height does not
- *  have, so the room is kept for every such chart, live, exported and fitted alike. */
+ *  have, so the room is kept for every such chart, live and exported alike. A chart fitted to a frame gives it
+ *  up as far as the frame needs (rowSizedHeight). */
 function calloutRowPx(spec: ChartSpec, nRows: number): number {
   if (!isHorizontalDumbbellSpec(spec)) return 0;
   const placed = (spec.annotations?.points ?? []).filter((p) => p.dx == null && p.dy == null && p.position == null);
@@ -345,7 +346,8 @@ function rowSizedHeight(
   // height less the band's margins, the ones its builder hands assemblePlot. It wins over `maxHeight`.
   const floored = (h: number): number => applyMinPlotHeight(h, band.margins, 0, spec.min_plot_height);
   if (opts.maxHeight === undefined) return floored(natural);
-  const marksPx = Math.max(rowPx, ...rowSets.map((rows) => rowMarksPx(spec, rows, opts.gapLabelsLifted)));
+  // Not `rowPx`: the frame wins over a callout's room, whose label then takes its least bad place.
+  const marksPx = Math.max(0, ...rowSets.map((rows) => rowMarksPx(spec, rows, opts.gapLabelsLifted)));
   return floored(fitRowsUnder(natural, opts.maxHeight, nCats, minRowSlotPx(barsPerCat, maxLabelLines, marksPx), gapsPx, band));
 }
 

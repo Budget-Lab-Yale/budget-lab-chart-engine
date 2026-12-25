@@ -1,7 +1,7 @@
 // The callout placement rule on its own (src/engine/callout-placement.ts): plain px in, a spot per
 // label out. callout-dodge.test.ts covers the same rule through rendered charts.
 import { describe, it, expect } from "vitest";
-import { LineIndex, calloutSpots, leaderLabelInset, placeCallouts, CALLOUT_HALO_RIM, type CalloutItem, type CalloutObstacles, type CalloutSpot, type SpotOpts } from "../src/engine/callout-placement";
+import { LineIndex, segsMeet, calloutSpots, leaderLabelInset, placeCallouts, CALLOUT_HALO_RIM, type CalloutItem, type CalloutObstacles, type CalloutSpot, type SpotOpts } from "../src/engine/callout-placement";
 import { boxesMeet, segMeetsBox, type Box, type Seg } from "./helpers/callout-geometry";
 
 const FRAME = { x0: 0, x1: 600, y0: 0, y1: 300 };
@@ -25,6 +25,29 @@ const shaftOf = (c: CalloutItem, s: CalloutSpot): Seg | null => {
 const place = (items: CalloutItem[], o: CalloutObstacles = NONE): CalloutSpot[] => placeCallouts(items, o).map((k, i) => items[i]!.spots[k]!);
 
 describe("LineIndex", () => {
+  it("`meets` answers what testing every segment would, for noisy, flat, vertical and far-off lines", () => {
+    let s = 11;
+    const rnd = (): number => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648;
+    let hits = 0;
+    for (let n = 0; n < 60; n++) {
+      const step = [0, 0.3, 2, 9, 40][n % 5]!;
+      let [x, y] = [rnd() * 100 - (n % 7 === 0 ? 400 : 0), 100];
+      const line = Array.from({ length: 200 }, () => [(x += step * rnd()), (y += (rnd() - 0.5) * (n % 3 === 0 ? 0 : 20))] as [number, number]);
+      const segs = line.slice(1).map((p, i) => [...line[i]!, ...p] as [number, number, number, number]);
+      const index = new LineIndex(segs);
+      for (let k = 0; k < 60; k++) {
+        const on = line[Math.floor(rnd() * 200)]!;
+        const [ax, ay] = k % 4 === 0 ? on : [on[0] + (rnd() - 0.5) * 200, on[1] + (rnd() - 0.5) * 200];
+        const shaft: [number, number, number, number] = [ax, ay, k % 5 === 0 ? ax : ax + (rnd() - 0.5) * 160, k % 6 === 0 ? ay : ay + (rnd() - 0.5) * 160];
+        const want = segs.some((g) => segsMeet(shaft, g));
+        if (want) hits++;
+        expect(index.meets(shaft)).toBe(want);
+      }
+    }
+    expect(hits).toBeGreaterThan(500);
+    expect(hits).toBeLessThan(3000);
+  });
+
   it("answers as a test of every segment does, for short, long, vertical, touching and far-off segments", () => {
     // A fixed pseudo-random sequence.
     let n = 7;

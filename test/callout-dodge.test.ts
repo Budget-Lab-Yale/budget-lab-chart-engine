@@ -104,14 +104,24 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
     return true;
   };
 
-  it("draws the leader with `connector` omitted, from beside the label to the line itself", () => {
+  /** The leader ends in a marker at `px` on the line, 6.6px from its centre. */
+  const expectAtMarker = (chart: Element, s: { x1: number; y1: number }, px: [number, number], where: string): void => {
+    const marks = [...chart.querySelectorAll('g[aria-label="callout marker"] circle')].map((c) => {
+      const [x, y] = translateOf(c);
+      return Math.hypot(Number(c.getAttribute("cx")) + x - px[0], Number(c.getAttribute("cy")) + y - px[1]);
+    });
+    expect(Math.min(...marks), `${where}: a marker at the point`).toBeLessThan(0.8);
+    expect(Math.abs(Math.hypot(s.x1 - px[0], s.y1 - px[1]) - 6.6), `${where}: the leader reaches the marker`).toBeLessThan(0.8);
+  };
+
+  it("draws the leader with `connector` omitted, from beside the label to a marker on the line", () => {
     for (const [where, chart] of both(line([{ x: "2010", y: 15, label: "On the line" }]), YEARS)) {
       expect(clearOfLine(chart, "On the line"), where).toBe(true);
       const [s, ...rest] = leaders(chart);
       expect(rest, where).toEqual([]);
       expect(s, where).toBeDefined();
       const px = linePoints(chart)[0]![10]!;
-      expect(Math.hypot(s!.x1 - px[0], s!.y1 - px[1]), where).toBeLessThan(0.8);
+      expectAtMarker(chart, s!, px, where);
       const b = labelBox(chart, "On the line");
       expect(Math.hypot(Math.max(b.x0 - s!.x0, 0, s!.x0 - b.x1), Math.max(b.y0 - s!.y0, 0, s!.y0 - b.y1)), where).toBeLessThan(6);
     }
@@ -129,7 +139,7 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
       expect(clearOfLine(chart, "Second"), where).toBe(true);
       const [s] = leaders(chart);
       const px = linePoints(chart)[0]![1]!;
-      expect(Math.hypot(s!.x1 - px[0], s!.y1 - px[1]), where).toBeLessThan(0.8);
+      expectAtMarker(chart, s!, px, where);
     }
   });
 
@@ -146,16 +156,31 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
     for (const [where, chart] of both(line(points), YEARS)) {
       expectClear(chart, labels, where);
       expect(leaders(chart).length, where).toBeGreaterThan(3);
+      expect(leaders(chart), where).toHaveLength(labels.length);
       // The line runs 10 to 20 over 2000 to 2020, half a unit a year.
       const run = linePoints(chart)[0]!;
       const [a, b] = [run[0]!, run.at(-1)!];
       const at = labels.map((_, i) => [run[8 + (i % 3)]![0], a[1] + ((4 + i / 10) / 10) * (b[1] - a[1])]);
       const offLine = (x: number, y: number): number => Math.abs((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
-      expect(leaders(chart), where).toHaveLength(labels.length);
+      const centres = (kind: string): Array<[number, number]> =>
+        [...chart.querySelectorAll(`g[aria-label="callout ${kind}"] circle`)].map((c) => {
+          const [x, y] = translateOf(c);
+          return [Number(c.getAttribute("cx")) + x, Number(c.getAttribute("cy")) + y];
+        });
+      const marks = centres("marker");
+      const dots = centres("point");
+      expect(marks.length, where).toBeGreaterThan(0);
+      // Every marker is on the line, close to a callout's point.
+      for (const [x, y] of marks) {
+        expect(offLine(x, y), where).toBeLessThan(0.8);
+        expect(Math.min(...at.map((p) => Math.hypot(p[0]! - x, p[1]! - y))), where).toBeLessThan(7.4);
+      }
+      // Every leader stops at one of them, or, where its point is further off the line, on the dot at its point.
       for (const s of leaders(chart)) {
-        const d = Math.min(...at.map((p) => Math.hypot(p[0]! - s.x1, p[1]! - s.y1)));
-        // At its own point, or on the line within 6.6px of it.
-        expect(d < 0.8 || (d < 6.7 && offLine(s.x1, s.y1) < 0.8), where).toBe(true);
+        const to = ([x, y]: number[]): number => Math.hypot(x! - s.x1, y! - s.y1);
+        const atMarker = marks.some((m) => Math.abs(to(m) - 6.6) < 0.8);
+        const atDot = dots.some((d) => to(d) < 0.8) && at.some((p) => to(p) < 0.8);
+        expect(atMarker || atDot, `${where}: a leader ends at ${s.x1},${s.y1}, on nothing`).toBe(true);
       }
     }
   });
@@ -166,7 +191,8 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
       expectClear(chart, labels, where);
       expect(leaders(chart).length, where).toBe(7);
       const px = linePoints(chart)[0]![10]!;
-      for (const s of leaders(chart)) expect(Math.hypot(s.x1 - px[0], s.y1 - px[1]), `${where}: the leader reaches the line`).toBeLessThan(0.8);
+      for (const s of leaders(chart)) expectAtMarker(chart, s, px, where);
+      expect(chart.querySelectorAll('g[aria-label="callout marker"] circle'), where).toHaveLength(1);
     }
   });
 
@@ -178,11 +204,11 @@ describe("a callout on a line stands clear of it, joined to its point by a leade
     }
   });
 
-  it("a pinned `connector: true` callout's leader reaches its point too, where no marker is drawn", () => {
+  it("a pinned `connector: true` callout's leader ends in a marker on the line too", () => {
     for (const [where, chart] of both(line([{ x: "2010", y: 15, label: "Pinned", dx: 30, dy: -30, connector: true }]), YEARS)) {
       const px = linePoints(chart)[0]![10]!;
       const [s] = leaders(chart);
-      expect(Math.hypot(s!.x1 - px[0], s!.y1 - px[1]), where).toBeLessThan(0.8);
+      expectAtMarker(chart, s!, px, where);
     }
   });
 
@@ -286,12 +312,13 @@ describe("a `position` callout with `connector: true`, not moved", () => {
     });
   }
 
-  it("one the frame hold moved well away keeps its leader, which runs to the point", () => {
+  it("one the frame hold moved well away keeps its leader, which ends in a marker at the point", () => {
     const s = { title: "t", chartType: "line", xAxisType: "numeric", columns: { x: "c", value: "v" }, annotations: { points: [{ x: 10, y: 12, label: "A long label held off the edge", position: "above", connector: true }] } };
     for (const [where, chart] of both(s, num)) {
       const [l] = leaders(chart);
       const end = linePoints(chart)[0]!.at(-1)!;
-      expect(Math.hypot(l!.x1 - end[0], l!.y1 - end[1]), where).toBeLessThan(1);
+      expect(Math.abs(Math.hypot(l!.x1 - end[0], l!.y1 - end[1]) - 6.6), where).toBeLessThan(0.8);
+      expect(chart.querySelectorAll('g[aria-label="callout marker"] circle'), where).toHaveLength(1);
     }
   });
 });
