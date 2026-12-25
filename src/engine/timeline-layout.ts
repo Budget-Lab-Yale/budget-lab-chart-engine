@@ -647,29 +647,21 @@ const V_MIN_TRACK_GAP = 1;
 /** Slack for a column sized to a measured width: a date unit that exactly fits its column must
  *  never be split by floating-point rounding. */
 const V_EPS = 1e-6;
-/** A vertical label whose first line's centre sits more than this below its item is "displaced": on
- *  a single track its right-hand placement counts as a collision (E1). */
+/** A vertical label whose first line's centre sits more than this below its item is "displaced":
+ *  it gets a leader, and on a single track its right-hand placement counts as a collision (E1). */
 const V_DISPLACED = 0.5;
-/** A displaced label gets a leader once it is pushed at least this far, the marker's radius: a
- *  shorter push leaves the first line's centre level with the marker, so the label still reads as
- *  beside it, and the leader's few px would read as a stray dash. */
-const V_LEADER_MIN = TL_GEOM.dotR;
 
 /** One side's column of vertical label blocks: left-aligned at `x0` ("start") or right-aligned
  *  at `x1` ("end"). */
 interface VColumn { x0: number; x1: number; anchor: "start" | "end" }
-interface VPlaced { id: number; box: Box; lines: PlacedLine[]; mid: number; displaced: boolean; leader: boolean }
+interface VPlaced { id: number; box: Box; lines: PlacedLine[]; mid: number; displaced: boolean }
 
 /** One block in `col` with its top at `top`, for an item at `y`. */
 function placeBlock(col: VColumn, id: number, y: number, block: TextBlock, top: number): VPlaced {
   const half = LINE_STYLE.date.lineH / 2;
   const [x0, x1] = col.anchor === "start" ? [col.x0, col.x0 + block.w] : [col.x1 - block.w, col.x1];
   const box: Box = { x0, y0: top, x1, y1: top + block.h };
-  const push = top + half - y;
-  return {
-    id, box, lines: placeLines(block, box, col.anchor), mid: top + half,
-    displaced: push > V_DISPLACED, leader: push >= V_LEADER_MIN,
-  };
+  return { id, box, lines: placeLines(block, box, col.anchor), mid: top + half, displaced: top + half - y > V_DISPLACED };
 }
 
 /** A vertical label block: bold date line(s), then the title, then the description, each wrapped to
@@ -718,8 +710,8 @@ const vStack = (blocks: TextBlock[]): number =>
 /** Places one column's blocks, given in date order with each item's y. A block's first (date) line
  *  is centred on its item and a downward sweep pushes it below the block before; a column sweeps
  *  only its own blocks, so two columns never push each other. `displaced` marks a block the sweep
- *  moved off its item, `leader` one moved far enough to need joining to it, and `mid` is its first
- *  line's centre, where a leader enters. No block starts above `minTop` (0, or the bottom of the lane-name header in lane
+ *  moved off its item (it gets a leader), and `mid` is its first line's centre, where a leader
+ *  enters. No block starts above `minTop` (0, or the bottom of the lane-name header in lane
  *  columns). The first block is never pushed only because the axis starts vPad below `minTop` and
  *  vPad equals half the date line height: its desired top is then exactly `minTop`, so the clamp
  *  never moves it. */
@@ -1118,7 +1110,7 @@ function layoutSingleTrack(
     if (k === 0 && isLeft) swapped = true;
     if (k === 0 && !isLeft && p.displaced) displacedMain.add(e.id);
     out.labels.push({ id: e.id, category: e.category, box: p.box, lines: p.lines });
-    if (!p.leader) continue;
+    if (!p.displaced) continue;
     // Left labels sit beyond the band. An outer-sub-track span's leader leaves its own bar's left
     // edge; a swapped main-track item's leaves where ruleLeaderStart says, as in lane columns (no
     // outer bar runs at its date, Ruling 35, so it crosses none). Right labels have only the marker
@@ -1306,7 +1298,7 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
     }
     const p = placed.get(e.id) as VPlaced;
     out.labels.push({ id: e.id, category: e.category, box: p.box, lines: p.lines });
-    if (!p.leader) continue;
+    if (!p.displaced) continue;
     // An outer-sub-track span leaves its own bar's outer edge; anything on the rule leaves where
     // ruleLeaderStart says (a span at the first outer bar's inner edge, never inside it).
     const start =
