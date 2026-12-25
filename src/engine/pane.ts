@@ -1888,13 +1888,14 @@ function assemblePaneResult(
     overlayDots = overlayLoneDots(resolvedOverlays, overlayFrame, spec.overlays);
     const om = buildOverlayMarks(resolvedOverlays, spec.overlays ?? [], overlayFrame);
     layers.underlay.push(...om.underlay);
-    layers.overlay.push(
-      ...om.overlay,
-      // Labels last within the overlay layer, so they paint over their own lines. They still sit
-      // BELOW assemblePlot's annotation labels (pushed at its step 8) — correct precedence: an
-      // `annotations` placement is the more deliberate one, and both are nudgeable.
-      ...buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots }, spec.overlays ?? []),
-    );
+    layers.overlay.push(...om.overlay);
+    // Labels last within the overlay layer, so they paint over their own lines; over an area's
+    // projected fade, which covers that layer, they go in the layer above it. Either way they sit
+    // BELOW assemblePlot's annotation labels (pushed at its step 8) — correct precedence: an
+    // `annotations` placement is the more deliberate one, and both are nudgeable.
+    const overlayLabels = buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots }, spec.overlays ?? []);
+    if (layers.veil?.length) (layers.overVeil ??= []).push(...overlayLabels);
+    else layers.overlay.push(...overlayLabels);
     layers.tagging.push(...om.tagging);
   }
 
@@ -1922,7 +1923,10 @@ function assemblePaneResult(
     const tops = new Map<number | string, number>();
     if (chartType === "area") for (const r of dataInScope) {
       const x = xOf(r);
-      if (x != null && Number.isFinite(r._y as number)) tops.set(x, (tops.get(x) ?? 0) + (r._y as number));
+      if (x == null) continue;
+      // NaN where every series is blank: the area has a gap there, up to the x on each side.
+      if (Number.isFinite(r._y as number)) tops.set(x, (tops.get(x) || 0) + (r._y as number));
+      else if (!tops.has(x)) tops.set(x, NaN);
     }
     const topAt = (x: number | string): number | null => {
       const own = tops.get(x);

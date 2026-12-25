@@ -308,9 +308,9 @@ describe("pinned-x y fit: a crossing at a tiny x scale is not lost to floating-p
   });
 });
 
-describe("CONFIG-SPEC Axes: a blank value in a stacked area pinches the band, it does not break it", () => {
-  // Plot's stack puts B's blank row at x 50 at the positive total (y1 = y2 = 1), and its area joins
-  // through it, so B's top runs from 1 at x 50 to 20 at x 80: 1 + 19 * (10 / 30) = 7.33 at x 60.
+describe("CONFIG-SPEC Axes: a blank value in a stacked area leaves a gap in its band", () => {
+  // B has no value at x 50, so its band stops at x 40 and starts again at x 80: nothing of it is drawn at
+  // the bound, x 60, where the stack is A's top, 1 + 9 * (10 / 30) = 4.
   const DATA = rows([
     [10, 1, "A"],
     [40, 1, "A"],
@@ -322,18 +322,17 @@ describe("CONFIG-SPEC Axes: a blank value in a stacked area pinches the band, it
     [80, 10, "B"],
   ]).map((r) => (r.y === "NaN" ? { ...r, y: "" } : r)) as TidyRow[];
 
-  it("max 60: B's top at the bound (7.33) is inside the y-axis, live and export", () => {
+  it("max 60: the y-axis fits A's top at the bound (4), not a joined B's (7.33), live and export", () => {
     const d = yDomainBoth(withX(AREA, { max: 60 }), DATA);
     expect(d[0]).toBe(0);
-    expect(d[1]).toBeGreaterThanOrEqual(7.33);
-    expect(d[1]).toBeLessThan(20);
+    expect(d[1]).toBeGreaterThanOrEqual(4);
+    expect(d[1]).toBeLessThan(7.33);
   });
 
-  it("the drawn band is one unbroken path per series across the blank (control for the rule above)", () => {
+  it("the blank series' band is two pieces, the other's one (control for the rule above)", () => {
     const { svg } = renderChart(AREA, DATA, OPTS);
     const ds = Array.from(svg.querySelectorAll("g[aria-label='area'] path")).map((p) => p.getAttribute("d") ?? "");
-    expect(ds).toHaveLength(2);
-    for (const d of ds) expect(d.match(/M/g)).toHaveLength(1);
+    expect(ds.map((d) => d.match(/M/g)?.length)).toEqual([1, 2]);
   });
 });
 

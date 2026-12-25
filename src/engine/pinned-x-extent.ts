@@ -7,8 +7,7 @@
 //
 // Only reached when a bound is pinned (`pinnedXBounds` non-null), which keeps every other chart off
 // this path and byte-identical.
-import { areaStackKey } from "./scales";
-import { stackSequence } from "./marks/stack-order";
+import { areaDrawRows, areaStack, stackSequence } from "./marks/stack-order";
 import type { PreparedRow } from "./marks/index";
 
 export interface XBounds {
@@ -79,51 +78,21 @@ export function lineBoundaryYs(rows: readonly PreparedRow[], b: XBounds): number
 
 /** A stacked area's visible extent: its stack tops and bottoms at the x values inside the bounds and,
  *  where a series' band runs across a bound, its top and bottom there; zero always, as the stack is
- *  drawn from it. Null when nothing is visible. The stack is Plot's own (stackY with no offset or
- *  order, over marks/area.ts's rows sorted bottom-to-top): at each x, in that order, a negative value
- *  stacks down from the negative total, a positive one up from the positive total, and a zero or
- *  blank sits at the positive total. */
+ *  drawn from it. Null when nothing is visible. The rows and the stack are the ones marks/area.ts
+ *  draws (stack-order.ts areaDrawRows, areaStack). */
 export function areaVisibleExtent(
   rows: readonly PreparedRow[],
   seriesNames: readonly string[],
   stackOrder: readonly string[] | undefined,
   b: XBounds,
 ): { min: number; max: number } | null {
-  const rank = new Map(stackSequence(seriesNames, stackOrder).map((s, i) => [s, i] as const));
-  const sorted = rows
-    .map((r, i) => ({ r, i }))
-    .sort((a, c) => (rank.get(a.r.series) ?? 0) - (rank.get(c.r.series) ?? 0) || a.i - c.i)
-    .map((x) => x.r);
-  const pos = new Map<string, number>();
-  const neg = new Map<string, number>();
-  const y1 = new Map<PreparedRow, number>();
-  const y2 = new Map<PreparedRow, number>();
-  for (const r of sorted) {
-    const k = areaStackKey(r);
-    const y = r._y as number;
-    const yn = neg.get(k) ?? 0;
-    const yp = pos.get(k) ?? 0;
-    if (y < 0) {
-      y1.set(r, yn);
-      y2.set(r, yn + y);
-      neg.set(k, yn + y);
-    } else if (y > 0) {
-      y1.set(r, yp);
-      y2.set(r, yp + y);
-      pos.set(k, yp + y);
-    } else {
-      y1.set(r, yp);
-      y2.set(r, yp);
-    }
-  }
+  const sorted = areaDrawRows(rows, stackSequence(seriesNames, stackOrder), "_xn");
+  const stack = areaStack(sorted);
   const vals: number[] = [];
   for (const g of bySeries(sorted).values()) {
-    // Every row has a stack value, a blank one included: Plot's stack gives it y1 = y2 at the
-    // positive total, and its area joins through it (the area mark ignores `defined`), so a blank
-    // pinches the band rather than breaking it.
-    const edge = (m: Map<PreparedRow, number>) => g.map((r) => ({ x: r._xn as number, y: m.get(r) }));
-    for (const m of [y1, y2]) {
-      const pts = edge(m);
+    // A blank has no stack value, so nothing is joined across it: the band has a gap there.
+    for (const edge of ["y1", "y2"] as const) {
+      const pts = g.map((r) => ({ x: r._xn as number, y: stack.get(r)?.[edge] }));
       for (const p of pts) if (finite(p.y) && xInsideBounds(p.x, b)) vals.push(p.y);
       boundaryCrossingYs(pts, b, vals);
     }
