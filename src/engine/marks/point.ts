@@ -6,6 +6,7 @@
 import { Plot, d3 } from "../vendor";
 import { markerSymbolForSeries, MARK_POINT_R, MARK_POINT_PANE_R } from "../theme";
 import type { ChartSpec } from "../../spec/types";
+import { dotsAt } from "./drawn-dots";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { resolveSeriesGroups } from "../../spec/series-groups";
 import { seriesBeneath } from "../../spec/controls";
@@ -202,5 +203,6 @@ export function buildPointMarks(
     ...(hasShape && shapeNames ? { shapeNames } : {}),
     ...(shapeIsSeries ? { shapeIsSeries: true } : {}),
     pointOrder: taggedData,
+    dots: dotsAt(taggedData, xField),
   };
 }

@@ -6,7 +6,7 @@ import type { ChartSpec, PointCallout, ValueAffixes } from "../spec/types";
 import type { RenderHooks } from "../spec/hooks";
 import { resolveColumns, isPreBinned, SINGLE_SERIES_KEY, categoryOrderFor } from "../spec/columns";
 import type { ResolvedColumns } from "../spec/columns";
-import { resolveAnnotations, filterAnnotationsByFacet, substituteRowTokens } from "../spec/annotations";
+import { resolveAnnotations, filterAnnotationsByFacet } from "../spec/annotations";
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { ownValue } from "../spec/own-key";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
@@ -27,17 +27,15 @@ import {
   areaStackKey,
   domainBounds,
   makeTickFormatter,
-  annotationValueGrouping,
 } from "./scales";
 import { barCalloutBlock } from "./annotation-paint";
-import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
+import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
 import { Plot, d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
 import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
 import { dumbbellDotRadius } from "./marks/dumbbell";
 import { makeValueFormatter } from "./marks/stacked";
 import { resolveNetMode } from "../spec/bar-stack";
-import { formatAnnotationValue } from "../spec/annotations";
 import { bandLabelMode, measuredLabelWidth } from "./axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { BandLabelMode } from "./axes";
@@ -48,7 +46,7 @@ import { binValues, histogramThresholds, normalizeBinned } from "./histogram-bin
 import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
-import { assemblePlot, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type ResolvedPointCallout } from "./assemble-plot";
+import { assemblePlot, calloutLabelPrinter, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { type SeriesHatch } from "./hatch";
@@ -63,10 +61,10 @@ import type { OverlayTooltipLine } from "./overlays";
 import { horizontalRows } from "./horizontal-rows";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
-import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
+import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots } from "./marks/overlay";
 import { lonePoints } from "./marks/line";
 import { endLabelsMarginRight } from "./marks/line";
-import { netDotsDrawn, NET_DOT_R, NET_DOT_PANE_R, NET_DOT_STROKE_W } from "./marks/stacked";
+import { netDotsDrawn } from "./marks/stacked";
 import { emptyPickerMessage } from "../spec/controls";
 import { renderEmptyPane } from "./empty-pane";
 import { valueAxisFormat } from "./number-words";
@@ -721,6 +719,18 @@ function dumbbellGapLabels(
   return gapLabelChart(dataInScope, spec, seriesNames, encounterCategories(dataInScope, "_xc"), (r) => r._xc, opts);
 }
 
+/** The label a SINGLE chart prints for each callout it draws, tokens filled in, for the height model
+ *  (figure.ts calloutRowPx): renderPane's own row prep, resolved points and value axis, stopped before
+ *  anything is drawn. A tick-label hook is not run: it runs once, on the chart returned. */
+export function singleChartCallouts(spec: ChartSpec, rows: TidyRow[]): PrintedCallout[] {
+  spec = normalizeSpec(spec);
+  if (!spec.xAxisType || emptyPickerMessage(spec)) return [];
+  const cols = resolveColumns(spec, rows);
+  const adapter = makeXAdapter(spec.xAxisType, spec.xAxisPolicy, undefined, spec.tooltip_x_format, resolveXValueAffixes(spec));
+  const data = prepareRows(spec, rows, cols, adapter);
+  return data.length ? assemblePaneResult(spec, {}, undefined, adapter, cols, data, undefined, true) : [];
+}
+
 /** The top margin (px) the header of a SINGLE horizontal dumbbell's gap column needs, or 0 without one,
  *  for the height model (figure.ts): renderPane's own row prep and series scope. Pure, no DOM. */
 export function singleChartGapHeaderPx(spec: ChartSpec, rows: TidyRow[]): number {
@@ -893,6 +903,11 @@ export function shapeDomainOver(spec: ChartSpec, rows: TidyRow[]): string[] {
  *  assemblePlot → PaneResult. Consumed by BOTH the standard parse path (line/bar/…, which passes a
  *  data-fitted adapter) and the histogram path (which passes binned `_x0/_x1/_y` rows + a
  *  bin-edge-domain adapter). The y-extent block branches per chartType (histograms: `_y`, include 0). */
+type PrintedCallout = { point: PointCallout; label: string };
+type PaneArgs = [ChartSpec, RenderOptions, string | undefined, XAdapter, ResolvedColumns, PreparedRow[], MarkContext["monoBasis"]?];
+function assemblePaneResult(...args: PaneArgs): PaneResult;
+/** `labelsOnly`: the callouts it would draw, with the label each prints, and nothing drawn. */
+function assemblePaneResult(spec: ChartSpec, opts: RenderOptions, suffix: undefined, adapter: XAdapter, cols: ResolvedColumns, data: PreparedRow[], monoBasis: undefined, labelsOnly: true): PrintedCallout[];
 function assemblePaneResult(
   spec: ChartSpec,
   opts: RenderOptions,
@@ -901,7 +916,8 @@ function assemblePaneResult(
   cols: ResolvedColumns,
   data: PreparedRow[],
   monoBasis?: MarkContext["monoBasis"],
-): PaneResult {
+  labelsOnly?: boolean,
+): PaneResult | PrintedCallout[] {
   const { seriesNames, dataInScope } = inSharedSeriesOrder(scopeToSeries(spec, data), opts.sharedSeries);
   // Groups resolved over the figure's list too: a member this pane lacks must still give up its
   // palette position, or the pane's colours would shift against the figure legend's.
@@ -1357,6 +1373,11 @@ function assemblePaneResult(
     };
   });
 
+  if (labelsOnly) {
+    const printed = calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), undefined);
+    return pointsForPlot.filter((p) => Number.isFinite(p.y as number)).map((point) => ({ point, label: printed(point) }));
+  }
+
   // Callouts on a vertical bar or stacked chart (O31/D3): each is laid out against its bar here,
   // where the rows and the value domain are (layoutBarCallouts), and the value axis grows a nice
   // step at a time until every block sits inside the plot frame (barCalloutDomain): never over the
@@ -1428,13 +1449,15 @@ function assemblePaneResult(
     height != null &&
     yDomain[1] !== yDomain[0]
   ) {
-    const probe = onItsSide
+    // Built for a horizontal chart's rows and margins, and for a stack's net dots.
+    const probe = onItsSide || chartType === "stacked"
       ? markBuilderFor(chartType)(dataInScope, spec, {
           xField: adapter.xField,
           colors,
           seriesNames,
           yDomain,
           ...(opts.pane ? { pane: true } : {}),
+          ...(opts.chartSeriesCount != null ? { chartSeriesCount: opts.chartSeriesCount } : {}),
           ...(opts.hideCategoryLabels ? { hideCategoryLabels: true } : {}),
           ...(opts.categoryGutter != null ? { categoryGutter: opts.categoryGutter } : {}),
           ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
@@ -1443,7 +1466,7 @@ function assemblePaneResult(
           ...(opts.stackPaneOf ? { stackPaneOf: opts.stackPaneOf } : {}),
         })
       : null;
-    const rows = probe ? horizontalRows(probe, height, opts.heightFromModel, xOpts.marginBottom) : null;
+    const rows = probe && onItsSide ? horizontalRows(probe, height, opts.heightFromModel, xOpts.marginBottom) : null;
     const mLeft = opts.marginLeft ?? probe?.marginLeft ?? TBL_MARGIN_LEFT;
     const mRight = marginRight ?? TBL_MARGIN_RIGHT;
     const { axis: _axis, label: _label, ...bandOpts } = (xOpts.xPlotOpts ?? {}) as Record<string, unknown>;
@@ -1537,7 +1560,6 @@ function assemblePaneResult(
       }
       // Each block is measured from the label as drawn, `{value}` included, which formats through
       // the value-axis ticks when it has no `value_format`, so it is measured again when they change.
-      const groupY = annotationValueGrouping(spec, "y");
       const affixes = resolveValueAffixes(spec);
       // Where a horizontal callout starts: its own bar's end. A stack with parts either side of zero has
       // two, and the sign of the callout's `y` picks one.
@@ -1549,11 +1571,10 @@ function assemblePaneResult(
       // The width each label wraps at, narrowed below for one that fits nowhere at its own.
       const wraps = entries.map(({ i }) => pointsForPlot[i]!.maxWidth ?? autoWrap);
       const sizeCallouts = (ticks: number[]): BarCalloutIn[] => {
-        const tickFmt = withTickLabelHook(makeTickFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec)), opts.hooks, { axis: "y", ticks, affixes });
+        const printed = calloutLabelPrinter(spec, ticks, affixes, opts.hooks);
         return entries.map(({ i, at, cat }, k) => {
           const p = pointsForPlot[i]!;
-          const value = p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, groupY) : undefined;
-          const { w, h } = barCalloutBlock(substituteRowTokens(p.label, { ...p.rowTokens, value }), wraps[k]!, fs);
+          const { w, h } = barCalloutBlock(printed(p), wraps[k]!, fs);
           const cx = (at[0] + at[1]) / 2;
           // On its side: the lines (halo included) run across the rows, the text along the value axis.
           return onItsSide
@@ -1618,13 +1639,18 @@ function assemblePaneResult(
       if (!binSpan) {
         const fits = (k: number, sizes: BarCalloutIn[], laid: Map<number, BarCalloutSpot>): boolean => barCalloutFits(sizes[k]!, laid.get(k)!, f);
         const segmentOf = barEndSegments();
+        const netDots = (probe?.dots ?? []).flatMap((d) => {
+          const at = d.r == null ? null : acrossOf(d.x as string);
+          return at ? [{ across: (at[0] + at[1]) / 2, value: d.y, r: d.r! }] : [];
+        });
         const within = (k: number, size: BarCalloutIn): BarCalloutSpot | null => {
           const own = ownEnd.get(entries[k]!.cat);
           const seg = segmentOf(entries[k]!.cat, callouts[k]!.y >= 0);
           if (!own || !seg) return null;
           // Past the callouts already inside this end of the bar.
           const past = [...insideSpots.keys()].filter((j) => entries[j]!.cat === entries[k]!.cat && callouts[j]!.y >= 0 === callouts[k]!.y >= 0);
-          return insideBarSpot(size, own, seg, f, onItsSide, past.reduce((t, j) => t + callouts[j]!.h + BAR_CALLOUT_STACK_GAP, 0));
+          const taken = past.map((j) => Math.abs(insideSpots.get(j)!.off) - BAR_CALLOUT_GAP + callouts[j]!.h + BAR_CALLOUT_STACK_GAP);
+          return insideBarSpot(size, own, seg, f, onItsSide, Math.max(0, ...taken), netDots);
         };
         for (let k = 0; k < entries.length; k++) {
           const laid = outside(callouts);
@@ -1790,6 +1816,7 @@ function assemblePaneResult(
   // one place the pane-filtered, domain-cropped lines exist). Empty on every chart with no overlays.
   let overlayTooltips: OverlayTooltipLine[] = [];
   let overlayRuns: Array<Array<[number, number]>> = [];
+  let overlayDots: Array<{ x: number; y: number; r: number }> = [];
   if (spec.overlays?.length && adapter.xField !== "_xc") {
     // `domain: "axis"` means the drawn x-scale domain. See `xAxisDomain` above.
     const resolvedOverlays = resolveOverlays(spec, dataInScope, {
@@ -1832,6 +1859,7 @@ function assemblePaneResult(
       y: r._y as number,
       r: dotR,
     }));
+    overlayDots = overlayLoneDots(resolvedOverlays, overlayFrame, spec.overlays);
     const om = buildOverlayMarks(resolvedOverlays, spec.overlays ?? [], overlayFrame);
     layers.underlay.push(...om.underlay);
     layers.overlay.push(
@@ -1899,13 +1927,16 @@ function assemblePaneResult(
     if (chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) {
       for (const [x, [lo, hi]] of barExtents()) marks.bars.push({ x, lo, hi });
     }
-    // A stack's net dots are markers a leader stops short of.
-    if (chartType === "stacked" && netDotsDrawn(spec, dataInScope, opts.chartSeriesCount ?? seriesNames.length)) {
-      const nets = new Map<string, number>();
-      for (const r of dataInScope) if (r._xc != null && Number.isFinite(r._y as number)) nets.set(r._xc, (nets.get(r._xc) ?? 0) + (r._y as number));
-      const r = (opts.pane ? NET_DOT_PANE_R : NET_DOT_R) + NET_DOT_STROKE_W / 2;
-      for (const [x, y] of nets) marks.markers.push({ x, y, reach: { up: r, down: r, left: r, right: r, round: true } });
+    // The markers a leader stops short of: every dot drawn, the chart's own and the overlays' lone points.
+    const at = (x: Date | number | string): number | string => (x instanceof Date ? x.getTime() : x);
+    const reaches = new Map<string, MarkerReach | undefined>();
+    for (const d of layers.dots ?? []) {
+      const key = d.r != null ? String(d.r) : JSON.stringify([d.row?.series, d.row?._shape ?? ""]);
+      if (!reaches.has(key)) reaches.set(key, d.r != null ? symbolReach("circle", d.r) : markerReachFor(d.row, d.row?.series));
+      const reach = reaches.get(key);
+      if (reach) marks.markers.push({ x: at(d.x), y: d.y, reach });
     }
+    for (const d of overlayDots) marks.markers.push({ x: d.x, y: d.y, reach: symbolReach("circle", d.r) });
     if (chartType === "line") {
       marks.lineEnds = { series: seriesNames, r: opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R };
       for (const s of seriesNames) {
@@ -1919,18 +1950,9 @@ function assemblePaneResult(
         marks.lines.push(runs.filter((run) => run.length));
       }
     }
-    if (chartType === "scatter" || chartType === "dotplot" || chartType === "dumbbell" || (chartType === "line" && spec.points)) {
-      const reaches = new Map<string, MarkerReach | undefined>();
+    if (chartType === "dumbbell") {
       const stems = new Map<string, Array<[number | string, number]>>();
-      for (const r of dataInScope) {
-        const x = xOf(r);
-        if (x == null || !Number.isFinite(r._y as number)) continue;
-        const key = JSON.stringify([r.series, r._shape ?? ""]);
-        if (!reaches.has(key)) reaches.set(key, markerReachFor(r, r.series));
-        const reach = reaches.get(key);
-        if (reach) marks.markers.push({ x, y: r._y as number, reach });
-        if (chartType === "dumbbell") stems.set(String(x), [...(stems.get(String(x)) ?? []), [x, r._y as number]]);
-      }
+      for (const d of layers.dots ?? []) stems.set(String(d.x), [...(stems.get(String(d.x)) ?? []), [at(d.x), d.y]]);
       if (gapLabels) marks.gapLabels = gapLabels;
       for (const stem of stems.values()) if (stem.length > 1) marks.lines.push([stem.sort((a, b) => a[1] - b[1])]);
     }

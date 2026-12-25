@@ -820,14 +820,22 @@ const INSIDE_NEAR = 2;
  * A block standing inside its bar: centred across it, its near edge BAR_CALLOUT_GAP px back from the
  * bar's end, growing toward the baseline. `segment` is the part of the bar it must fit in (values,
  * [near zero, far end]: the whole bar, or a stack's outermost segment). `past` px of blocks already in it,
- * from its end, come first. Null when it does not fit.
+ * from its end, come first. It stands past any net dot it would touch (`dots`: the dot's centre across the
+ * bars and its value, its radius in px). Null when it does not fit.
  */
-export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean, past = 0): BarCalloutSpot | null {
+export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean, past = 0, dots: Array<{ across: number; value: number; r: number }> = []): BarCalloutSpot | null {
   const near = pxOf(segment[0], f);
   const end = pxOf(segment[1], f);
   const dir: 1 | -1 = end < near ? 1 : -1; // back from the end, toward the baseline
   const across = onItsSide ? c.w - 2 * CALLOUT_HALO_RIM : c.w;
   if (across + 2 * INSIDE_PAD > own.x1 - own.x0) return null;
+  const mid = (own.x0 + own.x1) / 2;
+  // Px from the bar's end back to each dot in its way, near side and far side.
+  const inWay = dots
+    .filter((d) => Math.abs(d.across - mid) < across / 2 + d.r + INSIDE_NEAR)
+    .map((d) => ({ from: dir * (pxOf(d.value, f) - end) - d.r - INSIDE_NEAR, to: dir * (pxOf(d.value, f) - end) + d.r + INSIDE_NEAR }))
+    .sort((a, b) => a.from - b.from);
+  for (const d of inWay) if (d.from < BAR_CALLOUT_GAP + past + c.h && d.to > BAR_CALLOUT_GAP + past) past = d.to - BAR_CALLOUT_GAP;
   if (BAR_CALLOUT_GAP + past + c.h + INSIDE_NEAR > Math.abs(near - end)) return null;
   return { dx: (own.x0 + own.x1) / 2 - c.cx, anchor: inDomain(segment[1], f), off: dir * (BAR_CALLOUT_GAP + past), dir, inside: true };
 }

@@ -24,7 +24,7 @@ import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
-import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartGapHeaderPx, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
+import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
 import { figureSeriesColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
@@ -189,15 +189,15 @@ function rowMarksPx(spec: ChartSpec, rows: TidyRow[], gapLabelsLifted = false): 
 }
 
 /** The row pitch (px) a horizontal dumbbell needs for the callouts the engine places on it (none with their
- *  own `dx`, `dy` or `position`), or 0: a label that cannot stand past its dot goes over or under it
+ *  own `dx`, `dy` or `position`), measured on the labels as printed, or 0: a label that cannot stand past its dot goes over or under it
  *  (callout-crowd.ts dumbbellSpots). Whether one must depends on the width, which the live height does not
  *  have, so the room is kept for every such chart, live and exported alike. A chart fitted to a frame gives it
  *  up as far as the frame needs (rowSizedHeight). */
-function calloutRowPx(spec: ChartSpec, nRows: number): number {
-  if (!isHorizontalDumbbellSpec(spec)) return 0;
-  const placed = (spec.annotations?.points ?? []).filter((p) => p.dx == null && p.dy == null && p.position == null);
+function calloutRowPx(spec: ChartSpec, rows: TidyRow[], nRows: number): number {
+  if (!isHorizontalDumbbellSpec(spec) || !spec.annotations?.points?.length) return 0;
+  const placed = singleChartCallouts(spec, rows).filter(({ point: p }) => p.dx == null && p.dy == null && p.position == null);
   if (!placed.length) return 0;
-  const lines = Math.max(...placed.map((p) => (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label).split("\n").length));
+  const lines = Math.max(...placed.map(({ point: p, label }) => (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, TBL.size.annotation) : label).split("\n").length));
   return dumbbellCalloutRowPx(lines, TBL.size.annotation, CAP_EM + DESCENDER_EM, dumbbellRowExtent(spec).above, nRows, FIT_ROW_CLEAR_PX);
 }
 
@@ -329,7 +329,7 @@ function rowSizedHeight(
   const minTop = Math.max(0, ...rowSets.map((rows) => singleChartGapHeaderPx(spec, rows)));
   const band = rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0, minTop);
   const gapHeaderPx = band.margins - rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0).margins;
-  const rowPx = calloutRowPx(spec, nCats);
+  const rowPx = calloutRowPx(spec, rowSets.flat(), nCats);
   const estimate = horizontalBarHeight({
     rowPx,
     nCategories: nCats,

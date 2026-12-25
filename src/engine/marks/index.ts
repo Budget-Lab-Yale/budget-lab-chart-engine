@@ -2,6 +2,7 @@
 // small-multiples later means writing a builder and registering it here — the rest of
 // the engine (data prep, axes, assemble, render) is chart-type agnostic.
 import type { GapLabelChart } from "./dumbbell-gap";
+import type { DrawnDot } from "./drawn-dots";
 import type { ChartSpec, ChartType } from "../../spec/types";
 import type { NetMode } from "../../spec/bar-stack";
 import type { BandLabelMode } from "../axes";
@@ -228,6 +229,8 @@ export interface MarkLayers {
    *  shape outside the symbol domain renders nothing, and indexing the unfiltered list shifts every
    *  later marker onto the wrong row. */
   pointOrder?: PreparedRow[];
+  /** Every dot this layer draws (drawn-dots.ts), for callouts. */
+  dots?: DrawnDot[];
   /** Optional: faceted-group band scale options (vertical grouped bars use `fx`). */
   fxScaleOpts?: Record<string, unknown>;
   /** Optional: faceted-group band scale options for HORIZONTAL grouped bars, which facet
