@@ -45,7 +45,7 @@ export interface CalloutObstacles {
   lines: Array<Array<Array<[number, number]>>>;
   /** Bars and stacks. */
   bars: PxBox[];
-  /** Other text the chart prints (a dumbbell's gap labels), its halo included across but not up and down.
+  /** Other text the chart prints (a dumbbell's gap labels, a bar chart's laid-out callouts), its halo included across but not up and down.
    *  Counts as a label. */
   texts: PxBox[];
   /** Markers other than the callouts' own points, `r` the px to keep clear of them. */
@@ -164,6 +164,50 @@ const distToSeg = (x: number, y: number, [ax, ay, bx, by]: Seg): number => {
 const segsOf = (runs: Array<Array<[number, number]>>): Seg[] =>
   runs.flatMap((r) => (r.length === 1 ? [[...r[0]!, ...r[0]!] as Seg] : r.slice(1).map((p, i) => [...r[i]!, ...p] as Seg)));
 
+/** Px of x one bucket of a LineIndex covers. */
+const BUCKET_PX = 4;
+/** Buckets past these take everything further out, so a vertex far outside the frame costs no more. */
+const BUCKET_MIN = -64;
+const BUCKET_MAX = 2048;
+const bucketOf = (x: number): number => Math.min(BUCKET_MAX, Math.max(BUCKET_MIN, Math.floor(x / BUCKET_PX)));
+
+/**
+ * A line's segments by the x they cover, so a test against a label or a leader looks only at the ones
+ * near it. Exact: `some` answers what testing every segment would, for any test that needs the
+ * segment's bounding box to touch the box it is given.
+ */
+export class LineIndex {
+  private readonly buckets = new Map<number, { y0: number; y1: number; segs: Seg[] }>();
+  constructor(segs: Seg[]) {
+    for (const s of segs) {
+      const y0 = Math.min(s[1], s[3]);
+      const y1 = Math.max(s[1], s[3]);
+      const last = bucketOf(Math.max(s[0], s[2]));
+      for (let k = bucketOf(Math.min(s[0], s[2])); k <= last; k++) {
+        const b = this.buckets.get(k);
+        if (!b) this.buckets.set(k, { y0, y1, segs: [s] });
+        else {
+          b.y0 = Math.min(b.y0, y0);
+          b.y1 = Math.max(b.y1, y1);
+          b.segs.push(s);
+        }
+      }
+    }
+  }
+  some(box: PxBox, test: (s: Seg) => boolean): boolean {
+    // The hair of slack keeps a segment that only a rounding error makes touch.
+    const y0 = box.y0 - 1e-6;
+    const y1 = box.y1 + 1e-6;
+    const last = bucketOf(box.x1 + 1e-6);
+    for (let k = bucketOf(box.x0 - 1e-6); k <= last; k++) {
+      const b = this.buckets.get(k);
+      if (!b || b.y0 > y1 || b.y1 < y0) continue;
+      for (const s of b.segs) if ((s[1] <= y1 || s[3] <= y1) && (s[1] >= y0 || s[3] >= y0) && test(s)) return true;
+    }
+    return false;
+  }
+}
+
 /** Whether (`x`, `y`) lies on one of the lines, within `tol` px. */
 export function onALine(x: number, y: number, lines: CalloutObstacles["lines"], tol: number): boolean {
   return lines.some((runs) => segsOf(runs).some((s) => distToSeg(x, y, s) <= tol));
@@ -195,7 +239,7 @@ function compare(a: Cost, b: Cost): number {
  */
 export function placeCallouts(items: CalloutItem[], obstacles: CalloutObstacles): number[] {
   const at = items.map(() => 0);
-  const lineSegs = obstacles.lines.map(segsOf);
+  const lineSegs = obstacles.lines.map((runs) => new LineIndex(segsOf(runs)));
   type Drawn = { box: PxBox; shaft: Seg | null; own: Cost };
   const cache = items.map((c) => new Array<Drawn | undefined>(c.spots.length));
 
@@ -216,9 +260,10 @@ export function placeCallouts(items: CalloutItem[], obstacles: CalloutObstacles)
         if (j !== i && shaft && Math.hypot(o.x - c.x, o.y - c.y) >= 1 && distToSeg(o.x, o.y, shaft) < o.clear) own[4] += COST_LEADER_OVER_DOT;
       });
       const wide = inflate(box, LINE_AIR, LINE_AIR);
-      for (const segs of lineSegs) {
-        if (segs.some((g) => segMeetsBox(g, wide))) own[3]++;
-        if (shaft && segs.some((g) => segsMeet(shaft, g))) own[4] += COST_LEADER_OVER_LINE;
+      const along = shaft && { x0: Math.min(shaft[0], shaft[2]), x1: Math.max(shaft[0], shaft[2]), y0: Math.min(shaft[1], shaft[3]), y1: Math.max(shaft[1], shaft[3]) };
+      for (const line of lineSegs) {
+        if (line.some(wide, (g) => segMeetsBox(g, wide))) own[3]++;
+        if (shaft && along && line.some(along, (g) => segsMeet(shaft, g))) own[4] += COST_LEADER_OVER_LINE;
       }
       for (const b of obstacles.texts) {
         if (boxesMeet(inflate(box, LABEL_AIR_X, 0), b)) own[0]++;

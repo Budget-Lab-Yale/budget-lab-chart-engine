@@ -1,7 +1,7 @@
 // The callout placement rule on its own (src/engine/callout-placement.ts): plain px in, a spot per
 // label out. callout-dodge.test.ts covers the same rule through rendered charts.
 import { describe, it, expect } from "vitest";
-import { calloutSpots, leaderLabelInset, placeCallouts, CALLOUT_HALO_RIM, type CalloutItem, type CalloutObstacles, type CalloutSpot, type SpotOpts } from "../src/engine/callout-placement";
+import { LineIndex, calloutSpots, leaderLabelInset, placeCallouts, CALLOUT_HALO_RIM, type CalloutItem, type CalloutObstacles, type CalloutSpot, type SpotOpts } from "../src/engine/callout-placement";
 import { boxesMeet, segMeetsBox, type Box, type Seg } from "./helpers/callout-geometry";
 
 const FRAME = { x0: 0, x1: 600, y0: 0, y1: 300 };
@@ -23,6 +23,47 @@ const shaftOf = (c: CalloutItem, s: CalloutSpot): Seg | null => {
   return { x0: c.x + s.dx * from, y0: c.y + s.dy * from, x1: c.x + s.dx * to, y1: c.y + s.dy * to };
 };
 const place = (items: CalloutItem[], o: CalloutObstacles = NONE): CalloutSpot[] => placeCallouts(items, o).map((k, i) => items[i]!.spots[k]!);
+
+describe("LineIndex", () => {
+  it("answers as a test of every segment does, for short, long, vertical, touching and far-off segments", () => {
+    // A fixed pseudo-random sequence.
+    let n = 7;
+    const rnd = (): number => (n = (n * 16807) % 2147483647) / 2147483647;
+    let hits = 0;
+    for (let round = 0; round < 60; round++) {
+      const segs = Array.from({ length: 40 }, (_, i): [number, number, number, number] => {
+        const x = Math.round(rnd() * 160) * 4;
+        const y = Math.round(rnd() * 300);
+        const w = [0, 0.3, 4, 90, 1e6][i % 5]!;
+        return [x, y, x + (rnd() < 0.5 ? -w : w), y + Math.round(rnd() * 20) - 10];
+      });
+      const index = new LineIndex(segs);
+      for (let q = 0; q < 40; q++) {
+        const x0 = Math.round(rnd() * 160) * 4;
+        const y0 = Math.round(rnd() * 300);
+        const box = { x0, x1: x0 + Math.round(rnd() * 20), y0, y1: y0 + Math.round(rnd() * 12) };
+        const touches = (s: [number, number, number, number]): boolean =>
+          Math.min(s[0], s[2]) <= box.x1 && Math.max(s[0], s[2]) >= box.x0 && Math.min(s[1], s[3]) <= box.y1 && Math.max(s[1], s[3]) >= box.y0;
+        const all = segs.some(touches);
+        if (all) hits++;
+        expect(index.some(box, touches)).toBe(all);
+      }
+    }
+    expect(hits).toBeGreaterThan(200);
+    expect(hits).toBeLessThan(2200);
+  });
+
+  it("looks only at the segments near the box", () => {
+    const segs = Array.from({ length: 6000 }, (_, i): [number, number, number, number] => [i / 10, 100, (i + 1) / 10, 100]);
+    let tested = 0;
+    new LineIndex(segs).some({ x0: 300, x1: 360, y0: 90, y1: 110 }, () => (tested++, false));
+    expect(tested).toBeGreaterThan(599);
+    expect(tested).toBeLessThan(720);
+    tested = 0;
+    new LineIndex(segs).some({ x0: 300, x1: 360, y0: 20, y1: 40 }, () => (tested++, false));
+    expect(tested).toBe(0);
+  });
+});
 
 describe("placeCallouts", () => {
   it("leaves labels that are clear at their first spot", () => {
