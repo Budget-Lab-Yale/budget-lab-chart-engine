@@ -605,7 +605,7 @@ describe("HTML and SVG twins", () => {
     ["explicit", scale({ breaks: [0, 10, 20] }, [5])],
     ["diverging odd", scale({ type: "diverging" }, range(-10, 10))],
     ["diverging even", scale({ type: "diverging", classes: 6 }, range(-10, 10))],
-    ["single neutral", scale({ type: "diverging" }, [])],
+    ["single neutral", scale({ type: "diverging" }, [0])],
   ];
 
   it.each(cases)("%s: both list the same labels and the same segments", (_name, sc) => {

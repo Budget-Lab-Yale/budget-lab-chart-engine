@@ -211,6 +211,64 @@ function wrapWords(text: string, maxPx: number, measure: (s: string) => number):
   return words.length <= 1 ? [text] : wrapUnits(words, maxPx, measure);
 }
 
+/** Whether a grapheme is a letter a hyphen may be added beside: Latin, Greek or Cyrillic by its first
+ *  code point (so never a digit, a sign, CJK or an emoji). */
+function takesHyphen(g: string): boolean {
+  const cp = g.codePointAt(0)!;
+  return /^[A-Za-z]/.test(g) || (cp >= 0xc0 && cp < 0x590 && cp !== 0xd7 && cp !== 0xf7) || (cp >= 0x1e00 && cp < 0x2000);
+}
+
+/** `word` in pieces that each fit `px` (print's rule, latex-templates tblchart_timeline.lua
+ *  `break_word`: the two must split a word alike). A piece ends after the last "-" or "/" the word
+ *  has that fits, not counting one that opens the piece; else as late as fits, with a hyphen added
+ *  (and measured) between two letters, and then at least three graphemes are left for the last piece
+ *  where a hyphen was added. Never cuts inside a grapheme; one wider than `px` stands alone. */
+export function breakWord(word: string, px: number, measure: (s: string) => number): string[] {
+  const g = graphemes(word);
+  const out: string[] = [];
+  const hyphenAt = (j: number): boolean => takesHyphen(g[j]!) && takesHyphen(g[j + 1]!);
+  let i = 0;
+  while (i < g.length - 1 && measure(g.slice(i).join("")) > px) {
+    let last = i;
+    let natural = -1;
+    for (let j = i; j < g.length - 1; j++) {
+      if (measure(g.slice(i, j + 1).join("") + (hyphenAt(j) ? "-" : "")) > px) break;
+      last = j;
+      if (j > i && (g[j] === "-" || g[j] === "/")) natural = j;
+    }
+    if (natural >= 0) last = natural;
+    else if (g.length - 1 - last < 3 && hyphenAt(last)) last = Math.max(i, g.length - 4);
+    out.push(g.slice(i, last + 1).join("") + (hyphenAt(last) ? "-" : ""));
+    i = last + 1;
+  }
+  out.push(g.slice(i).join(""));
+  return out;
+}
+
+/** `wrapWords`, but a word wider than `maxPx` starts a line of its own and breaks (`breakWord`); its
+ *  last piece takes the words after it. A line of text with no such word wraps exactly as before. */
+function wrapBreaking(text: string, maxPx: number, measure: (s: string) => number): string[] {
+  return text.split("\n").flatMap((seg) => {
+    const words = seg.split(/\s+/).filter(Boolean);
+    if (!words.some((w) => measure(w) > maxPx)) return wrapWords(seg, maxPx, measure);
+    const lines: string[] = [];
+    let cur = "";
+    for (const w of words) {
+      const trial = cur ? `${cur} ${w}` : w;
+      if (measure(trial) <= maxPx) {
+        cur = trial;
+        continue;
+      }
+      if (cur) lines.push(cur);
+      const pieces = breakWord(w, maxPx, measure);
+      cur = pieces.pop()!;
+      lines.push(...pieces);
+    }
+    lines.push(cur);
+    return lines;
+  });
+}
+
 /** Date text wraps between words and after a spaced en dash ("<start> – <end>"), preferring the
  *  dash: a range too wide for one line breaks as "<start> –" / "<end>" (the dash stays on line 1,
  *  the leading space before the tail is dropped) before either date breaks inside itself, and each
@@ -253,7 +311,8 @@ export function hardBreakDate(line: string, framePx: number, measure: (s: string
   return chunks;
 }
 
-/** Each line wraps to `maxPx`; a single word wider than that widens the box, up to `framePx`. */
+/** Each line wraps to `maxPx`. A title or description word wider than that breaks (wrapBreaking), so
+ *  it cannot widen the box and cost rows; a date word widens the box instead, up to `framePx`. */
 function buildBlock(e: LayoutEvent, maxPx: number, framePx: number): TextBlock {
   const roles: LineRole[] = [];
   const texts: string[] = [];
@@ -261,7 +320,7 @@ function buildBlock(e: LayoutEvent, maxPx: number, framePx: number): TextBlock {
   const push = (role: LineRole, text: string | null): void => {
     if (!text) return;
     const measure = (s: string): number => textW(role, s);
-    const wrappedLines = role === "date" ? wrapDate(text, wrapPx, measure) : wrapWords(text, wrapPx, measure);
+    const wrappedLines = role === "date" ? wrapDate(text, wrapPx, measure) : wrapBreaking(text, wrapPx, measure);
     // A date line is only over-wide as one unit, which may carry a glued dash: hardBreakDate keeps
     // the dash on its word, where plain hardBreak could strand it on a line of its own.
     const breakLine = role === "date" ? hardBreakDate : hardBreak;
@@ -588,21 +647,29 @@ const V_MIN_TRACK_GAP = 1;
 /** Slack for a column sized to a measured width: a date unit that exactly fits its column must
  *  never be split by floating-point rounding. */
 const V_EPS = 1e-6;
-/** A vertical label whose first line's centre sits more than this below its item is "displaced":
- *  it gets a leader, and on a single track its right-hand placement counts as a collision (E1). */
+/** A vertical label whose first line's centre sits more than this below its item is "displaced": on
+ *  a single track its right-hand placement counts as a collision (E1). */
 const V_DISPLACED = 0.5;
+/** A displaced label gets a leader once it is pushed at least this far, the marker's radius: a
+ *  shorter push leaves the first line's centre level with the marker, so the label still reads as
+ *  beside it, and the leader's few px would read as a stray dash. */
+const V_LEADER_MIN = TL_GEOM.dotR;
 
 /** One side's column of vertical label blocks: left-aligned at `x0` ("start") or right-aligned
  *  at `x1` ("end"). */
 interface VColumn { x0: number; x1: number; anchor: "start" | "end" }
-interface VPlaced { id: number; box: Box; lines: PlacedLine[]; mid: number; displaced: boolean }
+interface VPlaced { id: number; box: Box; lines: PlacedLine[]; mid: number; displaced: boolean; leader: boolean }
 
 /** One block in `col` with its top at `top`, for an item at `y`. */
 function placeBlock(col: VColumn, id: number, y: number, block: TextBlock, top: number): VPlaced {
   const half = LINE_STYLE.date.lineH / 2;
   const [x0, x1] = col.anchor === "start" ? [col.x0, col.x0 + block.w] : [col.x1 - block.w, col.x1];
   const box: Box = { x0, y0: top, x1, y1: top + block.h };
-  return { id, box, lines: placeLines(block, box, col.anchor), mid: top + half, displaced: top + half - y > V_DISPLACED };
+  const push = top + half - y;
+  return {
+    id, box, lines: placeLines(block, box, col.anchor), mid: top + half,
+    displaced: push > V_DISPLACED, leader: push >= V_LEADER_MIN,
+  };
 }
 
 /** A vertical label block: bold date line(s), then the title, then the description, each wrapped to
@@ -651,8 +718,8 @@ const vStack = (blocks: TextBlock[]): number =>
 /** Places one column's blocks, given in date order with each item's y. A block's first (date) line
  *  is centred on its item and a downward sweep pushes it below the block before; a column sweeps
  *  only its own blocks, so two columns never push each other. `displaced` marks a block the sweep
- *  moved off its item (it gets a leader), and `mid` is its first line's centre, where a leader
- *  enters. No block starts above `minTop` (0, or the bottom of the lane-name header in lane
+ *  moved off its item, `leader` one moved far enough to need joining to it, and `mid` is its first
+ *  line's centre, where a leader enters. No block starts above `minTop` (0, or the bottom of the lane-name header in lane
  *  columns). The first block is never pushed only because the axis starts vPad below `minTop` and
  *  vPad equals half the date line height: its desired top is then exactly `minTop`, so the clamp
  *  never moves it. */
@@ -1051,7 +1118,7 @@ function layoutSingleTrack(
     if (k === 0 && isLeft) swapped = true;
     if (k === 0 && !isLeft && p.displaced) displacedMain.add(e.id);
     out.labels.push({ id: e.id, category: e.category, box: p.box, lines: p.lines });
-    if (!p.displaced) continue;
+    if (!p.leader) continue;
     // Left labels sit beyond the band. An outer-sub-track span's leader leaves its own bar's left
     // edge; a swapped main-track item's leaves where ruleLeaderStart says, as in lane columns (no
     // outer bar runs at its date, Ruling 35, so it crosses none). Right labels have only the marker
@@ -1239,7 +1306,7 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
     }
     const p = placed.get(e.id) as VPlaced;
     out.labels.push({ id: e.id, category: e.category, box: p.box, lines: p.lines });
-    if (!p.displaced) continue;
+    if (!p.leader) continue;
     // An outer-sub-track span leaves its own bar's outer edge; anything on the rule leaves where
     // ruleLeaderStart says (a span at the first outer bar's inner edge, never inside it).
     const start =
