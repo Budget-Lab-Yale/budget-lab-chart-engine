@@ -71,9 +71,11 @@ Axes, histograms and dumbbell gap labels:
   zero there.
 
 Area charts:
-- **A blank value leaves a gap in its series' band.** It used to pinch the band to the stack's
-  total, and in an all-negative stack the band jumped to 0. The bands above rest on the band below
-  at that x. A value with a blank on each side draws as a dot.
+- **No white space opens inside a stacked area for want of a value.** A blank cell, or a missing
+  row, gives its series a zero-height place at its own position in the stack: the band tapers to a
+  point from the x on each side and the bands above rest on it. Before, the blank's point sat at
+  the top of the whole stack, pinching the band, and in a stack of negatives it jumped to 0. A real
+  0 on the negative side is placed the same way. The hover card still shows no row for a blank.
 - **Rows out of x order are drawn in x order.** They drew a band that folded over itself. Hover,
   downloaded data and series order are unchanged.
 - **A projection at a single x no longer fades the whole plot.** With fewer than two x values no
@@ -86,8 +88,6 @@ Timelines, markers and state maps:
   after a hyphen or slash the word already has where one fits, else with an added hyphen between
   letters. Dates never break. Fewer rows are needed, so a timeline that switched to vertical for
   lack of rows can stay horizontal.
-- **A vertical timeline draws a leader only for a label pushed at least 4.5 px,** where a push of
-  just over 0.5 px drew a dash about 1 px long.
 - **Value-axis marker labels on horizontal bar, stacked and dumbbell charts are fitted to the plot's
   edge,** as on vertical charts; one near the right edge was cut off.
 - **A state abbreviation on the outline map that lies mostly off its state (Hawaii) is never white:**
