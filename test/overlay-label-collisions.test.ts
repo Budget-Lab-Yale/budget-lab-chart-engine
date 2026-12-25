@@ -185,6 +185,72 @@ describe("overlay labels: inside the plot, clear of each other and of dots (B5)"
   });
 });
 
+describe("overlay labels keep off the marker as drawn, not a circle of its nominal radius", () => {
+  const LEVEL = { slope: 0, intercept: 7, label: "ggggg" };
+  const base = (extra: Record<string, unknown>) => spec([LEVEL], { yAxisPolicy: { min: 0, max: 10 }, ...extra });
+  const rowsOf = (rs: Array<[number, number, string]>) => rs.map(([x, y, g]) => ({ x: `${x}`, y: `${y}`, g })) as unknown as TidyRow[];
+  const px = (svg: unknown, axis: string) => (svg as { scale: (n: string) => { apply: (v: number) => number; invert: (v: number) => number } }).scale(axis);
+  /** The value whose marker centre sits `gap` px under the label at its default place. */
+  const under = (s: ChartSpec, rows: TidyRow[], gap: number): number => {
+    const { svg } = renderChart(s, rows, OPTS);
+    return px(svg, "y").invert(labels(svg)[0]!.y1 + gap);
+  };
+  /** Top of the marker drawn centred at (x, y), from its path or circle. */
+  const topAt = (svg: Element, x: number, y: number): number => {
+    const [cx, cy] = [px(svg, "x").apply(x), px(svg, "y").apply(y)];
+    const tops: number[] = [];
+    for (const el of svg.querySelectorAll('g[aria-label="dot"] path')) {
+      const [tx, ty] = translate(el);
+      if (Math.hypot(tx - cx, ty - cy) > 0.5) continue;
+      tops.push(...[...el.getAttribute("d")!.matchAll(/-?[\d.]+,(-?[\d.]+)/g)].map((m) => ty + +m[1]!));
+    }
+    for (const c of svg.querySelectorAll('g[aria-label="dot"] circle')) {
+      if (Math.hypot(+c.getAttribute("cx")! - cx, +c.getAttribute("cy")! - cy) < 0.5) tops.push(+c.getAttribute("cy")! - +c.getAttribute("r")!);
+    }
+    expect(tops.length).toBeGreaterThan(0);
+    return Math.min(...tops);
+  };
+
+  it("clears a scatter triangle's tip (Codex's case)", () => {
+    const s = base({ columns: { x: "x", value: "y", shape: "g" } });
+    const at = (y: number, g: string) => rowsOf([[0, 0, "a"], [10, 10, "b"], [5, 0, "c"], [9.8, y, g]]);
+    const own = labels(renderChart(s, at(0, "c"), OPTS).svg)[0]!;
+    const y = 6.8833333333;
+    const tri = renderChart(s, rowsOf([[0, 0, "a"], [10, 10, "b"], [9.8, y, "c"]]), OPTS).svg;
+    expect(topAt(tri, 9.8, y)).toBeLessThan(own.y1); // at its default place the label would lie on the tip
+    const l = labels(tri)[0]!;
+    expect(l).not.toEqual(own);
+    expect(l.x1 < px(tri, "x").apply(9.8) - 7 || l.y0 > px(tri, "y").apply(y) || l.y1 <= topAt(tri, 9.8, y)).toBe(true);
+    // A circle centred there is clear of the label, which stays.
+    const c = under(s, at(0, "c"), 4.6 + 1.5);
+    expect(labels(renderChart(s, at(c, "a"), OPTS).svg)[0]).toEqual(own);
+    expect(labels(renderChart(s, at(c, "c"), OPTS).svg)[0]).not.toEqual(own);
+  });
+
+  it("clears each series' own symbol on a line chart with `points`", () => {
+    const s = base({ chartType: "line", points: true, columns: { x: "x", value: "y", series: "g" } });
+    const at = (y: number, g: string) => rowsOf([[0, 0, "a"], [0, 0, "b"], [0, 0, "c"], [9.8, y, g], [10, 0, g === "a" ? "b" : "a"]]);
+    const own = labels(renderChart(s, at(0, "a"), OPTS).svg)[0]!;
+    const y = under(s, at(0, "a"), 3.6 + 1.5);
+    expect(labels(renderChart(s, at(y, "a"), OPTS).svg)[0]).toEqual(own);
+    const { svg } = renderChart(s, at(y, "c"), OPTS);
+    expect(topAt(svg, 9.8, y)).toBeLessThan(own.y1);
+    expect(labels(svg)[0]).not.toEqual(own);
+  });
+
+  it("clears a bold series' lone point, which draws larger", () => {
+    const rows = (y: number) => rowsOf([[0, 0, "a"], [10, 0, "a"], [9.8, y, "b"]]);
+    const plain = base({ chartType: "line", columns: { x: "x", value: "y", series: "g" } });
+    const bold = { ...plain, series_styles: { b: { bold: true } } } as ChartSpec;
+    const own = labels(renderChart(plain, rows(0), OPTS).svg)[0]!;
+    const y = under(plain, rows(0), 3 + 1.2);
+    expect(labels(renderChart(plain, rows(y), OPTS).svg)[0]).toEqual(own);
+    const { svg } = renderChart(bold, rows(y), OPTS);
+    expect(topAt(svg, 9.8, y)).toBeLessThan(own.y1);
+    expect(labels(svg)[0]).not.toEqual(own);
+  });
+});
+
 describe("placeOverlayLabels: the rule in pixels", () => {
   const frame = { x0: 0, x1: 400, y0: 0, y1: 300 };
   // A flat line at y 150 with a 40x11 label over its right end, as `right` / `top` puts it.
