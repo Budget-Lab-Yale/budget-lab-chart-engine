@@ -360,6 +360,43 @@ export interface CalloutBox { x0: number; y0: number; x1: number; y1: number }
 
 const abbrW = (a: string): number => measuredLabelWidth(a, SM_OUTLINE.fontSize);
 
+/** The area of polygon `ring` inside `b`, signed by the ring's winding (so a hole subtracts):
+ *  Sutherland-Hodgman, one box edge at a time. */
+function clippedArea(ring: Pt[], b: CalloutBox): number {
+  let poly = ring;
+  for (const [axis, at, sign] of [[0, b.x0, 1], [0, b.x1, -1], [1, b.y0, 1], [1, b.y1, -1]] as const) {
+    const next: Pt[] = [];
+    poly.forEach((p, i) => {
+      const q = poly[(i + 1) % poly.length]!;
+      const pIn = sign * (p[axis] - at) >= 0;
+      if (pIn) next.push(p);
+      if (pIn !== sign * (q[axis] - at) >= 0) {
+        const t = (at - p[axis]) / (q[axis] - p[axis]);
+        next.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+      }
+    });
+    poly = next;
+  }
+  return poly.reduce((sum, p, i) => {
+    const q = poly[(i + 1) % poly.length]!;
+    return sum + (p[0] * q[1] - q[0] * p[1]) / 2;
+  }, 0);
+}
+
+/** Whether at least half of an in-state abbreviation's box (its text's width by the cap height,
+ *  centred on (`cx`, `cy`) in outline-frame units, on a map at scale `k`) is over its own state. One
+ *  that is not reads against the page, not the state's fill: Hawaii's, whose centroid is open sea
+ *  between the islands. Every other state's box is at least 96% on its state at every scale that
+ *  draws it, so none that fails lies over a neighbour's fill. */
+function abbrOnState(abbr: string, cx: number, cy: number, k: number): boolean {
+  const hw = abbrW(abbr) / 2 / k;
+  const hh = (CAP_CENTRE * SM_OUTLINE.fontSize) / k;
+  const box: CalloutBox = { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
+  const rings = STATE_PATHS[abbr]!.split("M").filter(Boolean).map((ring) =>
+    ring.replace("Z", "").split("L").map((p): Pt => p.split(",").map(Number) as unknown as Pt));
+  return Math.abs(rings.reduce((sum, ring) => sum + clippedArea(ring, box), 0)) >= 2 * hw * hh;
+}
+
 /** The outline's offshore labels at frame `f`: each state's label start (its text's x, its centre's
  *  y). None on a map drawn under SM_OUTLINE.minLabelScale, which draws none. */
 function offshoreLabels(f: MapFrame): Map<string, [number, number]> {
@@ -859,8 +896,13 @@ export function drawStatemap(
         }));
       } else if (labelled && !isDc) {
         const nudge = OUTLINE_LABEL_NUDGE[s.abbr] ?? [0, 0];
+        const [cx, cy] = STATE_CENTROIDS[s.abbr]!;
+        // White ink is for a dark fill: off the state's shape it would be white on the white page. The
+        // other inks (black, the no-data grey) read there too, and stay.
+        const lost = s.ink === tokens.structural.background && !abbrOnState(s.abbr, cx + nudge[0], cy + nudge[1], k);
+        const ink = lost ? TBL.color.heading : s.ink;
         abbrs.push(text(centroid[0] + nudge[0] * k, centroid[1] + nudge[1] * k + CAP_CENTRE * fs, s.abbr, {
-          "data-state": s.abbr, "text-anchor": "middle", "font-size": fs, "font-weight": SM_OUTLINE.fontWeight, fill: s.ink, "aria-hidden": "true",
+          "data-state": s.abbr, "text-anchor": "middle", "font-size": fs, "font-weight": SM_OUTLINE.fontWeight, fill: ink, "aria-hidden": "true",
           "pointer-events": "none",
         }));
       }

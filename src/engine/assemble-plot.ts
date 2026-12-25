@@ -89,6 +89,8 @@ export const LABEL_HALO = { stroke: "#FFFFFF", strokeWidth: 3, paintOrder: "stro
 // the frame's top edge and clear of every bar. `labelDy` (which the caller applies on top of this
 // base) still nudges from there.
 const HORIZONTAL_MARKER_TOP_DY = -6;
+/** Plot's line pitch for an annotation label (1em): what a second line adds. */
+const MARKER_LINE_H = TBL.size.annotation;
 
 /** A gapped segment never shrinks below this, so a slice thinner than the gap stays a visible
  *  hairline rather than disappearing. Matches the hand-built stack's `max(0.5, extent - gap)`. */
@@ -1163,9 +1165,23 @@ export function assemblePlot({
     // last band) so it renders once. Single-band horizontal charts pass no fyOpts (untagged,
     // unfaceted — byte-identical to a plain mark).
     const fyDomain = fyFaceted ? (layers.fyScaleOpts?.domain as string[] | undefined) : undefined;
+    // The value scale the plot draws (`plotOpts.x` below), so a label is fitted to the svg before the
+    // render, as a vertical chart's marker labels are (fitMarkerLabel). Null without a width.
+    const valueScale = width == null || xAxisAnn.length === 0
+      ? null
+      : (Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [effMarginLeft, width - effMarginRight] } }) as { apply: (v: number) => number });
     xAxisAnn.forEach((m, i) => {
       const vx = Number(m.x);
       if (!Number.isFinite(vx)) return;
+      const px = valueScale?.apply(vx);
+      const side = m.labelSide ?? "right";
+      const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
+      const fit = m.label && !keyedInLegend(m) && px != null && Number.isFinite(px)
+        ? (fitMarkerLabel(m.label, px, anchor, m.labelDx ?? (anchor === "end" ? -4 : anchor === "middle" ? 0 : 4), width!) ?? undefined)
+        : undefined;
+      // A top label sits in the top margin, clear of the first row, so one the fit wrapped rises by
+      // its extra line instead of growing down over the data. An author's own "\n" keeps its place.
+      const topDy = HORIZONTAL_MARKER_TOP_DY - (fit && fit.text !== m.label ? (fit.lines - 1) * MARKER_LINE_H : 0);
       let fyOpts: { ruleClassName: string; labelFy: string | undefined } | undefined;
       // A block-scoped line (spec/annotations.ts InternalXMarker): its rule spans only its section's
       // rows, and its label binds to them. Only the horizontal panes' narrow fallback sets `_block`.
@@ -1177,7 +1193,7 @@ export function assemblePlot({
         const labelFy = pos === "bottom" ? rowsOf[rowsOf.length - 1] : pos === "middle" ? rowsOf[Math.floor(rowsOf.length / 2)] : rowsOf[0];
         const ruleClassName = `${X_ANNOTATION_LINE_CLASS}-${i}`;
         blockLines.push({ className: ruleClassName, first: rowsOf[0]!, last: rowsOf[rowsOf.length - 1]! });
-        drawXAxisMarker(vx, m, HORIZONTAL_MARKER_TOP_DY, { ruleClassName, labelFy });
+        drawXAxisMarker(vx, m, topDy, { ruleClassName, labelFy }, fit);
         return;
       }
       if (fyFaceted) {
@@ -1192,7 +1208,7 @@ export function assemblePlot({
             : undefined;
         fyOpts = { ruleClassName: `${X_ANNOTATION_LINE_CLASS}-${i}`, labelFy };
       }
-      drawXAxisMarker(vx, m, HORIZONTAL_MARKER_TOP_DY, fyOpts);
+      drawXAxisMarker(vx, m, topDy, fyOpts, fit);
     });
   }
 

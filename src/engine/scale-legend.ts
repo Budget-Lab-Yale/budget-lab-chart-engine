@@ -158,6 +158,17 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
   const explicit = scale.explicitBreaks;
   const lo = steps[0]!.from;
   const hi = steps[n - 1]!.to;
+  const noDataText = opts.noData ? opts.noData : "";
+  // No value anywhere: a computed scale's one class describes nothing (its bounds are placeholders),
+  // so the no-data swatch stands alone. A list of breaks is the author's own and keeps its classes.
+  if (!explicit && steps.every((s) => s.count === 0)) {
+    const width = noDataText ? Math.ceil(BAR_H + GAP + textW(noDataText)) : 0;
+    return {
+      segments: [], segW: 0, labels: [], reveal: [],
+      noData: noDataText ? { x: 0, labelX: BAR_H + GAP, text: noDataText } : null,
+      width, liveWidth: width, height: LEGEND_H,
+    };
+  }
   const d = decimalsFor(explicit ? [...breaks] : [lo, ...breaks, hi], fmt, opts.decimals ?? 0);
   const f = (v: number): string => fmt(v, d);
 
@@ -182,7 +193,6 @@ function legendModel(scale: ColorScale, fmt: ScaleFormatter, opts: ScaleLegendOp
     const b = cands[i]!;
     need = Math.max(need, (reachR(a) + LABEL_GAP + reachL(b)) / (b.p - a.p));
   }
-  const noDataText = opts.noData ? opts.noData : "";
   const noDataW = noDataText ? NO_DATA_GAP + BAR_H + GAP + textW(noDataText) : 0;
 
   // Place the labels on a bar of `segW` segments: ends, then the midpoint break, then the other
