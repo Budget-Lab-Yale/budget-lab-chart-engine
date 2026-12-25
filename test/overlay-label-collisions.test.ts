@@ -251,6 +251,52 @@ describe("overlay labels keep off the marker as drawn, not a circle of its nomin
   });
 });
 
+describe("overlay labels on an axis whose ends are equal", () => {
+  // Plot puts every value of such an axis mid-frame, so its ends map to one pixel: the frame is the
+  // scale's range, not its mapped domain.
+  const level = (o: Record<string, unknown>) => ({ slope: 0, intercept: 5, domain: "axis", ...o });
+  const TWO = [level({ label: "Above" }), level({ label: "Below", labelSide: "bottom" })];
+  const rowsOf = (ps: Array<[number, number]>) => ps.map(([x, y]) => ({ x: `${x}`, y: `${y}` })) as unknown as TidyRow[];
+  const cases: Array<[string, Array<[number, number]>]> = [
+    ["value axis (Codex's case)", [[0, 5], [10, 5]]],
+    ["x axis", [[5, 0], [5, 10]]],
+    ["both axes", [[5, 5], [5, 5]]],
+  ];
+  for (const chartType of ["scatter", "line"]) {
+    for (const [name, points] of cases) {
+      it(`${chartType}, ${name}: labels on opposite sides of a line keep their sides`, () => {
+        const s = spec(TWO, { chartType });
+        const { svg } = renderChart(s, rowsOf(points), OPTS);
+        for (const el of [svg, buildExportSvg(s, rowsOf(points))]) {
+          const [above, below] = labels(el);
+          expect(hit(above!, below!)).toBe(false);
+          expect(above!.y1).toBeLessThan(below!.y0);
+        }
+        const px = (n: string, v: number) => (svg as unknown as { scale: (n: string) => { apply: (v: number) => number } }).scale(n).apply(v);
+        const [above, below] = labels(svg);
+        expect(above!.y1).toBeLessThan(px("y", 5));
+        expect(below!.y0).toBeGreaterThan(px("y", 5));
+        // Neither has left its default place, ending 6px left of the line's right end.
+        const end = px("x", Math.max(...points.map((q) => q[0]))) - 6;
+        for (const l of [above!, below!]) expect(Math.abs(l.x1 - end)).toBeLessThanOrEqual(1);
+      });
+    }
+  }
+
+  it("still moves a label off a dot there, and still draws a lone point's dot", () => {
+    const flat = spec([level({ label: "Trend line" })]);
+    const alone = labels(renderChart(flat, rowsOf([[0, 5], [10, 5]]), OPTS).svg)[0]!;
+    const { svg } = renderChart(flat, rowsOf([[0, 5], [9.6, 5], [10, 5]]), OPTS);
+    expect(dots(svg).some((d) => covers(alone, d))).toBe(true);
+    expectClean(svg, frameOf(svg));
+
+    const rows = [["0", "5"], ["2", "5"], ["4", ""], ["6", "5"], ["8", ""], ["10", "5"]].map(([x, c]) => ({ x, y: "5", c })) as unknown as TidyRow[];
+    const col = renderChart(spec([{ column: "c", label: "Column" }]), rows, OPTS).svg;
+    expect(col.querySelectorAll(".tbl-overlay-dot circle")).toHaveLength(2);
+    expectClean(col, frameOf(col));
+  });
+});
+
 describe("placeOverlayLabels: the rule in pixels", () => {
   const frame = { x0: 0, x1: 400, y0: 0, y1: 300 };
   // A flat line at y 150 with a 40x11 label over its right end, as `right` / `top` puts it.
