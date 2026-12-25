@@ -388,79 +388,43 @@ describe("statemap labels", () => {
   };
   const ENTRIES = [{ pick: "highest" }, { pick: "lowest" }, { state: "ME", text: "Maine, {value}" }];
 
-  it("callouts sit outside the map, in the margin nearest their state, never overlap, stay inside the svg, and lead to their state", () => {
-    for (const [spec, width] of [[TILES, 720], [TILES, 560], [OUTLINE, 720], [OUTLINE, 1000]] as const) {
+  it("callouts never overlap a state or each other, stay inside the svg, and lead to the map", () => {
+    for (const [spec, width] of [[TILES, 720], [TILES, 400], [OUTLINE, 720], [OUTLINE, 400]] as const) {
       const svg = renderStatemap(withLabels(spec, ENTRIES), ROWS, { width, medium: "svg" });
       const m = measure(svg);
-      const T = Math.min(...states(svg).map((g) => g.querySelector("rect.statemap-tile, path.statemap-path")).filter(Boolean)
-        .flatMap((s) => s!.tagName === "rect" ? [Number(s!.getAttribute("y"))] : [...s!.getAttribute("d")!.matchAll(/,(-?[\d.]+)/g)].map((q) => Number(q[1]))));
+      const pts = states(svg).flatMap((g) => [...g.querySelectorAll("rect.statemap-tile, path.statemap-path")]).flatMap((s) => {
+        if (s.tagName !== "rect") return [...s.getAttribute("d")!.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((q) => [Number(q[1]), Number(q[2])]);
+        const [x, y, w, h] = ["x", "y", "width", "height"].map((n) => Number(s.getAttribute(n))) as [number, number, number, number];
+        return [0, 0.5, 1].flatMap((u) => [0, 0.5, 1].map((v) => [x + u * w, y + v * h]));
+      });
       expect(m.boxes).toHaveLength(3);
       for (const b of m.boxes) {
         expect(b.x0).toBeGreaterThanOrEqual(-0.5);
         expect(b.x1).toBeLessThanOrEqual(width + 0.5);
         expect(b.y0).toBeGreaterThanOrEqual(-0.01);
         expect(b.y1).toBeLessThanOrEqual(m.H + 0.01);
-        // Outside the map: wholly left or right of every state shape, or above or below them all.
-        expect(b.anchor === "end" ? b.x1 <= m.L : b.anchor === "start" ? b.x0 >= m.R : b.y1 <= T || b.y0 >= m.B).toBe(true);
-        // Maine is in the north-east corner: its callout is on the right or above.
-        if (b.abbr === "ME") expect(b.anchor === "start" || b.y1 <= T).toBe(true);
-        // The leader ends inside the map.
+        expect(pts.filter(([x, y]) => x! > b.x0 && x! < b.x1 && y! > b.y0 && y! < b.y1), `${width} ${b.abbr}`).toEqual([]);
+        // The leader ends on the map, or just past an offshore label, which can lie east of it.
         expect(b.x2).toBeGreaterThan(m.L);
-        expect(b.x2).toBeLessThan(m.R);
+        expect(b.x2).toBeLessThan(m.R + 40);
       }
-      // Callouts stacked in one side margin stay SM_CALLOUT.gap apart; any two others do not overlap.
-      for (const side of ["end", "start"]) apart(m.boxes.filter((b) => b.anchor === side), SM_CALLOUT.gap);
-      apart(m.boxes, 0);
+      apart(m.boxes, SM_CALLOUT.gap);
     }
   });
 
-  it("where a side margin would shrink the map below readable size, the callouts go in rows above and below the full-width map", () => {
-    const tileW = (svg: SVGSVGElement) => Number(svg.querySelector("rect.statemap-tile")!.getAttribute("width"));
-    const mapWidth = (svg: SVGSVGElement) => {
-      const xs = [...svg.querySelectorAll("rect.statemap-tile")].flatMap((r) => [Number(r.getAttribute("x")), Number(r.getAttribute("x")) + Number(r.getAttribute("width"))])
-        .concat([...svg.querySelectorAll("path.statemap-path")].flatMap((p) => [...p.getAttribute("d")!.matchAll(/(-?[\d.]+),/g)].map((q) => Number(q[1]))));
-      return Math.max(...xs) - Math.min(...xs);
-    };
-    for (const [spec, width] of [[TILES, 400], [TILES, 300], [OUTLINE, 520], [OUTLINE, 360]] as const) {
-      const svg = renderStatemap(withLabels(spec, ENTRIES), ROWS, { width, medium: "svg" });
-      const plain = renderStatemap(spec, ROWS, { width, medium: "svg" });
-      // The map is drawn as with no callouts: full width, same fills.
-      expect(fills(svg)).toEqual(fills(plain));
-      expect(mapWidth(svg)).toBeCloseTo(mapWidth(plain), 1);
-      const m = measure(svg);
-      const mapH = Number(plain.getAttribute("height"));
-      expect(m.boxes).toHaveLength(3);
-      const above = m.boxes.filter((b) => b.y2 > b.y1);
-      const below = m.boxes.filter((b) => b.y2 < b.y0);
-      expect(above.length + below.length).toBe(3);
-      for (const row of [above, below]) {
-        // Left to right in their states' order.
-        const xs = row.map((b) => b.x2);
-        expect(xs).toEqual([...xs].sort((a, b) => a - b));
-      }
-      for (const b of m.boxes) {
-        expect(b.anchor).toBe("middle");
-        expect(b.x0).toBeGreaterThanOrEqual(-0.5);
-        expect(b.x1).toBeLessThanOrEqual(width + 0.5);
-        expect(b.y0).toBeGreaterThanOrEqual(-0.01);
-        expect(b.y1).toBeLessThanOrEqual(m.H + 0.01);
-      }
-      apart(m.boxes, 0);
-      expect(m.H).toBeGreaterThan(mapH);
+  it("no room is kept beside the map that would shrink it below readable size, live and exported", () => {
+    const tileW = (svg: Element) => Number(svg.querySelector("rect.statemap-tile")!.getAttribute("width"));
+    const long = [{ state: "ME", text: "The state with the fewest returns of all" }, { state: "AK", text: "The state with the next fewest returns" }];
+    for (const width of [300, 400, 440, 480, 520]) {
+      const plain = tileW(renderStatemap(TILES, ROWS, { width, medium: "svg" }));
+      const got = tileW(renderStatemap(withLabels(TILES, long), ROWS, { width, medium: "svg" }));
+      expect(got === plain || got >= SM_CALLOUT.minTile, `${width}`).toBe(true);
     }
-    // Tiles: beside at 720 (tiles of 40px), in rows at 400, where side margins would leave tiles
-    // under 28px.
-    const beside = renderStatemap(withLabels(TILES, ENTRIES), ROWS, { width: 720, medium: "svg" });
-    expect(callouts(beside).some((g) => g.querySelector("text")!.getAttribute("text-anchor") !== "middle")).toBe(true);
-    expect(tileW(beside)).toBeGreaterThanOrEqual(SM_CALLOUT.minTile);
-    expect(tileW(renderStatemap(withLabels(TILES, ENTRIES), ROWS, { width: 400, medium: "svg" }))).toBe(tileW(renderStatemap(TILES, ROWS, { width: 400, medium: "svg" })));
     expect(SM_CALLOUT.minTile).toBe(28);
-    // Outline: at 520, side margins would put the map under 0.45 scale; drawn full width it keeps
-    // its abbreviations.
-    const outline = renderStatemap(withLabels(OUTLINE, ENTRIES), ROWS, { width: 520, medium: "svg" });
-    expect(outline.querySelectorAll(":scope > text")).toHaveLength(51);
-    // The PNG export takes the same rows at a narrow frame.
+    // An outline at 520px keeps its abbreviations.
     const spec = withLabels(OUTLINE, ENTRIES);
+    expect(renderStatemap(spec, ROWS, { width: 520, medium: "svg" }).querySelectorAll(":scope > text")).toHaveLength(51);
+    // The PNG export places them as the screen does at a narrow frame.
     const exp = buildExportSvg(spec, ROWS, { frame: { width: 520, height: 600 } }).querySelector("svg.tbl-statemap")!;
     const live = renderStatemap(spec, ROWS, { width: Number(exp.getAttribute("width")), medium: "svg" });
     expect(callouts(exp as SVGSVGElement).map((g) => g.outerHTML)).toEqual(callouts(live).map((g) => g.outerHTML));
@@ -489,17 +453,14 @@ describe("statemap labels", () => {
     expect(dot.getAttribute("cx")).toBe(g.querySelector("line")!.getAttribute("x2"));
     // On top of every state and abbreviation.
     expect(svg.lastElementChild).toBe(g);
-    // Alone on its side, it sits at its state's height: the leader is level.
-    const line = g.querySelector("line")!;
-    expect(line.getAttribute("y1")).toBe(line.getAttribute("y2"));
   });
 
-  it("the tiles stay at full size when the callouts fit the margins, and shrink to make room when they do not", () => {
+  it("the tiles stay at full size when the callouts fit round them, and shrink to make room when they do not", () => {
     const tileW = (svg: SVGSVGElement) => Number(svg.querySelector("rect.statemap-tile")!.getAttribute("width"));
     const short = renderStatemap(withLabels(TILES, [{ state: "CA", text: "Most" }]), ROWS, { width: 720, medium: "svg" });
     expect(tileW(short)).toBe(40);
     expect(short.getAttribute("height")).toBe(renderStatemap(TILES, ROWS, { width: 720, medium: "svg" }).getAttribute("height"));
-    const long = renderStatemap(withLabels(TILES, [{ state: "CA", text: "The most returns filed anywhere" }, { state: "ME", text: "The fewest returns, by far" }]), ROWS, { width: 680, medium: "svg" });
+    const long = renderStatemap(withLabels(TILES, [{ state: "NH", text: "Highest: New Hampshire, 12.3%" }]), ROWS, { width: 520, medium: "svg" });
     expect(tileW(long)).toBeLessThan(40);
   });
 
@@ -531,7 +492,7 @@ describe("statemap labels", () => {
     const tall = ["CA", "WA", "OR"].map((state) => ({ state, text: "a\nb\nc\nd\ne\nf\ng\nh\ni" }));
     const plain = renderStatemap(TILES, ROWS, { width: 600, medium: "svg" });
     const grown = renderStatemap(withLabels(TILES, tall), ROWS, { width: 600, medium: "svg" });
-    expect(Number(grown.getAttribute("height"))).toBe(3 * 9 * SM_CALLOUT.lineHeight + 2 * SM_CALLOUT.gap);
+    expect(measure(grown).boxes.every((b) => b.y0 >= -0.01 && b.y1 <= measure(grown).H + 0.01)).toBe(true);
     expect(Number(grown.getAttribute("height"))).toBeGreaterThan(Number(plain.getAttribute("height")));
     expect(grown.getAttribute("viewBox")).toBe(`0 0 600 ${grown.getAttribute("height")}`);
     expect(Number(grown.querySelector("rect.statemap-tile")!.getAttribute("width"))).toBe(40);

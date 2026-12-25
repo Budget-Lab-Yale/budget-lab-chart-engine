@@ -1602,7 +1602,7 @@ The `map:` block is a validation error on every other chart type.
 |---|---|---|
 | `map.columns` | object | `{ state?, value?, note? }`: the data columns holding each row's state (default `state`), its value (default `value`) and, optionally, a note the hover card shows. Each column named must exist in the data (a validation error names it otherwise). |
 | `map.layout` | enum | `tiles` (default) \| `outline`: the tile grid (see **Tiles**) or the states' outlines (see **Outline**). |
-| `map.labels` | array | Up to 3 callouts around the map, each `{ pick, text? }` (`pick` is `highest` or `lowest`) or `{ state, text }`, on either layout (see **Labels**). A `state` must name one of the 50 states or DC, by its name, abbreviation or FIPS code (a validation error otherwise). |
+| `map.labels` | array | Up to 3 callouts on the map, each `{ pick, text? }` (`pick` is `highest` or `lowest`) or `{ state, text }`, on either layout (see **Labels**). A `state` must name one of the 50 states or DC, by its name, abbreviation or FIPS code (a validation error otherwise). |
 | `map.color_scale` | object | `{ type?, hue?, hues?, midpoint?, classes?, breaks? }`: the scale the tiles are filled by, as described under [Colour scale](#colour-scale-color_scale). It wins over a top-level `color_scale`; with neither, the scale's defaults apply (five `quantile` classes of blue). |
 
 A statemap reads only these other fields: `title` (with `title_selectors`), `subtitle`, `note`,
@@ -1637,12 +1637,13 @@ Columbia, a few pixels across at full size, is a circle 6px across at its centre
 neighbours; pointing at the circle points at DC. Each state's
 abbreviation sits at its centre (moved a little for Michigan, Florida and Louisiana) at 10px in the
 fill's ink (Hawaii's falls on open water between its islands, so where that ink is white it takes
-the dark heading ink instead), except for the states too small to hold it: Vermont, New Hampshire, Massachusetts, Rhode
+the dark heading ink instead, and on a smaller map, where its place would run into an island, it
+moves a few pixels to the nearest place 1px clear of them all), except for the states too small to hold it: Vermont, New Hampshire, Massachusetts, Rhode
 Island, Connecticut, New Jersey, Delaware, Maryland and DC, labelled in the Atlantic, each with a
 thin leader to its state. Pointing at one of those labels points at its state. A map drawn at under
 45% of full size (narrower than about 439px) has no abbreviations; DC's circle is still drawn.
 
-**Labels.** `map.labels` draws up to three callouts around the map, on either layout.
+**Labels.** `map.labels` draws up to three callouts, on either layout.
 `{ pick: highest }` labels the state with the highest value drawn and `{ pick: lowest }` the
 lowest, among the rows the title selectors keep (so each year labels its own), the first by name of
 a tie, and none when no state has a value. `{ state, text }` labels the state named. In `text`,
@@ -1652,39 +1653,33 @@ a tie, and none when no state has a value. `{ state, text }` labels the state na
 braces included, prints as written. A `pick` with no `text` reads `Highest: {state}, {value}` (or
 `Lowest: {state}, {value}`). A state takes one callout, its first entry's, and an entry whose text
 is blank draws none. Callouts are in the house callout style (11px, weight 600, the heading colour,
-with a white halo), each outside the map in one of its margins: left or right of it, or a row above
-or below it. A 1px leader runs from the callout's text to a dot on the state (for DC on an outline
-too small for abbreviations, to the edge of DC's own circle, with no dot). On the outline, a state
-labelled in the Atlantic is reached through that label: the leader ends just past it, with no dot,
-and the label's own leader runs on to the state. From a row above or below the map that holds only
-where the straight line from the label to the row crosses no other Atlantic label or leader;
-otherwise the leader runs to the state itself and ends in a dot (for DC, at its circle) where that
-line is clear, and failing that ends, with no dot, just right of the column of Atlantic labels,
-level with the state's label. A callout in a row goes in the row nearer its state: above the map
-where the state's centre (its tile's centre on the tile grid) is in the map's upper half, below it
-otherwise; it takes the farther row only where that avoids a collision (below) the nearer cannot.
-Between the side margins and the rows, the callouts take the arrangement that first avoids leaders that meet or pass within a pixel
-of another callout's dot, a leader through another callout's text, and on the outline a leader
-through an Atlantic label or its leader, then puts the most callouts for Washington, Oregon,
-California and Alaska in the left margin, and then runs their leaders over the least of the map (on
-the tile grid only its tiles count, so a leader may run through the grid's empty cells). So a lone
-callout for one of those four states sits left of the map at every width where that margin leaves
-the map readable (below), as in the PNG export's wider frame, and goes in a row only where it does
-not. Callouts
-in a side margin stack in the order of their states' heights, each as near its state's height as it
-can be without overlapping another; a row's run left to right in the order of their states, each as
-near its state as it can be; either order changes only where it would cross two of their leaders. A
-callout beside the map wraps at 140px, or at a fifth of the chart's width where that is less; one in
-a row wraps to an equal share of the width. Side margins narrow the map, which stays centred where
-the width allows and otherwise moves only as far as its callouts need; the chart is drawn taller
-where a side's callouts need more height than the map has, and by the height of a row above or
-below. A side margin that would shrink the map below its readable size (tiles under 28px, or an
-outline under the 45% at which it drops its abbreviations) is not used, and its callouts go in rows
-instead: so at one width some callouts can sit beside the map and others above or below it, and
-where none sits beside it the map keeps the chart's full width, except that it narrows by the few
-pixels a leader ending just right of the Atlantic labels needs to stay inside the chart. Where the
-Atlantic labels leave no arrangement on the outline free of those collisions, the outline is drawn
-just under 45% of full size, without its abbreviations, and its callouts go in rows. A callout is never a pointer target: where its leader or dot crosses
+with a white halo), each near its state: in the map's empty space, such as the tile grid's empty
+cells or the sea, or just past the map's edge. A callout's text stays 6px clear of every tile or
+state, abbreviation, Atlantic label and its leader, and other callout. A 1px leader of at least 16px
+runs from the text to a dot on the state, no more than 45 degrees off level (for a text beside the
+state) or off upright (for one above or below it). For DC on an outline it ends at the edge of DC's
+own circle, with no dot, and for Hawaii on an outline on the Big Island. A state labelled in the
+Atlantic can instead be reached through that label, from a text to the label's right: the leader ends
+just past the label, with no dot, and the label's own leader runs on to the state.
+
+Of the places that fit, each callout takes the one whose leader crosses the fewest other states, and
+then the nearest: a short, straight leader and a text centred on it, that neither makes the chart
+taller nor the map narrower where another place will do. Leaders never meet, and keep off the
+Atlantic labels and their leaders and off other states that have callouts; on the tile grid a slanted
+leader crosses no other tile. Several callouts are placed together, for the least in all. A text to
+the left or right of its state wraps at 140px, or at a fifth of the chart's width where that is less;
+one above or below wraps at the chart's width, or at that same narrower measure. The map keeps the
+size and place it has without callouts, unless leaving room for a callout at its left or right gives a
+better arrangement: it then narrows, or moves, only as far as the callouts need, and never below its
+readable size (tiles of 28px, or an outline at the 45% at which it drops its abbreviations). A text
+above or below that stands past the map's edge makes the chart taller by what stands past it.
+
+Long texts for several close or small states can leave no such arrangement. Then, in turn, leaders may
+also cross Atlantic leaders, other states with callouts, and tiles at a slant; the outline is drawn
+just under 45% of full size, without its abbreviations, where it would have been larger; and the
+callouts go in margins outside the map, a column at its left or right or a row above or below, where
+leaders can cross and a leader to an Atlantic label can end just right of the column of labels, level
+with its own. Shorter texts avoid all three. A callout is never a pointer target: where its leader or dot crosses
 a state, pointing there points at the state. The same on screen and in the PNG export.
 
 **Breaks and legend.** The scale's breaks come from the values drawn. With a filtering title

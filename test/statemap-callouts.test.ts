@@ -1,15 +1,11 @@
 // @vitest-environment jsdom
-// `map.labels` callouts placed around the map: the two gallery cases Sylva flagged (callouts in a
-// row below the map, their leaders running across it), at a card's width and a phone's, on both
-// layouts. Leaders never meet, never cross a callout's text, and every callout sits outside the
-// map; the PNG export places them as the screen does.
+// `map.labels` callouts as drawn, in the gallery's two cases, at a card's width and a phone's, on both
+// layouts: leaders never meet and never cross a callout's text, and the PNG export places the callouts
+// as the screen does and cuts its frame to them. Where they go is statemap-callouts-rule.test.ts's.
 import { describe, it, expect, afterEach } from "vitest";
 import { mountChart } from "../src/engine/render-live";
 import { buildExportSvg } from "../src/embed/export-png";
 import { renderStatemap, SM_CALLOUT, SM_OUTLINE } from "../src/engine/marks/statemap";
-import { STATE_TILES } from "../src/engine/assets/us-states-tiles";
-import { STATE_CENTROIDS, OUTLINE_VIEWBOX } from "../src/engine/assets/us-states-outline";
-import { SM_GRID_H, layoutCallouts, type StatemapLabel } from "../src/engine/marks/statemap";
 import { measuredLabelWidth } from "../src/engine/axes";
 import { MARGIN } from "../src/embed/figure-chrome";
 import type { ChartSpec } from "../src/spec/types";
@@ -128,19 +124,17 @@ function through(p: Pt, q: Pt, b: Box): boolean {
   }
   return false;
 }
-const outside = (b: Box, m: Box): boolean => b.x1 <= m.x0 || b.x0 >= m.x1 || b.y1 <= m.y0 || b.y0 >= m.y1;
 const svgAt = (spec: ChartSpec, width: number, rows = ROWS) => renderStatemap(spec, rows, { width, medium: "html" });
 
 describe("statemap callouts around the map (the gallery's tiles-labels and outline-labels)", () => {
   const CASES = [[TILES, 770], [TILES, 430], [OUTLINE, 770], [OUTLINE, 430]] as const;
 
-  it("no two leaders meet, no leader crosses a callout's text, every callout lies outside the map and inside the svg", () => {
+  it("no two leaders meet, no leader crosses a callout's text, every callout lies inside the svg", () => {
     for (const [spec, width] of CASES) {
       const m = measure(svgAt(spec, width));
       const at = `${spec.map!.layout ?? "tiles"} ${width}px`;
       expect(m.callouts, at).toHaveLength(3);
       for (const [i, a] of m.callouts.entries()) {
-        expect(outside(a.box, m.map), `${at} ${a.abbr} outside the map`).toBe(true);
         expect(a.box.x0, at).toBeGreaterThanOrEqual(-0.5);
         expect(a.box.x1, at).toBeLessThanOrEqual(m.W + 0.5);
         expect(a.box.y0, at).toBeGreaterThanOrEqual(-0.5);
@@ -153,90 +147,6 @@ describe("statemap callouts around the map (the gallery's tiles-labels and outli
           if (j > i) expect(meet(a.from, a.to, b.from, b.to), `${at} ${a.abbr} / ${b.abbr} leaders`).toBe(false);
         }
       }
-    }
-  });
-
-  it("at 770px California's callout is left of the map and Maine's right of it; each takes the margin nearest its state", () => {
-    const side = (spec: ChartSpec) => {
-      const m = measure(svgAt(spec, 770));
-      return Object.fromEntries(m.callouts.map((c) => [c.abbr,
-        c.box.x1 <= m.map.x0 ? "left" : c.box.x0 >= m.map.x1 ? "right" : c.box.y1 <= m.map.y0 ? "above" : "below"]));
-    };
-    // Vermont's tile is in the grid's second row, under an empty cell: its leader runs up through
-    // that cell rather than across New Hampshire's tile to the right.
-    expect(side(TILES)).toEqual({ CA: "left", VT: "above", ME: "right" });
-    // On the outline Vermont and DC are labelled in the Atlantic, at the map's right edge.
-    expect(side(OUTLINE)).toEqual({ CA: "left", VT: "right", DC: "right" });
-  });
-
-  it("beside the map, a callout alone at its state's height has a level leader, a short one", () => {
-    const m = measure(svgAt(TILES, 770));
-    const ca = m.callouts.find((c) => c.abbr === "CA")!;
-    expect(ca.from[1]).toBeCloseTo(ca.to[1], 1);
-    // From the margin to the tile's abbreviation: CA is the grid's second column.
-    expect(ca.to[0] - ca.from[0]).toBeLessThan(80);
-  });
-
-  it("at 430px the callouts sit in rows above and below the full-width map, each on the side nearer its state, in its states' order", () => {
-    for (const spec of [TILES, OUTLINE]) {
-      const svg = svgAt(spec, 430);
-      const m = measure(svg);
-      // The map is as wide as without callouts.
-      const plain = measure(svgAt({ ...spec, map: { ...spec.map, labels: [] } } as ChartSpec, 430)).map;
-      expect(m.map.x1 - m.map.x0).toBeCloseTo(plain.x1 - plain.x0, 1);
-      for (const c of m.callouts) {
-        expect(c.anchor).toBe("middle");
-        const above = c.box.y1 <= m.map.y0;
-        expect(above || c.box.y0 >= m.map.y1).toBe(true);
-        // The nearer of the two: a state in the map's top half is labelled above it.
-        const half = (m.map.y0 + m.map.y1) / 2;
-        expect(above, `${c.abbr}`).toBe(c.to[1] < half);
-      }
-      // Left to right in their states' order, in each row.
-      for (const row of [m.callouts.filter((c) => c.box.y1 <= m.map.y0), m.callouts.filter((c) => c.box.y0 >= m.map.y1)]) {
-        const order = (key: (c: Callout) => number) => [...row].sort((a, b) => key(a) - key(b)).map((c) => c.abbr);
-        expect(order((c) => c.box.x0)).toEqual(order((c) => c.to[0]));
-      }
-    }
-  });
-
-  it("a row above moves the map down by the row and its pad; the svg grows by it", () => {
-    const m = measure(svgAt(TILES, 430));
-    const above = m.callouts.filter((c) => c.box.y1 <= m.map.y0);
-    expect(above.length).toBeGreaterThan(0);
-    const rowH = Math.max(...above.map((c) => c.box.y1 - c.box.y0));
-    expect(m.map.y0).toBeCloseTo(rowH + SM_CALLOUT.pad, 0);
-  });
-
-  it("a state nearest the map's bottom, between the side margins, is labelled below it", () => {
-    for (const spec of [TILES, OUTLINE]) {
-      const m = measure(svgAt(withLabels(spec, [{ state: "TX", text: "Texas" }, { state: "ND", text: "North Dakota" }]), 1000));
-      const tx = m.callouts.find((c) => c.abbr === "TX")!;
-      const nd = m.callouts.find((c) => c.abbr === "ND")!;
-      expect(tx.box.y0).toBeGreaterThanOrEqual(m.map.y1);
-      expect(nd.box.y1).toBeLessThanOrEqual(m.map.y0);
-    }
-  });
-
-  it("the map stays centred where the margins allow, and moves only as far as its callouts need", () => {
-    // One short callout on the left: at 1000px the full-size tile grid is centred.
-    const one = measure(svgAt(withLabels(TILES, [{ state: "CA", text: "Most" }]), 1000));
-    expect((one.map.x0 + one.map.x1) / 2).toBeCloseTo(500, 0);
-    // A callout wider than the margin a centred map leaves pushes the map over just far enough.
-    const long = measure(svgAt(withLabels(TILES, [{ state: "CA", text: "The most returns filed in any state" }]), 770));
-    const ca = long.callouts[0]!;
-    expect(long.map.x0 - ca.box.x1).toBeCloseTo(SM_CALLOUT.pad, 0);
-    expect(long.map.x0).toBeGreaterThan((770 - 502) / 2 + 1);
-    expect(long.map.x1 - long.map.x0).toBeCloseTo(502, 0);
-    // In general, centred as far as the margins' callouts let it be: its left edge the centred one,
-    // pushed right past the left margin's callouts or left past the right margin's. (The tile grid's
-    // extent is its frame's: Alaska's tile is in its first column and Maine's in its last.)
-    for (const width of [770, 620]) {
-      const m = measure(svgAt(TILES, width));
-      const gutter = (side: "end" | "start") => Math.max(0, ...m.callouts.filter((c) => c.anchor === side).map((c) => c.box.x1 - c.box.x0 + SM_CALLOUT.pad));
-      const mapW = m.map.x1 - m.map.x0;
-      const want = Math.min(Math.max((width - mapW) / 2, gutter("end")), width - gutter("start") - mapW);
-      expect(m.map.x0).toBeCloseTo(want, 0);
     }
   });
 
@@ -255,14 +165,18 @@ describe("statemap callouts around the map (the gallery's tiles-labels and outli
     });
     for (const c of m.callouts) {
       for (const p of proxies) expect(through(c.from, c.to, p.box), `${c.abbr} through ${p.abbr}`).toBe(false);
-      for (const [p, q] of offLeaders) expect(meet(c.from, c.to, p, q), `${c.abbr} meets an offshore leader`).toBe(false);
+      for (const [p, q] of offLeaders) {
+        // Its own state's leader may meet it at the state.
+        if (Math.hypot(q[0] - c.to[0], q[1] - c.to[1]) < 0.5) continue;
+        expect(meet(c.from, c.to, p, q), `${c.abbr} meets an offshore leader`).toBe(false);
+      }
     }
-    // Vermont's callout ends 3px past its offshore label, with no dot (the label's leader runs on).
-    const vt = m.callouts.find((c) => c.abbr === "VT")!;
-    const vtBox = proxies.find((p) => p.abbr === "VT")!.box;
-    expect(vt.to[0]).toBeCloseTo(vtBox.x1 + 1, 1);
-    expect(vt.to[1]).toBeCloseTo((vtBox.y0 + vtBox.y1) / 2, 1);
-    expect(svg.querySelector('g.statemap-callout[data-state="VT"] circle')).toBeNull();
+    // DC's callout ends 3px past its offshore label, with no dot (the label's leader runs on).
+    const dc = m.callouts.find((c) => c.abbr === "DC")!;
+    const dcBox = proxies.find((p) => p.abbr === "DC")!.box;
+    expect(dc.to[0]).toBeCloseTo(dcBox.x1 + 1, 1);
+    expect(dc.to[1]).toBeCloseTo((dcBox.y0 + dcBox.y1) / 2, 1);
+    expect(svg.querySelector('g.statemap-callout[data-state="DC"] circle')).toBeNull();
     expect(SM_OUTLINE.minLabelScale).toBe(0.45);
   });
 
@@ -289,17 +203,6 @@ describe("statemap callouts around the map (the gallery's tiles-labels and outli
     const line = c.querySelector("line")!;
     const d = Math.hypot(Number(line.getAttribute("x2")) - Number(dot.getAttribute("cx")), Number(line.getAttribute("y2")) - Number(dot.getAttribute("cy")));
     expect(d).toBeCloseTo(SM_OUTLINE.dcRadius, 1);
-  });
-
-  it("callouts in a side margin stack in their states' order down it; a row's each wrap to an equal share of the width", () => {
-    const m = measure(svgAt(withLabels(TILES, [{ state: "CA", text: "California" }, { state: "WA", text: "Washington" }, { state: "OR", text: "Oregon" }]), 770));
-    expect(m.callouts.every((c) => c.anchor === "end")).toBe(true);
-    expect([...m.callouts].sort((a, b) => a.box.y0 - b.box.y0).map((c) => c.abbr)).toEqual(["WA", "OR", "CA"]);
-    const narrow = measure(svgAt(TILES, 430));
-    for (const row of [narrow.callouts.filter((c) => c.box.y1 <= narrow.map.y0), narrow.callouts.filter((c) => c.box.y0 >= narrow.map.y1)]) {
-      const share = (430 - SM_CALLOUT.rowGap * (row.length - 1)) / row.length;
-      for (const c of row) expect(c.box.x1 - c.box.x0).toBeLessThanOrEqual(share + 0.01);
-    }
   });
 
   it("the PNG export places the callouts exactly where the screen does at the same width", () => {
@@ -355,40 +258,7 @@ describe("statemap callouts: rows, offshore labels and dots (fix round 1)", () =
     const t = Math.max(0, Math.min(1, ((c[0] - p[0]) * dx + (c[1] - p[1]) * dy) / (dx * dx + dy * dy)));
     return Math.hypot(c[0] - p[0] - t * dx, c[1] - p[1] - t * dy);
   };
-  /** The row nearer a state: above where its tile's centre (or centroid) is in the map's upper half. */
-  const nearer = (layout: "tiles" | "outline", abbr: string) =>
-    (layout === "outline" ? STATE_CENTROIDS[abbr]![1] / OUTLINE_VIEWBOX.height : (STATE_TILES[abbr]!.row * 42 + 20) / SM_GRID_H) < 0.5 ? "above" : "below";
-
-  it("a callout in a row is in the row nearer its state: Massachusetts above the tiles at 430px", () => {
-    const m = measure(svgAt(withLabels(TILES, [{ state: "AK", text: "Alaska" }, { state: "MA", text: "Massachusetts" }]), 430));
-    const ma = m.callouts.find((c) => c.abbr === "MA")!;
-    expect(ma.box.y1).toBeLessThanOrEqual(m.map.y0);
-    // Its leader is short: down from the row to the tile in the grid's third row.
-    expect(ma.to[1] - ma.from[1]).toBeLessThan(130);
-  });
-
-  it("a lone callout placed in a row, at any width, is in the row nearer its state (with nothing to collide with)", () => {
-    // layoutCallouts is the placement the screen and the PNG both draw (see the export test above).
-    // The Atlantic states, whose leaders can meet the offshore labels, are covered below.
-    const atlantic = ["VT", "NH", "MA", "RI", "CT", "NJ", "DE", "MD", "DC"];
-    let rows = 0;
-    for (const layout of ["tiles", "outline"] as const) {
-      for (const width of [360, 430, 520, 620, 770]) {
-        for (const abbr of Object.keys(STATE_TILES).filter((a) => layout === "tiles" || !atlantic.includes(a))) {
-          const labels = [{ state: { abbr }, text: "Most: California, 19,539,000 returns" }] as unknown as StatemapLabel[];
-          for (const c of layoutCallouts(labels, layout, width).callouts) {
-            if (c.side === "top" || c.side === "bottom") {
-              rows++;
-              expect(c.side === "top" ? "above" : "below", `${layout} ${width} ${c.label.state.abbr}`).toBe(nearer(layout, c.label.state.abbr));
-            }
-          }
-        }
-      }
-    }
-    expect(rows).toBeGreaterThan(100);
-  });
-
-  it("in rows on a labelled outline, a state mid-column in the Atlantic is reached without crossing the labels around it", () => {
+  it("on a narrow labelled outline, a state mid-column in the Atlantic is reached without crossing the labels around it", () => {
     for (const width of [460, 480, 520]) {
       for (const abbr of ["RI", "DE", "MA", "MD", "CT", "NJ", "DC", "NH", "VT"]) {
         const svg = svgAt(one(OUTLINE, abbr, "A small state"), width);
@@ -397,42 +267,19 @@ describe("statemap callouts: rows, offshore labels and dots (fix round 1)", () =
         expect(m.callouts).toHaveLength(1);
       }
     }
-    // Rhode Island at 480px sits under VT, NH and MA and over CT, and the leaders of those labels
-    // close off its state from above and below: its leader runs straight down from the row above
-    // to a point just right of the column of labels, level with its own label, with no dot.
-    const svg = svgAt(one(OUTLINE, "RI", "Rhode Island"), 480);
-    const ri = measure(svg).callouts[0]!;
-    const off = offshore(svg).boxes;
-    const riBox = off.find((b) => b.abbr === "RI")!.box;
-    expect(ri.anchor).toBe("middle");
-    expect(ri.box.y1).toBeLessThanOrEqual(measure(svg).map.y0);
-    expect(ri.from[0]).toBeCloseTo(ri.to[0], 1);
-    expect(ri.to[1]).toBeCloseTo((riBox.y0 + riBox.y1) / 2, 1);
-    for (const b of off) expect(ri.to[0]).toBeGreaterThan(b.box.x1);
-    expect(ri.to[0]).toBeLessThan(480);
-    expect(svg.querySelector('g.statemap-callout[data-state="RI"] circle')).toBeNull();
-    // The map narrows only by the few px that point needs inside the chart.
-    const plain = measure(svgAt({ ...OUTLINE, map: { ...OUTLINE.map, labels: [] } } as ChartSpec, 480)).map;
-    const w = (b: Box) => b.x1 - b.x0;
-    expect(w(measure(svg).map)).toBeLessThan(w(plain));
-    expect(w(measure(svg).map)).toBeGreaterThan(w(plain) * 0.95);
-    // Delaware, under New Jersey and over MD and DC, is reached at the state itself, with a dot.
-    const de = svgAt(one(OUTLINE, "DE", "Delaware"), 480);
-    expect(de.querySelector('g.statemap-callout[data-state="DE"] circle')).not.toBeNull();
   });
 
-  it("where the Atlantic labels leave no arrangement free of collisions, the outline drops them and its callouts go in rows", () => {
+  it("where the Atlantic labels leave no arrangement free of collisions, the outline drops them and its callouts are placed on that", () => {
     const spec = withLabels(OUTLINE, [
-      { state: "MA", text: "Texas" }, { state: "RI", text: "Most: California, 19,539,000 returns" }, { state: "CT", text: "Fewest: Vermont, 315,250" },
+      { state: "MA", text: "Texas" }, { state: "RI", text: "Most: California, 19,539,000 returns" }, { state: "NJ", text: "Fewest: Vermont, 315,250" },
     ]);
-    const svg = svgAt(spec, 520);
+    const svg = svgAt(spec, 445);
     expect(svg.querySelectorAll("rect.statemap-proxy")).toHaveLength(0);
     expect(svg.querySelectorAll(":scope > text")).toHaveLength(0);
     const m = measure(svg);
     // Just under 45% of the 975px frame.
     expect(m.map.x1 - m.map.x0).toBeLessThan(0.45 * 975);
     expect(m.map.x1 - m.map.x0).toBeGreaterThan(0.4 * 975);
-    for (const c of m.callouts) expect(c.anchor).toBe("middle");
     for (const [i, a] of m.callouts.entries()) {
       for (const [j, b] of m.callouts.entries()) {
         if (j > i) expect(meet(a.from, a.to, b.from, b.to), `${a.abbr}/${b.abbr}`).toBe(false);
@@ -479,93 +326,8 @@ describe("statemap callouts: rows, offshore labels and dots (fix round 1)", () =
   });
 });
 
-// Round 3: Sylva's notes on the gallery. "The California label should be allowed to the left of
-// California, not above (as on png, which looks good)", and "png of state map has a lot of whitespace".
-describe("statemap round 3: west-coast callouts left of the map; the PNG frame hugs the map", () => {
-  const sideOf = (m: ReturnType<typeof measure>, abbr: string) => {
-    const c = m.callouts.find((x) => x.abbr === abbr)!;
-    return c.box.x1 <= m.map.x0 ? "left" : c.box.x0 >= m.map.x1 ? "right" : c.box.y1 <= m.map.y0 ? "above" : "below";
-  };
-  /** Nothing collides: leaders apart, none through text or an offshore label or across an offshore
-   *  leader (its own state's aside), every callout inside the svg. */
-  const clean = (svg: SVGSVGElement, at: string) => {
-    const m = measure(svg);
-    const boxes = [...svg.querySelectorAll("rect.statemap-proxy")].map((r) => {
-      const x = Number(r.getAttribute("x"));
-      const y = Number(r.getAttribute("y"));
-      return { x0: x, y0: y, x1: x + Number(r.getAttribute("width")), y1: y + Number(r.getAttribute("height")) };
-    });
-    const offLeaders = [...svg.querySelectorAll(":scope > line")].map((l) => {
-      const n = (a: string) => Number(l.getAttribute(a));
-      return [[n("x1"), n("y1")], [n("x2"), n("y2")]] as [Pt, Pt];
-    });
-    for (const [i, a] of m.callouts.entries()) {
-      expect(a.box.x0, at).toBeGreaterThanOrEqual(-0.5);
-      expect(a.box.x1, at).toBeLessThanOrEqual(m.W + 0.5);
-      for (const b of boxes) expect(through(a.from, a.to, b), `${at}: ${a.abbr} through an offshore label`).toBe(false);
-      for (const [p, q] of offLeaders) {
-        if (Math.hypot(q[0] - a.to[0], q[1] - a.to[1]) < 0.5) continue;
-        expect(meet(a.from, a.to, p, q), `${at}: ${a.abbr} meets an offshore leader`).toBe(false);
-      }
-      for (const [j, b] of m.callouts.entries()) {
-        if (j > i) expect(meet(a.from, a.to, b.from, b.to), `${at}: ${a.abbr}/${b.abbr} leaders`).toBe(false);
-        if (j !== i) expect(through(a.from, a.to, b.box), `${at}: ${a.abbr} through ${b.abbr}`).toBe(false);
-      }
-    }
-    return m;
-  };
-
-  it("on the outline, California's callout is left of the map at every card width that leaves the map readable beside it, as in the PNG", () => {
-    // 568-728px: the svg of the gallery's 600-760px cards (a card is 32px wider than its map's svg).
-    // Vermont and DC go in rows where the right margin would shrink the map below 45% as well.
-    for (const width of [568, 608, 640, 668, 700, 728, 770, 920]) {
-      const m = clean(svgAt(OUTLINE, width), `outline ${width}`);
-      expect(sideOf(m, "CA"), `outline ${width}`).toBe("left");
-      expect(m.map.x1 - m.map.x0, `outline ${width}`).toBeGreaterThanOrEqual(SM_OUTLINE.minLabelScale * 975 - 0.5);
-    }
-    // Narrower, a left margin would drop the map under 45%: California's callout goes above it.
-    for (const width of [398, 468, 540]) expect(sideOf(clean(svgAt(OUTLINE, width), `outline ${width}`), "CA"), `${width}`).toBe("above");
-  });
-
-  it("a callout for Washington, Oregon, California or Alaska takes the left margin wherever it leaves the map readable", () => {
-    const text = "Most: California, 19,539,000 returns";
-    for (const [layout, spec, widths] of [["tiles", TILES, [520, 620, 770, 1000]], ["outline", OUTLINE, [620, 770, 1000]]] as const) {
-      for (const width of widths) {
-        for (const abbr of ["WA", "OR", "CA", "AK"]) {
-          const m = clean(svgAt(withLabels(spec, [{ state: abbr, text }]), width), `${layout} ${width} ${abbr}`);
-          expect(sideOf(m, abbr), `${layout} ${width} ${abbr}`).toBe("left");
-        }
-        // All three of the coast at once stack down the left margin.
-        const coast = clean(svgAt(withLabels(spec, ["WA", "OR", "CA"].map((state) => ({ state, text: state }))), width), `${layout} ${width} coast`);
-        for (const abbr of ["WA", "OR", "CA"]) expect(sideOf(coast, abbr), `${layout} ${width} coast ${abbr}`).toBe("left");
-      }
-    }
-  });
-
-  it("a lone callout for one of them is left of the map at exactly the widths where that margin leaves the map readable", () => {
-    let left = 0;
-    let rows = 0;
-    for (const layout of ["tiles", "outline"] as const) {
-      const natW = layout === "outline" ? OUTLINE_VIEWBOX.width : 502;
-      const readable = layout === "outline" ? SM_OUTLINE.minLabelScale : SM_CALLOUT.minTile / 40;
-      for (const [abbr, name] of [["WA", "Washington"], ["OR", "Oregon"], ["CA", "California"], ["AK", "Alaska"]]) {
-        // One word: the callout never wraps, so its margin is its text's width and the pad.
-        const gutter = measuredLabelWidth(name!, SM_CALLOUT.fontSize) * 1.04 + SM_CALLOUT.pad;
-        for (let width = 300; width <= 1000; width += 5) {
-          const k = Math.min(1, (width - gutter) / natW);
-          if (Math.abs(k - readable) < 0.002) continue;
-          const labels = [{ state: { abbr }, text: name }] as unknown as StatemapLabel[];
-          const side = layoutCallouts(labels, layout, width).callouts[0]!.side;
-          expect(side, `${layout} ${width} ${abbr}`).toBe(k >= readable ? "left" : side === "top" ? "top" : "bottom");
-          if (k >= readable) left++;
-          else rows++;
-        }
-      }
-    }
-    expect(left).toBeGreaterThan(500);
-    expect(rows).toBeGreaterThan(100);
-  });
-
+// Round 3: Sylva's note on the gallery, "png of state map has a lot of whitespace".
+describe("statemap: the PNG frame hugs the map", () => {
   /** The export's map svg, its frame width, and the map's and callouts' extent across, in frame px. */
   const exported = (spec: ChartSpec, opts: Parameters<typeof buildExportSvg>[2] = {}, rows = ROWS) => {
     const root = buildExportSvg(spec, rows, opts);
