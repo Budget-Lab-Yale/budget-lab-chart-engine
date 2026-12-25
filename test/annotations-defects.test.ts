@@ -599,12 +599,15 @@ describe("a points callout's text stays inside the plot frame", () => {
     const nums = (path!.getAttribute("d") ?? "").match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number);
     const [gx, gy] = offsetOf(path!.parentElement);
     const [x1, y1, x2, y2] = [nums[0]! + gx, nums[1]! + gy, nums.at(-2)! + gx, nums.at(-1)! + gy];
-    // It leaves the moved label (below the point) and runs straight up to the point, which has no marker.
+    // It leaves the moved label (below the point) and runs straight up, stopping 6.6px short of the point, where it ends in a marker.
     const pointY = (svg as unknown as { scale: (n: string) => { apply: (v: number) => number } }).scale("y").apply(73519);
     expect(y1).toBeGreaterThan(y2);
     expect(y1).toBeLessThanOrEqual(box.y0 + 1);
-    near(y2, pointY, 1);
+    near(y2 - pointY, 6.6, 1);
     near(x1, x2, 0.01);
+    const markers = [...svg.querySelectorAll('g[aria-label="callout marker"] circle')];
+    expect(markers).toHaveLength(1);
+    near(Number(markers[0]!.getAttribute("cy")) + offsetOf(markers[0]!.parentElement)[1], pointY, 1);
   });
 
   /** The first leader's two ends, in svg px: [label end x, y, point end x, y]. */

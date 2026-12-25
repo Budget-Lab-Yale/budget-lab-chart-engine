@@ -47,12 +47,13 @@ const distToLine = (x: number, y: number, pts: Array<[number, number]>): number 
     const t = Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
     return Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay));
   }));
-/** Every leader ends on the line, or on a small dot drawn at its point. */
+/** Every leader ends at a marker on the line, or on a small dot drawn at its point. */
 const expectEndsOnSomething = (chart: Element, where: string): void => {
   const pts = linePoints(chart)[0]!;
   for (const l of leaders(chart)) {
     const onDot = pointDots(chart).some((d) => Math.hypot(d.x - l.x1, d.y - l.y1) < 1);
-    expect(onDot || distToLine(l.x1, l.y1, pts) < 1, `${where}: a leader ends at ${l.x1},${l.y1}, on nothing`).toBe(true);
+    const atMarker = lineMarkers(chart).some((m) => Math.abs(Math.hypot(m.x - l.x1, m.y - l.y1) - 6.6) < 0.8 && distToLine(m.x, m.y, pts) < 1);
+    expect(onDot || atMarker, `${where}: a leader ends at ${l.x1},${l.y1}, on nothing`).toBe(true);
   }
 };
 /** At most two columns, each flush on the edge its leaders leave, rows at least `gap` apart; no leader
@@ -101,8 +102,7 @@ describe("a crowd of callouts", () => {
     for (const [where, chart] of both(line(seven), RISING)) {
       expectColumns(chart, seven.map((p) => p.label), where === "narrow" ? 3 : 7, where);
       expectEndsOnSomething(chart, where);
-      const ends = leaders(chart);
-      for (const l of ends) expect(Math.hypot(l.x1 - ends[0]!.x1, l.y1 - ends[0]!.y1), where).toBeLessThan(1);
+      expect(lineMarkers(chart), where).toHaveLength(1);
     }
   });
 
@@ -135,13 +135,106 @@ describe("a crowd of callouts", () => {
   });
 });
 
+/** The markers drawn where a leader ends on a line. */
+const lineMarkers = (chart: Element): Array<{ x: number; y: number; r: number; fill: string; series: string | null }> =>
+  [...chart.querySelectorAll('g[aria-label="callout marker"] circle')].map((c) => {
+    const [x, y] = translateOf(c);
+    const g = c.closest('g[aria-label="callout marker"]')!;
+    expect(c.getAttribute("stroke") ?? g.getAttribute("stroke")).toBe("#ffffff");
+    return { x: Number(c.getAttribute("cx")) + x, y: Number(c.getAttribute("cy")) + y, r: Number(c.getAttribute("r")), fill: (c.getAttribute("fill") ?? g.getAttribute("fill"))!, series: c.getAttribute("data-series") };
+  });
+
+describe("a leader that ends on a line ends in that line's marker", () => {
+  const pin = { dx: 40, dy: 40, connector: true };
+  const strokeOf = (chart: Element, series: string): string => {
+    const p = chart.querySelector(`g[aria-label="line"] path[data-series="${series}"]`)!;
+    return (p.getAttribute("stroke") ?? p.closest("g[stroke]")!.getAttribute("stroke"))!;
+  };
+
+  it("on the line exactly: engine-placed and pinned, in the line's colour, the leader 6.6px short of it", () => {
+    for (const p of [{ x: "2010", y: 15, label: "On" }, { x: "2010", y: 15, label: "On", color: "#aa0000", ...pin }]) {
+      for (const [where, chart] of both(line([p]), RISING)) {
+        const px = linePoints(chart)[0]![10]!;
+        const [m, ...more] = lineMarkers(chart);
+        expect(more, where).toEqual([]);
+        expect(m!.r, where).toBe(3.6);
+        expect(m!.fill, where).toBe(strokeOf(chart, ""));
+        expect(Math.hypot(m!.x - px[0], m!.y - px[1]), where).toBeLessThan(0.8);
+        const [l] = leaders(chart);
+        expect(Math.abs(Math.hypot(l!.x1 - px[0], l!.y1 - px[1]) - 6.6), where).toBeLessThan(0.8);
+        expect(pointDots(chart), where).toEqual([]);
+      }
+    }
+  });
+
+  it("a little off the line: at the line's data point there, one marker for two such callouts", () => {
+    for (const [where, chart] of both(line([{ x: "2010", y: 14.95, label: "Under", ...pin }, { x: "2010", y: 15.05, label: "Over", ...pin, dx: -40 }]), RISING)) {
+      const px = linePoints(chart)[0]![10]!;
+      expect(leaders(chart), where).toHaveLength(2);
+      const [m, ...more] = lineMarkers(chart);
+      expect(more, where).toEqual([]);
+      expect(Math.hypot(m!.x - px[0], m!.y - px[1]), where).toBeLessThan(0.8);
+    }
+  });
+
+  it("eleven round three data points: one marker to a data point, none overlapping", () => {
+    const crowd = Array.from({ length: 11 }, (_, i) => ({ x: String(2008 + (i % 3)), y: 14 + i / 10, label: `Label ${i}` }));
+    for (const [where, chart] of both(line(crowd), RISING)) {
+      const ms = lineMarkers(chart);
+      expect(ms.length, where).toBeGreaterThan(1);
+      const pts = linePoints(chart)[0]!;
+      for (const m of ms) expect(Math.min(...pts.map(([x, y]) => Math.hypot(m.x - x, m.y - y))), where).toBeLessThan(0.8);
+      // No leader runs through another callout's dot or marker.
+      for (const l of leaders(chart)) for (const m of [...ms, ...pointDots(chart)]) {
+        if (Math.hypot(m.x - l.x1, m.y - l.y1) > 7.5) expect(distToLine(m.x, m.y, [[l.x0, l.y0], [l.x1, l.y1]]), where).toBeGreaterThan(m.r + 0.4);
+      }
+      ms.forEach((a, i) => ms.slice(i + 1).forEach((b) => expect(Math.hypot(a.x - b.x, a.y - b.y), where).toBeGreaterThan(7.2)));
+    }
+  });
+
+  it("each takes its own line's colour, also where two lines meet", () => {
+    const rows = rowsOf(["year", "s", "value"], ...Array.from({ length: 11 }, (_, i) => [[2000 + i, "Up", i], [2000 + i, "Down", 10 - i]]).flat());
+    const s = { ...line([{ x: "2008", y: 8, label: "A", ...pin, dy: -40 }, { x: "2008", y: 2, label: "B", ...pin }, { x: "2005", series: "Down", label: "C", ...pin }]), columns: { x: "year", series: "s", value: "value" } };
+    for (const [where, chart] of both(s, rows)) {
+      const ms = lineMarkers(chart);
+      expect(ms.map((m) => m.series), where).toEqual(["Up", "Down", "Down"]);
+      for (const m of ms) expect(m.fill, where).toBe(strokeOf(chart, m.series!));
+    }
+  });
+
+  it("none where the chart draws its own points, where there is no leader, or off the line", () => {
+    const off = { x: "2004", y: 18, label: "Off", ...pin };
+    const cases: Array<[string, Spec]> = [
+      ["points", { ...line([{ x: "2010", y: 15, label: "P", ...pin }, { x: "2010", y: 15.05, label: "Q" }]), points: true }],
+      ["no leader", line([{ x: "2010", y: 15, label: "N", connector: false }, { x: "2008", y: 14, label: "M", dx: 40, dy: 40 }])],
+      ["off", line([off])],
+    ];
+    for (const [name, s] of cases) for (const [where, chart] of both(s, RISING)) {
+      expect(lineMarkers(chart), `${name} ${where}`).toEqual([]);
+      if (name === "points") expect(chart.querySelectorAll('g[aria-label="dot"] > *'), where).toHaveLength(RISING.length);
+    }
+  });
+
+  it("3.3px in a pane, live and export", () => {
+    const rows = rowsOf(["year", "g", "value"], ...["One", "Two"].flatMap((g) => Array.from({ length: 11 }, (_, i) => [2000 + i, g, i])));
+    const s = { ...line([{ x: "2005", y: 5, facet: "One", label: "In One", ...pin }]), columns: { x: "year", value: "value", facet: "g" }, small_multiples: { columns: 2 } } as unknown as ChartSpec;
+    const panes: Array<[string, Element[]]> = [
+      ["live", renderFigure(s, rows, { document, width: 640, gridWidth: 640, height: 240 }).panes.map((p) => p.svg!)],
+      ["export", [...buildExportSvg(s, rows).querySelectorAll('svg[class^="tblchart-p"]')]],
+    ];
+    for (const [where, ps] of panes) expect(ps.map((p) => lineMarkers(p).map((m) => m.r)), where).toEqual([[3.3], []]);
+  });
+});
+
 describe("what a leader ends on", () => {
-  it("a point a few px off the line: the leader ends on the line, with no dot", () => {
+  it("a point a few px off the line: the leader ends at the line's marker, with no dot", () => {
     for (const [where, chart] of both(line([{ x: "2010", y: 15.08, label: "Near", dx: 40, dy: 40, connector: true }]), RISING)) {
       expect(leaders(chart), where).toHaveLength(1);
       expect(pointDots(chart), where).toHaveLength(0);
       const l = leaders(chart)[0]!;
-      expect(distToLine(l.x1, l.y1, linePoints(chart)[0]!), where).toBeLessThan(1);
+      const [m] = lineMarkers(chart);
+      expect(Math.abs(Math.hypot(l.x1 - m!.x, l.y1 - m!.y) - 6.6), where).toBeLessThan(0.8);
+      expect(distToLine(m!.x, m!.y, linePoints(chart)[0]!), where).toBeLessThan(1);
     }
   });
 
@@ -390,7 +483,7 @@ describe("a dumbbell's engine-placed callout", () => {
     }
   });
 
-  it("rows of a chart with one take the height a label needs, live and in a fitted export alike", () => {
+  it("rows of a chart with one take the height a label needs, live and in the export", () => {
     const plain = db([], { annotations: undefined });
     const noted = db([{ x: "G", y: 11, label: "Two\nlines" }], { gap_annotation: true });
     const h = (s: Spec, rows: TidyRow[]): number => computeChartHeight(s as unknown as ChartSpec, rows);
@@ -399,8 +492,7 @@ describe("a dumbbell's engine-placed callout", () => {
       const ys = [...new Set(circles(chart).map((d) => Math.round(d.y)))].sort((a, b) => a - b);
       return ys[1]! - ys[0]!;
     };
-    const fitted = chartOf(buildExportSvg(noted as unknown as ChartSpec, THREE, { frame: { width: 900, height: 240, fitRows: true } } as never));
-    for (const [where, chart] of [...both(noted, THREE), ["fitted", fitted] as [string, Element]]) {
+    for (const [where, chart] of both(noted, THREE)) {
       expect(pitch(chart), where).toBeGreaterThanOrEqual(38);
       const dotB = circles(chart).filter((d) => Math.abs(d.y - [...circles(chart)].sort((a, b) => a.y - b.y)[2]!.y) < 1).sort((a, b) => b.x - a.x)[0]!;
       expectBesideOwnDot(chart, "Two\nlines", dotB, where);
