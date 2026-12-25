@@ -76,6 +76,22 @@ describe("a date-axis histogram labels its bin edges when they are few and fit",
     }
   });
 
+  it("edges that would print the same label: the axis' own ticks, which carry the year", () => {
+    const spec = { ...SPEC, columns: { x0: "a", x1: "b", value: "n" } } as unknown as ChartSpec;
+    const from = (y: number, m: number, step: number, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ a: String(+new Date(y, m + i * step, 1)), b: String(+new Date(y, m + (i + 1) * step, 1)), n: "3" })) as unknown as TidyRow[];
+    // Fiscal years, 1 July 2020 to 1 July 2023: every edge would read "Jul", with no year anywhere.
+    for (const root of [draw(spec, from(2020, 6, 12, 3)), buildExportSvg(spec, from(2020, 6, 12, 3), {})]) {
+      expect(monthTicks(root)).toContain("Jan");
+      expect(texts(root).filter((t) => /^20\d\d$/.test(t))).toEqual(["2021", "2022", "2023"]);
+    }
+    // Fiscal quarters from 1 February repeat theirs too.
+    expect(monthTicks(draw(spec, from(2020, 1, 3, 6)))).toContain("Jan");
+    // A January between two Julys carries the year, so these keep every edge.
+    expect(monthTicks(draw(spec, from(2020, 0, 6, 4)))).toEqual(["Jan", "Jul", "Jan", "Jul", "Jan"]);
+    expect(monthTicks(draw(spec, from(2020, 6, 1, 12)))).toHaveLength(13);
+  });
+
   it("shared panes draw the same edges, fitted to the narrowest", () => {
     const spec = by("month", { columns: { x: "date", facet: "p" }, small_multiples: { columns: 2 } });
     const panes = renderFigure(spec, [...months(4, 0, { p: "a" }), ...months(2, 1, { p: "b" })], { width: 900, document }).panes;

@@ -1177,8 +1177,9 @@ zero (e.g. a near-constant column). The count is computed the same way in every 
 bin edge when every edge is the first of a month (`binWidth: month`, `quarter` or `year`) and all the
 labels fit at the drawn width: four monthly bins from January read `Jan Feb Mar Apr May`. Otherwise,
 and with `week`, `day` or day-count bins, the axis picks its own ticks, as on any date axis. So it does
-for pre-binned rows whose bins leave a hole, or where one series' bins cut across another's. A numeric
-histogram's ticks are always the axis' own.
+for pre-binned rows whose bins leave a hole, where one series' bins cut across another's, or where two
+edges would print the same month with no January edge between them to carry the year (fiscal years from
+1 July). A numeric histogram's ticks are always the axis' own.
 
 **Pre-binned input.** Map `columns.x0` + `columns.x1` to the columns holding each row's bin lower/
 upper edge; `columns.value` (default `"value"`) supplies the bar height directly, and the engine
