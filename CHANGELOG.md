@@ -8,62 +8,89 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ### Fixed
 Defects found by the LaTeX print port. All are on by default; none adds a spec key.
-- **A callout keeps clear of the mark it points at.** A point callout's own marker, a dumbbell's dots,
-  stems and gap labels, and on a line chart the series' lines are obstacles to its label. A label
-  that has to stand off its point gets a leader when `connector` is `true`, or when `connector` is
-  omitted and the point is on a marker or a line; `connector: false` still draws none. A leader runs
-  to the point itself when no marker is drawn there, and stops clear of a marker otherwise. Labels
-  and leaders are placed together, so a leader does not run through another label where an
-  arrangement without that exists.
+
+Point callouts:
+- **A callout keeps clear of the mark it points at.** Its own marker, a dumbbell's dots, stems and
+  gap labels, and on a line chart the series' lines are obstacles to its label. Labels and leaders
+  are placed together.
+- **Leaders.** A label that has to stand off its point gets a leader when `connector` is `true`, or
+  when `connector` is omitted and the point is on a marker or a line; `connector: false` draws none.
+  A leader ends clear of a marker the chart draws at the point. On a `line` chart, a leader whose
+  point is on or within 6.6 px of a line ends in a marker of that line's colour (radius 3.6 px,
+  3.3 px in a pane, white ring). At a bar, bin, area or waterfall step it runs to the point. At a
+  point on no mark, overlay or reference line, it ends in a small dot of the callout's colour.
 - **A pinned `connector: true` callout on a categorical x draws a leader,** where it drew a 3 px dot
-  on its point (bar, stacked, waterfall, dot plot, dumbbell, categorical line). A `position` callout
-  standing where its `position` puts it still draws none.
-- **A callout near the plot's side on a categorical area, line, dumbbell or dot plot** now anchors
-  away from that side; before, it was only held inside the plot.
-- **Callouts on horizontal dumbbells are drawn,** by the general rule above.
-- **Callouts on horizontal bar and stacked charts are drawn.** They were accepted and not drawn. A
-  block starts 6 px past its own bar's end, clears longer bars and other blocks its lines reach, and
-  gets a level leader when it stands off. A single chart's value axis grows to fit; horizontal panes
-  keep their shared axis and hold the label inside the pane.
-- **Callouts on a histogram treat bins as bars:** the block sits 6 px clear above the bins its lines
-  span, and the value axis grows to fit.
+  on its point. A `position` callout standing where its `position` puts it still draws none.
+- **Crowds.** Five or more engine-placed callouts whose points lie within 100 px of each other,
+  across and down, are set in ordered columns beside their points, each with a leader, and no two
+  leaders cross. Not on `bar`, `stacked`, `histogram` or `dumbbell` charts, nor on horizontal ones.
 - **Two `position` callouts on one point no longer overprint.** The first keeps its side; the later
-  one moves to the nearest clear spot, with a leader when it stands off.
+  one moves to the nearest clear spot, clear of bar callouts too, with a leader when it stands off.
+- **A callout near the plot's side on a categorical area, line or dot plot** anchors away from that
+  side; before, it was only held inside the plot.
+- **Dumbbells.** An engine-placed callout stands next to its own dot and never draws a leader;
+  `connector: true` is honoured only on a callout with its own `dx`, `dy` or `position`. Callouts on
+  horizontal dumbbells are drawn; they were not. A horizontal dumbbell with an engine-placed callout
+  keeps its rows tall enough for the label, except in an export fitted to a frame, where the frame
+  wins.
+- **Callouts on horizontal bar and stacked charts are drawn.** They were accepted and not drawn. A
+  block starts 6 px past its own bar's end, whatever the callout's `y`. A single chart's value axis
+  grows to fit; horizontal panes keep their shared axis.
+- **A bar or stacked callout is never drawn across its bar's end.** One that starts at its bar's end
+  and has no room outside goes inside the bar, 6 px back from the end, in white or navy by contrast
+  with the fill (its `color` is ignored there); failing that it wraps narrower. Vertical charts too.
+- **Callouts on a histogram treat bins as bars:** the block sits 6 px clear above the bins its lines
+  span and the value axis grows to fit. With `connector: true`, a block that stands off its point
+  keeps its leader.
+- **The hover value pill gives way to a callout** on bars, stacks and histograms (live only): it
+  moves just inside the bar's end, or along the value axis to a clear place.
+
+Overlays:
 - **Overlay labels stay inside the plot and apart.** A label that would be cut at the frame, or that
-  meets another overlay label or a dot, slides along its own line to the first clear place. A label
-  with `labelDx` or `labelDy` set (even to 0) never moves.
+  meets another overlay label, a dot or another overlay line, slides along its own line to the
+  first clear place within the frame's width plus height. A label with `labelDx` or `labelDy` set
+  (even to 0) never moves.
 - **A lone point in a `column` overlay draws a visible dot** (radius 3.6 px, 3.3 px in small
   multiples, or 1.5 times the stroke width if larger), where it was a speck.
+
+Axes, histograms and dumbbell gap labels:
 - **An all-zero value axis paints nothing.** A waterfall or histogram whose values are all zero drew
   full-height rectangles; the collapsed axis now opens to 0 to 1 (area charts too).
 - **The automatic histogram bin count is the same in every browser.** The Freedman-Diaconis width
   used `Math.pow`, whose last bit differs between JavaScript engines; it is now computed with
   correctly rounded arithmetic only. Against V8 the factor differs at 34 of the sample sizes 1 to
   100,000, and a bin count can change only at those sizes.
-- **Dumbbell gap labels stay on their row and clear of the dots:** between the ends when it fits,
-  else beside the row's outer dot, else above the row. A fitted chart reserves room above a row only
-  when a label has to go there.
 - **A histogram on a date axis labels every bin edge** when it has at most 12 bins, every edge is
-  the first of a month, and each label has 8 px to the next. Otherwise ticks are as before.
+  the first of a month, each label has 8 px to the next, and no month repeats without a January
+  edge between. Otherwise ticks are as before.
+- **Dumbbell gap labels, two series:** on the stem between the ends when it fits, else beside the
+  row's outer dot, else above the row. A fitted chart reserves room above a row only when a label
+  has to go there.
+- **Dumbbell gap labels, three or more series:** in a column right of the plot (a row above a
+  vertical chart) under the header "Gap, A to B" naming the pair measured. Equal values print a
+  zero there.
 
 ### Upgrading
-- **Callout placement** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found
-  by reading the specs, then rendered by main and by this branch, live at 728 px and 430 px and as
-  the PNG export's SVG). Four published figures move:
+- **Callouts** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found by
+  reading the specs, then rendered by main and by this branch, live at 728 px and 430 px and as the
+  PNG export's SVG). Four published figures move:
   - `charts/trackers/deficit-management-scorecard/scorecard-scatter`: the callout "2025a" was lifted
     above its dot with a leader; it now sits just below its dot with none. Nothing else moves.
-  - `charts/articles/2026/10/ecec-macro/funding-requirement-by-policy`,
-    `funding-requirement-universal` and `potential-gdp-financing-paths`: their pinned callouts'
-    leaders are 6.6 px longer and now reach the line, because no marker is drawn at the point. The
-    leader paths are the only difference.
+  - `charts/articles/2026/10/ecec-macro/funding-requirement-by-policy`: gains ten line-coloured
+    markers, at the ends of its pinned leaders (2030 and 2055 in each of the five panes).
+  - `charts/articles/2026/10/ecec-macro/funding-requirement-universal`: gains two, at 2030 and 2055.
+  - `charts/articles/2026/10/ecec-macro/potential-gdp-financing-paths`: gains two, at 2055, one on
+    each line. In these three figures the markers are the only difference; the leaders end where
+    they did.
   - `etr-vintages` and `price-waterfall` are byte-identical.
 - **Everything else above** moves no published figure: all 98 `chart.yaml` files at 16ff2fc render
   identically, live and in the PNG, for the value-axis, bin-count, gap-label and bin-edge changes
   (no published spec is all zero, uses automatic bins, sets `gap_annotation`, or bins a date axis),
-  and the three published specs with overlays or a timeline are identical at every live width.
+  and the published specs with overlays are identical at every live width.
 - **Two goldens were re-recorded**, each moving only because of a fix named above:
-  `dumbbell-horizontal` (the gap label "Δ2.3%" moved from above its stem to the right of the row's
-  last dot) and `histogram-temporal-month` (gains the edge labels Feb, Mar and May).
+  `dumbbell-horizontal`, a three-series chart (its gap labels moved to the headed column, with a
+  narrower plot and 13 px more top margin) and `histogram-temporal-month` (gains the edge labels
+  Feb, Mar and May).
 
 ## [1.23.0] - 2026-12-15
 
