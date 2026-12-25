@@ -1,6 +1,7 @@
 // Mark-builder registry, keyed on chartType. v1 has `line` only; adding bar/stacked/
 // small-multiples later means writing a builder and registering it here — the rest of
 // the engine (data prep, axes, assemble, render) is chart-type agnostic.
+import type { GapLabelChart } from "./dumbbell-gap";
 import type { ChartSpec, ChartType } from "../../spec/types";
 import type { NetMode } from "../../spec/bar-stack";
 import type { BandLabelMode } from "../axes";
@@ -100,6 +101,12 @@ export interface MarkContext {
    *  distinct entries of `seriesNames` (a standalone chart). Read by
    *  the stacked builder, whose net dot needs a second series to net (spec/bar-stack.ts drawsNetDots). */
   chartSeriesCount?: number;
+  /** Dumbbell: the gap labels it draws (dumbbell-gap.ts gapLabelChart). Absent: none. */
+  gapLabels?: GapLabelChart;
+  /** A vertical dumbbell's top margin when gap labels stand over the plot, here or in another pane. */
+  marginTop?: number;
+  /** The plot's left margin where the caller sets it (a shared pane's); absent: TBL_MARGIN_LEFT. */
+  marginLeft?: number;
   /** Categorical x-axis label layout ("wrap" → two lines, "rotate" → 45°), decided in renderChart
    *  from width + labels to avoid collision. Grouped bars use it for their `fx` group labels. */
   xLabelMode?: BandLabelMode;

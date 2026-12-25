@@ -80,7 +80,7 @@ describe("gapLabelBoxes: where each label is, for whatever must keep clear of it
   const rows = [["G", "A", 10], ["G", "B", 11], ["H", "A", 2], ["H", "B", 18], ["I", "A", 4]].map(([_xc, series, _y]) => ({ _xc, series, _y })) as unknown as PreparedRow[];
   const chart = (spec: object) =>
     gapLabelChart(rows, { chartType: "dumbbell", ...spec } as unknown as ChartSpec, ["A", "B"], ["G", "H", "I"], (r) => r._xc as string);
-  const at = { value: (v: number) => 100 + 20 * v, centre: (c: string) => ({ G: 30, H: 60, I: 90 })[c]!, frame: { x0: 100, x1: 500, y0: 0, y1: 120 } };
+  const at = { value: (v: number) => 100 + 20 * v, centre: (c: string) => ({ G: 30, H: 60, I: 90 })[c]!, frame: { x0: 100, x1: 500, y0: 0, y1: 120 }, marginRight: 16 };
 
   it("horizontal: a box per labelled row, beside a narrow gap and on a wide one", () => {
     const [g, h, ...rest] = gapLabelBoxes(chart({ gap_annotation: true })!, at);
@@ -94,7 +94,7 @@ describe("gapLabelBoxes: where each label is, for whatever must keep clear of it
     expect(g).toMatchObject({ y: 20, onRow: false });
   });
   it("vertical: the value axis is y", () => {
-    const boxes = gapLabelBoxes(chart({ gap_annotation: true, orientation: "vertical" })!, { value: (v) => 200 - 10 * v, centre: (c) => ({ G: 100, H: 200, I: 300 })[c]!, frame: { x0: 0, x1: 400, y0: 0, y1: 200 } });
+    const boxes = gapLabelBoxes(chart({ gap_annotation: true, orientation: "vertical" })!, { value: (v) => 200 - 10 * v, centre: (c) => ({ G: 100, H: 200, I: 300 })[c]!, frame: { x0: 0, x1: 400, y0: 0, y1: 200 }, marginRight: 16 });
     expect(boxes.map((b) => [b.cat, b.y])).toEqual([["G", 95], ["H", 100]]);
     expect(boxes[0]!.x - boxes[0]!.w / 2).toBeCloseTo(100 + 5.5 + 5, 6);
   });

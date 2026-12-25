@@ -459,6 +459,8 @@ export function assemblePlot({
   // Shared-mode small multiples override the left margin; absent → default TBL_MARGIN_LEFT.
   // Used for the plot defaults, the gridline insetLeft / y-label dx, and the zero-baseline.
   const effMarginLeft = marginLeft ?? TBL_MARGIN_LEFT;
+  // A vertical chart's top margin: a dumbbell's layer enlarges it for gap labels over the plot.
+  const vMarginTop = layers.yScaleOpts != null ? TBL_MARGIN_TOP : (layers.marginTop ?? TBL_MARGIN_TOP);
 
   const marks: unknown[] = [];
   // Annotation LABEL text marks are collected here and pushed LAST (after every band rect, gridline,
@@ -611,18 +613,18 @@ export function assemblePlot({
       rowsOcc[row]!.push(iv);
     };
     // Vertical scale (needs height) → the stagger row each fixed y-marker label lands in.
-    const innerHForRows = height != null ? height - TBL_MARGIN_TOP - xOpts.marginBottom : null;
+    const innerHForRows = height != null ? height - vMarginTop - xOpts.marginBottom : null;
     // The py formula below is orientation-free (it divides by the SIGNED span), so a reversed axis
     // reserves its rows correctly too — only a DEGENERATE domain has to bail out.
     if (innerHForRows != null && innerHForRows > 0 && yDomain[1] !== yDomain[0]) {
       for (const m of yAxisAnn) {
         if (!m.label || keyedInLegend(m)) continue;
-        const py = TBL_MARGIN_TOP + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * innerHForRows;
+        const py = vMarginTop + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * innerHForRows;
         // Applied SVG dy = labelSide base (top -7 / middle 0 / bottom +6) minus labelDy (+ = UP).
         const relSide = m.labelSide ?? "top";
         const baseDy = relSide === "middle" ? 0 : relSide === "bottom" ? 6 : -7;
         const ly = py + baseDy - (m.labelDy ?? 0);
-        const row = Math.max(0, Math.round((ly - TBL_MARGIN_TOP - LABEL_BASE_DY) / LABEL_ROW_H));
+        const row = Math.max(0, Math.round((ly - vMarginTop - LABEL_BASE_DY) / LABEL_ROW_H));
         const w = m.label.length * LABEL_CHAR_PX;
         const alongPos = m.labelPosition ?? "right";
         const left = alongPos === "left";
@@ -1220,14 +1222,14 @@ export function assemblePlot({
   const rows = horizontal && height != null ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom) : null;
   const frameLeft = horizontal ? (marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT) : effMarginLeft;
   const innerWForPx = width != null ? width - frameLeft - effMarginRight : null;
-  const innerHForPx = height == null ? null : horizontal ? (rows ? rows.bottom - rows.top : null) : height - TBL_MARGIN_TOP - xOpts.marginBottom;
+  const innerHForPx = height == null ? null : horizontal ? (rows ? rows.bottom - rows.top : null) : height - vMarginTop - xOpts.marginBottom;
   const frame =
     innerWForPx != null && innerWForPx > 0 && innerHForPx != null && innerHForPx > 0
       ? {
           x0: frameLeft,
           x1: frameLeft + innerWForPx,
-          y0: rows ? rows.top : TBL_MARGIN_TOP,
-          y1: (rows ? rows.top : TBL_MARGIN_TOP) + innerHForPx,
+          y0: rows ? rows.top : vMarginTop,
+          y1: (rows ? rows.top : vMarginTop) + innerHForPx,
         }
       : null;
   // The frame hold: the shift that brings a callout's drawn text, at (`x`, `y`) svg px with this
@@ -1249,7 +1251,7 @@ export function assemblePlot({
         : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0]
           ? frame.x0 + ((x - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (frame.x1 - frame.x0)
           : null;
-    return px == null ? null : [px, TBL_MARGIN_TOP + ((yDomain[1] - v) / (yDomain[1] - yDomain[0])) * (frame.y1 - frame.y0)];
+    return px == null ? null : [px, vMarginTop + ((yDomain[1] - v) / (yDomain[1] - yDomain[0])) * (frame.y1 - frame.y0)];
   };
   const calloutPx = (p: ResolvedPointCallout): [number, number] | null => {
     if (p.x == null || !Number.isFinite(p.y as number)) return null;
@@ -1329,7 +1331,7 @@ export function assemblePlot({
       // Halo included across, glyphs only up and down: a callout's own halo, on its side, is the room
       // kept there, so one just above or below a dot is not refused for two halos touching.
       const r = CALLOUT_HALO_RIM;
-      for (const b of gapLabelBoxes(gaps, { value: valueAt, centre, frame })) {
+      for (const b of gapLabelBoxes(gaps, { value: valueAt, centre, frame, marginRight: effMarginRight })) {
         texts.push({ x0: b.x - b.w / 2 - r, x1: b.x + b.w / 2 + r, y0: b.y - b.h / 2, y1: b.y + b.h / 2 });
       }
     }

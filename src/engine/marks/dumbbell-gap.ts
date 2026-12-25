@@ -6,11 +6,13 @@
 // A label used to hang over its stem's midpoint whatever was there: rows are 22px apart, so it read as
 // belonging to either row, and a gap narrower than its label put it over the dots. Now a horizontal
 // row's label stays on the row's own line, and a vertical column's label moves off whatever its
-// default spot would cover.
+// default spot would cover. That is for two series. With three or more a label among the dots does not
+// say which two it measures, so the labels stand outside the plot under a header that does (GapAside).
 
 import { groupThousands } from "../scales";
-import { TBL } from "../theme";
-import { measuredLabelWidth } from "../axes";
+import { TBL, TBL_MARGIN_TOP } from "../theme";
+import { measuredLabelWidth, wrapToWidth } from "../axes";
+import { ownValue } from "../../spec/own-key";
 import { isHorizontalDumbbell } from "../../spec/dumbbell-orientation";
 import type { ChartSpec, ValueFormat } from "../../spec/types";
 import type { PreparedRow } from "./index";
@@ -158,7 +160,45 @@ export interface GapLabelChart {
   dotRadius: number;
   reach: number;
   stemHalf: number;
+  /** Set when the chart draws three or more series: a label beside its dots would not say which two it
+   *  measures, so all of them stand outside the plot under a header that names the pair. */
+  aside?: GapAside;
 }
+
+/** Where the labels of a three-series dumbbell stand. Horizontal: a column right of the plot, one
+ *  label per row, header above it, all right-aligned at the svg's edge. Vertical: over the plot, each
+ *  label above its column, header above them at the left. */
+export interface GapAside {
+  /** The header's lines, naming the pair: "Gap, A to B". The labels are unsigned, so it says no more. */
+  header: string[];
+  /** Horizontal: the column's width, ASIDE_EDGE_PAD included, px. */
+  width: number;
+  /** Vertical: the line each label stands on, 0 nearest the plot, in `labels` order. */
+  levels: number[];
+  /** Vertical: the lines kept for labels (a figure's panes all keep the most any one needs). */
+  rows: number;
+  /** The lines kept for the header, likewise. */
+  headerRows: number;
+}
+
+/** The lines a vertical chart keeps over its plot, for a figure to give all its panes alike. */
+export type GapRowLines = Pick<GapAside, "rows" | "headerRows">;
+
+/** The series count from which the gap labels stand aside. */
+const ASIDE_FROM_SERIES = 3;
+/** The widest line a header beside the plot wraps to, unless one word is wider. */
+const HEADER_WRAP_PX = 96;
+/** A line of labels or header. */
+const ASIDE_LINE_PX = 13;
+/** Clear space under the header: above the plot's top edge beside it, above the labels over it. */
+const HEADER_AIR = 5;
+/** Kept between a label or header and the svg's edge: the live chart cuts what crosses it, and the width
+ *  is an estimate (about a px short on "Δ18pp"). */
+export const ASIDE_EDGE_PAD = 2;
+/** Clear space between two labels on one line over the plot. */
+const LEVEL_AIR = 6;
+/** The most lines of labels over the plot; past that they overlap. */
+const MAX_LEVELS = 3;
 
 /** `{value}`-style number formatter for gap labels (pure: no locale, so goldens stay byte-stable).
  *  `group` (`thousands_separator`) commas the integer digits. */
@@ -169,13 +209,16 @@ function fmtValue(v: number, f: ValueFormat | undefined, group: boolean): string
 }
 
 /** The gap labels a dumbbell draws over its prepared rows, or null when it draws none.
- *  `categories` in drawn order; `catOf` a row's category. */
+ *  `categories` in drawn order; `catOf` a row's category. `plot` lays the labels out over a vertical
+ *  plot; `seriesCount` is the series the whole chart draws (a pane may lack some), `lines` the least
+ *  lines to keep. */
 export function gapLabelChart(
   data: PreparedRow[],
   spec: ChartSpec,
   seriesNames: string[],
   categories: string[],
   catOf: (row: PreparedRow) => string | undefined,
+  opts: { seriesCount?: number; plot?: { width: number; marginLeft: number; marginRight: number }; lines?: GapRowLines } = {},
 ): GapLabelChart | null {
   const gap = spec.gap_annotation;
   if (!gap) return null;
@@ -189,17 +232,22 @@ export function gapLabelChart(
   };
   // The label annotates the GAP, not a point value competing with the value axis, so it is
   // prefixed with a Δ: a small delta (e.g. "Δ1.7pp") must not be mistaken for a rate.
+  const isAside = (opts.seriesCount ?? seriesNames.length) >= ASIDE_FROM_SERIES;
   const labels = categories
     .map((cat) => {
       const a = valueAt(cat, seriesA);
       const b = valueAt(cat, seriesB);
-      if (a == null || b == null || a === b) return null;
+      // In a column a blank reads as missing data, so two equal values print their zero there.
+      if (a == null || b == null || (a === b && !isAside)) return null;
       return { cat, a, b, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), format, spec.thousands_separator === true)}` };
     })
     .filter((g): g is GapLabel => g != null);
   if (!labels.length) return null;
+  const horizontal = isHorizontalDumbbell(spec);
+  const nameOf = (s: string): string => ownValue(spec.series_labels, s) ?? s;
   return {
-    horizontal: isHorizontalDumbbell(spec),
+    horizontal,
+    ...(isAside ? { aside: layAside(labels, categories, `Gap, ${nameOf(seriesA)} to ${nameOf(seriesB)}`, horizontal, opts) } : {}),
     labels,
     columns: categories.map((cat) => ({
       cat,
@@ -211,20 +259,86 @@ export function gapLabelChart(
   };
 }
 
+const labelWidth = (text: string): number => measuredLabelWidth(text, GAP_LABEL_PX) * GAP_LABEL_WIDTH_FACTOR;
+
+/** A label's centre over a vertical plot: over its column, or as near as keeps it on the svg. */
+const overColumn = (centre: number, w: number, svgWidth: number): number => Math.max(w / 2 + ASIDE_EDGE_PAD, Math.min(centre, svgWidth - w / 2 - ASIDE_EDGE_PAD));
+
+function layAside(
+  labels: GapLabel[],
+  categories: string[],
+  title: string,
+  horizontal: boolean,
+  { plot = { width: 720, marginLeft: 0, marginRight: 0 }, lines }: { plot?: { width: number; marginLeft: number; marginRight: number }; lines?: GapRowLines },
+): GapAside {
+  const widths = labels.map((l) => labelWidth(l.text));
+  const header = wrapToWidth(title.replace(/\s+/g, " "), horizontal ? HEADER_WRAP_PX : plot.width, GAP_LABEL_PX).split("\n");
+  const headerRows = Math.max(header.length, lines?.headerRows ?? 0);
+  if (horizontal) {
+    return { header, headerRows, width: Math.ceil(Math.max(...widths, ...header.map(labelWidth))) + ASIDE_EDGE_PAD, levels: [], rows: 0 };
+  }
+  // Each label takes the lowest line where it clears the one before it. The columns stand a band step
+  // apart about the plot's middle, the step rounded down as Plot rounds it (dumbbell.ts X_BAND).
+  const inner = plot.width - plot.marginLeft - plot.marginRight;
+  const n = categories.length;
+  const step = Math.floor(inner / (n - X_BAND.paddingInner + 2 * X_BAND.paddingOuter));
+  const ends: number[] = [];
+  const levels = labels.map((l, i) => {
+    const w = widths[i]!;
+    const x = overColumn(plot.marginLeft + inner / 2 + (categories.indexOf(l.cat) - (n - 1) / 2) * step, w, plot.width);
+    let level = ends.findIndex((end) => end + LEVEL_AIR <= x - w / 2);
+    if (level < 0) level = ends.length < MAX_LEVELS ? ends.length : ends.indexOf(Math.min(...ends));
+    ends[level] = x + w / 2;
+    return level;
+  });
+  return { header, headerRows, width: 0, levels, rows: Math.max(ends.length, lines?.rows ?? 0) };
+}
+
+/** A vertical dumbbell's category band padding: a wide outer pad so the end dots clear the frame. */
+export const X_BAND = { paddingInner: 0.2, paddingOuter: 0.3 };
+
+/** The room labels standing aside take from the plot: a column's width, added to the right margin
+ *  (which is the space between plot and column), and the least top margin. Zeros without them. */
+export function gapAsideRoom(chart: GapLabelChart | null | undefined): { right: number; top: number } {
+  const a = chart?.aside;
+  if (!a) return { right: 0, top: 0 };
+  return chart.horizontal ? { right: a.width, top: a.headerRows * ASIDE_LINE_PX + HEADER_AIR } : { right: 0, top: gapRowTop(a) };
+}
+
+/** The top margin of a vertical plot with these lines over it: the usual one, which the top tick label
+ *  sits in, and the lines above that. */
+export const gapRowTop = (l: GapRowLines): number => TBL_MARGIN_TOP + (l.rows + l.headerRows) * ASIDE_LINE_PX + HEADER_AIR;
+
+/** How far the header's last line ends above the plot's top edge. */
+export const gapHeaderLift = (chart: GapLabelChart): number =>
+  chart.horizontal ? HEADER_AIR : TBL_MARGIN_TOP + chart.aside!.rows * ASIDE_LINE_PX + HEADER_AIR;
+export const GAP_HEADER_LINE_HEIGHT = ASIDE_LINE_PX / GAP_LABEL_PX;
+
 /** A placed gap label, px: its centre (`x`, `y`), its glyph width `w` and one-em height `h` (the halo's
  *  1.5px rim is outside both). `onRow` is false only for a horizontal label lifted above its row. */
 export interface GapLabelBox { cat: string; x: number; y: number; w: number; h: number; onRow: boolean }
 
 /** Every label's box, in `chart.labels` order. `value` maps a value to px along the value axis,
- *  `centre` a category to px at the centre of its band, and `frame` is the plot area. All in one
- *  coordinate space, which the boxes come back in. */
+ *  `centre` a category to px at the centre of its band, and `frame` is the plot area. All in svg px
+ *  (a sectioned row's `centre` may be its facet's), which the boxes come back in. Labels standing
+ *  aside are outside `frame`: `marginRight` is the margin their column fills. */
 export function gapLabelBoxes(
   chart: GapLabelChart,
-  at: { value: (v: number) => number; centre: (cat: string) => number; frame: Box },
+  at: { value: (v: number) => number; centre: (cat: string) => number; frame: Box; marginRight: number },
 ): GapLabelBox[] {
   const { labels, columns, reach } = chart;
   const h = GAP_LABEL_PX;
-  const width = labels.map((l) => measuredLabelWidth(l.text, GAP_LABEL_PX) * GAP_LABEL_WIDTH_FACTOR);
+  const width = labels.map((l) => labelWidth(l.text));
+  const edge = at.frame.x1 + at.marginRight;
+  if (chart.aside) {
+    const { levels } = chart.aside;
+    return labels.map((l, i) => {
+      const w = width[i]!;
+      return chart.horizontal
+        ? { cat: l.cat, x: edge - ASIDE_EDGE_PAD - w / 2, y: at.centre(l.cat), w, h, onRow: true }
+        : { cat: l.cat, x: overColumn(at.centre(l.cat), w, edge), y: at.frame.y0 - TBL_MARGIN_TOP - (levels[i]! + 0.5) * ASIDE_LINE_PX, w, h, onRow: true };
+    });
+  }
   const dotsOf = new Map(columns.map((c) => [c.cat, c.values.map(at.value)]));
   if (chart.horizontal) {
     return labels.map((l, i) => {

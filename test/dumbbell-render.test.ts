@@ -256,13 +256,12 @@ describe("dumbbell mark — structure", () => {
     expect(svg.querySelectorAll('g[aria-label="dot"] circle').length).toBe(6);
   });
 
-  it("gap_annotation labels the |a − b| gap per stem as a Δ (skipping zero-gap categories)", () => {
+  it("gap_annotation labels the |a − b| gap per category as a Δ (three series: a zero gap included)", () => {
     const spec: ChartSpec = { ...DUMBBELL_H, gap_annotation: { series_a: "static", series_b: "collected" } };
     const { svg } = renderChart(spec, ROWS, { ...opts, document });
     const labels = Array.from(svg.querySelectorAll("g.tbl-dumbbell-gap text")).map((t) => t.textContent);
-    // Q1 static==collected (gap 0 → skipped); Q5 gap = |34.9 − 32.6| = 2.3, shown as a delta.
-    expect(labels).toContain("Δ2.3%");
-    expect(labels.length).toBe(1);
+    // Q1 static == collected; Q5 gap = 34.9 to 32.6 = 2.3, shown as a delta.
+    expect(labels).toEqual(["Δ0.0%", "Δ2.3%"]);
   });
 
   it("composes with sections (top-decile breakout as a separate group)", () => {
