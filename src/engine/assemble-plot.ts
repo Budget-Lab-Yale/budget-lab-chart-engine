@@ -1141,6 +1141,8 @@ export function assemblePlot({
   marks.push(...layers.overlay);
   // Veil (area projected-range fade), painted immediately above the fill it fades.
   if (layers.veil) marks.push(...layers.veil);
+  // The overlay labels it would wash out; still under the markers' rules, as print draws them.
+  if (layers.overVeil) marks.push(...layers.overVeil);
 
   if (markersOverData) drawVerticalXAxisMarkers();
 

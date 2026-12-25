@@ -6,13 +6,19 @@
 import { Plot } from "../vendor";
 import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
+import { dotsAt, type DrawnDot } from "./drawn-dots";
 import { splitProjectedRuns } from "./projected";
-import { stackSequence } from "./stack-order";
+import { areaDrawRows, areaStack, stackSequence } from "./stack-order";
+import { lonePoints } from "./line";
 import { clampSpanToPinnedX } from "../../spec/x-bounds";
 import { MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
 
-/** Stamped on the dots an area with a single x draws under `points` (see buildAreaMarks). */
+/** Stamped on the dots an area draws: at a single x under `points`, and at a value between blanks
+ *  (see buildAreaMarks). */
 export const AREA_POINT_CLASS = "tbl-area-point";
+
+/** Ring width of a projected (hollow) dot. */
+const HOLLOW_W = 1.5;
 
 export function buildAreaMarks(
   data: PreparedRow[],
@@ -27,35 +33,60 @@ export function buildAreaMarks(
   // its series_order position after the listed ones. A series-snapped callout reads the same order
   // (pane.ts, via stack-order.ts).
   const stackSeq = stackSequence(seriesNames, ctx.stackOrder);
-  const rank = new Map<string, number>(stackSeq.map((s, i) => [s, i]));
 
-  // Stable-sort the rows by stack rank so the bottom series is encountered first and stacks at the
-  // bottom (Plot stacks z groups in first-appearance order). The within-series x order is preserved
-  // (input is time-sorted), so each area path connects its points correctly.
-  const sorted = data
-    .map((r, i) => ({ r, i }))
-    .sort((a, b) => (rank.get(a.r.series) ?? 0) - (rank.get(b.r.series) ?? 0) || a.i - b.i)
-    .map((x) => x.r);
+  // Rows bottom series first (Plot stacks z groups in first-appearance order), each series along x.
+  // A copy: the hover, the downloaded data and the callouts read `data` in its own order.
+  const sorted = areaDrawRows(data, stackSeq, xField);
+  const blank = (r: PreparedRow): boolean => !Number.isFinite(r._y);
+
+  // A blank adds nothing to the stack and leaves a gap in its own band; the bands above rest on the
+  // bands below it there. Plot's stack gives a blank row a zero-height place at the positive total, and
+  // the area mark ignores `defined`, so the band would pinch through it: blank the stacked channels
+  // instead. Only with a blank, so any other area is handed to Plot as it always was.
+  type Column = { transform: (data: unknown) => ArrayLike<number> };
+  const gapped = <T extends object>(stacked: T): T => {
+    const cut = (c: Column): Column => ({
+      ...c,
+      transform: (d) => Array.from(c.transform(d), (v, i) => (blank(sorted[i]!) ? NaN : v)),
+    });
+    const { y1, y2 } = stacked as unknown as { y1: Column; y2: Column };
+    return { ...stacked, y1: cut(y1), y2: cut(y2) };
+  };
+  const band = {
+    x: xField,
+    y: "_y",
+    z: "series",
+    fill: "series",
+    // Hairline separator between stacked bands (and a clean edge on a single fill): white,
+    // matching the chart background.
+    stroke: "#FFFFFF",
+    strokeWidth: 0.75,
+    // Truncated value axis (see assemblePaneResult's clip gate): a stack top above a hard `max`
+    // would otherwise paint over the title and legend. The veil below spans yDomain, so it is
+    // already inside the frame and needs no clip.
+    ...(ctx.clipMarks ? { clip: true as const } : {}),
+  };
 
   // Single filled band (one series) vs stacked bands (many): the same areaY call covers both —
   // with one z group it fills to the zero baseline.
   const overlay: unknown[] = [
-    Plot.areaY(sorted, {
-      x: xField,
-      y: "_y",
-      z: "series",
-      fill: "series",
-      // Hairline separator between stacked bands (and a clean edge on a single fill): white,
-      // matching the chart background.
-      stroke: "#FFFFFF",
-      strokeWidth: 0.75,
-      defined: (r: PreparedRow) => Number.isFinite(r._y),
-      // Truncated value axis (see assemblePaneResult's clip gate): a stack top above a hard `max`
-      // would otherwise paint over the title and legend. The veil below spans yDomain, so it is
-      // already inside the frame and needs no clip.
-      ...(ctx.clipMarks ? { clip: true as const } : {}),
-    }),
+    Plot.areaY(sorted, sorted.some(blank) ? gapped(Plot.stackY(band)) : band),
   ];
+
+  const xKey = (r: PreparedRow): unknown => {
+    const v = (r as unknown as Record<string, unknown>)[xField];
+    return v instanceof Date ? v.getTime() : v;
+  };
+  const drawn = sorted.filter((r) => !blank(r));
+  const oneX = drawn.every((r) => xKey(r) === xKey(drawn[0]!));
+  /** Each x, and whether every row there is flagged projected. */
+  const byX = new Map<unknown, { x: unknown; allProjected: boolean }>();
+  for (const r of data) {
+    const entry = byX.get(xKey(r));
+    const projectedHere = r._projected === true;
+    if (entry) entry.allProjected = entry.allProjected && projectedHere;
+    else byX.set(xKey(r), { x: (r as unknown as Record<string, unknown>)[xField], allProjected: projectedHere });
+  }
 
   // Projected-range fade veil (task 12): a stacked area can't split per-series like the line
   // builder does — a per-series projected sub-range would need its OWN areaY z-group, which
@@ -71,19 +102,14 @@ export function buildAreaMarks(
   // over a synthetic one-row-per-x "virtual series", so the veil's edges extend to the adjacent
   // ACTUAL x exactly like the line's dashed connector does (an edge run — no adjacent actual x on
   // that side, e.g. a trailing forecast — clamps to the run's own x extent).
+  //
+  // With values at one x only there is no stretch of band to fade, so no veil: the dots there draw
+  // hollow instead (below). (A veil at one x has no width, and Plot spans the whole frame with a rect
+  // on an axis of one value.)
   const veil: unknown[] = [];
-  if (spec.projected_field && ctx.yDomain) {
+  const overVeil: unknown[] = [];
+  if (spec.projected_field && ctx.yDomain && !oneX) {
     const [y1, y2] = ctx.yDomain;
-    const byX = new Map<string, { x: unknown; allProjected: boolean }>();
-    for (const r of data) {
-      const entry = byX.get(r.time);
-      const projectedHere = r._projected === true;
-      if (entry) {
-        entry.allProjected = entry.allProjected && projectedHere;
-      } else {
-        byX.set(r.time, { x: (r as unknown as Record<string, unknown>)[xField], allProjected: projectedHere });
-      }
-    }
     const entries = Array.from(byX.values());
     // Numeric/temporal: sort by the parsed value so the virtual sequence is true x-order even if
     // the input happens to be series-major with series covering different x subsets. Categorical
@@ -136,36 +162,47 @@ export function buildAreaMarks(
   }
 
   // Plot emits one <path> per z group in STACK order; tag each with its series so legend
-  // hover/pin/dim maps correctly even after a restack.
-  const present = stackSeq.filter((s) => sorted.some((r) => r.series === s));
+  // hover/pin/dim maps correctly even after a restack. A series with no value draws no path.
+  const present = stackSeq.filter((s) => sorted.some((r) => r.series === s && !blank(r)));
   const tagging: MarkLayers["tagging"] = [{ selector: 'g[aria-label="area"] path', seriesOrder: present, fill: true as const }];
 
   // `points` on an area whose rows all share one x (an explorer range of one year sets it,
   // spec/controls.ts): the bands have no width there, so each series' stack top draws as a dot of
-  // its colour, emitted in stack order. Any other area draws no dots, `points` or not.
-  const drawn = sorted.filter((r) => Number.isFinite(r._y));
-  const xKey = (r: PreparedRow): unknown => {
-    const v = (r as unknown as Record<string, unknown>)[xField];
-    return v instanceof Date ? v.getTime() : v;
-  };
-  if (spec.points === true && drawn.length && drawn.every((r) => xKey(r) === xKey(drawn[0]!))) {
-    overlay.push(
-      Plot.dot(
-        drawn,
-        Plot.stackY2({
+  // its colour, emitted in stack order. So does a value with a blank on each side of it (or a blank and
+  // the series' end), whose piece of band has no width either. Any other area draws no dots, `points`
+  // or not.
+  const hasBlank = new Set(sorted.filter(blank).map((r) => r.series));
+  const dotRows =
+    spec.points === true && oneX ? drawn : lonePoints(sorted, (r) => !blank(r)).filter((r) => hasBlank.has(r.series));
+  // A dot where every series is projected is hollow, as a projected timeline event is, and no dot is
+  // under the veil, whose edge would cut one in half.
+  const isHollow = (r: PreparedRow): boolean => byX.get(xKey(r))!.allProjected;
+  const dotLayer = veil.length ? overVeil : overlay;
+  const dots: DrawnDot[] = [];
+  const dotSeries: string[] = [];
+  if (dotRows.length) {
+    const stack = areaStack(sorted);
+    const top = (r: PreparedRow): number => stack.get(r)!.y2;
+    const r = ctx.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R;
+    for (const hollow of [false, true]) {
+      const group = dotRows.filter((d) => isHollow(d) === hollow);
+      if (!group.length) continue;
+      dotLayer.push(
+        Plot.dot(group, {
           x: xField,
-          y: "_y",
-          z: "series",
-          fill: "series",
-          r: ctx.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R,
-          stroke: "#ffffff",
-          strokeWidth: 1,
+          y: top,
+          // Both sizes end at the same outline.
+          ...(hollow
+            ? { fill: "#ffffff", stroke: "series", strokeWidth: HOLLOW_W, r: r + 0.5 - HOLLOW_W / 2 }
+            : { fill: "series", stroke: "#ffffff", strokeWidth: 1, r }),
           className: AREA_POINT_CLASS,
           ...(ctx.clipMarks ? { clip: true as const } : {}),
         }),
-      ),
-    );
-    tagging.push({ selector: `.${AREA_POINT_CLASS} circle`, seriesOrder: drawn.map((r) => r.series) });
+      );
+      dots.push(...group.flatMap((d) => dotsAt([{ ...d, _y: top(d) }], xField, r + 0.5)));
+      dotSeries.push(...group.map((d) => d.series));
+    }
+    tagging.push({ selector: `.${AREA_POINT_CLASS} circle`, seriesOrder: dotSeries });
   }
 
   // Categorical x: areas span a point scale (small edge inset) rather than the bar band scale,
@@ -179,6 +216,8 @@ export function buildAreaMarks(
     tagging,
     dashedNames: new Set<string>(),
     ...(veil.length ? { veil } : {}),
+    ...(overVeil.length ? { overVeil } : {}),
+    ...(dots.length ? { dots } : {}),
     ...(xScaleOpts ? { xScaleOpts } : {}),
   };
 }
