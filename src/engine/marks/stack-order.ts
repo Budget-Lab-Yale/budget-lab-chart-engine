@@ -61,47 +61,108 @@ export function areaDrawRows(rows: readonly PreparedRow[], sequence: readonly st
   return keyed.sort((a, b) => a.rank - b.rank || (ordered ? 0 : byX(a.x, b.x)) || a.i - b.i).map((k) => k.r);
 }
 
-/** Each row's base (`y1`) and top (`y2`) in an area's stack, as Plot's stackY computes them over rows in
- *  `areaDrawRows` order: at each x a negative value stacks down from the negative total, a positive one
- *  up from the positive total, and a zero sits at the positive total. A blank has no entry: it adds
- *  nothing to the stack and its band has a gap there. */
-export function areaStack(drawRows: readonly PreparedRow[]): Map<PreparedRow, { y1: number; y2: number }> {
-  const pos = new Map<string, number>();
-  const neg = new Map<string, number>();
-  const out = new Map<PreparedRow, { y1: number; y2: number }>();
-  for (const r of drawRows) {
-    const y = r._y;
-    if (!Number.isFinite(y)) continue;
-    const total = (y as number) < 0 ? neg : pos;
+/** What an area draws: its rows in drawing order, each with its base (`y1`) and top (`y2`). */
+export interface AreaLayout {
+  rows: PreparedRow[];
+  stack: Map<PreparedRow, { y1: number; y2: number }>;
+  /** Whether `rows`/`stack` differ from what Plot's own stack makes of the data: some series has no
+   *  value at an x of the stack, or a zero belongs on the negative side. */
+  tapered: boolean;
+}
+
+/** An area's stack. At each x a negative value stacks down from the negative total and a positive one up
+ *  from the positive total, as Plot's stackY does over rows in `areaDrawRows` order.
+ *
+ *  No white space may open inside a stack, in any stack order, so a series with no value at an x where the
+ *  stack has one (a blank cell, or no row) counts as nothing there: a zero-height place on top of the
+ *  bands under it, to which its band tapers and on which the bands above it rest. A row is added for a
+ *  missing one. A series with no value anywhere is left out.
+ *
+ *  An empty place, or a zero, is on the side (positive or negative) its series was last on, else the side
+ *  it goes to next. Plot would put it on the positive total always, which in a stack of negatives is 0,
+ *  across the other bands. Where the side changes over a run of empty places, the last of them has two rows,
+ *  one a side, so each piece of the band keeps to one stack. The rows a series gets do not depend on
+ *  the stack order, so a restack can slide one outline into the other (live/area-restack.ts). */
+export function areaLayout(rows: readonly PreparedRow[], sequence: readonly string[], xField: string): AreaLayout {
+  const xOf = (r: PreparedRow): unknown => (r as unknown as Record<string, unknown>)[xField];
+  const placed = (r: PreparedRow): boolean => {
+    const v = xOf(r);
+    return v != null && (typeof v === "string" || Number.isFinite(Number(v)));
+  };
+  const drawn = new Set(rows.filter((r) => Number.isFinite(r._y)).map((r) => r.series));
+  const at = new Map<string, PreparedRow>();
+  const has = new Map<string, Set<string>>([...drawn].map((s) => [s, new Set<string>()]));
+  for (const r of rows) {
+    if (!drawn.has(r.series) || !placed(r)) continue;
     const k = areaStackKey(r);
-    const y1 = total.get(k) ?? 0;
-    const y2 = y1 + (y as number);
-    total.set(k, y2);
-    out.set(r, { y1, y2 });
+    if (!at.has(k)) at.set(k, r);
+    has.get(r.series)!.add(k);
   }
-  return out;
+  const missing: PreparedRow[] = [];
+  for (const [series, keys] of has) {
+    if (keys.size === at.size) continue;
+    for (const [k, r] of at) {
+      if (!keys.has(k)) missing.push({ series, time: r.time, _y: null, [xField]: xOf(r) } as unknown as PreparedRow);
+    }
+  }
+  const sorted = areaDrawRows(missing.length ? [...rows, ...missing] : rows, sequence, xField).filter((r) => drawn.has(r.series));
+
+  const bySeries = new Map<string, PreparedRow[]>();
+  for (const r of sorted) {
+    const g = bySeries.get(r.series);
+    if (g) g.push(r);
+    else bySeries.set(r.series, [r]);
+  }
+  let tapered = sorted.some((r) => !Number.isFinite(r._y));
+  const out: PreparedRow[] = [];
+  const stack: AreaLayout["stack"] = new Map();
+  const totals = { [1]: new Map<string, number>(), [-1]: new Map<string, number>() };
+  const put = (r: PreparedRow, side: 1 | -1): void => {
+    const k = areaStackKey(r);
+    const y1 = totals[side].get(k) ?? 0;
+    const y2 = Number.isFinite(r._y) ? y1 + (r._y as number) : y1;
+    totals[side].set(k, y2);
+    out.push(r);
+    stack.set(r, { y1, y2 });
+  };
+  for (const g of bySeries.values()) {
+    const sides = g.map((r) => (Number.isFinite(r._y) ? (Math.sign(r._y as number) as 1 | -1 | 0) : 0));
+    // The side of the next value from each row on.
+    const next: Array<1 | -1 | 0> = [];
+    for (let i = g.length - 1; i >= 0; i--) next[i] = sides[i] || (next[i + 1] ?? 0);
+    let last: 1 | -1 | 0 = 0;
+    g.forEach((r, i) => {
+      const own = sides[i]!;
+      const side = own || last || next[i] || 1;
+      put(r, side);
+      if (own) {
+        last = own;
+        return;
+      }
+      if (side < 0) tapered = true;
+      if (sides[i + 1] && sides[i + 1] !== side) {
+        put({ ...r }, sides[i + 1] as 1 | -1);
+        tapered = true;
+      }
+    });
+  }
+  return { rows: out, stack, tapered };
 }
 
 /** One unbroken piece of an area's band: its base and top at each x (epoch ms on a date axis). */
 export type BandRun = Array<{ x: number | string; y1: number; y2: number }>;
 
-/** The pieces of band an area draws, from its rows in `areaDrawRows` order and their `areaStack`: each
- *  series' rows joined along x, broken at a blank or at an x with no position. A piece at one x has no
- *  width and is left out. */
-export function areaBandRuns(
-  drawRows: readonly PreparedRow[],
-  stack: ReadonlyMap<PreparedRow, { y1: number; y2: number }>,
-  xField: string,
-): BandRun[] {
+/** The pieces of band an area draws: each series' rows joined along x, broken at an x with no position. A
+ *  piece at one x has no width and is left out. */
+export function areaBandRuns({ rows, stack }: AreaLayout, xField: string): BandRun[] {
   const bySeries = new Map<string, BandRun[]>();
-  for (const r of drawRows) {
+  for (const r of rows) {
     let runs = bySeries.get(r.series);
     if (!runs) bySeries.set(r.series, (runs = [[]]));
     const v = (r as unknown as Record<string, unknown>)[xField];
     const x = v instanceof Date ? v.getTime() : (v as number | string | null | undefined);
-    const at = stack.get(r);
-    if (!at || x == null || (typeof x === "number" && !Number.isFinite(x))) runs.push([]);
-    else runs.at(-1)!.push({ x, ...at });
+    if (x == null || (typeof x === "number" && !Number.isFinite(x))) runs.push([]);
+    else runs.at(-1)!.push({ x, ...stack.get(r)! });
   }
   return [...bySeries.values()].flat().filter((run) => run.some((q) => q.x !== run[0]!.x));
 }
@@ -111,7 +172,7 @@ export function onBandRun(runs: readonly BandRun[], x: number | string, v: numbe
   const within = (a: number, b: number): boolean => v >= Math.min(a, b) - tol && v <= Math.max(a, b) + tol;
   return runs.some((run) =>
     run.some((p, i) => {
-      if (p.x === x) return within(p.y1, p.y2);
+      if (p.x === x && within(p.y1, p.y2)) return true;
       const q = run[i + 1];
       if (!q || typeof x !== "number" || typeof p.x !== "number" || typeof q.x !== "number" || !(p.x < x && x < q.x)) return false;
       const t = (x - p.x) / (q.x - p.x);

@@ -68,7 +68,7 @@ import { netDotsDrawn } from "./marks/stacked";
 import { emptyPickerMessage } from "../spec/controls";
 import { renderEmptyPane } from "./empty-pane";
 import { valueAxisFormat } from "./number-words";
-import { stackRank, drawnStackOrder, onBandRun } from "./marks/stack-order";
+import { areaLayout, type AreaLayout, stackRank, stackSequence, drawnStackOrder, onBandRun } from "./marks/stack-order";
 import { areaVisibleExtent, lineBoundaryYs } from "./pinned-x-extent";
 
 export interface RenderOptions {
@@ -981,6 +981,12 @@ function assemblePaneResult(
     seriesNames,
     drawnStackOrder(spec, opts.stackOrder)?.filter((s) => seriesSet.has(s)),
   );
+  // An area's drawn stack, where it is not the plain sum per sign that Plot makes.
+  const areaPlaces = ((): AreaLayout | undefined => {
+    if (chartType !== "area" || !ann.points.some((p) => p.series && p.y == null)) return undefined;
+    const layout = areaLayout(dataInScope, stackSequence(seriesNames, opts.stackOrder), adapter.xField);
+    return layout.tapered ? layout : undefined;
+  })();
   const resolvedPoints: RowCallout[] = [];
   // The single row each entry of `resolvedPoints` came from, by index — undefined for an explicit
   // x+y callout and for the stacked cumulative snap (a sum has no row). Read by the row-token
@@ -1028,7 +1034,7 @@ function assemblePaneResult(
       // unknown series: the callout stays as written (no y ⇒ assemblePlot draws nothing)
     } else if (stackedChart) {
       // Plot stacks a zero or missing value at the positive stack's top, so only a negative value
-      // takes the negative side.
+      // takes the negative side. An area whose bands taper has its own places for them.
       const own = atX.find((r) => r.series === p.series && Number.isFinite(r._y as number));
       const negativeSide = own != null && (own._y as number) < 0;
       let sum = 0;
@@ -1041,6 +1047,8 @@ function assemblePaneResult(
         }
       }
       if (found) y = sum;
+      const place = areaPlaces?.rows.filter((r) => r.series === p.series && (r.time === p.x || String(r._xn ?? "") === p.x)).at(-1);
+      if (place) y = areaPlaces!.stack.get(place)!.y2;
     } else {
       const row = atX.find((r) => r.series === p.series);
       if (row && Number.isFinite(row._y as number)) {
