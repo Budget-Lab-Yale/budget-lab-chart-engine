@@ -8,7 +8,9 @@
 
 export interface PxPoint { x: number; y: number }
 export interface PxRect { x0: number; x1: number; y0: number; y1: number }
-export interface PxDot extends PxPoint { r: number }
+/** A dot: a circle of radius `r`, or, with `reach`, a symbol that takes up the box reaching that far
+ *  from its centre on each side (a triangle's or star's tips pass the nominal radius). */
+export interface PxDot extends PxPoint { r: number; reach?: { up: number; down: number; left: number; right: number } }
 
 export interface OverlayLabel {
   /** The label's ink at its default place. */
@@ -44,6 +46,10 @@ const overlap = (a: PxRect, b: PxRect, pad: number): boolean =>
   a.x0 < b.x1 + pad && b.x0 < a.x1 + pad && a.y0 < b.y1 + pad && b.y0 < a.y1 + pad;
 
 const coversDot = (b: PxRect, d: PxDot, pad: number): boolean => {
+  if (d.reach) {
+    const { up, down, left, right } = d.reach;
+    return overlap(b, { x0: d.x - left, x1: d.x + right, y0: d.y - up, y1: d.y + down }, pad);
+  }
   const dx = d.x - Math.max(b.x0, Math.min(d.x, b.x1));
   const dy = d.y - Math.max(b.y0, Math.min(d.y, b.y1));
   const reach = d.r + pad;

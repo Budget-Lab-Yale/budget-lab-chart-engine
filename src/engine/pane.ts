@@ -64,7 +64,7 @@ import { horizontalRows } from "./horizontal-rows";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
 import { buildOverlayMarks, buildOverlayLabelMarks } from "./marks/overlay";
-import { lonePoints } from "./marks/line";
+import { lonePoints, lonePointRadius } from "./marks/line";
 import { endLabelsMarginRight } from "./marks/line";
 import { netDotsDrawn, NET_DOT_R, NET_DOT_PANE_R, NET_DOT_STROKE_W } from "./marks/stacked";
 import { emptyPickerMessage } from "../spec/controls";
@@ -1781,6 +1781,20 @@ function assemblePaneResult(
     ...(opts.hooks ? { hooks: opts.hooks } : {}),
   });
 
+  // How far the marker drawn at a row reaches on each side (its symbol, at the radius this chart or
+  // pane draws it), so labels clear a triangle's or star's tips and not only a circle.
+  const markerReachFor = (row: PreparedRow | undefined, series: string | undefined): MarkerReach | undefined => {
+    if (chartType === "scatter" || chartType === "dotplot") {
+      const key = row == null || !hasShape ? undefined : shapeIsSeries ? row.series : (row._shape ?? "");
+      return pointMarkerReach(layers.symbolScaleOpts, key, opts.pane ? MARK_POINT_PANE_R : MARK_POINT_R);
+    }
+    if (chartType === "line" && spec.points) {
+      return pointMarkerReach(layers.symbolScaleOpts, row?.series ?? series, opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R);
+    }
+    if (chartType === "dumbbell") return symbolReach("circle", dumbbellDotRadius(spec));
+    return undefined;
+  };
+
   // Overlay lines — fits, equations, stated slopes, precomputed columns. Built HERE rather than in a
   // mark builder because they apply to every numeric/temporal-x chart type, and this is the one site
   // every chart type passes through. Pushing them into `layers` is also what gets them into the PNG:
@@ -1819,18 +1833,30 @@ function assemblePaneResult(
     // The chart's own dots, which the overlay labels keep off: a scatter's markers, a line chart's
     // `points`, or else the dots at its lone points (marks/line.ts).
     const definedY = (r: PreparedRow): boolean => Number.isFinite(r._y);
-    const [dotRows, dotR]: [PreparedRow[], number] =
+    const dotRows =
       chartType === "scatter"
-        ? [layers.pointOrder ?? [], opts.pane ? MARK_POINT_PANE_R : MARK_POINT_R]
+        ? (layers.pointOrder ?? [])
         : chartType !== "line"
-          ? [[], 0]
+          ? []
           : spec.points
-            ? [dataInScope.filter(definedY), opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R]
-            : [lonePoints(dataInScope, definedY), 1.5 * TBL.strokeWidth.solid];
+            ? dataInScope.filter(definedY)
+            : lonePoints(dataInScope, definedY);
+    // Each at the size and symbol it is drawn with, worked out once per series and shape.
+    const sizes = new Map<string, { r: number; reach?: MarkerReach }>();
+    const sizeOf = (r: PreparedRow): { r: number; reach?: MarkerReach } => {
+      const key = JSON.stringify([r.series, r._shape ?? ""]);
+      let size = sizes.get(key);
+      if (!size) {
+        const reach = markerReachFor(r, r.series);
+        size = !reach ? { r: lonePointRadius(spec, r.series) } : reach.round ? { r: reach.up } : { r: reach.up, reach };
+        sizes.set(key, size);
+      }
+      return size;
+    };
     const dots = dotRows.map((r) => ({
       x: adapter.xField === "_xd" ? +(r._xd as Date) : (r._xn as number),
       y: r._y as number,
-      r: dotR,
+      ...sizeOf(r),
     }));
     const om = buildOverlayMarks(resolvedOverlays, spec.overlays ?? [], overlayFrame);
     layers.underlay.push(...om.underlay);
@@ -1844,20 +1870,8 @@ function assemblePaneResult(
     layers.tagging.push(...om.tagging);
   }
 
-  // `position` callouts: how far the marker drawn at each one's point reaches on each side (its
-  // symbol, at the radius this chart or pane draws it), so the label clears a triangle's or star's
-  // tips and not only a circle. Unset where nothing marks the point; only `position` reads it.
-  const markerReachFor = (row: PreparedRow | undefined, series: string | undefined): MarkerReach | undefined => {
-    if (chartType === "scatter" || chartType === "dotplot") {
-      const key = row == null || !hasShape ? undefined : shapeIsSeries ? row.series : (row._shape ?? "");
-      return pointMarkerReach(layers.symbolScaleOpts, key, opts.pane ? MARK_POINT_PANE_R : MARK_POINT_R);
-    }
-    if (chartType === "line" && spec.points) {
-      return pointMarkerReach(layers.symbolScaleOpts, row?.series ?? series, opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R);
-    }
-    if (chartType === "dumbbell") return symbolReach("circle", dumbbellDotRadius(spec));
-    return undefined;
-  };
+  // `position` callouts take the reach of the marker drawn at their point. Unset where nothing marks
+  // the point; only `position` reads it.
   pointsForPlot.forEach((p, i) => {
     if (p.position == null) return;
     const markerReach = markerReachFor(pointRows[i], p.series);

@@ -20,7 +20,7 @@ import { annotationKey } from "../annotation-legend";
 import { LABEL_HALO } from "../assemble-plot";
 import { TBL, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
-import { placeOverlayLabels, type OverlayLabel, type OverlayLine, type PxPoint, type PxRect } from "../overlay-label-placement";
+import { placeOverlayLabels, type OverlayLabel, type OverlayLine, type PxDot, type PxPoint, type PxRect } from "../overlay-label-placement";
 import type { MarkLayers } from "./index";
 import type { ResolvedOverlay } from "../overlays";
 import type { Overlay } from "../../spec/types";
@@ -48,8 +48,8 @@ export interface OverlayMarkContext {
   /** Small-multiples pane: a lone point's dot takes the pane marker size. */
   pane?: boolean;
   /** The dots the chart draws for its own data, in data units (x numeric, epoch ms on a date axis):
-   *  labels keep off them. */
-  dots?: Array<{ x: number; y: number; r: number }>;
+   *  labels keep off them. `reach` for a symbol that is not a circle. */
+  dots?: PxDot[];
 }
 
 type DataPoint = { x: number; y: number };
@@ -397,7 +397,7 @@ export function buildOverlayLabelMarks(
   const place = (scales: Scales): Array<{ dx: number; dy: number }> => {
     if (!ctx.xDomain || !ctx.yDomain) return placed.map(() => ({ dx: 0, dy: 0 }));
     const px = (p: DataPoint): PxPoint => ({ x: scales.x(toAxisX(p.x, ctx.xField)), y: scales.y(p.y) });
-    const pxDot = (d: DataPoint & { r: number }) => ({ ...px(d), r: d.r });
+    const pxDot = (d: PxDot): PxDot => ({ ...d, ...px(d) });
     const [a, b] = [px({ x: ctx.xDomain[0], y: ctx.yDomain[0] }), px({ x: ctx.xDomain[1], y: ctx.yDomain[1] })];
     const frame = { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) };
     const labels: OverlayLabel[] = placed.map((l) => {

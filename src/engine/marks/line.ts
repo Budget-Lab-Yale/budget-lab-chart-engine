@@ -52,6 +52,13 @@ export function lonePoints(rows: PreparedRow[], defined: (r: PreparedRow) => boo
   return lone;
 }
 
+/** The radius of the dot at a lone point of `series`: 1.5x the width its line is drawn at, as
+ *  buildLineMarks draws it (a bold series' line, dashed or not, is wider). */
+export function lonePointRadius(spec: ChartSpec, series: string): number {
+  const style = ownValue(spec.series_styles, series);
+  return 1.5 * (style?.bold ? TBL.strokeWidth.bold : style?.dashed ? TBL.strokeWidth.dashed : TBL.strokeWidth.solid);
+}
+
 /** Stamped on every `end_labels` name (one text mark per name). */
 export const END_LABEL_CLASS = "tbl-end-label";
 /** Least centre-to-centre distance (px) between two end labels. The names draw at the annotation
