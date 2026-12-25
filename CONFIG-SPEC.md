@@ -1335,10 +1335,9 @@ A main-rule label that would be pushed on the right moves to the left of the rul
 right-aligned, when the left pushes it less (not at all, where the left is clear at its date) — but
 only if no word of it would have to split in the left column, no outer-sub-track bar runs at its
 date or beside where it would land (next to one it would read as that bar's label), and no
-outer-sub-track span's label has to move for it. A label still pushed 4.5px (a marker's radius) or more below its
-item, on either side, is joined to it by an elbow leader, which leaves from beside its item on the
-rule or, for a span on an outer sub-track, from that span's own bar; one pushed less still reads as
-beside its item and has none. Moving labels left never costs leaders: a
+outer-sub-track span's label has to move for it. A label still pushed below its item, on either
+side, is joined to it by an elbow leader, which leaves from beside its item on the rule or, for a
+span on an outer sub-track, from that span's own bar. Moving labels left never costs leaders: a
 timeline never has more of them than it would with every main-rule label kept on the right.
 The left label column exists only when some label sits in it. Each column wraps its labels at the
 width they need — the left one at most 40% of the chart's width, the right one at most what
