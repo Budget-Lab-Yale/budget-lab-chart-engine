@@ -93,6 +93,16 @@ Timelines, markers and state maps:
 - **A state abbreviation on the outline map that lies mostly off its state (Hawaii) is never white:**
   where its ink would be white it takes the heading colour.
 - **A state map with no values shows only "No data"** in its legend, not a class labelled 0.
+- **State map callouts tuck into the empty space beside and inside the map.** Placement is by cost:
+  the fewest other states a leader crosses, then the shortest leader, with a text above or below
+  the map only when that is cleaner. A callout no longer sits above the whole grid when the empty
+  cells next to its state would hold it. The preference for the left margin for west-coast states
+  is gone. A map with no callouts is unchanged.
+- **A state map callout's leader reaches the state.** For a state named offshore it ends at the
+  offshore label only from that label's right, within 45 degrees of level, and crossing no other
+  offshore label or leader; otherwise it runs to the state itself.
+- **Hawaii on the outline map:** its abbreviation moves up to 4 px to stay 1 px clear of every
+  island on outlines under about 717 px wide, and a callout on Hawaii ends on the Big Island.
 
 ### Upgrading
 - **Callouts** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found by
@@ -114,10 +124,12 @@ Timelines, markers and state maps:
 - **Area, timeline, marker and state-map fixes** move no published figure: no published spec is an
   area chart or a state map, and the two published timelines and two published horizontal charts
   with value-axis markers render identically, live at 728 px and 375 px and in the PNG.
-- **Two goldens were re-recorded**, each moving only because of a fix named above:
+- **Four goldens were re-recorded**, each moving only because of a fix named above:
   `dumbbell-horizontal`, a three-series chart (its gap labels moved to the headed column, with a
-  narrower plot and 13 px more top margin) and `histogram-temporal-month` (gains the edge labels
-  Feb, Mar and May).
+  narrower plot and 13 px more top margin); `histogram-temporal-month` (gains the edge labels Feb,
+  Mar and May); and `statemap-outline` with its PNG export (three callouts placed by the new rule:
+  the map is larger, South Carolina's leader shortens from 116 px to 32 px, DC's from 47 px to
+  16 px, and Alabama's is slanted).
 
 ## [1.23.0] - 2026-12-15
 
