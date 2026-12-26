@@ -399,6 +399,39 @@ describe("runRender with shared assets", () => {
 });
 
 // ---------------------------------------------------------------------------
+// validate: state map callout offsets
+// ---------------------------------------------------------------------------
+
+describe("runValidate: a state map callout's dx and dy", () => {
+  const run = async (offset: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "cli-test-statemap-"));
+    const specPath = join(dir, "chart.yaml");
+    const csvPath = join(dir, "data.csv");
+    tempFiles.push(specPath, csvPath);
+    writeFileSync(csvPath, ["state,year,value", "IL,2023,5", "IN,2023,3", "IL,2024,9", "IN,2024,4", ""].join("\n"), "utf8");
+    writeFileSync(specPath, [
+      "chartType: statemap", 'title: "In {year}"', "data: data.csv",
+      "title_selectors:", "  year: { column: year, default: '2024', options: [{ id: '2023' }, { id: '2024' }] }",
+      `map: { labels: [{ pick: highest, text: "{state}, {value}"${offset} }] }`,
+    ].join("\n") + "\n", "utf8");
+    return runValidate(specPath);
+  };
+
+  it("warns of a text moved onto the map, for the default view, and exits 0", async () => {
+    const result = await run(", dx: 60, dy: -40");
+    expect(result.exitCode).toBe(0);
+    expect(result.message).toMatch(/warning: map\.labels\[0\] \("Illinois, 9[^"]*"\): at 920px wide, the text lies over the map, so it is drawn on a white plate/);
+    expect((await run("")).message).not.toMatch(/warning/);
+  });
+
+  it("refuses more than 2000px", async () => {
+    const result = await run(", dx: 2001");
+    expect(result.exitCode).toBe(1);
+    expect(result.message).toContain("map.labels[0].dx is 2001; it must be from -2000 to 2000 (px)");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // validate: treemap warnings
 // ---------------------------------------------------------------------------
 

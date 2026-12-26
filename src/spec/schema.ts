@@ -406,6 +406,8 @@ const MAP = {
             properties: {
               pick: { type: "string", enum: ["highest", "lowest"] },
               text: { type: "string" },
+              dx: { type: "number" },
+              dy: { type: "number" },
             },
           },
           {
@@ -415,6 +417,8 @@ const MAP = {
             properties: {
               state: { type: "string", minLength: 1 },
               text: { type: "string" },
+              dx: { type: "number" },
+              dy: { type: "number" },
             },
           },
         ],

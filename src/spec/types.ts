@@ -94,8 +94,12 @@ export interface ColorScaleSpec {
   breaks?: "quantile" | "equal" | number[];
 }
 
-/** One `map.labels` entry: the state with the highest or lowest value, or a named state. */
-export type MapLabel = { pick: "highest" | "lowest"; text?: string } | { state: string; text: string };
+/** One `map.labels` entry: the state with the highest or lowest value, or a named state. `dx` and
+ *  `dy` (px, signed: + = right, + = UP, as on `annotations.points`) move its text from where the map
+ *  puts it. */
+export type MapLabel =
+  | { pick: "highest" | "lowest"; text?: string; dx?: number; dy?: number }
+  | { state: string; text: string; dx?: number; dy?: number };
 
 /** `chartType: statemap` options. */
 export interface MapConfig {

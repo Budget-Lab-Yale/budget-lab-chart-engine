@@ -1602,7 +1602,7 @@ The `map:` block is a validation error on every other chart type.
 |---|---|---|
 | `map.columns` | object | `{ state?, value?, note? }`: the data columns holding each row's state (default `state`), its value (default `value`) and, optionally, a note the hover card shows. Each column named must exist in the data (a validation error names it otherwise). |
 | `map.layout` | enum | `tiles` (default) \| `outline`: the tile grid (see **Tiles**) or the states' outlines (see **Outline**). |
-| `map.labels` | array | Up to 3 callouts on the map, each `{ pick, text? }` (`pick` is `highest` or `lowest`) or `{ state, text }`, on either layout (see **Labels**). A `state` must name one of the 50 states or DC, by its name, abbreviation or FIPS code (a validation error otherwise). |
+| `map.labels` | array | Up to 3 callouts on the map, each `{ pick, text?, dx?, dy? }` (`pick` is `highest` or `lowest`) or `{ state, text, dx?, dy? }`, on either layout (see **Labels**). A `state` must name one of the 50 states or DC, by its name, abbreviation or FIPS code (a validation error otherwise). `dx` and `dy` move the text by that many px, `dx` positive to the right and `dy` positive **up**, as on `annotations.points`: numbers from -2000 to 2000 (a validation error otherwise; see **Moving a label**). |
 | `map.color_scale` | object | `{ type?, hue?, hues?, midpoint?, classes?, breaks? }`: the scale the tiles are filled by, as described under [Colour scale](#colour-scale-color_scale). It wins over a top-level `color_scale`; with neither, the scale's defaults apply (five `quantile` classes of blue). |
 
 A statemap reads only these other fields: `title` (with `title_selectors`), `subtitle`, `note`,
@@ -1683,6 +1683,32 @@ margins the rules above for clearances, crossings and leaders do not hold: leade
 further, one to an Atlantic label can end just right of the column of labels, level with its own, and
 Hawaii's on an outline ends by its abbreviation's place, in the water, not on the Big Island. Shorter texts avoid all three. A callout is never a pointer target: where its leader or dot crosses
 a state, pointing there points at the state. The same on screen and in the PNG export.
+
+**Moving a label.** `dx` and `dy` move a `map.labels` text from the place described above, which does
+not depend on them: 1px more moves the text 1px. The text keeps its line breaks, and may go
+anywhere, over the map included. The offset is in px of the chart at every width, not scaled with the
+map, and the place it counts from can change with the width, and with the state a `pick` labels, so
+look at a moved label at each size and in each view it is shown in.
+
+- The leader still runs to the state: to the same point while the text stays on that side of it and
+  the leader is no more than 45 degrees off, and otherwise by the shortest way from whichever side the
+  text is now on. A text that covers its own state has no leader and no dot.
+- The chart grows taller to hold a text moved past the map's top or bottom. For one moved past the
+  chart's left or right edge the map narrows, or moves, by what the text needs, never below its
+  readable size; where that is not enough, the map keeps its size and the text is held at the edge.
+- The callouts without an offset keep their places. One that a moved text or its leader is now in the
+  way of is placed again, clear of it where it can be, and so is every one when the map narrows or
+  moves. Two callouts that both have offsets can overlap.
+- A text on, or within 1px of, anything the map draws gets a white plate, 3px larger than the text on
+  every side and cut at the chart's edge, drawn over the map and under every callout. It can hide a
+  state's abbreviation. Pointing at the plate points at the state beneath, and the legend's hover does
+  not dim it.
+
+The same on screen and in the PNG export, which lays the map out at its own width.
+`tbl-chart validate` passes but warns when a map with an offset, laid out as in the default PNG export
+(920px wide, the title selectors at their defaults), has a text held at the edge, a text on a white
+plate (naming the states whose abbreviation the plate meets), or a moved text overlapping another.
+Nothing warns on screen.
 
 **Breaks and legend.** The scale's breaks come from the values drawn. With a filtering title
 selector (a `year` selector with `column: year`), those are the rows its active option keeps, so
