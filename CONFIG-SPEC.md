@@ -324,8 +324,8 @@ a filtering title selector as well, it fits the rows of the active selection, no
 | field | type | notes |
 |---|---|---|
 | `xAxisPolicy.anchorAtZero` | boolean | Numeric x-axis only: extend the visible domain to include 0. **Default `false`** (the axis fits its data range — anchoring at zero squishes a year axis to the right). With `xAxisPolicy.min` or `max` set, the pinned end stays where it is and only an end left open extends to 0: `min: 5` over data from 3 to 72 gives 5 to 72, `max: 60` alone gives 0 to 60. |
-| `xAxisPolicy.min` | number | Hard left end for a numeric x-axis, on `line`, `area` and `scatter` charts; a validation error on any other x-axis type and on a `histogram`. Between -1e300 and 1e300 (validation rejects anything beyond). **Exact, not nice'd** (unlike `yAxisPolicy.min`): `min: 0, max: 60` draws exactly 0 to 60. Set alone, it pins only the left end, and the right end still fits the data. Data left of it is clipped at the frame, on screen and in the PNG, and the y-axis fits only what the bound leaves visible: data left of it does not stretch the y-axis, and where a `line`, a confidence band, an `area`'s stack or a `column` overlay runs across the bound, its value at the bound, where it meets the frame, is fitted instead, so no visible part of it is cut off. A pinned `yAxisPolicy.min` or `max` still wins, an `annotations.yAxis` line still widens the y-axis as it does without a bound, and on a small-multiples figure that shares its y-axis every pane is fitted this way, and a pane with nothing left visible does not widen the shared y-axis (nor, under a filtering title selector, does a selection with nothing left visible). The bound is hard, and nothing is drawn or hovered past it: an `annotations.xAxis` marker left of it does not widen the axis and is neither drawn nor keyed in the legend; an `annotations.points` callout left of it is not drawn; an `annotations.bands` band is cut at it, and one wholly left of it is neither drawn nor keyed; an [x-axis rug](#x-axis-rug) interval is cut at it, and one wholly left of it is not drawn; an `area`'s `projected_field` fade stops at it; and the hover crosshair of a `line` or `area` chart, small-multiples echo included, does not snap to an x left of it. The x-axis is never reversed: `min` greater than or equal to `max` is a validation error. A lone `min` right of all of the data still gives an ascending axis, with the left end at `min` and the right end past it; `tbl-chart validate` does not warn about it (its lone-bound warning covers `yAxisPolicy` only). On a small-multiples figure every pane draws the one x range, which keeps the bound; under `small_multiples.x_range: per-pane` every pane still keeps the bound, and an end with no bound fits that pane's own data. |
-| `xAxisPolicy.max` | number | Hard right end for a numeric x-axis: the counterpart of `xAxisPolicy.min`, with the same rules. Set alone, the left end still fits the data, so `max: 60` over data from 3 to 72 gives 3 to 60, and the point at 72 is clipped and does not stretch the y-axis. A lone `max` left of all of the data gives an ascending axis with the right end at `max` and the left end below it. |
+| `xAxisPolicy.min` | number \| string | On a `timeline`, the date the axis starts at, a year or a `YYYY-MM-DD` date: see [Timeline options](#timeline-options), **Pinned axis**; the rest of this row is about a numeric x-axis, where text is a validation error. Hard left end for a numeric x-axis, on `line`, `area` and `scatter` charts; a validation error on any other x-axis type (a timeline's aside) and on a `histogram`. Between -1e300 and 1e300 (validation rejects anything beyond). **Exact, not nice'd** (unlike `yAxisPolicy.min`): `min: 0, max: 60` draws exactly 0 to 60. Set alone, it pins only the left end, and the right end still fits the data. Data left of it is clipped at the frame, on screen and in the PNG, and the y-axis fits only what the bound leaves visible: data left of it does not stretch the y-axis, and where a `line`, a confidence band, an `area`'s stack or a `column` overlay runs across the bound, its value at the bound, where it meets the frame, is fitted instead, so no visible part of it is cut off. A pinned `yAxisPolicy.min` or `max` still wins, an `annotations.yAxis` line still widens the y-axis as it does without a bound, and on a small-multiples figure that shares its y-axis every pane is fitted this way, and a pane with nothing left visible does not widen the shared y-axis (nor, under a filtering title selector, does a selection with nothing left visible). The bound is hard, and nothing is drawn or hovered past it: an `annotations.xAxis` marker left of it does not widen the axis and is neither drawn nor keyed in the legend; an `annotations.points` callout left of it is not drawn; an `annotations.bands` band is cut at it, and one wholly left of it is neither drawn nor keyed; an [x-axis rug](#x-axis-rug) interval is cut at it, and one wholly left of it is not drawn; an `area`'s `projected_field` fade stops at it; and the hover crosshair of a `line` or `area` chart, small-multiples echo included, does not snap to an x left of it. The x-axis is never reversed: `min` greater than or equal to `max` is a validation error. A lone `min` right of all of the data still gives an ascending axis, with the left end at `min` and the right end past it; `tbl-chart validate` does not warn about it (its lone-bound warning covers `yAxisPolicy` only). On a small-multiples figure every pane draws the one x range, which keeps the bound; under `small_multiples.x_range: per-pane` every pane still keeps the bound, and an end with no bound fits that pane's own data. |
+| `xAxisPolicy.max` | number \| string | Hard right end for a numeric x-axis: the counterpart of `xAxisPolicy.min`, with the same rules (on a `timeline`, the date the axis ends at). Set alone, the left end still fits the data, so `max: 60` over data from 3 to 72 gives 3 to 60, and the point at 72 is clipped and does not stretch the y-axis. A lone `max` left of all of the data gives an ascending axis with the right end at `max` and the left end below it. |
 | `xAxisPolicy.tickCount` | integer | Numeric x-axis on `line`, `area` and `scatter` charts (a validation error elsewhere, as `min`): approximate target number of x-ticks, at least 1. Default: chosen from the chart's width. A validation error together with `x_ticks`, which places the ticks itself. |
 | `x_ticks` | `data` \| array | `temporal`, `quarterly` or `numeric` x-axis: where the ticks go, in place of the ones the axis picks. **`data`** puts one on each x value in the data — on a figure, every pane's values, so all panes draw the same ticks, including where a pane has no data of its own — except under `small_multiples.x_range: per-pane`, where each pane, in either `mode`, takes only its own values. **A list** puts them on the values given, in the axis' own grammar: `"2001"` or `"2001-01-01"` (a bare number is a year) on `temporal`, `"2001Q1"` on `quarterly`, a number on `numeric`; a value outside the drawn range is dropped. Either way, while the labels would overlap at the drawn width the axis keeps every 2nd, 3rd, … value counting from the first, so the ticks that remain still sit on data or listed values (one, at worst). Labels follow the axis' own rule, applied to the ticks that remain: when every one falls in January (on any day of it) they read as bare years; otherwise each reads as its month, with the year beneath any January one — labels carry no day, so a tick inside a month reads as that month alone, and ticks finer than a month repeat its name (in January, its year). A validation error on a `categorical` axis, a `histogram` and a `timeline`. |
 | `x_order` | array | Categorical x-axis only: render order for the x-axis categories. Listed categories come first in this order; any unlisted ones follow in data-encounter order. **Order-only** — unlike `series_order`, it does *not* filter. Ignored off a categorical x-axis. |
@@ -1320,11 +1320,30 @@ the lane order, `series_colors` and `series_labels` work as on other charts, and
 draws a flagged point hollow and a flagged span dashed. `legend: false` hides the legend, and
 `series_legend: false` drops its category rows.
 
+**Pinned axis.** `xAxisPolicy.min` and `xAxisPolicy.max` set the dates the axis starts and ends at,
+each a year (`1995`) or a date (`1995-06-30`), exact and not rounded out; without them it runs from
+the first date in the data to the last. Set alone, one leaves the other end at the data's own date.
+An event wholly past a bound is not drawn, and `tbl-chart validate` warns of each one; an event on a
+bound is drawn. A span across a bound is cut there and keeps its full dates in its label. An
+`ongoing` event runs to the axis's end. Where a lone bound leaves no date on its open side (`min` at
+or after the data's last date, `max` at or before its first), the axis runs one step past the bound,
+365 days where all the dates and the bound are one date. A pinned axis with no event on it is a
+validation error, as are `min` equal to or after `max`, either bound with `timeline.spacing: even`
+(which has no date scale), and `xAxisPolicy`'s other fields: `tickCount`, `anchorAtZero`, `markers`
+and `bands`.
+
 **Label placement (horizontal).** Labels alternate above and below the rule in date order, starting
 above; events on the same date keep their CSV order. Each label takes the nearest free row on its
 side, then on the other side. Within `max_rows`, a row whose stem does not pass through another label
 is preferred, even on the other side — a preference that never changes whether the timeline fits in
-`max_rows`. A label near the frame edge shifts inward while its stem stays on its date. Overlapping
+`max_rows`. A label near the frame edge shifts inward while its stem stays on its date. The label of a
+point event at the first or last date is centred on it, and the track's end moves in to leave it room.
+Label widths are estimates; where one would be cut at the frame at its real width (arrows, say, or a
+font the page draws in Figtree's place), its real width is used instead, so no label or lane name is
+cut. For an end label the track then moves in further, but not to less than a third of the chart's
+width (beside the lane names, with lanes) for that extra room: past that only the end that needs less
+moves in, or neither, and a label without room shifts inward. A label wider than the chart wraps in
+it. This never turns a timeline vertical. Overlapping
 spans stack into separate sub-tracks, and a span on an outer sub-track is labelled above the rule,
 its stem rising from its own bar. Point markers carry a ring of the background colour, so a dot stays
 visible on a bar of the same colour, and stems run beneath the labels. Labels are never dropped: a
@@ -1349,7 +1368,8 @@ The left label column exists only when some label sits in it. Each column wraps 
 width they need — the left one at most 40% of the chart's width, the right one at most what
 remains — and neither wraps wider than 360px. When sub-tracks crowd, the band narrows first and then
 the left column, down to its widest date word: dates wrap between words or after a range's en dash
-rather than push text off the chart, and a date word wider than its whole column is split. Each
+rather than push text off the chart, and a date word wider than its whole column is split. A label that
+would be cut at the frame at its real width wraps in its column by that width. Each
 column is then only as wide as its widest label, and the timeline — tick column, labels, band and
 rule — is centred in the chart's width, so extra width becomes equal margins on both sides. With no
 left column, the right column wraps as if the rule sat at least 15% of the chart's width in from the
@@ -1364,7 +1384,8 @@ stays horizontal. A card narrower than 280px gets a 280px chart.
 the image's height to the timeline's content. A horizontal timeline renders at the export's chart
 width (744px with a right-hand legend, the full 920px otherwise). A vertical one downloads as a
 portrait image: its labels wrap as they would in a 560px chart, and the image is then trimmed to the
-timeline, 360–640px wide (a 280–560px chart plus margins), with the timeline centred in it. The
+timeline, 360–640px wide (a 280–560px chart plus margins), with the timeline centred in it; a label
+that would be cut there widens the image, up to 640px, before it wraps. The
 logo takes a row of its own at the top right, and the title starts below it. The title, subtitle,
 note and source wrap at their spaces to the frame's width less its margins, so a single word wider
 than that (a long URL, say) is not broken and runs past it. An `x_axis_title` is centred and wraps to
@@ -1373,18 +1394,19 @@ the same width, a word wider than it split. The legend always sits above the cha
 `legendKey` hook changes, which is drawn as returned, unwrapped.
 
 `tbl-chart validate` passes but warns when a timeline has more than 20 events, when a horizontal one
-needs more than `max_rows` rows at its export width (the warning names the width), or when
+needs more than `max_rows` rows at its export width (the warning names the width), when an event lies
+past `xAxisPolicy.min` or `max` and is not drawn (one warning each, naming the event), or when
 `timeline.lanes` meets an explicit `timeline.vertical_lanes: "columns"` and three or more lanes (a
 vertical render draws those on one track).
 
 **Accepted fields.** A timeline accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
 `xAxisType`, `data`, `tags`, `columns` (roles `x`, `end`, `label`, `description`, `date_label`,
 `series`), `series_order`, `series_colors`, `series_labels`, `palette`, `series_ramp`, `projected_field`, `orientation`,
-`legend`, `legendPosition`, `series_legend`, `x_axis_title` (with `timeline.axis`), `chrome` (`chrome.logo`
-only) and `timeline`.
+`legend`, `legendPosition`, `series_legend`, `x_axis_title` (with `timeline.axis`), `xAxisPolicy` (`min` and
+`max` only), `chrome` (`chrome.logo` only) and `timeline`.
 Every other field is a validation error — among them `annotations`, `overlays`, `shading`, `rug`,
 `confidence_bands`, `small_multiples`, `title_selectors`, every `tooltip_*` field, every other `chrome` key,
-`value_prefix`, `value_suffix`, `value_format`, `xAxisPolicy`, `yAxisPolicy`, `projected_style`,
+`value_prefix`, `value_suffix`, `value_format`, `yAxisPolicy`, `projected_style`,
 `color_legend_title` and every other chart type's options — as is any other column role.
 
 ```yaml
@@ -2147,7 +2169,7 @@ no callback wired through JavaScript at mount time.
 | event | callback | fires | frequency note |
 |---|---|---|---|
 | Hover | `onHover` | Every chart type that hovers — all but `timeline` — standalone and faceted, whether or not a card is drawn (a coordinated small-multiples pane, `chrome.tooltip: false`). `ctx.kind` names the hover; see the payloads below. | Fires on every `pointermove` (on a scatter point or a treemap tile, once, when the pointer enters it; on a state map, once each time the state it shows changes: see the `statemap` payload below), and once more with `null` when the hover ends: on pointer-leave, and when a redraw (a resize, a title-selector reselect, or a change of a `controls` control or an `annotation_toggles` chip) or the mount's teardown ends the hovered chart's wiring under a still pointer. Consumers wanting less than that should debounce/throttle themselves. |
-| Render | `onRender` | Once per mount, once per width-driven resize, once per title-selector reselect, once per change of a `controls` control or an `annotation_toggles` chip (also phase `"reselect"`), and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**, except [horizontal panes](#horizontal-panes) a narrow card draws as one chart, which fire once. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
+| Render | `onRender` | Once per mount, once per width-driven resize, once where a `timeline` drawn before its web font loaded is laid out again because the font moves something (phase `"resize"`), once per title-selector reselect, once per change of a `controls` control or an `annotation_toggles` chip (also phase `"reselect"`), and once per area-chart click-to-restack (a reselect that drops a pinned series from an area chart restacks it too, firing `"reselect"` then `"restack"`; moving a selector with `column` to another option clears the pins and restores the stack order within its one `"reselect"`). `ctx.phase` is `"mount" \| "resize" \| "reselect" \| "restack"`. A small-multiples figure fires once **per pane**, except [horizontal panes](#horizontal-panes) a narrow card draws as one chart, which fire once. `ctx` also carries the plot geometry: see **`onRender`'s context** below. | **The `"mount"` phase is asynchronous** — it fires one microtask after `mountChart()` returns, so a consumer's `onRender` cannot itself throw back into `mountChart()`'s caller. `"resize"`/`"reselect"`/`"restack"` fire synchronously, inside the redraw that caused them. A mount torn down before that microtask runs never fires it at all. `ctx.svg` is always the svg **on screen** when the callback runs: a re-render that lands inside that microtask gap (a title-selector change made immediately after `mountChart()` returns) fires `"reselect"` first, and the `"mount"` call that follows reports the new svg rather than the superseded one. |
 | Legend select | `onLegendSelect` | Any chart with a legend. Reports the full active/dimmed series set. | Fires on a pin (click), **and also on hover, focus, blur, and the reset button** — issue #30's own gloss for this is "pin/**dim**", so hover-firing is intended, not a bug. A consumer that only cares about pins should debounce or de-duplicate. Pins survive the mount's own redraws (a resize, a title-selector reselect), except that moving a selector with `column` to another option clears them (see **Filtering rows**). A redraw whose legend no longer has a pinned row drops that pin and fires once with the active set that remains, even when that redraw's `onRender` throws, unless that `onRender` tore the mount down. |
 
 **`onHover`'s payload** carries a `kind` naming the hover, and per kind:
@@ -3001,8 +3023,8 @@ callout label uses `{x}`.
 
 One grammar applies wherever a date is read: a data x cell, a timeline `end` cell, and every x
 coordinate in the spec — `annotations.xAxis[].x`, `annotations.bands[].start`/`end`,
-`annotations.points[].x`, `shading[].from`/`to`, `rug.tracks[].intervals[].from`/`to`, and the
-legacy `xAxisPolicy.markers`/`bands`.
+`annotations.points[].x`, `shading[].from`/`to`, `rug.tracks[].intervals[].from`/`to`, a timeline's
+`xAxisPolicy.min`/`max`, and the legacy `xAxisPolicy.markers`/`bands`.
 
 - **`temporal`:** `YYYY-MM-DD` naming a real calendar day, or a bare `YYYY` (read as that year's
   1 January). `2024-02-29` is accepted; `2023-02-29`, `2024-02-30` and `2024-13-01` are not, and

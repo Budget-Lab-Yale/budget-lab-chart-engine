@@ -4,6 +4,7 @@
 // applyControls must not read `state.selections`: the live mount memoises its result on the
 // controls, toggles and series colours only (card-shell.ts viewKey), so a title-selector change
 // keeps it.
+import { numericXPolicy } from "./x-bounds";
 import type { ChartSpec, MenuControl, MenuOption, MenuPatch, RangeControl, SeriesControl, XAxisBand, XAxisMarker, PointCallout } from "./types";
 import type { TidyRow } from "../data/index";
 import type { ViewState } from "./view-state";
@@ -534,8 +535,9 @@ function applyRange(spec: ChartSpec, rows: TidyRow[], from: number, to: number):
   const singleX = lo !== undefined && hi !== undefined && lo.at === hi.at;
   let out = spec;
   if (spec.xAxisType === "numeric" && PINNABLE.has(spec.chartType)) {
-    const min = Math.max(from, spec.xAxisPolicy?.min ?? -Infinity);
-    const max = Math.min(Math.max(to, hi?.at ?? to), spec.xAxisPolicy?.max ?? Infinity);
+    const pin = numericXPolicy(spec.xAxisPolicy);
+    const min = Math.max(from, pin?.min ?? -Infinity);
+    const max = Math.min(Math.max(to, hi?.at ?? to), pin?.max ?? Infinity);
     if (min < max) {
       out = { ...out, xAxisPolicy: { ...out.xAxisPolicy, min, max } };
       lo = { at: min, raw: String(min) };

@@ -31,7 +31,7 @@ import type { TidyRow } from "../data/index";
 import { parseExpression, exprVariables, EXPR_CONSTANTS } from "./expr";
 import { overlayKind, overlayPerSeries } from "./overlays";
 import type { Overlay } from "./types";
-import { timelineDataErrors, timelineColumns } from "./timeline";
+import { timelineDataErrors, timelineColumns, timelinePolicyErrors, timelinePinDataError } from "./timeline";
 import { treemapDataErrors, treemapColumns } from "./treemap";
 import { keyReferenceErrors } from "./data-refs";
 import { figurePaneValues } from "./panes";
@@ -74,7 +74,23 @@ export function formatAjvError(e: ErrorObject, spec: unknown): string {
     const bound = Y_BOUND_LIMIT.toExponential().replace("e+", "e"); // "1e300", as authors write it
     return `${path}: must be between -${bound} and ${bound}`;
   }
+  if (e.keyword === "type" && X_BOUND_PATH.test(path)) return xBoundTypeError(path, spec);
   return `${path}: ${e.message ?? "invalid"}`;
+}
+
+const X_BOUND_PATH = /^\/xAxisPolicy\/(min|max)$/;
+
+/** The schema gives an x bound two types for a timeline's sake; the message names the ones the chart
+ *  type takes. */
+const xBoundTypeError = (path: string, spec: unknown): string =>
+  `${path}: must be ${(spec as { chartType?: unknown }).chartType === "timeline" ? "a year or a date (YYYY-MM-DD)" : "number"}`;
+
+/** `xAxisPolicy.min` / `max` given as text off a timeline: a type error, reported with the schema's
+ *  own (which allows the text, because it cannot see the chart type from there). */
+function textBoundErrors(spec: unknown): string[] {
+  const s = spec as { chartType?: unknown; xAxisPolicy?: Record<string, unknown> | null } | null;
+  if (s == null || typeof s !== "object" || s.chartType === "timeline") return [];
+  return ["min", "max"].filter((k) => typeof s.xAxisPolicy?.[k] === "string").map((k) => xBoundTypeError(`/xAxisPolicy/${k}`, spec));
 }
 
 /** Point charts constrain the x-axis type: a scatter plots two NUMERIC axes; a dot plot puts
@@ -641,10 +657,11 @@ function xAxisBoundsErrors(spec: {
   xAxisType?: unknown;
   chartType?: unknown;
   x_ticks?: unknown;
-  xAxisPolicy?: { min?: number; max?: number; tickCount?: number };
+  xAxisPolicy?: { min?: number | string; max?: number | string; tickCount?: number };
 }): string[] {
   const policy = spec.xAxisPolicy;
-  if (!policy) return [];
+  // A timeline's bounds are dates, with their own rules (spec/timeline.ts timelinePolicyErrors).
+  if (!policy || spec.chartType === "timeline") return [];
   const set = (["min", "max", "tickCount"] as const).filter((f) => policy[f] != null);
   if (!set.length) return [];
   if (spec.xAxisType !== "numeric") {
@@ -1194,12 +1211,14 @@ export const TIMELINE_ALLOWED_FIELDS: readonly string[] = [
   "chartType", "columns", "title", "subtitle", "source", "note", "x_axis_title", "xAxisType",
   "series_order", "series_colors", "series_labels", "palette", "series_ramp", "projected_field",
   "orientation", "legendPosition", "legend", "series_legend", "data", "tags", "timeline",
+  // `min` and `max` only (spec/timeline.ts timelinePolicyErrors).
+  "xAxisPolicy",
 ];
 
 export const TIMELINE_REJECTED_FIELDS: readonly string[] = [
   "title_selectors", "value_prefix", "value_suffix", "x_value_prefix", "x_value_suffix", "thousands_separator", "x_axis_ticks", "y_axis_title",
   "tooltip_decimals", "tooltip_series_name", "tooltip_section", "tooltip_x_format", "tooltip_x_label", "tooltip_y_label",
-  "xAxisPolicy", "yAxisPolicy", "annotations", "series_patterns", "bar_color", "category_colors",
+  "yAxisPolicy", "annotations", "series_patterns", "bar_color", "category_colors",
   "series_styles", "section_order", "section_labels", "x_order", "x_ticks", "category_order", "x_labels",
   "shape_order", "shape_labels", "shape_legend_title", "confidence_bands", "overlays", "shading",
   "rug", "points", "projected_style", "valueLabels", "barStack", "waterfall", "histogram",
@@ -1247,6 +1266,7 @@ function timelineSpecErrors(chartSpec: ChartSpec): string[] {
     if (f === "chrome" && onlyChromeLogo(spec.chrome)) continue;
     if (spec[f] !== undefined) errors.push(`${f} is not supported on chartType "timeline"`);
   }
+  errors.push(...timelinePolicyErrors(chartSpec));
   for (const c of TIMELINE_REJECTED_COLUMNS) {
     if (cols[c] != null) errors.push(`columns.${c} is not supported on chartType "timeline"`);
   }
@@ -1411,7 +1431,9 @@ const isStructurallyValid = (spec: unknown): spec is ChartSpec => validateStruct
 /** Layer 1: structural validation against the JSON schema (every schema error), then the
  *  chart-type gates (the first failing one), then every cross-field rule's errors. */
 export function validateSpec(spec: unknown): ValidationResult {
-  if (!isStructurallyValid(spec)) return { valid: false, errors: ajvValidationErrors(spec) };
+  const textBounds = textBoundErrors(spec);
+  if (!isStructurallyValid(spec)) return { valid: false, errors: [...ajvValidationErrors(spec), ...textBounds] };
+  if (textBounds.length) return { valid: false, errors: textBounds };
   for (const gate of SPEC_GATES) {
     const errors = gate(spec);
     if (errors.length) return { valid: false, errors: [...errors] };
@@ -1645,7 +1667,9 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
   if (spec.chartType === "timeline") {
     const tlErrors = timelineDataErrors(spec, rows);
     if (tlErrors.length) return { valid: false, errors: tlErrors };
-    return validateTimelineKeys(spec, rows);
+    const keys = validateTimelineKeys(spec, rows);
+    const pinError = keys.valid ? timelinePinDataError(spec, rows) : null;
+    return pinError ? { valid: false, errors: [pinError] } : keys;
   }
 
   // State map: one row per state (`map.columns`), and no x axis to parse. A filtering title

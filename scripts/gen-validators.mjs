@@ -22,8 +22,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_DIR = "src/spec/generated";
 
 /** The ONE Ajv configuration both validators compile under: what validate.ts and table-validate.ts
- *  used at runtime before they switched to the generated code. Changing it changes error output. */
-const AJV_OPTIONS = { allErrors: true };
+ *  used at runtime before they switched to the generated code (`allowUnionTypes` only silences a
+ *  strict-mode warning, for xAxisPolicy.min / max). Changing it changes error output. */
+const AJV_OPTIONS = { allErrors: true, allowUnionTypes: true };
 
 const TARGETS = [
   { name: "chart-spec-validator", source: "src/spec/schema.ts", exportName: "CHART_SPEC_SCHEMA" },

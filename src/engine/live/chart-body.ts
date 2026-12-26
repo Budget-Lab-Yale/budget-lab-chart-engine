@@ -19,7 +19,9 @@ import {
 } from "../legend-layout.js";
 import { filterRowsBySelections, hasRowFilter } from "../../spec/title.js";
 import { renderChart } from "../index.js";
-import { resolveTimelineOrientation, timelineHeight, timelineLegendRowCount } from "../marks/timeline.js";
+import {
+  resolveTimelineOrientation, timelineFontRequest, timelineHeight, timelineLayoutKey, timelineLegendRowCount,
+} from "../marks/timeline.js";
 import { TL_GEOM } from "../timeline-layout.js";
 import { treemapHeight } from "../marks/treemap.js";
 import { TM_GEOM } from "../treemap-layout.js";
@@ -224,6 +226,32 @@ export function createChartBody(
     return Math.max(minW, Math.round(chartAvail));
   };
 
+  // A timeline makes room for an end label at the width the page's font gives it (timelineRealWidth),
+  // so a draw made before the web font arrived is checked again once it has, and redrawn if the
+  // layout differs. Once per mount. Never asks `fonts.check`: Chromium answers true for a face whose
+  // stylesheet it has not applied yet, and for one still loading. The key is taken before the draw,
+  // since measuring is itself what starts the load.
+  let fontWait: { key: string } | "settled" | null = null;
+  const redrawTimelineWithFont = (width: number, orientation: "horizontal" | "vertical"): void => {
+    const fonts = (doc as Document & { fonts?: FontFaceSet }).fonts;
+    if (fontWait === "settled" || typeof fonts?.load !== "function") return;
+    const wait = { key: timelineLayoutKey(spec, rows, width, orientation) };
+    fontWait = wait;
+    void (async () => {
+      await null; // the draw itself, whose text the page's stylesheet is applied for
+      const { fonts: faces, text } = timelineFontRequest(spec, rows);
+      // By text: a page may load only the subsets it needs.
+      await Promise.allSettled(faces.map((f) => fonts.load(f, text)));
+      await fonts.ready;
+      // A later draw has its own wait.
+      if (life.disposed || fontWait !== wait) return;
+      fontWait = "settled";
+      if (timelineLayoutKey(spec, rows, width, orientation) === wait.key) return;
+      life.invalidate();
+      draw(card.clientWidth || lastOuterWidth, currentLegendPos ?? "top", "resize");
+    })();
+  };
+
   const draw = (
     outerWidth: number,
     legendPos: "top" | "right",
@@ -258,6 +286,7 @@ export function createChartBody(
 
     let built;
     try {
+      if (timelineOrientation) redrawTimelineWithFont(target, timelineOrientation);
       built = renderChart(spec, rows, {
         width: target,
         height,

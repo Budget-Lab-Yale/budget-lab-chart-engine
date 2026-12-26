@@ -140,9 +140,11 @@ const X_AXIS_POLICY = {
   type: "object",
   additionalProperties: false,
   properties: {
-    // Numeric x only, never reversed (validate.ts xAxisBoundsErrors); limits as yAxisPolicy's.
-    min: { type: "number", minimum: -Y_BOUND_LIMIT, maximum: Y_BOUND_LIMIT },
-    max: { type: "number", minimum: -Y_BOUND_LIMIT, maximum: Y_BOUND_LIMIT },
+    // Numeric x only, never reversed (validate.ts xAxisBoundsErrors); limits as yAxisPolicy's. A
+    // string is a timeline's date (spec/timeline.ts timelinePolicyErrors); on every other chart type
+    // validateSpec rejects it as the wrong type (validate.ts textBoundErrors).
+    min: { type: ["number", "string"], minimum: -Y_BOUND_LIMIT, maximum: Y_BOUND_LIMIT },
+    max: { type: ["number", "string"], minimum: -Y_BOUND_LIMIT, maximum: Y_BOUND_LIMIT },
     tickCount: { type: "integer", minimum: 1 },
     anchorAtZero: { type: "boolean" },
     markers: X_MARKER_ARRAY,

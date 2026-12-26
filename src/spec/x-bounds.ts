@@ -4,14 +4,18 @@
 // the margin: reference markers, point callouts, bands, the area veil, and the line crosshair's
 // snap targets. Every helper is the identity (or false) when no bound is pinned, which is what keeps
 // a spec without one byte-identical.
-import type { ChartSpec } from "./types";
+import type { ChartSpec, XAxisPolicy } from "./types";
+
+/** `policy` as a chart with a numeric x reads it: its bounds are numbers. Only a timeline takes text
+ *  there (validateSpec), and it has its own reader (spec/timeline.ts timelinePin). */
+export const numericXPolicy = (policy: XAxisPolicy | undefined): NumericXPolicy | undefined => policy as NumericXPolicy | undefined;
+type NumericXPolicy = Omit<XAxisPolicy, "min" | "max"> & { min?: number; max?: number };
 
 /** The pinned x bounds, an open end as ±Infinity; null when neither is set, or the axis is not one
  *  the bounds apply to (numeric x, not a histogram, whose x is its bin edges). */
 export function pinnedXBounds(spec: ChartSpec): { min: number; max: number } | null {
   if (spec.xAxisType !== "numeric" || spec.chartType === "histogram") return null;
-  const min = spec.xAxisPolicy?.min;
-  const max = spec.xAxisPolicy?.max;
+  const { min, max } = numericXPolicy(spec.xAxisPolicy) ?? {};
   if (min == null && max == null) return null;
   return { min: min ?? -Infinity, max: max ?? Infinity };
 }
