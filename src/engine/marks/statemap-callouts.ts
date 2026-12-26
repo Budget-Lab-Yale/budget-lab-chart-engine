@@ -1,7 +1,7 @@
 // Where a state map's callouts (`map.labels`) go: near their states, in the map's empty space or just
 // past its edge. The same rule places them in print (latex-templates,
 // lua/tblchart_statemap_tuck.lua), and one spec should land on the same px in both, so a change here
-// is a change there.
+// is a change there. An author's `dx` and `dy` are applied after it, in statemap-offsets.ts.
 //
 // THE RULE. Lengths are px of the chart, whatever the map's scale k.
 //   Frame      the plain map's, as large as without callouts, or with room kept free at its left, its
@@ -165,7 +165,7 @@ function land(): Land {
 }
 
 /** Whether the box meets a tile, or a cell of land. */
-function covered(outline: boolean, f: MapFrame, b: CalloutBox): boolean {
+export function covered(outline: boolean, f: MapFrame, b: CalloutBox): boolean {
   if (!outline) {
     const pitch = PITCH * f.k;
     const tile = SM_GEOM.tile * f.k;
@@ -186,7 +186,7 @@ function covered(outline: boolean, f: MapFrame, b: CalloutBox): boolean {
   return sum[y1 * S + x1]! - sum[y0 * S + x1]! - sum[y1 * S + x0]! + sum[y0 * S + x0]! > 0;
 }
 
-function tileBox(t: { row: number; col: number }, f: MapFrame): CalloutBox {
+export function tileBox(t: { row: number; col: number }, f: MapFrame): CalloutBox {
   const tile = SM_GEOM.tile * f.k;
   const x = f.left + t.col * PITCH * f.k;
   const y = f.top + t.row * PITCH * f.k;
@@ -286,7 +286,7 @@ export function abbrCentre(abbr: string, f: MapFrame): Pt {
   return [f.left + c[0] * f.k + nudge[0] * f.k + dx, f.top + c[1] * f.k + nudge[1] * f.k + dy];
 }
 /** That abbreviation's box; null for a state labelled in the Atlantic. */
-function abbrBox(abbr: string, f: MapFrame): CalloutBox | null {
+export function abbrBox(abbr: string, f: MapFrame): CalloutBox | null {
   if (OFFSHORE.has(abbr)) return null;
   const [x, y] = abbrCentre(abbr, f);
   const hw = abbrW(abbr) / 2;
@@ -324,7 +324,13 @@ function bigIsland(): Pt {
 }
 
 /** Where a leader stops on its state, and whether a dot marks it. */
-interface LeaderEnd { x: number; y: number; dot: boolean }
+export interface LeaderEnd {
+  x: number;
+  y: number;
+  dot: boolean;
+  /** Just past the state's Atlantic label, not on the state. */
+  label?: true;
+}
 type Ends = Record<CalloutSide, LeaderEnd[]>;
 
 /** The ends of a leader to `abbr`, for a text on each side of it, the preferred first.
@@ -332,8 +338,9 @@ type Ends = Record<CalloutSide, LeaderEnd[]>;
  *  centroid where none is drawn; no end whose dot would be off the state's own shape or over its
  *  abbreviation. DC: the edge of its circle, which stands for the dot. Hawaii on the outline: the
  *  middle of the Big Island, from every side. A state labelled in the Atlantic: 3px past that label,
- *  for a text to its right only, and the state itself, for every side. */
-function endsOf(outline: boolean, abbr: string, f: MapFrame, marks: readonly OffshoreMark[], map: CalloutBox): Ends {
+ *  for a text to its right only, and the state itself, for every side. `all`: the ends left out for
+ *  their dot too, so that a side's n-th end is the same one on a map of any size. */
+export function endsOf(outline: boolean, abbr: string, f: MapFrame, marks: readonly OffshoreMark[], map: CalloutBox, all = false): Ends {
   const out: Ends = { left: [], right: [], top: [], bottom: [] };
   if (outline && abbr === "HI") {
     const c = bigIsland();
@@ -350,8 +357,8 @@ function endsOf(outline: boolean, abbr: string, f: MapFrame, marks: readonly Off
       dot: a.dot,
     };
     if (own) {
-      if (side === "right") out[side].push({ x: own.box.x1 + 1, y: own.p[1], dot: false });
-    } else if (outline && e.dot) {
+      if (side === "right") out[side].push({ x: own.box.x1 + 1, y: own.p[1], dot: false, label: true });
+    } else if (outline && e.dot && !all) {
       const d = SM_CALLOUT.dotRadius + 1;
       const b = f.k >= SM_OUTLINE.minLabelScale ? abbrBox(abbr, f) : null;
       if (!onState(abbr, f, e.x, e.y) || (b && overlaps(b, { x0: e.x - d, y0: e.y - d, x1: e.x + d, y1: e.y + d }))) continue;
@@ -364,7 +371,7 @@ function endsOf(outline: boolean, abbr: string, f: MapFrame, marks: readonly Off
 /** Where the leader from a text's box on `side` of its end `e` starts: 3px off the box, level with (or
  *  above, below) the end where the box reaches that far, else at the box's nearest corner. A box moved
  *  after it is placed takes its leader from here again. */
-function leaderStart(side: CalloutSide, b: CalloutBox, e: { x: number; y: number }): Pt {
+export function leaderStart(side: CalloutSide, b: CalloutBox, e: { x: number; y: number }): Pt {
   const half = SM_CALLOUT.lineHeight / 2;
   return isRow(side)
     ? [clamp(e.x, b.x0, b.x1), side === "top" ? b.y1 + 3 : b.y0 - 3]
@@ -372,7 +379,7 @@ function leaderStart(side: CalloutSide, b: CalloutBox, e: { x: number; y: number
 }
 
 /** A callout's text, wrapped. */
-interface Text { lines: string[]; w: number; h: number }
+export interface CalloutText { lines: string[]; w: number; h: number }
 /** The level or upright leader of one length, asked about once for all the places that have it. */
 interface Straight { from: Pt; to: Pt; free: boolean; crosses?: number }
 /** A place for a callout whose text and leader are clear of the map. */
@@ -407,9 +414,9 @@ interface Places {
 /** The places for `label` at frame `f`. `bounds` holds the texts; past `map` a text makes the frame
  *  grow. `beside` is the text for a place beside the end, `rows` its texts above and below. `named` has
  *  every callout's state. `relaxed`: the second pass (the header's Relaxed). */
-function placesOf(
+export function placesOf(
   outline: boolean, f: MapFrame, label: StatemapLabel, bounds: CalloutBox, map: CalloutBox,
-  beside: Text, rows: readonly Text[], named: ReadonlySet<string>, relaxed: boolean,
+  beside: CalloutText, rows: readonly CalloutText[], named: ReadonlySet<string>, relaxed: boolean,
 ): Places {
   const abbr = label.state.abbr;
   const marks = outline ? offshoreMarks(f) : [];
@@ -453,7 +460,7 @@ function placesOf(
   let made = 0;
   let tried = 0;
   const tryPlace = (
-    side: CalloutSide, e: LeaderEnd, text: Text, extra: number, len: number, x0: number, y0: number, shift: number, straight: Straight,
+    side: CalloutSide, e: LeaderEnd, text: CalloutText, extra: number, len: number, x0: number, y0: number, shift: number, straight: Straight,
   ): void => {
     tried++;
     const box = { x0, y0, x1: x0 + text.w, y1: y0 + text.h };
@@ -491,7 +498,7 @@ function placesOf(
     const c = t.col + (side === "left" ? -1 : side === "right" ? 1 : 0);
     return c >= 0 && c < COLS && TILE_AT.has(r * COLS + c);
   };
-  interface Open { e: LeaderEnd; side: CalloutSide; text: Text; extra: number; leans: boolean }
+  interface Open { e: LeaderEnd; side: CalloutSide; text: CalloutText; extra: number; leans: boolean }
   /** Find every place whose leader is `len` long along its side's axis; false when the bounds hold none. */
   const level = ({ e, side, text, extra, leans }: Open, len: number): boolean => {
     const row = isRow(side);
@@ -555,15 +562,17 @@ function placesOf(
   return list;
 }
 
+/** A callout as the others see it: its text's box and its leader. */
+export type Obstacle = Pick<PlacedCallout, "box" | "from" | "to" | "dot">;
 /** Whether two callouts' places get in each other's way. */
-const conflict = (a: Place, b: Place): boolean =>
+export const conflict = (a: Obstacle, b: Obstacle): boolean =>
   overlaps(grown(a.box, SM_PLACE.clear), b.box)
   || lengthInside(a.from, a.to, grown(b.box, SM_PLACE.leaderClear)) > 0
   || lengthInside(b.from, b.to, grown(a.box, SM_PLACE.leaderClear)) > 0
   || leadersClash(a, b);
 
 /** The cheapest of `list` clear of the callouts `placed`, or null. */
-function cheapest(outline: boolean, f: MapFrame, list: Places, placed: readonly Place[]): Place | null {
+export function cheapest(outline: boolean, f: MapFrame, list: Places, placed: readonly Obstacle[]): Place | null {
   let best: Place | null = null;
   for (let i = 0; ; i++) {
     // The places not found yet cost at least `floor`.
@@ -618,17 +627,26 @@ function arrange(
 // ---------------------------------------------------------------------------------------------
 // The layout
 
-/** Lay out the `map.labels` callouts on the map at `width`, by the rule in this file's header. With no
- *  callouts the frame is the plain map's: full size and centred where the width allows, scaled to the
- *  width below that. */
-export function layoutCallouts(labels: readonly StatemapLabel[], layout: StatemapLayout, width: number): CalloutLayout {
-  if (!labels.length) return layoutInMargins(labels, layout, width);
+/** What the callouts of a chart are laid out from, on a map of any size. */
+export interface CalloutInputs {
+  /** The map at full size, and the least scale at which room is kept free beside it. */
+  natW: number;
+  natH: number;
+  readable: number;
+  /** Each callout's text beside its state, and its texts above and below. */
+  texts: Array<{ beside: CalloutText; rows: CalloutText[] }>;
+  /** Every callout's state. */
+  named: ReadonlySet<string>;
+  /** How far the texts may pass the map's top or bottom edge. */
+  tall: number;
+}
+export function calloutInputs(labels: readonly StatemapLabel[], layout: StatemapLayout, width: number): CalloutInputs {
   const outline = layout === "outline";
   const natW = outline ? OUTLINE_VIEWBOX.width : SM_GRID_W;
   const natH = outline ? OUTLINE_VIEWBOX.height : SM_GRID_H;
   const readable = outline ? SM_OUTLINE.minLabelScale : SM_CALLOUT.minTile / SM_GEOM.tile;
   const cap = Math.min(SM_CALLOUT.maxWidth, Math.round(width * SM_CALLOUT.maxShare));
-  const wrapped = (label: StatemapLabel, w: number): Text => {
+  const wrapped = (label: StatemapLabel, w: number): CalloutText => {
     const lines = wrapCallout(label.text, w);
     return { lines, w: Math.max(...lines.map(calloutWidth)), h: lines.length * SM_CALLOUT.lineHeight };
   };
@@ -639,6 +657,43 @@ export function layoutCallouts(labels: readonly StatemapLabel[], layout: Statema
   });
   const named = new Set(labels.map((l) => l.state.abbr));
   const tall = texts.reduce((sum, t) => sum + Math.max(t.beside.h, t.rows[0]!.h) + SM_CALLOUT.pad, 0);
+  return { natW, natH, readable, texts, named, tall };
+}
+
+/** A placed callout. */
+export const calloutAt = (label: StatemapLabel, p: Obstacle & Pick<PlacedCallout, "side" | "lines">): PlacedCallout => ({
+  label, side: p.side, lines: p.lines, box: p.box,
+  textX: p.side === "left" ? p.box.x1 : p.side === "right" ? p.box.x0 : (p.box.x0 + p.box.x1) / 2,
+  textAnchor: p.side === "left" ? "end" : p.side === "right" ? "start" : "middle",
+  from: p.from, to: p.to, dot: p.dot,
+});
+
+/** The layout of `callouts` on `map` at `frame`, both with the map's top at y 0: the frame grows by what
+ *  the texts overhang the map's top and bottom edges, and everything moves down by the first. */
+export function framed(
+  frame: MapFrame, map: CalloutBox, placed: CalloutLayout["placed"], callouts: readonly PlacedCallout[],
+): CalloutLayout {
+  const up = Math.max(0, ...callouts.map((c) => -c.box.y0));
+  const down = Math.max(map.y1, ...callouts.map((c) => c.box.y1));
+  return {
+    frame: { ...frame, top: up },
+    map: { ...map, y0: map.y0 + up, y1: map.y1 + up },
+    height: Math.ceil(down + up),
+    placed,
+    callouts: callouts.map((c) => ({
+      ...c, box: { ...c.box, y0: c.box.y0 + up, y1: c.box.y1 + up },
+      from: [c.from[0], c.from[1] + up], to: [c.to[0], c.to[1] + up],
+    })),
+  };
+}
+
+/** Lay out the `map.labels` callouts on the map at `width`, by the rule in this file's header, their
+ *  offsets not applied (statemap-offsets.ts layoutCallouts does that). With no callouts the frame is
+ *  the plain map's: full size and centred where the width allows, scaled to the width below that. */
+export function placeCallouts(labels: readonly StatemapLabel[], layout: StatemapLayout, width: number): CalloutLayout {
+  if (!labels.length) return layoutInMargins(labels, layout, width);
+  const outline = layout === "outline";
+  const { natW, natH, readable, texts, named, tall } = calloutInputs(labels, layout, width);
   const all = orders(labels.map((_, i) => i));
 
   type Solved = Arrangement & { frame: MapFrame; map: CalloutBox; l: number; r: number };
@@ -703,21 +758,5 @@ export function layoutCallouts(labels: readonly StatemapLabel[], layout: Statema
   if (!best && outline && width / natW >= readable) best = search(true, SM_OUTLINE.minLabelScale * (1 - 1e-9));
   if (!best) return layoutInMargins(labels, layout, width);
 
-  // The frame grows by what the texts overhang the map's top and bottom edges.
-  const up = Math.max(0, ...best.at.map((p) => -p.box.y0));
-  const down = Math.max(best.map.y1, ...best.at.map((p) => p.box.y1));
-  const { map, frame } = best;
-  return {
-    frame: { ...frame, top: up },
-    map: { ...map, y0: map.y0 + up, y1: map.y1 + up },
-    height: Math.ceil(down + up),
-    placed: relaxed ? "relaxed" : "clear",
-    callouts: best.at.map((p, i): PlacedCallout => ({
-      label: labels[i]!, side: p.side, lines: p.lines,
-      box: { ...p.box, y0: p.box.y0 + up, y1: p.box.y1 + up },
-      textX: p.side === "left" ? p.box.x1 : p.side === "right" ? p.box.x0 : (p.box.x0 + p.box.x1) / 2,
-      textAnchor: p.side === "left" ? "end" : p.side === "right" ? "start" : "middle",
-      from: [p.from[0], p.from[1] + up], to: [p.to[0], p.to[1] + up], dot: p.dot,
-    })),
-  };
+  return framed(best.frame, best.map, relaxed ? "relaxed" : "clear", best.at.map((p, i) => calloutAt(labels[i]!, p)));
 }

@@ -26,6 +26,7 @@ import type { ChartSpec } from "../spec/types";
 import { resolveColumns } from "../spec/columns";
 import { timelineWarnings, timelineExportChartWidth } from "../engine/marks/timeline";
 import { treemapWarnings, treemapExportChartWidth } from "../engine/marks/treemap";
+import { statemapWarnings } from "../engine/marks/statemap";
 import { loneBoundWarnings } from "../engine/figure";
 
 // ---------------------------------------------------------------------------
@@ -159,6 +160,9 @@ export async function runValidate(specPath: string): Promise<ValidateResult> {
         // Includes the data warnings (>30 tiles, zero-value rows; negatives are validation errors),
         // at the width the export draws the treemap at.
         ? treemapWarnings(typedSpec, rows, treemapExportChartWidth(typedSpec, rows))
+        : typedSpec.chartType === "statemap"
+        // What a callout's dx and dy did, at the export's width.
+        ? statemapWarnings(typedSpec, rows)
         // A lone yAxisPolicy min above, or max below, every value in a pane's data. A statement
         // about the data, not the drawing.
         : loneBoundWarnings(typedSpec, rows);

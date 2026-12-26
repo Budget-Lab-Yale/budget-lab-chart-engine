@@ -15,7 +15,8 @@ import { NO_DATA_DASH, type ScaleFormatter } from "../scale-legend";
 import { US_STATES, matchState, type UsState } from "../us-states";
 import { STATE_TILES } from "../assets/us-states-tiles";
 import { STATE_CENTROIDS, STATE_PATHS } from "../assets/us-states-outline";
-import { abbrCentre, layoutCallouts } from "./statemap-callouts";
+import { abbrCentre } from "./statemap-callouts";
+import { layoutCallouts } from "./statemap-offsets";
 import {
   CAP_CENTRE, SM_CALLOUT, SM_GEOM, SM_GRID_H, SM_GRID_W, SM_OUTLINE, abbrW, offshoreLabels, ringsOf,
   type CalloutBox, type CalloutLayout, type Pt, type StatemapLayout,
@@ -24,7 +25,8 @@ import { formatValue, hoverValueFormat } from "../live/hover-options";
 import { valueAxisFormat } from "../number-words";
 import { resolveValueAffixes } from "../util";
 import { ownValue } from "../../spec/own-key";
-import { resolveTitleText } from "../../spec/title";
+import { filterRowsBySelections, resolveTitleText } from "../../spec/title";
+import { INNER_W } from "../../embed/figure-chrome";
 import { statemapColorScaleSpec, statemapColumns, statemapValue } from "../../spec/statemap";
 import type { ChartSpec, MapLabel } from "../../spec/types";
 import type { RenderHooks } from "../../spec/hooks";
@@ -44,13 +46,16 @@ export const STATEMAP_DOT_CLASS = "statemap-dot";
 export const STATEMAP_PROXY_CLASS = "statemap-proxy";
 /** One `map.labels` callout: its leader, its end dot and its text. */
 export const STATEMAP_CALLOUT_CLASS = "statemap-callout";
+/** The white plate under a callout's text that its author moved onto the map. It names no state, so the
+ *  legend's hover does not dim it: the text on it must stay readable. */
+export const STATEMAP_PLATE_CLASS = "statemap-callout-plate";
 
 /** The no-data tile's dashed outline: the legend's no-data swatch's dash. */
 export { NO_DATA_DASH };
-export { layoutCallouts } from "./statemap-callouts";
+export { layoutCallouts } from "./statemap-offsets";
 export {
   OUTLINE_LABEL_NUDGE, OUTLINE_OFFSHORE, SM_CALLOUT, SM_GEOM, SM_GRID_H, SM_GRID_W, SM_OUTLINE,
-  type CalloutBox, type CalloutLayout, type CalloutSide, type MapFrame, type PlacedCallout, type StatemapLayout,
+  type CalloutBox, type CalloutLayout, type CalloutOffsets, type CalloutSide, type MapFrame, type PlacedCallout, type StatemapLayout,
 } from "./statemap-geometry";
 
 const r2 = (v: number): number => Math.round(v * 100) / 100;
@@ -88,6 +93,11 @@ export interface StatemapStateInfo {
 export interface StatemapLabel {
   state: StatemapStateInfo;
   text: string;
+  /** Its entry's index in `map.labels`. */
+  entry: number;
+  /** Its entry's `dx` and `dy`, px: right and UP. */
+  dx?: number;
+  dy?: number;
 }
 
 export interface StatemapModel {
@@ -140,7 +150,7 @@ export function statemapLabels(
   const pick = (dir: 1 | -1): StatemapStateInfo | null =>
     valued.reduce<StatemapStateInfo | null>((best, s) => (best == null || (s.value! - best.value!) * dir > 0 ? s : best), null);
   const out: StatemapLabel[] = [];
-  for (const entry of entries.slice(0, 3)) {
+  for (const [i, entry] of entries.slice(0, 3).entries()) {
     let state: StatemapStateInfo | null;
     let text: string;
     if ("pick" in entry) {
@@ -155,7 +165,10 @@ export function statemapLabels(
     const s = state;
     const filled = text.replace(/\{(state|value)\}/g, (_, token: string) =>
       token === "state" ? s.name : s.value == null ? NO_DATA_LABEL : fmt(s.value));
-    out.push({ state: s, text: filled });
+    out.push({
+      state: s, text: filled, entry: i,
+      ...(entry.dx !== undefined ? { dx: entry.dx } : {}), ...(entry.dy !== undefined ? { dy: entry.dy } : {}),
+    });
   }
   return out;
 }
@@ -453,11 +466,19 @@ export function drawStatemap(
   // The callouts, last, over the map. Never a pointer target: a pointer passing over one reaches
   // the state beneath.
   const quiet = { "aria-hidden": "true", "pointer-events": "none" } as const;
+  // Every plate goes under every callout.
+  for (const { box: b } of lay.offsets?.plates ?? []) {
+    svg.append(el("rect", {
+      class: STATEMAP_PLATE_CLASS, x: r2(b.x0), y: r2(b.y0), width: r2(b.x1 - b.x0), height: r2(b.y1 - b.y0), fill: "#FFFFFF", ...quiet,
+    }));
+  }
   for (const c of lay.callouts) {
     const g = el("g", { class: STATEMAP_CALLOUT_CLASS, "data-state": c.label.state.abbr, "pointer-events": "none" });
-    g.append(el("line", {
-      x1: r2(c.from[0]), y1: r2(c.from[1]), x2: r2(c.to[0]), y2: r2(c.to[1]), stroke: TBL.color.heading, "stroke-width": 1, ...quiet,
-    }));
+    if (!c.bare) {
+      g.append(el("line", {
+        x1: r2(c.from[0]), y1: r2(c.from[1]), x2: r2(c.to[0]), y2: r2(c.to[1]), stroke: TBL.color.heading, "stroke-width": 1, ...quiet,
+      }));
+    }
     if (c.dot) {
       g.append(el("circle", {
         cx: r2(c.to[0]), cy: r2(c.to[1]), r: SM_CALLOUT.dotRadius, fill: TBL.color.heading, stroke: "#FFFFFF", "stroke-width": 1, ...quiet,
@@ -478,6 +499,23 @@ export function drawStatemap(
   // Last, as on every chart type: nothing below touches the SVG.
   if (opts.hooks?.afterRender) opts.hooks.afterRender(svg, { phase: opts.phase ?? "live" });
   return { svg, model, layout: lay };
+}
+
+/** Non-fatal warnings about `dx` and `dy` (`tbl-chart validate`), for the map as the default PNG export
+ *  draws it: its width, and the title selectors' default options. The card is drawn at any width, and a
+ *  callout that fits at one may not at another, so this is one width's answer, not every width's. */
+export function statemapWarnings(spec: ChartSpec, rows: TidyRow[], width: number = INNER_W): string[] {
+  if (!spec.map?.labels?.some((l) => l.dx || l.dy)) return [];
+  const model = statemapModel(spec, filterRowsBySelections(spec, rows, {}));
+  const { offsets } = layoutCallouts(model.labels, model.layout, width);
+  if (!offsets) return [];
+  const name = (l: StatemapLabel): string => `map.labels[${l.entry}] (${JSON.stringify(l.text)})`;
+  const at = `at ${width}px wide,`;
+  return [
+    ...offsets.held.map((h) => `${name(h.label)}: ${at} its dx puts the text ${Math.round(h.by)}px past the chart's edge, and the map cannot be narrowed enough to make room; the text is held at the edge`),
+    ...offsets.plates.map((p) => `${name(p.label)}: ${at} the text lies over the map, so it is drawn on a white plate${p.names.length ? `, which covers the name of ${p.names.join(", ")}` : ""}`),
+    ...offsets.covers.map(([a, b]) => `${name(a)}: ${at} its dx and dy put the text on the text of ${name(b)}`),
+  ];
 }
 
 /** What a drawn map occupies across its svg, px: the map's frame (the tile grid's, whose first and

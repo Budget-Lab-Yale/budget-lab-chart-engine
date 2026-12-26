@@ -163,6 +163,18 @@ export interface PlacedCallout {
   from: Pt;
   to: Pt;
   dot: boolean;
+  /** Its text, moved by its author, covers its state: no leader and no dot is drawn. */
+  bare?: true;
+}
+
+/** What an author's `dx` and `dy` did to a layout (statemap-offsets.ts). */
+export interface CalloutOffsets {
+  /** Texts held at the chart's edge, and how many px short of their offset. */
+  held: Array<{ label: StatemapLabel; by: number }>;
+  /** Pairs whose texts overlap, the moved one first. */
+  covers: Array<readonly [StatemapLabel, StatemapLabel]>;
+  /** The white plate under each text that lies on the map, and the states whose abbreviation it meets. */
+  plates: Array<{ label: StatemapLabel; box: CalloutBox; names: string[] }>;
 }
 
 /** The map's frame, the svg's height, and the callouts placed on the map. */
@@ -175,6 +187,8 @@ export interface CalloutLayout {
    *  the rule keeps them off, `margins` by the fallback (statemap-callouts.ts). */
   placed: "clear" | "relaxed" | "margins";
   callouts: PlacedCallout[];
+  /** Set where a callout has a `dx` or `dy` other than 0. */
+  offsets?: CalloutOffsets;
 }
 
 const cross = (o: Pt, a: Pt, b: Pt): number => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);

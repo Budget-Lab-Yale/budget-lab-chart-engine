@@ -82,14 +82,17 @@ export function statemapGateErrors(spec: ChartSpec): string[] {
   return errors;
 }
 
+/** The most a `map.labels` entry's `dx` or `dy` may be either way, px: past any chart. */
+export const MAP_LABEL_MAX_OFFSET = 2000;
+
 /** Cross-field rules for `map` and `chartType: statemap`, run by validateSpec after the schema
  *  check. Every error, in order; none when the spec passes.
  *
  *  Off a statemap: the `map` block, a top-level `color_scale` and a menu option's
  *  `patch.color_scale` are errors (only a statemap draws a colour scale). Each is a v1.23 field, so
  *  no earlier spec changes validity. On a statemap (past statemapGateErrors): a `map.labels` entry
- *  whose `state` names none of the 50 states or DC, as a data row's key does. (`map.labels` holds at
- *  most 3 entries: the schema's `maxItems`.) */
+ *  whose `state` names none of the 50 states or DC, as a data row's key does, or whose `dx` or `dy`
+ *  is past MAP_LABEL_MAX_OFFSET. (`map.labels` holds at most 3 entries: the schema's `maxItems`.) */
 export function validateStatemap(spec: ChartSpec): string[] {
   const errors: string[] = [];
   if (spec.chartType !== "statemap") {
@@ -106,8 +109,13 @@ export function validateStatemap(spec: ChartSpec): string[] {
     return errors;
   }
   (spec.map?.labels ?? []).forEach((label, i) => {
-    if (!("state" in label)) return;
-    if (matchState(label.state) == null) {
+    for (const k of ["dx", "dy"] as const) {
+      const v = label[k];
+      if (v !== undefined && Math.abs(v) > MAP_LABEL_MAX_OFFSET) {
+        errors.push(`map.labels[${i}].${k} is ${v}; it must be from -${MAP_LABEL_MAX_OFFSET} to ${MAP_LABEL_MAX_OFFSET} (px)`);
+      }
+    }
+    if ("state" in label && matchState(label.state) == null) {
       errors.push(
         `map.labels[${i}].state ${JSON.stringify(label.state)} matches no state — name one of the 50 states or DC by its name, abbreviation or FIPS code`,
       );
