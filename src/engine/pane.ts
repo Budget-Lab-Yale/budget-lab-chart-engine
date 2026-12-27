@@ -30,7 +30,7 @@ import {
 } from "./scales";
 import { barCalloutBlock } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
-import { TEXT_CONTRAST, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
+import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
 import { handPlacedOnBars } from "./callout-hand";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, boxesMeet, pxOf, LEADER_DODGE_MAX, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot, type HandObstacle } from "./callout-placement";
 import { d3 } from "./vendor";
@@ -49,7 +49,7 @@ import { binValues, histogramThresholds, normalizeBinned } from "./histogram-bin
 import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
-import { assemblePlot, calloutLabelPrinter, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type ResolvedPointCallout } from "./assemble-plot";
+import { assemblePlot, calloutLabelPrinter, layoutValueMarkers, withMarkerRoom, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { isHatchChar, resolveHatch, type SeriesHatch } from "./hatch";
@@ -195,6 +195,9 @@ export interface RenderOptions {
   /** Vertical dumbbell panes whose gap labels stand over the plot: the lines every pane keeps for
    *  them, so the panes' plots align (figure.ts). */
   gapRowLines?: GapRowLines;
+  /** Horizontal panes: the most room any pane's stacked marker labels take above its rows, left in
+   *  every pane so their rows line up (figure.ts). */
+  markerRoom?: MarkerRoom;
   /** Histogram small multiples (shared mode): the bin thresholds computed ONCE by the figure
    *  orchestrator over ALL in-scope rows, so every pane bins to the SAME edges (and therefore
    *  shares one continuous x-domain). Threaded into `binValues`/`computeThresholds` as the
@@ -300,6 +303,8 @@ export interface PaneResult {
    *  set, plus the chart's affixes). Carried so a `{value}` token in a keyed annotation's legend
    *  label reads exactly as the in-frame label would have. */
   formatValue: (v: number) => string;
+  /** Set when stacked marker labels took room above a horizontal chart's rows (see markerRoom above). */
+  markerRoom?: MarkerRoom;
   /** Set when gap labels stand over or beside the plot: the lines they take (see gapRowLines above). */
   gapRowLines?: GapRowLines;
   dataInScope: PreparedRow[];
@@ -1485,14 +1490,20 @@ function assemblePaneResult(
   const fanOf = new Map<number, number>();
   // The bars, segments or bins as painted, in svg px: what lies under a callout its author placed.
   let paintedPx: (() => PaintedBox[]) | undefined;
+  // What `measureOnly` is told of the laid-out callouts' ink: the last layout's, the one drawn.
+  let inkWarnings: string[] = [];
   const onItsSide = valueAxisIsX(spec);
-  if (
-    (((chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) && spec.xAxisType === "categorical") || chartType === "histogram") &&
-    resolvedPoints.length > 0 &&
-    opts.width != null &&
-    height != null &&
-    yDomain[1] !== yDomain[0]
-  ) {
+  // `room` is what stacked marker labels take above a horizontal chart's rows. Returns that chart's mark
+  // layer as probed, or null for a chart that lays no callouts out here.
+  const layOutBarCallouts = (room: MarkerRoom | undefined): MarkLayers | null => {
+    if (
+      !((((chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) && spec.xAxisType === "categorical") || chartType === "histogram") &&
+        resolvedPoints.length > 0) ||
+      opts.width == null ||
+      height == null ||
+      yDomain[1] === yDomain[0]
+    ) return null;
+    inkWarnings = [];
     const buildLayers = (): MarkLayers =>
       markBuilderFor(chartType)(dataInScope, spec, {
           xField: adapter.xField,
@@ -1512,7 +1523,8 @@ function assemblePaneResult(
         });
     // Built for a horizontal chart's rows and margins, and for a stack's net dots.
     const probe = onItsSide || chartType === "stacked" ? buildLayers() : null;
-    const rows = probe && onItsSide ? horizontalRows(probe, height, opts.heightFromModel, xOpts.marginBottom) : null;
+    const roomy = probe && onItsSide ? withMarkerRoom(probe, height, opts.heightFromModel, room) : null;
+    const rows = roomy && horizontalRows(roomy.layers, roomy.height, opts.heightFromModel, xOpts.marginBottom);
     const mLeft = opts.marginLeft ?? probe?.marginLeft ?? TBL_MARGIN_LEFT;
     const mRight = marginRight ?? TBL_MARGIN_RIGHT;
     const { axis: _axis, label: _label, ...bandOpts } = (xOpts.xPlotOpts ?? {}) as Record<string, unknown>;
@@ -1822,14 +1834,31 @@ function assemblePaneResult(
         const onBar = s.inside || bars.some((b) => boxesMeet(glyphs, { x0: b.x0, x1: b.x1, y0: Math.min(pxOf(b.lo, f), pxOf(b.hi, f)), y1: Math.max(pxOf(b.lo, f), pxOf(b.hi, f)) }));
         const fills = onBar ? fillsUnder(glyphs, paintedBars()) : null;
         const ink = fills ? calloutInk(fills) : null;
-        if (fills && ink!.ratio < TEXT_CONTRAST && classNameSuffix !== "probe") {
+        if (fills && ink!.score < READS_AT && classNameSuffix !== "probe") {
           const p = pointsForPlot[i]!;
-          opts.measureOnly?.(calloutInkWarning(calloutLabelPrinter(spec, yTicks, affixes, opts.hooks)(p), String(p.x), opts.paneFacetValue, fills, ink!));
+          inkWarnings.push(calloutInkWarning(calloutLabelPrinter(spec, yTicks, affixes, opts.hooks)(p), String(p.x), opts.paneFacetValue, fills, ink!));
         }
         barSpotFor.set(i, { ...s, wrapPx: wraps[k]!, ...(ink ? { ink: { ink: ink.ink, halo: ink.halo } } : {}) });
       });
     }
+    return onItsSide ? probe : null;
+  };
+  // The stack's room moves the rows the callouts are laid out on, and a value axis grown for the callouts
+  // moves the marker lines the stack is laid out on. So: with the room given, then again with the room the
+  // markers need on that axis, until it is enough. It only grows, through the few heights a stack can have.
+  let markerRoom = opts.markerRoom;
+  const [domainBefore, ticksBefore] = [yDomain, yTicks];
+  for (;;) {
+    const probed = layOutBarCallouts(markerRoom);
+    if (!probed) break;
+    const { room } = layoutValueMarkers({ spec, layers: probed, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom });
+    if ((room?.top ?? 0) === (markerRoom?.top ?? 0) && (room?.gap ?? 0) === (markerRoom?.gap ?? 0)) break;
+    markerRoom = room;
+    [yDomain, yTicks] = [domainBefore, ticksBefore];
+    barSpotFor.clear();
+    fanOf.clear();
   }
+  for (const w of inkWarnings) opts.measureOnly?.(w);
   for (const [i, spot] of barSpotFor) pointsForPlot[i] = { ...pointsForPlot[i]!, barSpot: spot };
   for (const [i, fan] of fanOf) pointsForPlot[i] = { ...pointsForPlot[i]!, fan };
 
@@ -2090,8 +2119,9 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted } = assemblePlot({
+  const { svg, seriesHatches, seriesPainted, markerRoom: drawnRoom } = assemblePlot({
     layers,
+    ...(markerRoom ? { markerRoom } : {}),
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
     ...(paintedPx ? { paintedPx } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
@@ -2140,6 +2170,7 @@ function assemblePaneResult(
       affixes: valueAffixes,
     }),
     dataInScope,
+    ...(drawnRoom ? { markerRoom: drawnRoom } : {}),
     ...(gapLabels?.aside ? { gapRowLines: { rows: gapLabels.aside.rows, headerRows: gapLabels.aside.headerRows } } : {}),
     ...(xExtent ? { xDataExtent: xExtent } : {}),
     ...(xExtent ? { xScaleDomain: numericAxisDomain((svg as any).scale?.("x")?.domain) ?? xExtent } : {}),

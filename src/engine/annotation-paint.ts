@@ -90,7 +90,7 @@ export interface MarkerLabelFit {
 }
 
 /** The svg-x span of a label `width` wide drawn at `px` with `anchor` and `dx`. */
-function labelSpan(px: number, width: number, anchor: "start" | "middle" | "end", dx: number): [number, number] {
+export function labelSpan(px: number, width: number, anchor: "start" | "middle" | "end", dx: number): [number, number] {
   return anchor === "end" ? [px + dx - width, px + dx] : anchor === "middle" ? [px + dx - width / 2, px + dx + width / 2] : [px + dx, px + dx + width];
 }
 
@@ -167,6 +167,9 @@ export interface ClusterLabel {
   marker: number;
   px: number;
   text: string;
+  /** A side the layout keeps: the author's `anchor` and `dx` (still on one line or wrapped), or a whole
+   *  `fit`, drawn as it is even past an edge. Absent: the layout chooses. */
+  own?: { anchor: "start" | "middle" | "end"; dx: number } | { fit: MarkerLabelFit };
 }
 
 /** Where a cluster label draws: its fit (text, side, dx) and the stagger row of its first line. */
@@ -187,6 +190,11 @@ export interface ClusterContext {
   free: (row: number, iv: [number, number]) => boolean;
   /** Whether two label spans in one row collide (the stagger's gap included). */
   hit: (a: [number, number], b: [number, number]) => boolean;
+  /** A horizontal chart's labels, above its rows (marker-stack.ts): row 0 is the LOWEST and rows count
+   *  up, a label's `row` being its last line's. Its line comes up to it from below, so the label whose
+   *  line the others' text would cover goes lower: right of the lines the last line's label is lowest,
+   *  left of them the first's. A crossing is then a line passing a label on its way up to its own. */
+  up?: boolean;
 }
 
 /** Above this many labels a cluster is not enumerated label by label (see placeLabelCluster). */
@@ -242,11 +250,14 @@ function clusterForms(text: string): ClusterForm[] {
 export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: ClusterContext): ClusterLabelPlacement[] | null {
   const n = labels.length;
   if (n === 0) return [];
-  const forms = labels.map((l) => clusterForms(l.text));
+  const forms = labels.map((l): ClusterForm[] =>
+    l.own && "fit" in l.own ? [{ lines: l.own.fit.text.split("\n"), box: l.own.fit.width, edge: edgeLabelWidth(l.own.fit.text) }] : clusterForms(l.text),
+  );
   const leftLimit = Math.max(FRAME_LABEL_EDGE_PAD, ctx.left);
   const rightLimit = ctx.svgWidth - FRAME_LABEL_EDGE_PAD;
 
   type Side = "start" | "end";
+  const ownAnchor = labels.map((l) => (l.own ? ("fit" in l.own ? l.own.fit.anchor : l.own.anchor) : null));
   type Layout = { cost: number; depth: number; out: ClusterLabelPlacement[] };
   const evaluate = (sides: Side[], pick: number[]): Layout | null => {
     const placed: Array<{ iv: [number, number]; row: number; lines: number }> = [];
@@ -255,13 +266,20 @@ export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: Clus
     let wraps = 0;
     let crossings = 0;
     let depth = 0;
-    for (let i = 0; i < n; i++) {
+    const spans: Array<{ px: number; el: number; er: number; row: number }> = [];
+    const anchorOf = (i: number): "start" | "middle" | "end" => ownAnchor[i] ?? sides[i]!;
+    const index = labels.map((_, i) => i);
+    const order = ctx.up
+      ? [...index.filter((i) => anchorOf(i) === "end"), ...index.filter((i) => anchorOf(i) === "start").reverse(), ...index.filter((i) => anchorOf(i) === "middle")]
+      : index;
+    for (const i of order) {
       const l = labels[i]!;
       const f = forms[i]![pick[i]!]!;
-      const a = sides[i]!;
-      const d = a === "end" ? -MARKER_LABEL_LINE_GAP : MARKER_LABEL_LINE_GAP;
+      const a = anchorOf(i);
+      const kept = l.own ? ("fit" in l.own ? l.own.fit : l.own) : null;
+      const d = kept ? kept.dx : a === "end" ? -MARKER_LABEL_LINE_GAP : MARKER_LABEL_LINE_GAP;
       const [el, er] = labelSpan(l.px, f.edge, a, d);
-      if (el < leftLimit || er > rightLimit) return null;
+      if (!(l.own && "fit" in l.own) && (el < leftLimit || er > rightLimit)) return null;
       const iv = labelSpan(l.px, f.box, a, d);
       let row = 0;
       for (const p of placed) if (ctx.hit(p.iv, iv)) row = Math.max(row, p.row + p.lines);
@@ -276,12 +294,15 @@ export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: Clus
       if (pick[i]! > 0) wraps++;
       depth += row;
       for (const m of ctx.lines) if (m.marker !== l.marker && m.px > el && m.px < er) crossings++;
+      if (ctx.up) spans.push({ px: l.px, el, er, row });
       const text = f.lines.join("\n");
       out.push({ marker: l.marker, row, fit: { text, lines, anchor: a, dx: d, width: f.box } });
     }
+    for (const a of spans) for (const b of spans) if (b.row > a.row && b.px > a.el && b.px < a.er) crossings++;
     let switches = 0;
-    for (let i = 1; i < n; i++) if (sides[i] !== sides[i - 1]) switches++;
-    const lefts = sides.every((s) => s === "end") ? 1 : 0;
+    const chosen = sides.filter((_, i) => !labels[i]!.own);
+    for (let i = 1; i < chosen.length; i++) if (chosen[i] !== chosen[i - 1]) switches++;
+    const lefts = chosen.length > 0 && chosen.every((s) => s === "end") ? 1 : 0;
     const cost = COST_ROW * bottom + COST_WRAP * wraps + COST_CROSS * crossings + COST_LEFT * lefts + COST_SWITCH * switches;
     return { cost, depth, out };
   };

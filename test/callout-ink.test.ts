@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { runValidate } from "../src/cli/index";
-import { calloutColorWarning, calloutInk, fillsUnder, inkOver } from "../src/engine/callout-ink";
+import { calloutColorWarning, calloutInk, fillsUnder, inkOver, seenLightness } from "../src/engine/callout-ink";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { contrastText } from "../src/engine/treemap-labels";
 import { computeChartHeight } from "../src/engine/live/chart-body";
@@ -51,31 +51,38 @@ const print = (chart: Element, label: string): { ink: string | null; halo: strin
 const [WHITE, NAVY, BLACK] = ["#FFFFFF", "#1A1A2E", "#000000"];
 
 describe("the ink over a fill", () => {
-  it("white where it reaches 4.5:1, else the heading colour, else black", () => {
-    expect(inkOver(["#0072B2"]).ink).toBe(WHITE);
-    expect(inkOver(["#E69F00"]).ink).toBe(NAVY);
-    for (const mid of ["#227CBD", "#2A8B3A", "#D1473E", "#996E4A"]) {
-      expect(inkOver([mid]).ink, mid).toBe(BLACK);
-      expect(contrastText(mid), `${mid}: a treemap tile keeps white`).toBe(WHITE);
-    }
+  it("white or the heading colour, whichever differs more from it in lightness", () => {
+    expect(seenLightness(BLACK!)).toBe(0);
+    expect(seenLightness(WHITE!)).toBeCloseTo(100, 10);
+    // 100 * sqrt(0.21586).
+    expect(seenLightness("#808080")).toBeCloseTo(46.46, 2);
+    // White on every mid-tone the WCAG ratio would have in black.
+    for (const mid of ["#0072B2", "#227CBD", "#2A8B3A", "#D1473E", "#996E4A", "#319140", "#7F7F7F"]) expect(inkOver([mid]).ink, mid).toBe(WHITE);
+    for (const light of ["#E69F00", "#58A3E7", "#D4D4D4", WHITE!]) expect(inkOver([light]).ink, light).toBe(NAVY);
     // A translucent fill as painted on the white card.
     expect(inkOver(["rgba(0, 114, 178, 0.3)"]).ink).toBe(NAVY);
+    // A treemap tile keeps its own rule.
+    expect([inkOver(["#CC79A7"]).ink, contrastText("#CC79A7")]).toEqual([WHITE, NAVY]);
   });
 
-  it("on every single fill, one of the three reaches 4.5:1", () => {
+  it("on every single fill, one of the two reads, and black is never needed", () => {
     for (let i = 0; i < 4096; i++) {
       const fill = `#${[8, 4, 0].map((n) => ((i >> n) & 15).toString(16).repeat(2)).join("")}`;
-      expect(inkOver([fill]).ratio, fill).toBeGreaterThanOrEqual(4.5);
+      const { ink, score } = inkOver([fill]);
+      expect(score, fill).toBeGreaterThanOrEqual(44.6);
+      expect(ink, fill).not.toBe(BLACK);
     }
   });
 
-  it("over several, the first that reaches it on all, else the one whose lowest contrast is highest", () => {
+  it("over several, the one whose smaller difference is larger, or black where that falls short", () => {
     expect(inkOver(["#0072B2", "#00407A"]).ink).toBe(WHITE);
     expect(inkOver([WHITE!, "#E69F00"]).ink).toBe(NAVY);
+    // Black reads on both here and the heading colour does not.
+    expect(calloutInk([WHITE!, "#2A8B3A"])).toMatchObject({ ink: BLACK, halo: false });
     expect(calloutInk([WHITE!, "#0072B2"])).toMatchObject({ ink: BLACK, halo: true });
-    expect(inkOver([WHITE!, "#0072B2"]).ratio).toBeCloseTo(4.05, 2);
+    expect(inkOver([WHITE!, "#0072B2"]).score).toBeCloseTo(39.04, 1);
     // White is best but short of it on the lighter one: no white halo round white text.
-    expect(calloutInk(["#00407A", "#3689CB"])).toMatchObject({ ink: WHITE, halo: false });
+    expect(calloutInk(["#00407A", "#E69F00"])).toMatchObject({ ink: WHITE, halo: false });
   });
 
   it("the fills under a box: in the order painted, the card where there is none, slivers left out", () => {
@@ -92,8 +99,8 @@ describe("the ink over a fill", () => {
 });
 
 describe("a callout inside its bar", () => {
-  it("prints in black on a mid-tone neither white nor the heading colour reads on, with no halo", () => {
-    for (const [color, ink] of [["green", BLACK], ["#227CBD", BLACK], ["blue", WHITE], ["amber", NAVY]] as const) {
+  it("prints in white on a mid-tone and in the heading colour on a light one, with no halo", () => {
+    for (const [color, ink] of [["green", WHITE], ["#227CBD", WHITE], ["blue", WHITE], ["amber", NAVY]] as const) {
       for (const [where, chart] of both(bar([{ x: "A", y: 10, label: "In" }], { ...PINNED, bar_color: color }), ONE)) {
         expect(print(chart, "In"), `${color} ${where}`).toEqual({ ink, halo: null });
       }
@@ -103,7 +110,7 @@ describe("a callout inside its bar", () => {
   it("follows the colour its own bar is painted: category_colors, a dimmed series, a mono stack", () => {
     const at = [{ x: "A", y: 10, label: "In" }];
     for (const [name, spec, ink] of [
-      ["category_colors", bar(at, { ...PINNED, category_colors: { A: "green" } }), BLACK],
+      ["category_colors", bar(at, { ...PINNED, category_colors: { A: "green" } }), WHITE],
       ["highlightSeries", bar(at, { ...PINNED, columns: { x: "c", value: "v", series: "s" }, highlightSeries: ["other"] }), NAVY],
       ["mono", stack(at, { ...PINNED, valueLabels: { show: false }, barStack: { netDisplay: "none", mono: { base: "amber" } } }), WHITE],
     ] as Array<[string, Spec, string]>) {
@@ -118,7 +125,7 @@ describe("a callout inside its bar", () => {
     const hatched = (color: string): Spec => bar([{ x: "A", y: 10, label: "In" }], { ...PINNED, bar_color: color, series_patterns: { "": "/" } });
     for (const [, chart] of both(hatched("amber"), ONE)) expect(print(chart, "In").ink).toBe(BLACK);
     expect(calloutInkWarnings(hatched("amber") as unknown as ChartSpec, ONE)).toEqual([
-      'callout "In" (x "A") lies over #E69F00, #985E00: no text colour reaches 4.5:1 on both (the best, #000000, reaches 3.9:1)',
+      'callout "In" (x "A") lies over #E69F00, #985E00: no text colour reaches a lightness difference of 42 on both (the best, #000000, reaches 38)',
     ]);
     expect(calloutInkWarnings(hatched("blue") as unknown as ChartSpec, ONE)).toEqual([]);
   });
@@ -158,7 +165,7 @@ describe("a callout held at the frame's edge over its bar", () => {
     // On the default blue none does: black, with the halo, and a warning.
     for (const [where, chart] of both(wide("blue"), TWELVE)) expect(print(chart, "A block wider than its bar"), where).toEqual({ ink: BLACK, halo: WHITE });
     expect(calloutInkWarnings(wide("blue") as unknown as ChartSpec, TWELVE)).toEqual([
-      'callout "A block wider than its bar" (x "B") lies over #0072B2, #FFFFFF: no text colour reaches 4.5:1 on both (the best, #000000, reaches 4.0:1)',
+      'callout "A block wider than its bar" (x "B") lies over #0072B2, #FFFFFF: no text colour reaches a lightness difference of 42 on both (the best, #000000, reaches 39)',
     ]);
   });
 
@@ -180,7 +187,7 @@ describe("a callout placed by hand", () => {
   const WAYS: Spec[] = [{ position: "below" }, { dy: -30 }, { dx: 5, dy: -30 }];
 
   it("over its bar: the ink that reads there and no halo, in the place it had", () => {
-    for (const how of WAYS) for (const make of [bar, stack]) for (const [fill, ink] of [["blue", WHITE], ["amber", NAVY], ["green", BLACK]] as const) {
+    for (const how of WAYS) for (const make of [bar, stack]) for (const [fill, ink] of [["blue", WHITE], ["amber", NAVY], ["green", WHITE]] as const) {
       const point = { x: "A", y: 10, label: "Hand", ...how };
       const spec = (p: Spec): Spec => make([p], { ...PINNED, bar_color: fill, series_colors: { S: fill } });
       const kept = both(spec({ ...point, color: "red" }), ONE);
@@ -193,13 +200,13 @@ describe("a callout placed by hand", () => {
       });
       expect(warned(spec(point), ONE)).toEqual([]);
       // Red reads on none of these, whether or not another ink would.
-      expect(warned(spec({ ...point, color: "red" }), ONE)).toEqual([expect.stringMatching(/^callout "Hand" \(x "A"\) is #B8302C over #\w{6}: it reaches [1-3]\.\d:1, under 4\.5:1$/)]);
+      expect(warned(spec({ ...point, color: "red" }), ONE)).toEqual([expect.stringMatching(/^callout "Hand" \(x "A"\) is #B8302C over #\w{6}: it reaches a lightness difference of \d+, under 42$/)]);
     }
   });
 
   it("on a horizontal bar, and over a histogram's bins at half strength", () => {
     for (const [where, chart] of both(bar([{ x: "A", y: 10, label: "Hand", position: "left" }], { ...PINNED, orientation: "horizontal", bar_color: "green" }), ONE)) {
-      expect(print(chart, "Hand"), where).toEqual({ ink: BLACK, halo: null });
+      expect(print(chart, "Hand"), where).toEqual({ ink: WHITE, halo: null });
     }
     const rows = rowsOf(["x"], [1], [1.1], [1.2], [3], [4], [4.1]);
     const spec = { chartType: "histogram", title: "t", xAxisType: "numeric", columns: { x: "x" }, histogram: { bins: 4 }, yAxisPolicy: { min: 0, max: 3 }, series_colors: { "": "amber" }, annotations: { points: [{ x: 1.4, y: 3, label: "Hand", position: "below" }] } };
@@ -214,13 +221,13 @@ describe("a callout placed by hand", () => {
       expect(print(chart, "Seam"), where).toEqual({ ink: NAVY, halo: null });
     }
     // White reads on the blue and black on the amber: neither reads on both.
-    expect(warned(spec("blue", "amber"), rows)).toEqual([expect.stringMatching(/^callout "Seam" \(x "A"\) lies over #\w{6}, #\w{6}: no text colour reaches 4\.5:1 on both/)]);
+    expect(warned(spec("blue", "amber"), rows)).toEqual([expect.stringMatching(/^callout "Seam" \(x "A"\) lies over #\w{6}, #\w{6}: no text colour reaches a lightness difference of 42 on both/)]);
   });
 
   it("part over the bar and part over the card: black with the halo and a warning, which an explicit colour gets too", () => {
     const label = "A label wider than its bar";
-    const none = `callout "${label}" (x "B") lies over #0072B2, #FFFFFF: no text colour reaches 4.5:1 on both (the best, #000000, reaches 4.0:1)`;
-    const own = `callout "${label}" (x "B") is #B8302C over #0072B2, #FFFFFF: it reaches 1.1:1, under 4.5:1`;
+    const none = `callout "${label}" (x "B") lies over #0072B2, #FFFFFF: no text colour reaches a lightness difference of 42 on both (the best, #000000, reaches 39)`;
+    const own = `callout "${label}" (x "B") is #B8302C over #0072B2, #FFFFFF: it reaches a lightness difference of 3, under 42`;
     for (const [color, ink, warning] of [[undefined, BLACK, none], ["red", "#B8302C", own]] as const) {
       const spec = bar([{ x: "B", y: 10, label, position: "below", ...(color ? { color } : {}) }], PINNED);
       for (const [where, chart] of both(spec, TWELVE)) expect(print(chart, label), where).toEqual({ ink, halo: WHITE });
@@ -236,7 +243,7 @@ describe("a callout placed by hand", () => {
 
   it("warns of its own colour only where that falls short on a colour under it", () => {
     const at = (color: string, fill: string, how: Spec = { position: "below" }): Spec => bar([{ x: "A", y: 10, label: "Note", color, ...how }], { bar_color: fill, ...("position" in how && how.position === "below" ? PINNED : {}) });
-    expect(warned(at("red", "blue"), ONE)).toEqual(['callout "Note" (x "A") is #B8302C over #0072B2: it reaches 1.1:1, under 4.5:1']);
+    expect(warned(at("red", "blue"), ONE)).toEqual(['callout "Note" (x "A") is #B8302C over #0072B2: it reaches a lightness difference of 3, under 42']);
     // One that reads there, and pale yellow over the white card alone.
     expect(warned(at("#FFFFFF", "blue"), ONE)).toEqual([]);
     expect(warned(at("#FFF3B0", "blue", { position: "above" }), ONE)).toEqual([]);
@@ -246,15 +253,15 @@ describe("a callout placed by hand", () => {
   it("in a pane, its own colour's warning names the pane", () => {
     const rows = rowsOf(["g", "c", "v"], ["One", "A", 10], ["Two", "A", 10]);
     const spec = bar([{ x: "A", y: 10, label: "Note", color: "red", position: "below", facet: "Two" }], { ...PINNED, columns: { x: "c", value: "v", facet: "g" }, small_multiples: { mode: "shared" } });
-    expect(warned(spec, rows)).toEqual(['callout "Note" (x "A", pane "Two") is #B8302C over #0072B2: it reaches 1.1:1, under 4.5:1']);
+    expect(warned(spec, rows)).toEqual(['callout "Note" (x "A", pane "Two") is #B8302C over #0072B2: it reaches a lightness difference of 3, under 42']);
   });
 
-  it("over several colours takes the lowest contrast, a translucent colour as it paints", () => {
-    expect(calloutColorWarning("N", "A", undefined, ["#0072B2", WHITE], "#767676")).toBe('callout "N" (x "A") is #767676 over #0072B2, #FFFFFF: it reaches 1.1:1, under 4.5:1');
+  it("over several colours takes the lowest difference, a translucent colour as it paints", () => {
+    expect(calloutColorWarning("N", "A", undefined, ["#0072B2", WHITE], "#767676")).toBe('callout "N" (x "A") is #767676 over #0072B2, #FFFFFF: it reaches a lightness difference of 3, under 42');
     // Mid grey reaches it on black and on white, where none of the three inks does.
     expect(calloutColorWarning("N", "A", undefined, [BLACK, WHITE], "#757575")).toBeNull();
     expect(calloutColorWarning("N", "A", undefined, [WHITE], "#000000")).toBeNull();
-    expect(calloutColorWarning("N", "A", undefined, [WHITE], "rgba(0,0,0,0.2)")).toMatch(/it reaches 1\.\d:1/);
+    expect(calloutColorWarning("N", "A", undefined, [WHITE], "rgba(0,0,0,0.2)")).toMatch(/it reaches a lightness difference of 22, under 42/);
   });
 
   it("clear of every bar, keeps the colour and halo it has; its leader keeps the colour everywhere", () => {
@@ -276,7 +283,10 @@ describe("a callout placed by hand", () => {
       expect(boxesMeet(one, two), where).toBe(false);
       expect(Math.abs(two.x0 - one.x0) > 1 || Math.abs(two.y0 - one.y0) > 1, where).toBe(true);
       expect(barRects(chart).some((r) => boxesMeet(r, two)), where).toBe(true);
-      expect(print(chart, "Two"), where).toEqual({ ink: BLACK, halo: null });
+      // Wholly over a bar it is white; across a gap, black is the one ink that reads on the card too.
+      const within = barRects(chart).some((r) => r.x0 <= two.x0 && r.x1 >= two.x1);
+      expect(within, where).toBe(where === "live");
+      expect(print(chart, "Two"), where).toEqual({ ink: within ? WHITE : BLACK, halo: null });
     }
   });
 });
@@ -298,13 +308,13 @@ describe("tbl-chart validate", () => {
       globalThis.document = doc;
     }
     expect(r.exitCode, r.message).toBe(0);
-    expect(r.message).toContain('warning: callout "A block wider than its bar" (x "B") lies over #0072B2, #FFFFFF: no text colour reaches 4.5:1 on both (the best, #000000, reaches 4.0:1)');
+    expect(r.message).toContain('warning: callout "A block wider than its bar" (x "B") lies over #0072B2, #FFFFFF: no text colour reaches a lightness difference of 42 on both (the best, #000000, reaches 39)');
   });
 
   it("names the pane, in shared, per-pane and horizontal panes, once for each callout", () => {
     const rows = rowsOf(["g", "c", "v"], ...["One", "Two"].flatMap((g) => "ABCDEFGHIJKL".split("").map((c) => [g, c, 10])));
     const base = bar([{ x: "B", y: 10, label: "Unbreakablelongword", facet: "Two" }], { ...PINNED, columns: { x: "c", value: "v", facet: "g" } });
-    const warning = 'callout "Unbreakablelongword" (x "B", pane "Two") lies over #0072B2, #FFFFFF: no text colour reaches 4.5:1 on both (the best, #000000, reaches 4.0:1)';
+    const warning = 'callout "Unbreakablelongword" (x "B", pane "Two") lies over #0072B2, #FFFFFF: no text colour reaches a lightness difference of 42 on both (the best, #000000, reaches 39)';
     for (const mode of ["shared", "per-pane"]) {
       const spec = { ...base, small_multiples: { mode } } as unknown as ChartSpec;
       const doc = globalThis.document;

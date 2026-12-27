@@ -43,7 +43,7 @@ import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
-import { TEXT_CONTRAST, calloutColorWarning, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
+import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
 import { setCalloutBoxes } from "./callout-boxes";
 import type { DrawnText } from "./marks/overlay";
 import { paintedFill } from "./painted-fill";
@@ -64,7 +64,8 @@ import {
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import type { MarkerReach } from "./marks/point";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { stackMarkerLabels, type StackedLabel, type StackLabel } from "./marker-stack";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -92,6 +93,10 @@ export const LABEL_HALO = { stroke: "#FFFFFF", strokeWidth: 3, paintOrder: "stro
 // the frame's top edge and clear of every bar. `labelDy` (which the caller applies on top of this
 // base) still nudges from there.
 const HORIZONTAL_MARKER_TOP_DY = -6;
+/** The height a row of value ticks takes above a horizontal chart's rows. */
+const VALUE_TICK_ROW = 12;
+/** A stacked marker label's line, carried up to it above the rows. */
+export const MARKER_STEM_CLASS = "tbl-marker-stem";
 /** Plot's line pitch for an annotation label (1em): what a second line adds. */
 const MARKER_LINE_H = TBL.size.annotation;
 
@@ -307,6 +312,8 @@ const CALLOUT_MARKER_CLASS = "tbl-callout-marker";
 
 export interface AssembleOptions {
   layers: MarkLayers;
+  /** Horizontal panes: the least MarkerRoom to leave, so every pane's rows line up. */
+  markerRoom?: MarkerRoom;
   yDomain: [number, number];
   yTicks: number[];
   /** The chart's value prefix/suffix, applied to every tick and `{value}` substitution. */
@@ -397,6 +404,15 @@ export interface AssembleResult {
    *  when nothing filled was painted for it (every line chart), in which case the colour map is the
    *  right answer and the key falls back to it. */
   seriesPainted: Map<string, string>;
+  /** The room a horizontal chart's stacked marker labels took above the rows (MarkerRoom). */
+  markerRoom?: MarkerRoom;
+}
+
+/** What a horizontal chart adds above its rows so stacked marker labels (marker-stack.ts) stand clear
+ *  of them: to the top margin, and to every section gap, in px. */
+export interface MarkerRoom {
+  top: number;
+  gap: number;
 }
 
 /** A callout within this many px of a marker's centre is on that marker. */
@@ -459,6 +475,109 @@ function annualRugInterval(iv: { from: string; to: string }, xOpts: XOpts, drawn
   return { from: ymd(lo), to: ymd(hi) };
 }
 
+/** The rows a horizontal chart's value-axis marker binds to: a block's own (InternalXMarker), else every
+ *  row. Undefined on a chart without row facets. */
+function valueMarkerRows(m: XAxisMarker, layers: MarkLayers): string[] | undefined {
+  if (layers.fyScaleOpts == null) return undefined;
+  const block = (m as InternalXMarker)._block;
+  return block != null ? (layers.sectionRows?.get(block) ?? []) : (layers.fyScaleOpts.domain as string[] | undefined);
+}
+
+/** A horizontal chart's value-axis marker labels against one value domain: how each is fitted, which are
+ *  stacked, and the room the stack takes above the rows, at least `markerRoom` (undefined for none).
+ *  assemblePlot draws from it; pane.ts asks it for the room, to lay bar callouts out on the rows as drawn. */
+export function layoutValueMarkers({
+  spec,
+  layers,
+  yDomain,
+  width,
+  marginLeft,
+  marginRight,
+  paneFacetValue,
+  markerRoom,
+}: Pick<AssembleOptions, "spec" | "layers" | "yDomain" | "width" | "marginLeft" | "marginRight" | "paneFacetValue" | "markerRoom">): {
+  fits: Map<number, MarkerLabelFit>;
+  stacked: Map<number, StackedLabel>;
+  room: MarkerRoom | undefined;
+} {
+  const fits = new Map<number, MarkerLabelFit>();
+  const groupX = annotationValueGrouping(spec, "x");
+  const markers = filterAnnotationsByFacet(resolveAnnotations(spec), paneFacetValue).xAxis;
+  const room = { top: markerRoom?.top ?? 0, gap: markerRoom?.gap ?? 0 };
+  let stacked = new Map<number, StackedLabel>();
+  if (width != null && markers.length > 0) {
+    const frameLeft = marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT;
+    const effMarginRight = marginRight ?? TBL_MARGIN_RIGHT;
+    const fyFaceted = layers.fyScaleOpts != null;
+    // The value scale is the one the plot draws (assemblePlot's `plotOpts.x`).
+    const valueScale = Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - effMarginRight] } }) as { apply: (v: number) => number };
+    const tops: StackLabel[] = [];
+    markers.forEach((m, i) => {
+      const vx = Number(m.x);
+      const px = Number.isFinite(vx) ? valueScale.apply(vx) : NaN;
+      if (!m.label || labelMovedToLegend(spec, m) || !Number.isFinite(px)) return;
+      const text = xMarkerLabel(m, groupX, annotationXValue(spec));
+      const side = m.labelSide ?? "right";
+      const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
+      const dx = m.labelDx ?? (anchor === "end" ? -4 : anchor === "middle" ? 0 : 4);
+      const fit = fitMarkerLabel(text, px, anchor, dx, width);
+      if (fit) fits.set(i, fit);
+      const rowsOf = valueMarkerRows(m, layers);
+      if ((m.labelPosition ?? "top") !== "top" || rowsOf?.length === 0) return;
+      tops.push({
+        marker: i,
+        home: rowsOf?.[0] ?? "",
+        px,
+        text,
+        anchor,
+        dx,
+        ...(fit ? { fit } : {}),
+        engineSide: m.labelSide == null && m.labelDx == null,
+        ...(m.labelDy != null ? { labelDy: m.labelDy } : {}),
+      });
+    });
+    const topTicks = spec.x_axis_ticks === "top" || spec.x_axis_ticks === "both";
+    const gapHomes = new Set(layers.sectionGaps?.before ?? []);
+    stacked = stackMarkerLabels(tops, {
+      left: frameLeft,
+      // A dumbbell's gap column has its header in the right margin.
+      svgWidth: effMarginRight > TBL_MARGIN_RIGHT ? width - effMarginRight + FRAME_LABEL_EDGE_PAD : width,
+      // Value ticks just above the rows: the stack stands over them.
+      base: (home) => (topTicks && !fyFaceted && !gapHomes.has(home) ? VALUE_TICK_ROW : 0),
+    });
+    for (const l of tops) {
+      const s = stacked.get(l.marker);
+      if (!s) continue;
+      const need = s.rise - HORIZONTAL_MARKER_TOP_DY + 1;
+      if (gapHomes.has(l.home)) room.gap = Math.max(room.gap, need - layers.sectionGaps!.px);
+      // Faceted rows have their top ticks at the svg's top (collapseFacetChromeY), over the stack.
+      else room.top = Math.max(room.top, need + (topTicks && fyFaceted ? VALUE_TICK_ROW + 2 : 0) - (layers.marginTop ?? TBL_MARGIN_TOP));
+    }
+  }
+  return { fits, stacked, room: room.top > 0 || room.gap > 0 ? room : undefined };
+}
+
+/** A horizontal chart's layers and height with `room` made above its rows: the top margin (and the section
+ *  gaps, for a block's own lines) grow, and so does a height the engine chose; in a host's height the rows
+ *  give way. Unchanged without room. */
+export function withMarkerRoom<H extends number | undefined>(
+  layers: MarkLayers,
+  height: H,
+  heightFromModel: boolean | undefined,
+  room: MarkerRoom | undefined,
+): { layers: MarkLayers; height: H } {
+  if (!room) return { layers, height };
+  const gaps = layers.sectionGaps;
+  return {
+    layers: {
+      ...layers,
+      marginTop: (layers.marginTop ?? TBL_MARGIN_TOP) + room.top,
+      ...(gaps ? { sectionGaps: { ...gaps, px: gaps.px + room.gap } } : {}),
+    },
+    height: (height != null && heightFromModel ? height + room.top + room.gap * (gaps?.before.length ?? 0) : height) as H,
+  };
+}
+
 export function assemblePlot({
   layers,
   yDomain,
@@ -484,6 +603,7 @@ export function assemblePlot({
   hideYAxisLabels,
   paneFacetValue,
   hooks,
+  markerRoom,
 }: AssembleOptions): AssembleResult {
   const effMarginRight = marginRight ?? TBL_MARGIN_RIGHT;
   // How far the full-width rules (gridlines, the zero baseline, y markers) run past the frame's right
@@ -506,6 +626,9 @@ export function assemblePlot({
   // chrome flips — vertical gridlines + x value-tick labels + a vertical zero baseline,
   // and the layer supplies its own category labels on the y band via xAxisMarks.
   const horizontal = layers.yScaleOpts != null;
+  // The plot frame's left edge as drawn (`plotOpts` marginLeft): a horizontal chart's is its category
+  // gutter, which effMarginLeft does not know.
+  const frameLeft = horizontal ? (marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT) : effMarginLeft;
   // Faceted (vertical grouped bars): categories live on the `fx` group scale, so Plot
   // repeats the chrome per facet. We tag the chrome marks with findable classNames ONLY in
   // this case so the post-render collapse pass can find them; non-faceted output stays
@@ -563,6 +686,16 @@ export function assemblePlot({
     m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt, groupY) } : m,
   );
   const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX, annotationXValue(spec)) } : m));
+  // A horizontal chart's value-axis marker labels, laid out here because stacked ones take room above
+  // the rows. Everything below reads the grown layout.
+  const markerLayout = horizontal
+    ? layoutValueMarkers({ spec, layers, yDomain, width, marginLeft, marginRight, paneFacetValue, markerRoom })
+    : undefined;
+  const valueLabelFit = markerLayout?.fits ?? new Map<number, MarkerLabelFit>();
+  const stacked = markerLayout?.stacked ?? new Map<number, StackedLabel>();
+  markerRoom = markerLayout?.room;
+  ({ layers, height } = withMarkerRoom(layers, height, heightFromModel, markerRoom));
+
   const printed = calloutLabelPrinter(spec, yTicks, valueAffixes, hooks);
   const pointsAnn = (points ?? ann.points).map((p: ResolvedPointCallout) => {
     const label = printed(p);
@@ -991,8 +1124,8 @@ export function assemblePlot({
   // Shared xAxis-marker renderer: a vertical rule at `mx` (a plot x-coordinate: number, Date, or
   // — for the horizontal value-axis path below — a plain value number) + its optional label.
   // `topDy` is the SVG dy used for a "top" labelPosition (the vertical-chart caller passes the
-  // auto-staggered row; the horizontal-value caller — which has no x-DATA extent to stagger
-  // against — passes the fixed base offset). Used by BOTH: (a) vertical charts' treatment-line
+  // auto-staggered row; the horizontal-value caller — whose labels stand
+  // above the rows — passes the base offset, raised by a wrap or a stack). Used by BOTH: (a) vertical charts' treatment-line
   // markers (5, below) and (b) horizontal bars' value-axis markers (6a, below) — same color/dash
   // resolution and labelSide/labelPosition/labelDx/labelDy conventions either way.
   // `fyOpts` (grouped horizontal bars only — categories live on fy row facets, so an unfaceted
@@ -1130,59 +1263,59 @@ export function assemblePlot({
   //     — same color/dash resolution and label placement conventions), drawn AFTER the bars (like
   //     the yAxis "Total" reference line below does for vertical bars) so it stays visible over
   //     them. NEW capability: until now `annotations.xAxis` silently no-op'd on horizontal bars
-  //     (the loop above, via the categorical y-band adapter's markerToX). Does NOT participate in
-  //     the auto-stagger system above (that estimates label px from the x-DATA extent, which is
-  //     meaningless on the value-axis coordinate space) — pass an explicit `labelDy` per marker to
-  //     separate labels that would otherwise collide.
+  //     (the loop above, via the categorical y-band adapter's markerToX). Labels that would print
+  //     over one another are stacked above the rows (marker-stack.ts, laid out at the top of this
+  //     function), each with its line carried up beside it.
   if (horizontal) {
     // Grouped horizontal bars (categories on fy row facets): tag the rule per marker so the fy
     // chrome collapse keeps ONE copy stretched to the full plot height, and bind the label to the
     // fy category matching its labelPosition (top → first band, middle → middle band, bottom →
     // last band) so it renders once. Single-band horizontal charts pass no fyOpts (untagged,
     // unfaceted — byte-identical to a plain mark).
-    const fyDomain = fyFaceted ? (layers.fyScaleOpts?.domain as string[] | undefined) : undefined;
-    // The value scale the plot draws (`plotOpts.x` below), so a label is fitted to the svg before the
-    // render, as a vertical chart's marker labels are (fitMarkerLabel). Null without a width.
-    const valueScale = width == null || xAxisAnn.length === 0
-      ? null
-      : (Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [effMarginLeft, width - effMarginRight] } }) as { apply: (v: number) => number });
     xAxisAnn.forEach((m, i) => {
       const vx = Number(m.x);
       if (!Number.isFinite(vx)) return;
-      const px = valueScale?.apply(vx);
-      const side = m.labelSide ?? "right";
-      const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
-      const fit = m.label && !keyedInLegend(m) && px != null && Number.isFinite(px)
-        ? (fitMarkerLabel(m.label, px, anchor, m.labelDx ?? (anchor === "end" ? -4 : anchor === "middle" ? 0 : 4), width!) ?? undefined)
-        : undefined;
+      const stack = stacked.get(i);
+      const fit = stack?.fit ?? valueLabelFit.get(i);
       // A top label sits in the top margin, clear of the first row, so one the fit wrapped rises by
       // its extra line instead of growing down over the data. An author's own "\n" keeps its place.
-      const topDy = HORIZONTAL_MARKER_TOP_DY - (fit && fit.text !== m.label ? (fit.lines - 1) * MARKER_LINE_H : 0);
+      const topDy = HORIZONTAL_MARKER_TOP_DY - (stack ? stack.rise : fit && fit.text !== m.label ? (fit.lines - 1) * MARKER_LINE_H : 0);
       let fyOpts: { ruleClassName: string; labelFy: string | undefined } | undefined;
-      // A block-scoped line (spec/annotations.ts InternalXMarker): its rule spans only its section's
-      // rows, and its label binds to them. Only the horizontal panes' narrow fallback sets `_block`.
-      const block = (m as InternalXMarker)._block;
-      if (block != null && fyFaceted) {
-        const rowsOf = layers.sectionRows?.get(block);
-        if (!rowsOf?.length) return;
-        const pos = m.labelPosition ?? "top";
-        const labelFy = pos === "bottom" ? rowsOf[rowsOf.length - 1] : pos === "middle" ? rowsOf[Math.floor(rowsOf.length / 2)] : rowsOf[0];
-        const ruleClassName = `${X_ANNOTATION_LINE_CLASS}-${i}`;
-        blockLines.push({ className: ruleClassName, first: rowsOf[0]!, last: rowsOf[rowsOf.length - 1]! });
-        drawXAxisMarker(vx, m, topDy, { ruleClassName, labelFy }, fit);
-        return;
-      }
       if (fyFaceted) {
+        const rowsOf = valueMarkerRows(m, layers);
         const pos = m.labelPosition ?? "top";
-        const labelFy =
-          fyDomain && fyDomain.length
-            ? pos === "bottom"
-              ? fyDomain[fyDomain.length - 1]
-              : pos === "middle"
-                ? fyDomain[Math.floor(fyDomain.length / 2)]
-                : fyDomain[0]
-            : undefined;
-        fyOpts = { ruleClassName: `${X_ANNOTATION_LINE_CLASS}-${i}`, labelFy };
+        const labelFy = rowsOf?.length
+          ? pos === "bottom" ? rowsOf[rowsOf.length - 1] : pos === "middle" ? rowsOf[Math.floor(rowsOf.length / 2)] : rowsOf[0]
+          : undefined;
+        const ruleClassName = `${X_ANNOTATION_LINE_CLASS}-${i}`;
+        // A block-scoped line (spec/annotations.ts InternalXMarker): its rule spans only its section's
+        // rows, and its label binds to them. Only the horizontal panes' narrow fallback sets `_block`.
+        if ((m as InternalXMarker)._block != null) {
+          if (!rowsOf?.length) return;
+          blockLines.push({ className: ruleClassName, first: rowsOf[0]!, last: rowsOf[rowsOf.length - 1]! });
+        }
+        fyOpts = { ruleClassName, labelFy };
+      }
+      if (stack) {
+        // The line carried up from the first row to the label's top, or to the foot of one centred on it.
+        const up = stack.fit.anchor === "middle" ? stack.foot - 6 : stack.rise - HORIZONTAL_MARKER_TOP_DY;
+        if (up > 0) {
+          marks.push(
+            Plot.vector([{ x: vx, ...(fyOpts?.labelFy != null ? { fy: fyOpts.labelFy } : {}) }], {
+              x: "x",
+              ...(fyOpts?.labelFy != null ? { fy: "fy" } : {}),
+              frameAnchor: "top",
+              anchor: "start",
+              length: up,
+              shape: { draw: (c: { moveTo: (x: number, y: number) => void; lineTo: (x: number, y: number) => void }, l: number) => { c.moveTo(0, 0); c.lineTo(0, -l); } },
+              stroke: resolveColorOr(m.color, TBL.color.annotationDim),
+              strokeWidth: m.strokeWidth || 1,
+              strokeLinecap: "butt",
+              ...((m.style || "dashed") === "dashed" ? { strokeDasharray: "3 2" } : {}),
+              className: MARKER_STEM_CLASS,
+            }),
+          );
+        }
       }
       drawXAxisMarker(vx, m, topDy, fyOpts, fit);
     });
@@ -1279,7 +1412,6 @@ export function assemblePlot({
   //     shifts it inside by the least distance instead. On the left it is the inner FRAME edge,
   //     because the left margin is the y-tick-label gutter.
   const rows = horizontal && height != null ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom) : null;
-  const frameLeft = horizontal ? (marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT) : effMarginLeft;
   const innerWForPx = width != null ? width - frameLeft - effMarginRight : null;
   const innerHForPx = height == null ? null : horizontal ? (rows ? rows.bottom - rows.top : null) : height - vMarginTop - xOpts.marginBottom;
   const frame =
@@ -1737,7 +1869,7 @@ export function assemblePlot({
       const fills = fillsUnder(calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation), paintedPx());
       if (fills && p.color == null) {
         const best = calloutInk(fills);
-        if (best.ratio < TEXT_CONTRAST) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills, best));
+        if (best.score < READS_AT) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills, best));
         ink = best;
       } else if (fills && measureOnly) {
         const warning = calloutColorWarning(p.label, String(p.x), paneFacetValue, fills, pColor);
@@ -1778,7 +1910,7 @@ export function assemblePlot({
     }
   }
 
-  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map() };
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), ...(markerRoom ? { markerRoom } : {}) };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));
@@ -2060,5 +2192,5 @@ export function assemblePlot({
     parseX: (v: string) => xOpts.markerToX({ x: v }),
   });
 
-  return { svg, seriesHatches, seriesPainted };
+  return { svg, seriesHatches, seriesPainted, ...(markerRoom ? { markerRoom } : {}) };
 }
