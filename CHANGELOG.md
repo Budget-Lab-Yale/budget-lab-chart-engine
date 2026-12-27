@@ -36,6 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   - a `url` spec with no current frozen copy.
 
 ### Changed
+- **Control characters are refused.** `tbl-chart validate` refuses U+0000-0008, 000B, 000C,
+  000E-001F and 007F in every spec string and in any cell of a data column the spec reads. Tab and
+  line breaks pass. No browser prints them, and the PNG download fails on most.
 - **Validation words shared with the print port.** A missing data file is reported as
   `cannot find the data file <path>`. A fault in a table's `print:` block is reported in the print
   port's words and order. `freeze --check` refuses a `data.frozen.json` that repeats a key.
@@ -92,6 +95,12 @@ Point callouts:
   42, `tbl-chart validate` warns, and a dark ink keeps its halo; otherwise there is no halo. A placed callout with its
   own `color` keeps it, and validate warns if it falls short. Before, inside callouts took white or
   navy by the WCAG ratio, and a held callout kept its series colour, which could match its bar.
+- **Stack value labels, treemap tile labels and state map names take their ink by the same
+  measure.** Stack labels were white except on the lightest tiers, treemap labels white or navy by
+  the WCAG ratio, map names black or white. Changes text colour only: on light fills (the `50` to
+  `200` tiers, amber, sky) white becomes the heading colour; on mid-tone treemap tiles navy becomes
+  white; a single-hue stack of few series no longer puts dark text on its dark shades; on maps
+  black becomes the heading colour or white.
 - **Callouts laid out against a bar keep clear of a callout the author placed** (`dx`, `dy` or
   `position`) and, where that moves them 40 px or less, of its leader.
 - **A dumbbell's gap label is drawn only when both its dots are on the value axis.** With a pinned
@@ -131,6 +140,13 @@ Axes, histograms and dumbbell gap labels:
 - **Dumbbell gap labels, three or more series:** in a column right of the plot (a row above a
   vertical chart) under the header "Gap, A to B" naming the pair measured. Equal values print a
   zero there.
+
+Axis labels and pane titles:
+- **A line break in a category label no longer puts its first line on the axis line,** under the
+  bar. The lines sit below the axis, which makes room for them; a tilted label is joined onto one
+  line only where that fits.
+- **A blank pane title beside a real one keeps the title's height,** so the plots in a row start
+  level. A row whose titles are all blank takes no room, as before.
 
 Area charts:
 - **No white space opens inside a stacked area for want of a value.** A blank cell, or a missing
