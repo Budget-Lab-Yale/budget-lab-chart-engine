@@ -20,7 +20,7 @@ import { annotationKey } from "../annotation-legend";
 import { LABEL_HALO } from "../assemble-plot";
 import { TBL, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
-import { placeOverlayLabels, type OverlayLabel, type OverlayLine, type PxDot, type PxPoint, type PxRect } from "../overlay-label-placement";
+import { placeOverlayLabels, type OverlayCallout, type OverlayLabel, type OverlayLine, type PxDot, type PxPoint, type PxRect } from "../overlay-label-placement";
 import type { MarkLayers } from "./index";
 import type { ResolvedOverlay } from "../overlays";
 import type { Overlay } from "../../spec/types";
@@ -50,7 +50,15 @@ export interface OverlayMarkContext {
   /** The dots the chart draws for its own data, in data units (x numeric, epoch ms on a date axis):
    *  labels keep off them. `reach` for a symbol that is not a circle. */
   dots?: PxDot[];
+  /** The point callouts, which labels keep off. Read when Plot renders, by when assemblePlot has
+   *  placed them and filled this in. */
+  callouts?: readonly DrawnCallout[];
 }
+
+/** A point callout as assemblePlot draws it: its box in px from the pixel of (`x`, `y`), its leader and
+ *  end marker in px from that of (`x`, `leaderY`). Measured from data coordinates because the plot's
+ *  scales alone place them on an axis whose ends are equal. */
+export interface DrawnCallout extends OverlayCallout { x: number | Date; y: number; leaderY: number }
 
 type DataPoint = { x: number; y: number };
 
@@ -377,7 +385,7 @@ function clipRunToFrame(
  *  worse at these sizes and does not survive a resize.
  *
  *  That is the DEFAULT place. A label that would leave the plot there, or cover another overlay
- *  label or a dot, moves along its own line (overlay-label-placement.ts), unless the author set
+ *  label, a dot or a point callout, moves along its own line (overlay-label-placement.ts), unless the author set
  *  labelDx or labelDy.
  *
  *  NOT clipped, per the standing decision on MarkContext.clipMarks: "annotations and reference
@@ -415,7 +423,16 @@ export function buildOverlayLabelMarks(
       };
     });
     const lines: OverlayLine[] = lineRuns.map((runs, i) => ({ runs: runs.map((r) => r.map(px)), dots: lineDots[i]!.map(pxDot) }));
-    return placeOverlayLabels(labels, lines, (ctx.dots ?? []).map(pxDot), frame);
+    const callouts = (ctx.callouts ?? []).map((c): OverlayCallout => {
+      const [x, y, ly] = [scales.x(c.x), scales.y(c.y), scales.y(c.leaderY)];
+      const { box: b, leader: s, end: e } = c;
+      return {
+        box: { x0: x + b.x0, x1: x + b.x1, y0: y + b.y0, y1: y + b.y1 },
+        ...(s ? { leader: [x + s[0], ly + s[1], x + s[2], ly + s[3]] } : {}),
+        ...(e ? { end: { x: x + e.x, y: ly + e.y, r: e.r } } : {}),
+      };
+    });
+    return placeOverlayLabels(labels, lines, (ctx.dots ?? []).map(pxDot), frame, callouts);
   };
   // Every label's initializer asks, and Plot hands them all the same scales object: place them once.
   let last: { scales: Scales; moves: Array<{ dx: number; dy: number }> } | undefined;
