@@ -51,16 +51,28 @@ const IL = { state: "IL", text: "{state}, {value}" };
 
 describe("state map callout offsets: the same as print", () => {
   const lines = readFileSync("test/fixtures/statemap-offsets-print.txt", "utf8").split(/\r?\n/).filter(Boolean);
-  it("states alone and in sets, on both layouts: texts, leaders, frames, plates and what is held or covered", () => {
+  // Print's lines for one input: its callouts, and what is bare, held, covered or on a plate.
+  const wanted = (rest: string[]): string[] => rest.filter((r) => !r.startsWith("HI ") || r.split(" ").length > 3);
+  it("the fixture has states alone and in sets, on both layouts, and reaches every branch of the rule", () => {
     expect(lines.length).toBeGreaterThan(200);
-    const seen = new Set<string>();
-    for (const line of lines) {
+    const seen = new Set(lines.flatMap((line) => {
+      const [, placed, , , , , ...rest] = line.split("|");
+      return wanted(rest).map((w) => w.split(" ")[0]!).map((w) => (["bare", "held", "covers", "plate"].includes(w) ? w : placed!));
+    }));
+    expect([...seen].sort()).toEqual(["bare", "clear", "covers", "held", "margins", "plate", "relaxed"]);
+  });
+  // In parts, every line in one of them, so that no test runs near its timeout on a loaded machine.
+  const PARTS = 8;
+  it.each(Array.from({ length: PARTS }, (_, i) => i + 1))(`every line of it: texts, leaders, frames, plates and what is held or covered (part %i of ${PARTS})`, (part) => {
+    const mine = lines.filter((_, i) => i % PARTS === part - 1);
+    expect(mine.length).toBeGreaterThan(200 / PARTS);
+    for (const line of mine) {
       const [job, placed, k, left, top, height, ...rest] = line.split("|");
       const [layout, width, kind, set] = job!.split(" ") as [StatemapLayout, string, string, string];
       const l = lay(layout, Number(width), kind, set);
       expect(l.placed, job).toBe(placed);
       near([l.frame.k, l.frame.left, l.frame.top, l.height], [k, left, top, height].map(Number), job);
-      const want = rest.filter((r) => !r.startsWith("HI ") || r.split(" ").length > 3);
+      const want = wanted(rest);
       const got = [
         ...l.callouts.map((c) => [c.label.state.abbr, c.side, c.dot, c.lines.length, ...px(c.box), ...c.from, ...c.to]),
         ...l.callouts.filter((c) => c.bare).map((c) => ["bare", c.label.state.abbr]),
@@ -71,7 +83,6 @@ describe("state map callout offsets: the same as print", () => {
       expect(got.length, job).toBe(want.length);
       want.forEach((w, i) => {
         const parts = w.split(" ");
-        seen.add(["bare", "held", "covers", "plate"].includes(parts[0]!) ? parts[0]! : placed!);
         expect(got[i]!.length, `${job}: ${w}`).toBe(parts.length);
         parts.forEach((v, j) => {
           const g = got[i]![j]!;
@@ -80,9 +91,7 @@ describe("state map callout offsets: the same as print", () => {
         });
       });
     }
-    // The fixture reaches every branch of the rule.
-    expect([...seen].sort()).toEqual(["bare", "clear", "covers", "held", "margins", "plate", "relaxed"]);
-  });
+  }, 60_000);
 });
 
 describe("state map callout offsets", () => {
@@ -150,9 +159,11 @@ describe("state map callout offsets", () => {
         expect(plates[0]!.getAttribute("fill")).toBe("#FFFFFF");
         expect(plates[0]!.getAttribute("pointer-events")).toBe("none");
         const kids = [...svg.children];
-        const first = kids.findIndex((k) => k.classList.contains("statemap-callout"));
-        expect(kids.indexOf(plates[0]!)).toBe(first - 1);
-        expect(kids.slice(first).every((k) => k.classList.contains("statemap-callout"))).toBe(true);
+        // The plate, then both callouts' casings, then the callouts, and nothing after them.
+        const at = kids.indexOf(plates[0]!);
+        expect(kids.slice(at + 1).map((k) => k.getAttribute("class"))).toEqual([
+          "statemap-callout-casing", "statemap-callout-casing", "statemap-callout", "statemap-callout",
+        ]);
       }
       const b = of(live.layout, "IL").box;
       near(px(live.layout.offsets!.plates[0]!.box), [b.x0 - 3, b.y0 - 3, b.x1 + 3, b.y1 + 3]);

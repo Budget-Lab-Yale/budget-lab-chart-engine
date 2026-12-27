@@ -49,6 +49,11 @@ export const STATEMAP_CALLOUT_CLASS = "statemap-callout";
 /** The white plate under a callout's text that its author moved onto the map. It names no state, so the
  *  legend's hover does not dim it: the text on it must stay readable. */
 export const STATEMAP_PLATE_CLASS = "statemap-callout-plate";
+/** The white casing under a callout's leader and end dot. It names no state, so the legend's hover does
+ *  not dim it. */
+export const STATEMAP_CASING_CLASS = "statemap-callout-casing";
+/** The white round a callout's leader and dot, px each side: what the 3px stroke round its text shows. */
+const CASING = 1.5;
 
 /** The no-data tile's dashed outline: the legend's no-data swatch's dash. */
 export { NO_DATA_DASH };
@@ -471,6 +476,19 @@ export function drawStatemap(
     svg.append(el("rect", {
       class: STATEMAP_PLATE_CLASS, x: r2(b.x0), y: r2(b.y0), width: r2(b.x1 - b.x0), height: r2(b.y1 - b.y0), fill: "#FFFFFF", ...quiet,
     }));
+  }
+  // Then every leader's casing, under every callout, so that none cuts another's leader or text. It is
+  // paint only: placement does not know of it. The line has no caps: one would run on over DC's circle
+  // or an Atlantic label, where a leader with no dot ends.
+  for (const c of lay.callouts) {
+    if (c.bare) continue;
+    const g = el("g", { class: STATEMAP_CASING_CLASS, ...quiet });
+    g.append(el("line", {
+      x1: r2(c.from[0]), y1: r2(c.from[1]), x2: r2(c.to[0]), y2: r2(c.to[1]), stroke: "#FFFFFF", "stroke-width": 1 + 2 * CASING, ...quiet,
+    }));
+    // The dot shows dark to half its own white stroke short of its radius.
+    if (c.dot) g.append(el("circle", { cx: r2(c.to[0]), cy: r2(c.to[1]), r: SM_CALLOUT.dotRadius - 0.5 + CASING, fill: "#FFFFFF", ...quiet }));
+    svg.append(g);
   }
   for (const c of lay.callouts) {
     const g = el("g", { class: STATEMAP_CALLOUT_CLASS, "data-state": c.label.state.abbr, "pointer-events": "none" });
