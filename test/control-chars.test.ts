@@ -102,7 +102,7 @@ describe("data columns: every cell of each the spec names or reads by default", 
     const named = places(CHART_SPEC_SCHEMA).filter((p) =>
       /^(columns|map\.columns)\.|(^|\.)column$|^confidence_bands\[\]\.(lower|upper)$|^(projected_field|histogram\.weight|treemap\.tooltip_note)$/.test(p));
     expect(named).toHaveLength(27);
-    for (const p of named) expect(chartReads(holding(p, "C"), "C"), p).toBe(true);
+    for (const p of named) for (const c of ["C", ""]) expect(chartReads(holding(p, c), c), `${p} "${c}"`).toBe(true);
     expect(chartReads(LINE, "C")).toBe(false);
   });
 
@@ -118,7 +118,7 @@ describe("data columns: every cell of each the spec names or reads by default", 
   it("tables: every field that names a column", () => {
     const named = places(TABLE_SPEC_SCHEMA).filter((p) => /_column$|^(value|pane|stub_depth|stub_role|stub\[\]|stub\[\]\.label|header\[\])$/.test(p));
     expect(named).toHaveLength(12);
-    for (const p of named) expect(tableReads(holding(p, "C"), "C"), p).toBe(true);
+    for (const p of named) for (const c of ["C", ""]) expect(tableReads(holding(p, c), c), `${p} "${c}"`).toBe(true);
     expect(tableReads({}, "C")).toBe(false);
   });
 
@@ -152,6 +152,18 @@ describe("data columns: every cell of each the spec names or reads by default", 
     expect(refused({ ...TREEMAP, treemap: { tooltip_note: "extra" } }, tile("\f"))).toBe(true);
     expect(refused({ ...SCATTER, columns: { point_label: "name" } },
       [{ time: "1", value: "1", name: "A" }, { time: "2", value: "", name: `B${BAD}` }])).toBe(true);
+  });
+
+  it("a column whose name is the empty string, through the validators", () => {
+    const rows = (cell: string): TidyRow[] => [{ "": cell, value: "1" }] as unknown as TidyRow[];
+    const error = String.raw`row 2: "": "A\u0001" has a control character (U+0001), which the web cannot print`;
+    const chart = { chartType: "bar", title: "T", data: "d.csv", xAxisType: "categorical", columns: { x: "" } };
+    expect(validateChart(chart, rows("A")).errors).toEqual([]);
+    expect(validateChart(chart, rows(`A${BAD}`)).errors).toEqual([error]);
+    const table = { title: "T", data: "d.csv", stub: [""], header: [], value: "value" };
+    expect(validateTableSpec(table).errors).toEqual([]);
+    expect(validateTableData(table as unknown as TableSpec, rows("A")).errors).toEqual([]);
+    expect(validateTableData(table as unknown as TableSpec, rows(`A${BAD}`)).errors).toEqual([error]);
   });
 
   it("many rows with one bad text report it once, quickly", () => {

@@ -18,8 +18,8 @@ const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
 /** `text` in quotes with its control characters written out. */
 const shown = (text: string): string => JSON.stringify(text).replace(/\u007f/g, "\\u007f");
-/** A key or column name in the place a message names: quoted only when it holds one itself. */
-const step = (key: string): string => (key.match(CONTROL) ? shown(key) : key);
+/** A key or column name in the place a message names: quoted when it holds one itself or is empty. */
+const step = (key: string): string => (key === "" || key.match(CONTROL) ? shown(key) : key);
 
 function charError(where: string, text: string): string[] {
   const found = text.match(CONTROL);
@@ -41,9 +41,10 @@ export function specTextErrors(node: unknown, where = "", seen = new Set<unknown
   ]);
 }
 
-/** One error for each distinct text in each of `columns`, at its first row. */
+/** One error for each distinct text in each of `columns`, at its first row. `""` is a column name: a CSV
+ *  whose first header cell is blank has one, and a chart or table can print it. */
 function cellErrors(rows: TidyRow[], columns: Array<string | null | undefined>): string[] {
-  const seen = new Map([...new Set(columns)].flatMap((c) => (c ? [[c, new Set<string>()] as const] : [])));
+  const seen = new Map([...new Set(columns)].flatMap((c) => (c == null ? [] : [[c, new Set<string>()] as const])));
   return rows.flatMap((row, i) =>
     [...seen].flatMap(([column, texts]) => {
       const cell = row[column] as unknown;
