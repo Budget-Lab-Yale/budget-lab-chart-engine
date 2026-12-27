@@ -77,12 +77,12 @@ describe("A10 banner flanking rules", () => {
   });
 
   it("a `\\\\` label: the rules flank its widest line, not the whole string", () => {
-    const label = `Income above ${BS2} threshold`; // widest line "Income above " (13 chars)
+    const label = `Income above ${BS2} threshold`; // widest line "Income above", 12 chars: the space before the break is not drawn
     const t = bannerTable(label);
     const { rect, lines } = bannerRules({ ...t.spec, column_width: 150 }, t.rows, 7);
     expect(lines).toHaveLength(2);
     const cx = rect.x + rect.w / 2;
-    expect(lines[0]!.x2).toBeCloseTo(cx - (13 * 7) / 2 - 8);
+    expect(lines[0]!.x2).toBeCloseTo(cx - (12 * 7) / 2 - 8);
     for (const l of lines) expect(l.x2).toBeGreaterThan(l.x1);
   });
 

@@ -40,7 +40,7 @@ export function fitMarkedHeaders(table: HTMLTableElement, measure: (s: string, f
     const px = parseFloat(cs.fontSize) || 12;
     const weight = parseFloat(cs.fontWeight) || 700;
     const markW = measure(sup.textContent ?? "", px * 0.7, weight);
-    const lines = wrapWithMarker(m.label, markW, avail, m.maxLines, (s) => richWidth(s, px, weight, measure));
+    const lines = wrapWithMarker(m.label, markW, avail, m.maxLines, (s, followed) => richWidth(s, px, weight, measure, followed));
     inner.replaceChildren();
     lines.forEach((ln, i) => {
       if (i > 0) inner.appendChild(table.ownerDocument.createElement("br"));

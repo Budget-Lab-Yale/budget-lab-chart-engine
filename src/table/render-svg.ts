@@ -32,7 +32,7 @@ import {
 import type { TableSpec } from "../spec/table-types";
 import { TBL } from "../engine/theme";
 import { tokens } from "../theme/tokens";
-import { hasMath, hasBreak, renderRichSvgText, richToPlain, richWidth, splitBreaks } from "./richtext";
+import { collapseSpace, hasMath, hasBreak, renderRichSvgText, richToPlain, richWidth, splitBreaks, type LineNeighbours } from "./richtext";
 import { CELL_UNDERLINE, cellFillOf, cellSignOnFill } from "./cell-styles";
 import { KEY_GAP, KEY_LINE, KEY_ROW_GAP, KEY_SAMPLE_TEXT, KEY_SWATCH, KEY_SWATCH_DROP, keyFillOf } from "./notes-key";
 import { ownValue } from "../spec/own-key";
@@ -58,7 +58,7 @@ const TREE_NESTED_WEIGHT = 600;
 const BOLD_WEIGHT = 700;
 
 type Measure = (s: string, fontPx: number, weight: number) => number;
-type TextOpts = { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; cls?: string; italic?: boolean };
+type TextOpts = { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; cls?: string; italic?: boolean; beside?: LineNeighbours };
 
 /** The SVG element and text emitters shared by the table body and the footnote list. */
 function svgTextKit(doc: Document, measure: Measure) {
@@ -90,10 +90,10 @@ function svgTextKit(doc: Document, measure: Measure) {
     // A hard break routes through the rich emitter too (it lays the segments on separate lines),
     // so a `\\` in a context without a pre-wrapped line array (banner, group label, corner) renders
     // as a break instead of a literal backslash pair. The layout reserves the height of those lines.
-    if (!hasMath(str) && !hasBreak(str)) return text(x, y, str, o);
+    if (!hasMath(str) && !hasBreak(str)) return text(x, y, collapseSpace(str, o.beside), o);
     const rich = renderRichSvgText(doc, str, {
       x, baselineY: y, anchor: o.anchor, fontFamily: TBL.font, fontSize: o.size, weight: o.weight, fill: o.fill, measure,
-      ...(o.cls ? { cls: o.cls } : {}),
+      ...(o.cls ? { cls: o.cls } : {}), ...(o.beside ? { beside: o.beside } : {}),
     });
     if (o.italic) rich.setAttribute("font-style", "italic");
     return rich;
@@ -145,7 +145,7 @@ function appendHeadingMarker(
   let place: { x: number; y: number } | undefined;
   if (hasMath(at.drawn) || hasBreak(at.drawn)) {
     const segs = splitBreaks(at.drawn);
-    const w = richWidth(segs[segs.length - 1]!, at.size, at.weight, measure);
+    const w = richWidth(segs[segs.length - 1]!, at.size, at.weight, measure, true);
     const markW = measure(marker, g.size, at.weight);
     const shift = at.anchor === "middle" ? markW / 2 : at.anchor === "end" ? markW : 0;
     const start = (at.anchor === "middle" ? at.x - w / 2 : at.anchor === "end" ? at.x - w : at.x) - shift;
@@ -185,7 +185,7 @@ export function renderFootnoteLinesSvg(
     if (hasMath(ln.text)) {
       // The rich text places every tspan absolutely: start it where the marker ends.
       const markerW = opts.measure(ln.marker, LIST_MARKER.size, o.weight);
-      const t = drawText(opts.x + markerW, y, ln.text, o);
+      const t = drawText(opts.x + markerW, y, ln.text, { ...o, beside: { lead: true } });
       t.setAttribute("x", String(opts.x));
       t.insertBefore(marker, t.firstChild);
       return t;
@@ -277,13 +277,14 @@ export function renderTableSvg(
   const { el, drawText } = svgTextKit(doc, measure);
   // Multi-line text. With no math on any line it emits the original single <text> + per-line
   // <tspan> (byte-identical to before); if any line has math, each line becomes its own rich
-  // <text> at the same baseline so the math renders correctly.
+  // <text> at the same baseline so the math renders correctly. `beside.trail`: a marker follows the
+  // last line. The layout's lines are already as drawn.
   const drawLines = (
     lines: string[],
     x: number,
     firstBaselineY: number,
     lineHeight: number,
-    o: { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; italic?: boolean },
+    o: { anchor: "start" | "middle" | "end"; weight: number; fill: string; size: number; italic?: boolean; beside?: LineNeighbours },
   ): SVGElement[] => {
     if (!lines.some(hasMath)) {
       const t = el("text", {
@@ -298,7 +299,7 @@ export function renderTableSvg(
       });
       return [t];
     }
-    return lines.map((ln, li) => drawText(x, firstBaselineY + li * lineHeight, ln, o));
+    return lines.map((ln, li) => drawText(x, firstBaselineY + li * lineHeight, ln, { ...o, beside: li === lines.length - 1 ? o.beside : undefined }));
   };
   // Rule helpers — three weights mirroring the HTML (border-collapse) hierarchy:
   //   strong (#999) header→body separator; group (#E5E5E5) divider above a row group;
@@ -324,7 +325,7 @@ export function renderTableSvg(
     let place: { x: number; y: number } | undefined;
     if (hasMath(at.drawn) || hasBreak(at.drawn)) {
       const segs = splitBreaks(at.drawn);
-      const w = richWidth(segs[segs.length - 1]!, BODY_FONT, at.weight, measure);
+      const w = richWidth(segs[segs.length - 1]!, BODY_FONT, at.weight, measure, true);
       const start = at.anchor === "middle" ? at.x - w / 2 : at.anchor === "end" ? at.x - w : at.x;
       place = { x: start + w, y: at.baseline + (segs.length - 1) * RICH_BODY_LINE };
     }
@@ -339,8 +340,8 @@ export function renderTableSvg(
     str: string, x: number, anchor: "start" | "middle" | "end", baseline: number, weight: number, stroke: string,
     marker?: string,
   ): SVGElement[] =>
-    splitBreaks(str).flatMap((seg, si) => {
-      const w = richWidth(seg, BODY_FONT, weight, measure);
+    splitBreaks(str).flatMap((seg, si, segs) => {
+      const w = richWidth(seg, BODY_FONT, weight, measure, marker != null && si === segs.length - 1);
       if (w <= 0) return [];
       const wm = marker != null && !hasMath(str) && !hasBreak(str) ? measure(marker, CELL_MARKER.size, weight) : 0;
       const x1 = anchor === "middle" ? x - (w + wm) / 2 : anchor === "end" ? x - w - wm : x;
@@ -409,10 +410,12 @@ export function renderTableSvg(
           ? alignedX(rect, align)
           : { x: isTextCol ? rect.x + PAD_X : cx, anchor: isTextCol ? ("start" as const) : ("middle" as const) };
         const lines = entry.lines ?? [cell.text];
+        const headMarker = leaf ? ownValue(spec?.header_footnotes, leaf.lastValue) : undefined;
+        const beside = { trail: !!headMarker };
         if (lines.length > 1) {
           const firstBaseline = leafLabelBottom - (lines.length - 1) * HEADER_LINE_HEIGHT;
           for (const el2 of drawLines(lines, hx, firstBaseline, HEADER_LINE_HEIGHT, {
-            anchor, weight: 700, fill: TBL.color.heading, size: HEADER_FONT,
+            anchor, weight: 700, fill: TBL.color.heading, size: HEADER_FONT, beside,
           })) headerG.appendChild(el2);
         } else {
           headerG.appendChild(
@@ -421,11 +424,11 @@ export function renderTableSvg(
               weight: 700,
               fill: TBL.color.heading,
               size: HEADER_FONT,
+              beside,
             }),
           );
         }
         // header_footnotes: the marker follows the label's last line (the bottom line).
-        const headMarker = leaf ? ownValue(spec?.header_footnotes, leaf.lastValue) : undefined;
         if (headMarker) {
           appendHeadingMarker(doc, headerG.lastChild as SVGElement, headMarker, HEADER_MARKER, {
             drawn: lines[lines.length - 1] ?? "", x: hx, anchor, baseline: leafLabelBottom, weight: 700, size: HEADER_FONT,
@@ -478,7 +481,7 @@ export function renderTableSvg(
     // line on the leaf labels' baseline and the marker after it.
     const lines = layout.cornerLines;
     for (const el2 of drawLines(lines, PAD_X, leafLabelBottom - (lines.length - 1) * HEADER_LINE_HEIGHT, HEADER_LINE_HEIGHT, {
-      anchor: "start", weight: 700, fill: TBL.color.heading, size: HEADER_FONT,
+      anchor: "start", weight: 700, fill: TBL.color.heading, size: HEADER_FONT, beside: { trail: !!cornerMarker },
     })) headerG.appendChild(el2);
     if (cornerMarker) {
       appendHeadingMarker(doc, headerG.lastChild as SVGElement, cornerMarker, HEADER_MARKER, {
@@ -493,6 +496,7 @@ export function renderTableSvg(
       weight: 700,
       fill: TBL.color.heading,
       size: HEADER_FONT,
+      beside: { trail: !!cornerMarker },
     });
     if (cornerMarker) {
       appendHeadingMarker(doc, corner, cornerMarker, HEADER_MARKER, {
@@ -610,7 +614,7 @@ export function renderTableSvg(
       const blockH = (stubLines.length - 1) * STUB_LINE_HEIGHT;
       const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
       for (const el2 of drawLines(stubLines, stubX, firstBaseline, STUB_LINE_HEIGHT, {
-        anchor: "start", weight: stubWeight, fill: rowFill, size: BODY_FONT, ...italic,
+        anchor: "start", weight: stubWeight, fill: rowFill, size: BODY_FONT, ...italic, beside: { trail: !!rowMarker },
       })) rg.appendChild(el2);
       if (rowMarker) {
         appendHeadingMarker(doc, rg.lastChild as SVGElement, rowMarker, CELL_MARKER, {
@@ -625,6 +629,7 @@ export function renderTableSvg(
         fill: rowFill,
         size: BODY_FONT,
         ...italic,
+        beside: { trail: !!rowMarker },
       });
       if (rowMarker) {
         appendHeadingMarker(doc, st, rowMarker, CELL_MARKER, {
@@ -664,6 +669,7 @@ export function renderTableSvg(
         ?? (cell.signClass === "pos" ? SIGN_POS : cell.signClass === "neg" ? SIGN_NEG : rowFill);
       const weight = cell.emphasis ? 700 : rowWeight;
       const cellLines = entry.cellLines?.[i];
+      const beside = { trail: cell.footnote != null };
       const align = columnAlignOf(spec, model.leaves[i]!.lastValue);
       if (cell.isText) {
         const { x: tx, anchor } = align ? alignedX(cr, align) : { x: cr.x + PAD_X, anchor: "start" as const };
@@ -673,7 +679,7 @@ export function renderTableSvg(
           const blockH = (cellLines.length - 1) * STUB_LINE_HEIGHT;
           const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
           drawn.push(...drawLines(cellLines, tx, firstBaseline, STUB_LINE_HEIGHT, {
-            anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic,
+            anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic, beside,
           }));
           if (underline) {
             cellLines.forEach((ln, li) => lines.push(...underlineText(
@@ -682,7 +688,7 @@ export function renderTableSvg(
             )));
           }
         } else {
-          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic }));
+          drawn.push(drawText(tx, baseY, cell.text, { anchor, weight, fill: rowFill, size: BODY_FONT, ...cellItalic, beside }));
           if (underline) lines.push(...underlineText(cell.text, tx, anchor, baseY, weight, rowFill, cell.footnote));
         }
         // The marker follows the cell's last drawn line, as the live <sup> follows its text.
@@ -704,7 +710,7 @@ export function renderTableSvg(
         const blockH = (cellLines.length - 1) * STUB_LINE_HEIGHT;
         const firstBaseline = midY - blockH / 2 + BODY_FONT / 3;
         const drawn = drawLines(cellLines, num.x, firstBaseline, STUB_LINE_HEIGHT, {
-          anchor: num.anchor, weight, fill, size: BODY_FONT, ...cellItalic,
+          anchor: num.anchor, weight, fill, size: BODY_FONT, ...cellItalic, beside,
         });
         if (cell.footnote != null) {
           appendFootnoteMarker(drawn[drawn.length - 1]!, cell.footnote, {
@@ -727,6 +733,7 @@ export function renderTableSvg(
         fill,
         size: BODY_FONT,
         ...cellItalic,
+        beside,
       });
       if (cell.footnote != null) {
         appendFootnoteMarker(t, cell.footnote, { drawn: cell.text, x: num.x, anchor: num.anchor, weight, baseline: baseY });
@@ -795,7 +802,7 @@ const MIN_RULE = 1;
  *  run backwards, x1 > x2) or it puts the rule's inner end inside the label (it would cross the text). */
 function bannerRuleHalf(label: string, rect: CellRect, measure: Measure): { half: number; minRule: number } {
   const measured = richWidth(label, HEADER_FONT, 700, measure);
-  const estimatedHalf = (richToPlain(label).length * 7) / 2 + PAD_X;
+  const estimatedHalf = (collapseSpace(richToPlain(label)).length * 7) / 2 + PAD_X;
   const room = rect.w / 2 - PAD_X; // from the cell centre to the rule's outer end
   const estimateSound = !hasBreak(label) && estimatedHalf <= room && estimatedHalf >= measured / 2;
   // A sound estimate draws exactly the rule it always drew; a measured one drops a sub-pixel rule.
