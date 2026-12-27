@@ -403,6 +403,15 @@ export function calloutDrawnBox(lines: string[], x: number, y: number, textAncho
   return { x0: g.x0 - rim, x1: g.x1 + rim, y0: g.y0 - rim, y1: g.y1 + rim };
 }
 
+/** `calloutDrawnBox` of a text Plot anchors by its `top` or `bottom` line instead: the first line's
+ *  baseline 0.71 em below `y`, or the last line's on it. `middle` is the same box. */
+export function annotationDrawnBox(lines: string[], x: number, y: number, textAnchor: "start" | "middle" | "end", lineAnchor: "top" | "middle" | "bottom", fontSize: number): PxBox {
+  const n = lines.length;
+  const middle = (164 - n * 100) / 200;
+  const first = lineAnchor === "top" ? 0.71 : lineAnchor === "bottom" ? 1 - n : middle;
+  return calloutDrawnBox(lines, x, y + (first - middle) * fontSize, textAnchor, fontSize);
+}
+
 /** `calloutDrawnBox` without the halo: the glyphs alone. */
 export function calloutGlyphBox(lines: string[], x: number, y: number, textAnchor: "start" | "middle" | "end", fontSize: number): PxBox {
   const n = lines.length;

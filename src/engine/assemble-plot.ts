@@ -42,7 +42,7 @@ import {
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { setCalloutBoxes } from "./callout-boxes";
-import type { DrawnCallout } from "./marks/overlay";
+import type { DrawnText } from "./marks/overlay";
 import { contrastText } from "./treemap-labels";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
@@ -62,7 +62,7 @@ import {
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import type { MarkerReach } from "./marks/point";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -338,9 +338,10 @@ export interface AssembleOptions {
   points?: ResolvedPointCallout[];
   /** The marks callout placement keeps labels clear of. Absent: none. */
   calloutMarks?: CalloutMarks;
-  /** Filled with every callout drawn on a numeric or date x, for the overlay labels, which are placed
-   *  after the callouts (marks/overlay.ts). Absent: nobody asks. */
-  drawnCallouts?: DrawnCallout[];
+  /** Filled with every callout and every reference-line and band label drawn in a plot with a numeric
+   *  or date x, for the overlay labels, which are placed after them (marks/overlay.ts). Absent: nobody
+   *  asks. */
+  drawnTexts?: DrawnText[];
   /** The resolved x-axis domain as a numeric span [min,max] (ms for dates) — the coordinate space
    *  the marks are actually DRAWN in, so px estimates match what a reader sees. A date axis' span
    *  includes any marker, band or callout past the data (x-adapter.ts `drawnDateDomain`). Used to
@@ -508,7 +509,7 @@ export function assemblePlot({
   spec,
   points,
   calloutMarks,
-  drawnCallouts,
+  drawnTexts,
   xAxisDomain,
   width,
   height,
@@ -882,6 +883,11 @@ export function assemblePlot({
     if (band.label && !keyedInLegend(band)) {
       // Band label at the top of the region, just inside its left edge (auto-staggered). Deferred
       // to labelMarks so it paints over the axis rules that cross it.
+      const dx = bandLabelDx.get(bandIdx) ?? 6;
+      const dy = staggerDy.get(`b${bandIdx}`) ?? 4;
+      if (drawnTexts && !horizontal && typeof x1 !== "string") {
+        drawnTexts.push({ x: x1, y: yDomain[1], box: annotationDrawnBox(band.label.split("\n"), dx, dy, "start", "top", TBL.size.annotation) });
+      }
       labelMarks.push(
         Plot.text([{ x: x1, y: yDomain[1], t: band.label }], {
           x: "x",
@@ -889,8 +895,8 @@ export function assemblePlot({
           text: "t",
           frameAnchor: "top",
           textAnchor: "start",
-          dx: bandLabelDx.get(bandIdx) ?? 6,
-          dy: staggerDy.get(`b${bandIdx}`) ?? 4,
+          dx,
+          dy,
           fill: TBL.color.axis,
           fontSize: TBL.size.annotation,
           fontWeight: 600,
@@ -1074,6 +1080,11 @@ export function assemblePlot({
       // Base SVG dy (+ = down): top uses the caller's row/offset; bottom lifts up off the bottom edge.
       const baseDy = pos === "top" ? topDy : pos === "bottom" ? -6 : 0;
       const nudge = m.labelDy != null ? -m.labelDy : 0;
+      const dx = fit ? fit.dx : m.labelDx != null ? m.labelDx : anchor === "end" ? -4 : anchor === "middle" ? 0 : 4;
+      const dy = baseDy + nudge;
+      if (drawnTexts && !horizontal && typeof mx !== "string") {
+        drawnTexts.push({ x: mx, y: pos, box: annotationDrawnBox((fit?.text ?? m.label).split("\n"), dx, dy, anchor, vAnchor, TBL.size.annotation) });
+      }
       labelMarks.push(
         Plot.text([{ x: mx, t: fit?.text ?? m.label, ...(labelFy != null ? { fy: labelFy } : {}), ...(fxCat != null ? { fx: fxCat } : {}) }], {
           ...(fxCat != null ? { fx: "fx" } : { x: "x" }),
@@ -1081,8 +1092,8 @@ export function assemblePlot({
           ...(labelFy != null ? { fy: "fy" } : {}),
           frameAnchor: vAnchor,
           textAnchor: anchor,
-          dx: fit ? fit.dx : m.labelDx != null ? m.labelDx : anchor === "end" ? -4 : anchor === "middle" ? 0 : 4,
-          dy: baseDy + nudge,
+          dx,
+          dy,
           fill: mColor,
           fontSize: TBL.size.annotation,
           fontWeight: 600,
@@ -1270,6 +1281,12 @@ export function assemblePlot({
       const relSide = m.labelSide ?? "top";
       const lineAnchor = relSide === "middle" ? "middle" : relSide === "bottom" ? "top" : undefined;
       const baseDy = relSide === "middle" ? 0 : relSide === "bottom" ? 6 : -7;
+      const dx = m.labelDx != null ? m.labelDx : mid ? 0 : left ? 6 : -6;
+      // labelDy is + = UP → subtract it from the side's base SVG dy.
+      const dy = baseDy - (m.labelDy ?? 0);
+      if (drawnTexts && !horizontal) {
+        drawnTexts.push({ x: alongPos, y: m.y, box: annotationDrawnBox(m.label.split("\n"), dx, dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation) });
+      }
       labelMarks.push(
         Plot.text([{ y: m.y, t: m.label, ...(labelFx != null ? { fx: labelFx } : {}) }], {
           y: "y",
@@ -1278,9 +1295,8 @@ export function assemblePlot({
           frameAnchor: mid ? "middle" : left ? "left" : "right",
           textAnchor: mid ? "middle" : left ? "start" : "end",
           ...(lineAnchor ? { lineAnchor } : {}),
-          dx: m.labelDx != null ? m.labelDx : mid ? 0 : left ? 6 : -6,
-          // labelDy is + = UP → subtract it from the side's base SVG dy.
-          dy: baseDy - (m.labelDy ?? 0),
+          dx,
+          dy,
           fill: markerColor,
           fontSize: TBL.size.annotation,
           fontWeight: 600,
@@ -1682,8 +1698,8 @@ export function assemblePlot({
           ? { data: { x: v, row: px, slot: (layers.yScaleOpts as { domain: unknown[] }).domain[0] }, channels: { x: "x", fy: "row", y: "slot" } }
           : { data: { x: v, row: px }, channels: { x: "x", y: "row" } };
     // Its leader and the marker or dot that ends in, px from the point.
-    let shaft: DrawnCallout["leader"];
-    let end: DrawnCallout["end"];
+    let shaft: DrawnText["leader"];
+    let end: DrawnText["end"];
     // A straight line `length` px long from (`fromX`, `fromY`) px off the callout's point, toward
     // (`ux`, `uy`): for a scale with no data coordinate between its categories.
     const pxLine = (v: number, fromX: number, fromY: number, ux: number, uy: number, length: number): void => {
@@ -1809,7 +1825,7 @@ export function assemblePlot({
     );
     const at = calloutPx({ ...p, y: ty });
     if (at) drawnBoxes.push(bar ? barBlockBox(p, at) : calloutDrawnBox(labelLines, at[0] + dx, at[1] + dy, anchor, TBL.size.annotation));
-    if (drawnCallouts && !horizontal && typeof px !== "string") {
+    if (drawnTexts && !horizontal && typeof px !== "string") {
       let box: PxBox;
       if (bar) {
         // The halo on all four sides; a block printed on its bar's fill has none.
@@ -1817,7 +1833,7 @@ export function assemblePlot({
         const r = CALLOUT_HALO_RIM;
         box = bar.inside ? { ...b0, x0: b0.x0 + r, x1: b0.x1 - r } : { ...b0, y0: b0.y0 - r, y1: b0.y1 + r };
       } else box = calloutDrawnBox(labelLines, dx, dy, anchor, TBL.size.annotation);
-      drawnCallouts.push({ x: px, y: ty, leaderY: py, box, ...(shaft ? { leader: shaft } : {}), ...(end ? { end } : {}) });
+      drawnTexts.push({ x: px, y: ty, leaderY: py, box, ...(shaft ? { leader: shaft } : {}), ...(end ? { end } : {}) });
     }
   }
 

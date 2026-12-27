@@ -20,7 +20,7 @@ import { annotationKey } from "../annotation-legend";
 import { LABEL_HALO } from "../assemble-plot";
 import { TBL, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
-import { placeOverlayLabels, type OverlayCallout, type OverlayLabel, type OverlayLine, type PxDot, type PxPoint, type PxRect } from "../overlay-label-placement";
+import { placeOverlayLabels, type OverlayText, type OverlayLabel, type OverlayLine, type PxDot, type PxPoint, type PxRect } from "../overlay-label-placement";
 import type { MarkLayers } from "./index";
 import type { ResolvedOverlay } from "../overlays";
 import type { Overlay } from "../../spec/types";
@@ -50,15 +50,20 @@ export interface OverlayMarkContext {
   /** The dots the chart draws for its own data, in data units (x numeric, epoch ms on a date axis):
    *  labels keep off them. `reach` for a symbol that is not a circle. */
   dots?: PxDot[];
-  /** The point callouts, which labels keep off. Read when Plot renders, by when assemblePlot has
-   *  placed them and filled this in. */
-  callouts?: readonly DrawnCallout[];
+  /** The texts of the annotations, which labels keep off. Read when Plot renders, by when assemblePlot
+   *  has placed them and filled this in. */
+  texts?: readonly DrawnText[];
 }
 
-/** A point callout as assemblePlot draws it: its box in px from the pixel of (`x`, `y`), its leader and
- *  end marker in px from that of (`x`, `leaderY`). Measured from data coordinates because the plot's
- *  scales alone place them on an axis whose ends are equal. */
-export interface DrawnCallout extends OverlayCallout { x: number | Date; y: number; leaderY: number }
+/** An annotation's text as assemblePlot draws it: its box in px from the pixel of (`x`, `y`), a
+ *  callout's leader and end marker in px from that of (`x`, `leaderY`). Measured from data coordinates,
+ *  or a side or the middle of the frame, because the plot's scales alone place them on an axis whose
+ *  ends are equal. */
+export interface DrawnText extends OverlayText {
+  x: number | Date | "left" | "middle" | "right";
+  y: number | "top" | "middle" | "bottom";
+  leaderY?: number;
+}
 
 type DataPoint = { x: number; y: number };
 
@@ -385,7 +390,7 @@ function clipRunToFrame(
  *  worse at these sizes and does not survive a resize.
  *
  *  That is the DEFAULT place. A label that would leave the plot there, or cover another overlay
- *  label, a dot or a point callout, moves along its own line (overlay-label-placement.ts), unless the author set
+ *  label, a dot, a point callout or a reference line's or band's label, moves along its own line (overlay-label-placement.ts), unless the author set
  *  labelDx or labelDy.
  *
  *  NOT clipped, per the standing decision on MarkContext.clipMarks: "annotations and reference
@@ -423,8 +428,10 @@ export function buildOverlayLabelMarks(
       };
     });
     const lines: OverlayLine[] = lineRuns.map((runs, i) => ({ runs: runs.map((r) => r.map(px)), dots: lineDots[i]!.map(pxDot) }));
-    const callouts = (ctx.callouts ?? []).map((c): OverlayCallout => {
-      const [x, y, ly] = [scales.x(c.x), scales.y(c.y), scales.y(c.leaderY)];
+    const texts = (ctx.texts ?? []).map((c): OverlayText => {
+      const x = c.x === "left" ? frame.x0 : c.x === "right" ? frame.x1 : c.x === "middle" ? (frame.x0 + frame.x1) / 2 : scales.x(c.x);
+      const y = c.y === "top" ? frame.y0 : c.y === "bottom" ? frame.y1 : c.y === "middle" ? (frame.y0 + frame.y1) / 2 : scales.y(c.y);
+      const ly = c.leaderY == null ? y : scales.y(c.leaderY);
       const { box: b, leader: s, end: e } = c;
       return {
         box: { x0: x + b.x0, x1: x + b.x1, y0: y + b.y0, y1: y + b.y1 },
@@ -432,7 +439,7 @@ export function buildOverlayLabelMarks(
         ...(e ? { end: { x: x + e.x, y: ly + e.y, r: e.r } } : {}),
       };
     });
-    return placeOverlayLabels(labels, lines, (ctx.dots ?? []).map(pxDot), frame, callouts);
+    return placeOverlayLabels(labels, lines, (ctx.dots ?? []).map(pxDot), frame, texts);
   };
   // Every label's initializer asks, and Plot hands them all the same scales object: place them once.
   let last: { scales: Scales; moves: Array<{ dx: number; dy: number }> } | undefined;

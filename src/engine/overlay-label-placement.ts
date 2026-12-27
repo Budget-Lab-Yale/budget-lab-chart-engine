@@ -2,8 +2,8 @@
 // the plot's own scales, from inside the Plot render, so the live chart and the PNG export (which
 // re-renders from the spec) each place their labels on the frame they actually draw.
 //
-// A label moves only when, at its default place, it leaves the frame or covers another label, a dot or
-// a point callout (its text or its leader). Every other label keeps its default place exactly: a
+// A label moves only when, at its default place, it leaves the frame or covers another label, a dot,
+// the text or leader of a point callout, or the label of a reference line or band. Every other label keeps its default place exactly: a
 // figure whose labels were already clear renders byte-identically.
 
 import { segMeetsBox, type Seg } from "./callout-placement";
@@ -30,11 +30,12 @@ export interface OverlayLabel {
  *  points. */
 export interface OverlayLine { runs: PxPoint[][]; dots: PxDot[] }
 
-/** A point callout as drawn. The callouts are placed first and never move for an overlay label. */
-export interface OverlayCallout {
+/** A text of the chart's annotations as drawn: a point callout, or the label of a reference line or
+ *  band. They are placed first and never move for an overlay label. */
+export interface OverlayText {
   /** Its text, the white halo included. */
   box: PxRect;
-  /** Its leader's shaft. */
+  /** A callout's leader: its shaft. */
   leader?: Seg;
   /** The marker or small dot its leader ends in, where the callout draws one. */
   end?: { x: number; y: number; r: number };
@@ -123,10 +124,10 @@ function crosses(line: OverlayLine, b: PxRect): boolean {
 }
 
 /** Is any of the callout's leader, the marker it ends in included, under the box? */
-const onLeader = (b: PxRect, c: OverlayCallout): boolean =>
+const onLeader = (b: PxRect, c: OverlayText): boolean =>
   (c.leader != null && segMeetsBox(c.leader, { x0: b.x0 + EDGE, x1: b.x1 - EDGE, y0: b.y0 + EDGE, y1: b.y1 - EDGE })) || (c.end != null && coversDot(b, c.end, 0));
 
-/** What a box covers, worst first: labels, callouts' texts, dots, callouts' leaders. */
+/** What a box covers, worst first: labels, annotations' texts, dots, callouts' leaders. */
 type Covered = [number, number, number, number];
 /** Below 0 when `a` covers less than `b`, by the first kind they differ in. */
 const compare = (a: readonly number[], b: readonly number[]): number => {
@@ -207,26 +208,26 @@ function boxesAt(place: Place, isAnchor: boolean, label: OverlayLabel, line: Ove
  *
  *  1. Pinned labels stay, whatever they cover.
  *  2. In draw order, a label that at its default place is inside the frame, is TOUCH clear of
- *     every dot and of every label settled before it, and meets no callout's text or leader, stays.
+ *     every dot and of every label settled before it, and meets no annotation's text and no leader, stays.
  *  3. In draw order, each remaining label takes the best box inside the frame out of those its line
  *     offers (`placesAlong` x `boxesAt`): the fewest settled labels overlapped, then the fewest
- *     callout texts met, then the fewest dots covered, then the fewest leaders met, then the fewest
+ *     annotation texts met, then the fewest dots covered, then the fewest leaders met, then the fewest
  *     other overlay lines crossed, then the first in order. PAD is kept from labels and dots; a
- *     callout's box has its halo in it, and is only not to be met. When that is no
+ *     text's box has its halo in it, and is only not to be met. When that is no
  *     improvement on a default place inside the frame, the label stays; when no box lies inside the
  *     frame, the default box is pushed inside it.
  */
 export function placeOverlayLabels(
-  labels: OverlayLabel[], lines: OverlayLine[], chartDots: PxDot[], frame: PxRect, callouts: OverlayCallout[] = [],
+  labels: OverlayLabel[], lines: OverlayLine[], chartDots: PxDot[], frame: PxRect, texts: OverlayText[] = [],
 ): Array<{ dx: number; dy: number }> {
   const inFrame = (d: PxDot): boolean => d.x >= frame.x0 && d.x <= frame.x1 && d.y >= frame.y0 && d.y <= frame.y1;
   const dots = [...chartDots, ...lines.flatMap((l) => l.dots)].filter(inFrame);
   const settled: Array<PxRect | null> = labels.map((l) => (l.pinned ? l.box : null));
   const count = (box: PxRect, pad: number): Covered => [
     settled.reduce((n, s) => n + (s && overlap(box, s, pad) ? 1 : 0), 0),
-    callouts.reduce((n, c) => n + (overlap(box, c.box, 0) ? 1 : 0), 0),
+    texts.reduce((n, c) => n + (overlap(box, c.box, 0) ? 1 : 0), 0),
     dots.reduce((n, d) => n + (coversDot(box, d, pad) ? 1 : 0), 0),
-    callouts.reduce((n, c) => n + (onLeader(box, c) ? 1 : 0), 0),
+    texts.reduce((n, c) => n + (onLeader(box, c) ? 1 : 0), 0),
   ];
   labels.forEach((l, i) => {
     if (settled[i] || outside(l.box, frame)) return;

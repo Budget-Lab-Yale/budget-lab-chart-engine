@@ -8,7 +8,7 @@ import { buildExportSvg } from "../src/embed/export-png";
 import { OVERLAY_LABEL_CLASS } from "../src/engine/marks/overlay";
 import { edgeLabelWidth, calloutDrawnBox } from "../src/engine/annotation-paint";
 import { segMeetsBox, type Seg } from "../src/engine/callout-placement";
-import { placeOverlayLabels, type OverlayCallout, type OverlayLabel, type OverlayLine } from "../src/engine/overlay-label-placement";
+import { placeOverlayLabels, type OverlayText, type OverlayLabel, type OverlayLine } from "../src/engine/overlay-label-placement";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -393,6 +393,122 @@ describe("overlay labels keep off point callouts", () => {
   });
 });
 
+describe("overlay labels keep off the labels of reference lines and bands", () => {
+  const ROWS3 = [{ x: "0", y: "1" }, { x: "10", y: "1" }, { x: "0", y: "11" }] as unknown as TidyRow[];
+  const make = (annotated: Record<string, unknown>, overlays: unknown[], extra: Record<string, unknown> = {}) =>
+    spec(overlays, { yAxisPolicy: { min: 0, max: 12 }, ...extra, ...annotated });
+  const draw: Array<[string, (s: ChartSpec, rows?: TidyRow[]) => Element]> = [
+    ["live", (s, rows = ROWS3) => renderChart(s, rows, OPTS).svg],
+    ["png", (s, rows = ROWS3) => buildExportSvg(s, rows)],
+  ];
+  /** The label's box as painted, read from the drawn text: every line's baseline, the glyphs from cap
+   *  height to descender, and the halo. */
+  const drawnText = (svg: Element, text: string): B => {
+    const t = [...svg.querySelectorAll("text")].find((e) => !e.closest(`g.${OVERLAY_LABEL_CLASS}`) && (e.textContent === text || [...e.querySelectorAll("tspan")].map((s) => s.textContent).join(" ") === text))!;
+    const g = t.closest("g")!;
+    const [tx, ty] = translate(t);
+    const [dx, dy] = translate(g);
+    const spans = [...t.querySelectorAll("tspan")];
+    const em = (el: Element, k: string): number => parseFloat(el.getAttribute(k) ?? "0");
+    // Plot puts one line's baseline in `y` (or `dy`), and each further line one em on.
+    const first = spans.length ? em(spans[0]!, "y") : t.getAttribute("y") != null ? em(t, "y") : t.getAttribute("dy") != null ? em(t, "dy") : em(g, "dy");
+    const n = spans.length || 1;
+    const y = ty + dy + first * 11 - ((164 - n * 100) / 200) * 11;
+    return { text, ...calloutDrawnBox(spans.length ? spans.map((s) => s.textContent!) : [text], tx + dx, y, (g.getAttribute("text-anchor") ?? "middle") as "start" | "middle" | "end", 11) };
+  };
+  /** A short flat overlay whose label, at its default place, is centred on `b`. */
+  const under = (svg: Element, b: B): Record<string, unknown> => {
+    const [o, right, up] = dots(svg);
+    const x = ((b.x0 + b.x1) / 2 - o!.x) / ((right!.x - o!.x) / 10);
+    const y = 1 + (o!.y - (b.y0 + b.y1) / 2 - 7) / ((o!.y - up!.y) / 10);
+    return { fun: `${y}`, domain: [x - 0.6, x + 0.6], labelPosition: "middle", label: "Fit" };
+  };
+
+  const T = "Reference";
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ...["top", "middle", "bottom"].flatMap((labelPosition) =>
+      ["left", "middle", "right"].map((labelSide): [string, Record<string, unknown>] => [`xAxis, ${labelPosition}, ${labelSide}`, { annotations: { xAxis: [{ x: "5", label: T, labelPosition, labelSide }] } }])),
+    ...["left", "middle", "right"].flatMap((labelPosition) =>
+      ["top", "middle", "bottom"].map((labelSide): [string, Record<string, unknown>] => [`yAxis, ${labelPosition}, ${labelSide}`, { annotations: { yAxis: [{ y: 6, label: T, labelPosition, labelSide }] } }])),
+    ["yAxis, nudged", { annotations: { yAxis: [{ y: 6, label: T, labelDx: -40, labelDy: 12 }] } }],
+    ["xAxis, two lines", { annotations: { xAxis: [{ x: "5", label: "Reference\nline", labelPosition: "top" }] } }],
+    ["xAxis, two lines at the foot", { annotations: { xAxis: [{ x: "5", label: "Reference\nline", labelPosition: "bottom" }] } }],
+    ["bands", { annotations: { bands: [{ start: "4", end: "7", label: T }] } }],
+    ["xAxisPolicy.markers", { xAxisPolicy: { markers: [{ x: "5", label: T }] } }],
+    ["xAxisPolicy.bands", { xAxisPolicy: { bands: [{ start: "4", end: "7", label: T }] } }],
+    ["yAxisPolicy.markers", { yAxisPolicy: { min: 0, max: 12, markers: [{ y: 6, label: T }] } }],
+  ];
+  for (const [name, annotated] of cases) {
+    it(`${name}: the overlay label moves off, live and in the PNG, and the reference label stays`, () => {
+      const text = name.includes("two lines") ? "Reference line" : T;
+      for (const [medium, render] of draw) {
+        const plain = render(make(annotated, []));
+        const b = drawnText(plain, text);
+        const o = under(plain, b);
+        const alone = labels(render(make({}, [o])))[0]!;
+        expect(hit(alone, b), `${medium}: they would overprint`).toBe(true);
+        const svg = render(make(annotated, [o]));
+        expect(labels(svg)).toHaveLength(1);
+        expect(hit(labels(svg)[0]!, b), medium).toBe(false);
+        expect(drawnText(svg, text), medium).toEqual(b);
+      }
+    });
+  }
+
+  it("ignores a reference line with no text in the plot", () => {
+    for (const [, render] of draw) {
+      const [plain, keyed, bare] = [{ label: T }, { label: T, legend: true }, {}].map((o) => ({ annotations: { yAxis: [{ y: 6, ...o }] } }));
+      const o = under(render(make(plain!, [])), drawnText(render(make(plain!, [])), T));
+      const alone = labels(render(make(bare!, [o])))[0]!;
+      const l = labels(render(make(keyed!, [o])))[0]!;
+      // A legend row may shift the plot in the export; the label keeps its place against its line.
+      expect(l.x0).toBeCloseTo(alone.x0, 6);
+      expect(labels(render(make(plain!, [o])))[0]!.y0).not.toBeCloseTo(alone.y0, 1);
+    }
+    const live = draw[0]![1];
+    const o = { slope: 0, intercept: 6.05, domain: "axis", label: "Fit" };
+    expect(labels(live(make({ annotations: { yAxis: [{ y: 6, label: T, legend: true }] } }, [o])))).toEqual(labels(live(make({}, [o]))));
+  });
+
+  it("leaves a label that meets none of them, and one the author nudged", () => {
+    const o = { slope: 0, intercept: 6.05, domain: "axis", label: "Fit" };
+    const far = { annotations: { yAxis: [{ y: 9, label: T }], xAxis: [{ x: "2", label: "Date" }], bands: [{ start: "3", end: "4", label: "Band" }] } };
+    const near = { annotations: { yAxis: [{ y: 6, label: T }] } };
+    for (const [, render] of draw) {
+      expect(labels(render(make(far, [o])))).toEqual(labels(render(make({}, [o]))));
+      expect(labels(render(make(near, [{ ...o, labelDx: -6 }])))).toEqual(labels(render(make({}, [{ ...o, labelDx: -6 }]))));
+      expect(labels(render(make(near, [o])))).not.toEqual(labels(render(make({}, [o]))));
+    }
+  });
+
+  it("holds on a date axis, on a value axis with no span and in a pane", () => {
+    const col = (rows: Array<Record<string, string>>) => rows as unknown as TidyRow[];
+    const dated = col([{ x: "2010-01-01", y: "1", c: "6" }, { x: "2020-01-01", y: "1", c: "6" }]);
+    const live = draw[0]![1];
+    const check = (annotated: Record<string, unknown>, overlay: unknown, extra: Record<string, unknown>, rows: TidyRow[], text: string): void => {
+      const svg = live(make(annotated, [overlay], extra), rows);
+      const b = drawnText(svg, text);
+      expect(hit(labels(live(make({}, [overlay], extra), rows))[0]!, b), text).toBe(true);
+      expect(hit(labels(svg)[0]!, b), text).toBe(false);
+    };
+    const line = { chartType: "line", xAxisType: "temporal" };
+    check({ annotations: { yAxis: [{ y: 6, label: "Dated" }] } }, { column: "c", label: "Fit" }, line, dated, "Dated");
+    check({ annotations: { xAxis: [{ x: "2019-06-01", label: "Event", labelPosition: "middle", labelDy: 7 }] } }, { column: "c", label: "Fit" }, line, dated, "Event");
+    const level = col([{ x: "0", y: "6" }, { x: "10", y: "6" }]);
+    check({ annotations: { yAxis: [{ y: 6, label: "Level" }] } }, { slope: 0, intercept: 6, domain: "axis", label: "Fit" }, { yAxisPolicy: undefined }, level, "Level");
+
+    const facets = col(["East", "West"].flatMap((region) => [{ x: "0", y: "1", region }, { x: "10", y: "1", region }]));
+    const panes = (yAxis: unknown[]) =>
+      renderFigure(make({ annotations: { yAxis } }, [{ slope: 0, intercept: 6, domain: "axis", label: "Fit" }], { columns: { x: "x", value: "y", facet: "region" }, small_multiples: { columns: 2 } }), facets, OPTS).panes.map((q) => q.svg!);
+    const plain = panes([]).map((e) => labels(e)[0]!);
+    panes([{ y: 6, label: "Shared" }]).forEach((svg, i) => {
+      const b = drawnText(svg, "Shared");
+      expect(hit(plain[i]!, b)).toBe(true);
+      expect(hit(labels(svg)[0]!, b)).toBe(false);
+    });
+  });
+});
+
 describe("placeOverlayLabels: the rule in pixels", () => {
   const frame = { x0: 0, x1: 400, y0: 0, y1: 300 };
   // A flat line at y 150 with a 40x11 label over its right end, as `right` / `top` puts it.
@@ -453,7 +569,7 @@ describe("placeOverlayLabels: the rule in pixels", () => {
   describe("with callouts", () => {
     const box = (x0: number, y0: number, w = 40, h = 11) => ({ x0, x1: x0 + w, y0, y1: y0 + h });
     const FAR = box(5, 5);
-    const at = (callouts: OverlayCallout[], dots: Array<{ x: number; y: number; r: number }> = [], line = flat(150), others: OverlayLine[] = []) =>
+    const at = (callouts: OverlayText[], dots: Array<{ x: number; y: number; r: number }> = [], line = flat(150), others: OverlayLine[] = []) =>
       placeOverlayLabels([label(150, 0, { anchor: line.runs[0]!.at(-1)! })], [line, ...others], dots, frame, callouts)[0]!;
     // Too short to slide along: one place above the line, one below.
     const short: OverlayLine = { runs: [[{ x: 370, y: 150 }, { x: 378, y: 150 }]], dots: [] };

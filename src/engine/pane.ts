@@ -61,7 +61,7 @@ import type { OverlayTooltipLine } from "./overlays";
 import { horizontalRows } from "./horizontal-rows";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
-import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots, type DrawnCallout } from "./marks/overlay";
+import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots, type DrawnText } from "./marks/overlay";
 import { lonePoints, lonePointRadius } from "./marks/line";
 import { endLabelsMarginRight } from "./marks/line";
 import { netDotsDrawn } from "./marks/stacked";
@@ -1840,7 +1840,7 @@ function assemblePaneResult(
   let overlayRuns: Array<Array<[number, number]>> = [];
   let overlayDots: Array<{ x: number; y: number; r: number }> = [];
   // Filled by assemblePlot, read by the overlay labels when Plot renders.
-  const drawnCallouts: DrawnCallout[] = [];
+  const drawnTexts: DrawnText[] = [];
   if (spec.overlays?.length && adapter.xField !== "_xc") {
     // `domain: "axis"` means the drawn x-scale domain. See `xAxisDomain` above.
     const resolvedOverlays = resolveOverlays(spec, dataInScope, {
@@ -1903,7 +1903,7 @@ function assemblePaneResult(
     // projected fade, which covers that layer, they go in the layer above it. Either way they sit
     // BELOW assemblePlot's annotation labels (pushed at its step 8) — correct precedence: an
     // `annotations` placement is the more deliberate one, and both are nudgeable.
-    const overlayLabels = buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots, callouts: drawnCallouts }, spec.overlays ?? []);
+    const overlayLabels = buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots, texts: drawnTexts }, spec.overlays ?? []);
     if (layers.veil?.length) (layers.overVeil ??= []).push(...overlayLabels);
     else layers.overlay.push(...overlayLabels);
     layers.tagging.push(...om.tagging);
@@ -1974,7 +1974,7 @@ function assemblePaneResult(
   const { svg, seriesHatches, seriesPainted } = assemblePlot({
     layers,
     ...(calloutMarks ? { calloutMarks } : {}),
-    ...(spec.overlays?.length ? { drawnCallouts } : {}),
+    ...(spec.overlays?.length ? { drawnTexts } : {}),
     yDomain,
     yTicks,
     valueAffixes,
