@@ -43,7 +43,7 @@ import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
-import { TEXT_CONTRAST, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
+import { TEXT_CONTRAST, calloutColorWarning, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
 import { setCalloutBoxes } from "./callout-boxes";
 import type { DrawnText } from "./marks/overlay";
 import { paintedFill } from "./painted-fill";
@@ -328,7 +328,7 @@ export interface AssembleOptions {
   /** A bar, stacked or histogram chart's bars as painted, in svg px. A callout its author placed takes its
    *  ink from those under it. */
   paintedPx?: () => PaintedBox[];
-  /** Draw nothing: place the callouts and report each its author placed that no ink reads under (no DOM). */
+  /** Draw nothing: place the callouts and report each its author placed over a bar in an ink that falls short (no DOM). */
   measureOnly?: (warning: string) => void;
   /** The resolved x-axis domain as a numeric span [min,max] (ms for dates) — the coordinate space
    *  the marks are actually DRAWN in, so px estimates match what a reader sees. A date axis' span
@@ -1735,9 +1735,14 @@ export function assemblePlot({
     const own = calloutPx(p);
     if (paintedPx && own && (p.dx != null || p.dy != null || p.position != null)) {
       const fills = fillsUnder(calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation), paintedPx());
-      const best = fills ? calloutInk(fills) : null;
-      if (best && best.ratio < TEXT_CONTRAST) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills!, best));
-      if (best && p.color == null) ink = best;
+      if (fills && p.color == null) {
+        const best = calloutInk(fills);
+        if (best.ratio < TEXT_CONTRAST) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills, best));
+        ink = best;
+      } else if (fills && measureOnly) {
+        const warning = calloutColorWarning(p.label, String(p.x), paneFacetValue, fills, pColor);
+        if (warning) measureOnly(warning);
+      }
     }
     const noHalo = bar?.inside || ink?.halo === false;
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the

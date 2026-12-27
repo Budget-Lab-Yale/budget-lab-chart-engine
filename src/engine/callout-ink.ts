@@ -72,7 +72,22 @@ export function calloutInk(fills: string[]): { ink: string; halo: boolean; ratio
   return { ink, ratio, halo: ratio < TEXT_CONTRAST && ink !== CARD };
 }
 
+const named = (label: string, x: string, pane: string | undefined): string =>
+  `callout ${JSON.stringify(label)} (x ${JSON.stringify(x)}${pane === undefined ? "" : `, pane ${JSON.stringify(pane)}`})`;
+const toOne = (ratio: number): string => `${(Math.floor(ratio * 10) / 10).toFixed(1)}:1`;
+
 /** `tbl-chart validate`'s warning for a callout no ink reads under. The print port prints it word for word. */
 export const calloutInkWarning = (label: string, x: string, pane: string | undefined, fills: string[], { ink, ratio }: { ink: string; ratio: number }): string =>
-  `callout ${JSON.stringify(label)} (x ${JSON.stringify(x)}${pane === undefined ? "" : `, pane ${JSON.stringify(pane)}`}) lies over ${fills.join(", ")}: ` +
-  `no text colour reaches 4.5:1 on ${fills.length === 2 ? "both" : "all of them"} (the best, ${ink}, reaches ${(Math.floor(ratio * 10) / 10).toFixed(1)}:1)`;
+  `${named(label, x, pane)} lies over ${fills.join(", ")}: ` +
+  `no text colour reaches 4.5:1 on ${fills.length === 2 ? "both" : "all of them"} (the best, ${ink}, reaches ${toOne(ratio)})`;
+
+/** Its warning for a callout whose author gave it a colour that falls short on one of `fills`, whether or
+ *  not another would read there. Null where the colour reaches 4.5:1 on them all. Word for word in print too. */
+export function calloutColorWarning(label: string, x: string, pane: string | undefined, fills: string[], color: string): string | null {
+  const each = fills.flatMap((f) => {
+    const [a, b] = [luminance(over(color, 1, f)), luminance(f)];
+    return a === null || b === null ? [] : [contrast(a, b)];
+  });
+  const ratio = Math.min(...each);
+  return ratio >= TEXT_CONTRAST ? null : `${named(label, x, pane)} is ${color} over ${fills.join(", ")}: it reaches ${toOne(ratio)}, under 4.5:1`;
+}
