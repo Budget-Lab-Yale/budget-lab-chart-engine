@@ -6,8 +6,9 @@ import { describe, it, expect, vi } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { OVERLAY_LABEL_CLASS } from "../src/engine/marks/overlay";
-import { edgeLabelWidth } from "../src/engine/annotation-paint";
-import { placeOverlayLabels, type OverlayLabel, type OverlayLine } from "../src/engine/overlay-label-placement";
+import { edgeLabelWidth, calloutDrawnBox } from "../src/engine/annotation-paint";
+import { segMeetsBox, type Seg } from "../src/engine/callout-placement";
+import { placeOverlayLabels, type OverlayCallout, type OverlayLabel, type OverlayLine } from "../src/engine/overlay-label-placement";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -297,6 +298,101 @@ describe("overlay labels on an axis whose ends are equal", () => {
   });
 });
 
+describe("overlay labels keep off point callouts", () => {
+  const flat = (o: Record<string, unknown> = {}) => ({ slope: 0, intercept: 7, domain: "axis", label: "Level", ...o });
+  const withPoints = (overlays: unknown[], points: unknown[], extra: Record<string, unknown> = {}) =>
+    spec(overlays, { yAxisPolicy: { min: 0, max: 12 }, annotations: { points }, ...extra });
+  const BARE = [{ x: "0", y: "1" }, { x: "10", y: "1" }] as unknown as TidyRow[];
+  /** A callout's text as painted, halo included, from where it is drawn. */
+  const callout = (svg: Element, text: string): B => {
+    const t = [...svg.querySelectorAll("text")].find((e) => e.textContent === text && !e.closest(`g.${OVERLAY_LABEL_CLASS}`))!;
+    const g = t.closest("g")!;
+    const [tx, ty] = translate(t);
+    const [dx, dy] = translate(g);
+    return { text, ...calloutDrawnBox([text], tx + dx, ty + dy, (g.getAttribute("text-anchor") ?? "middle") as "start" | "middle" | "end", 11) };
+  };
+  /** Every leader drawn as an arrow shaft. */
+  const leaders = (svg: Element): Seg[] =>
+    [...svg.querySelectorAll('g[aria-label="arrow"] path')].map((p) => p.getAttribute("d")!.match(/-?[\d.]+/g)!.slice(0, 4).map(Number) as unknown as Seg);
+  const both = (s: ChartSpec, rows: TidyRow[]): Array<[string, Element]> => [["live", renderChart(s, rows, OPTS).svg], ["png", buildExportSvg(s, rows)]];
+
+  it("moves a label off a callout's text, live and in the PNG, and never the callout", () => {
+    const on = { x: "9.6", y: 7, label: "Callout text", dx: 0, dy: 7, connector: false };
+    const s = withPoints([flat()], [on]);
+    const alone = withPoints([flat()], []);
+    const unlabelled = withPoints([flat({ label: undefined })], [on]);
+    for (const [i, [medium, svg]] of both(s, BARE).entries()) {
+      const c = callout(svg, "Callout text");
+      expect(hit(labels(both(alone, BARE)[i]![1])[0]!, c), `${medium}: they would overprint`).toBe(true);
+      expect(labels(svg)).toHaveLength(1);
+      expect(hit(labels(svg)[0]!, c), medium).toBe(false);
+      expect(c).toEqual(callout(both(unlabelled, BARE)[i]![1], "Callout text"));
+    }
+  });
+
+  it("moves a label off a callout's leader, live and in the PNG", () => {
+    const s = withPoints([flat()], [{ x: "9.8", y: 5, label: "Far off", dx: 0, dy: 130, connector: true }]);
+    const alone = withPoints([flat()], []);
+    for (const [i, [medium, svg]] of both(s, BARE).entries()) {
+      const [leader] = leaders(svg);
+      const own = labels(both(alone, BARE)[i]![1])[0]!;
+      expect(segMeetsBox(leader!, own), `${medium}: the leader would run through it`).toBe(true);
+      expect(hit(own, callout(svg, "Far off")), medium).toBe(false);
+      expect(segMeetsBox(leader!, labels(svg)[0]!), medium).toBe(false);
+    }
+  });
+
+  it("leaves a label that meets no callout where it was", () => {
+    const s = withPoints([flat()], [{ x: "5", y: 9, label: "Elsewhere", connector: true }]);
+    const alone = withPoints([flat()], []);
+    both(s, BARE).forEach(([medium, svg], i) => expect(labels(svg), medium).toEqual(labels(both(alone, BARE)[i]![1])));
+  });
+
+  it("keeps a label the author nudged, callout or not", () => {
+    const pinned = flat({ labelDy: 0 });
+    const on = [{ x: "9.6", y: 7, label: "Callout text", dx: 0, dy: 7, connector: false }];
+    expect(labels(renderChart(withPoints([pinned], on), BARE, OPTS).svg)).toEqual(labels(renderChart(withPoints([pinned], []), BARE, OPTS).svg));
+  });
+
+  it("does not move a label it moves for another reason onto a callout", () => {
+    // The second of two labels on one line goes below it; a callout there sends it further along.
+    const two = [flat({ label: "First" }), flat({ label: "Second" })];
+    const free = labels(renderChart(withPoints(two, []), BARE, OPTS).svg)[1]!;
+    const { svg } = renderChart(withPoints(two, [{ x: "9.6", y: 7, label: "Under", dx: 0, dy: -9, connector: false }]), BARE, OPTS);
+    expect(hit(free, callout(svg, "Under"))).toBe(true);
+    expect(hit(labels(svg)[1]!, callout(svg, "Under"))).toBe(false);
+    expect(hit(labels(svg)[1]!, labels(svg)[0]!)).toBe(false);
+  });
+
+  it("holds for a callout placed automatically, on date and collapsed axes, on a histogram and in a pane", () => {
+    const clear = (s: ChartSpec, rows: TidyRow[], text: string): void => {
+      const { overlays, annotations, ...rest } = s as unknown as Record<string, unknown>;
+      const alone = labels(renderChart({ ...rest, overlays } as unknown as ChartSpec, rows, OPTS).svg)[0]!;
+      const { svg } = renderChart({ ...rest, overlays, annotations } as unknown as ChartSpec, rows, OPTS);
+      const c = callout(svg, text);
+      expect(hit(alone, c), `${text} is on the default label`).toBe(true);
+      expect(hit(labels(svg)[0]!, c), text).toBe(false);
+    };
+    clear(withPoints([flat()], [{ x: "9.7", y: 6.9, label: "Auto" }]), BARE, "Auto");
+    const dates = [{ x: "2010-01-01", y: "1" }, { x: "2020-01-01", y: "1" }] as unknown as TidyRow[];
+    clear(withPoints([flat()], [{ x: "2019-08-01", y: 7, label: "Dated", dx: 0, dy: 7, connector: false }], { chartType: "line", xAxisType: "temporal" }), dates, "Dated");
+    // Every value 7: the axis has no span, and all of it is drawn mid-frame.
+    const level = [{ x: "0", y: "7" }, { x: "10", y: "7" }] as unknown as TidyRow[];
+    clear(spec([flat()], { annotations: { points: [{ x: "9.4", y: 7, label: "Mid", dx: 0, dy: 8, connector: false }] } }), level, "Mid");
+    const bins = Array.from({ length: 60 }, (_, i) => ({ x: `${i % 10}`, y: "1" })) as unknown as TidyRow[];
+    clear(withPoints([flat({ intercept: 18.05 })], [{ x: "8.5", y: 6, label: "On a bin" }], { chartType: "histogram", columns: { x: "x" }, yAxisPolicy: undefined }), bins, "On a bin");
+
+    const facets = ["East", "West"].flatMap((region) => [{ x: "0", y: "1", region }, { x: "10", y: "1", region }]) as unknown as TidyRow[];
+    const panes = (points: unknown[]) =>
+      renderFigure(withPoints([flat()], points, { columns: { x: "x", value: "y", facet: "region" }, small_multiples: { columns: 2 } }), facets, OPTS).panes.map((q) => q.svg!);
+    const plain = panes([]).map((e) => labels(e)[0]!);
+    const [east, west] = panes([{ x: "9", y: 7, label: "Callout text", dx: 0, dy: 7, connector: false, facet: "West" }]);
+    expect(labels(east!)[0]).toEqual(plain[0]);
+    expect(hit(plain[1]!, callout(west!, "Callout text"))).toBe(true);
+    expect(hit(labels(west!)[0]!, callout(west!, "Callout text"))).toBe(false);
+  });
+});
+
 describe("placeOverlayLabels: the rule in pixels", () => {
   const frame = { x0: 0, x1: 400, y0: 0, y1: 300 };
   // A flat line at y 150 with a 40x11 label over its right end, as `right` / `top` puts it.
@@ -352,6 +448,52 @@ describe("placeOverlayLabels: the rule in pixels", () => {
     expect(right(40)).toBeLessThanOrEqual(133);
     // 100px ones are 1020px: it is out of reach, so the label stays among the dots.
     expect(right(100)).toBeGreaterThan(140);
+  });
+
+  describe("with callouts", () => {
+    const box = (x0: number, y0: number, w = 40, h = 11) => ({ x0, x1: x0 + w, y0, y1: y0 + h });
+    const FAR = box(5, 5);
+    const at = (callouts: OverlayCallout[], dots: Array<{ x: number; y: number; r: number }> = [], line = flat(150), others: OverlayLine[] = []) =>
+      placeOverlayLabels([label(150, 0, { anchor: line.runs[0]!.at(-1)! })], [line, ...others], dots, frame, callouts)[0]!;
+    // Too short to slide along: one place above the line, one below.
+    const short: OverlayLine = { runs: [[{ x: 370, y: 150 }, { x: 378, y: 150 }]], dots: [] };
+    const ABOVE = box(354, 137);
+    const BELOW = box(354, 154);
+
+    it("moves only when the ink meets the callout's painted box", () => {
+      expect(at([{ box: box(354, 148.5) }])).toEqual({ dx: 0, dy: 0 }); // edge to edge
+      expect(at([{ box: box(354, 148.4) }])).not.toEqual({ dx: 0, dy: 0 });
+    });
+
+    it("moves off a leader, and off the marker a leader ends in", () => {
+      expect(at([{ box: FAR, leader: [374, 100, 374, 145] }])).toEqual({ dx: 0, dy: 150 + 3 - 137.5 });
+      expect(at([{ box: FAR, leader: [374, 100, 374, 137.5] }])).toEqual({ dx: 0, dy: 0 });
+      expect(at([{ box: FAR, end: { x: 374, y: 135, r: 3.6 } }])).toEqual({ dx: 0, dy: 150 + 3 - 137.5 });
+      expect(at([{ box: FAR, end: { x: 374, y: 133.8, r: 3.6 } }])).toEqual({ dx: 0, dy: 0 });
+    });
+
+    it("covers a dot, a leader or a line rather than a callout, and a leader rather than a dot", () => {
+      const dot = (y: number) => ({ x: 374, y, r: 4 });
+      const under = { dx: 0, dy: 150 + 3 - 137.5 };
+      const stay = { dx: 0, dy: 0 };
+      expect(at([{ box: ABOVE }], [dot(158)], short)).toEqual(under);
+      expect(at([{ box: BELOW }], [dot(142)], short)).toEqual(stay);
+      expect(at([{ box: ABOVE }, { box: FAR, leader: [374, 153, 374, 200] }], [], short)).toEqual(under);
+      expect(at([{ box: ABOVE }], [], short, [flat(158)])).toEqual(under);
+      expect(at([{ box: FAR, leader: [374, 153, 374, 200] }], [dot(142)], short)).toEqual(under);
+      expect(at([{ box: FAR, leader: [374, 100, 374, 145] }], [dot(158)], short)).toEqual(stay);
+      // A leader on both sides, or a callout on both: nothing better, so it stays.
+      expect(at([{ box: FAR, leader: [374, 100, 374, 200] }], [], short)).toEqual(stay);
+      expect(at([{ box: ABOVE }, { box: BELOW }], [], short)).toEqual(stay);
+      // Another overlay line rather than a leader.
+      expect(at([{ box: FAR, leader: [374, 100, 374, 145] }], [], short, [flat(158)])).toEqual(under);
+    });
+
+    it("covers a callout rather than another label", () => {
+      const taken = label(150, 0, { pinned: true });
+      const [, m] = placeOverlayLabels([taken, label(150, 0, { anchor: { x: 378, y: 150 } })], [short], [], frame, [{ box: BELOW }]);
+      expect(m).toEqual({ dx: 0, dy: 150 + 3 - 137.5 });
+    });
   });
 
   it("pushes a label inside the frame even when its line offers no place there", () => {

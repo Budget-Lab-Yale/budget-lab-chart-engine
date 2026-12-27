@@ -42,6 +42,7 @@ import {
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { setCalloutBoxes } from "./callout-boxes";
+import type { DrawnCallout } from "./marks/overlay";
 import { contrastText } from "./treemap-labels";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
@@ -337,6 +338,9 @@ export interface AssembleOptions {
   points?: ResolvedPointCallout[];
   /** The marks callout placement keeps labels clear of. Absent: none. */
   calloutMarks?: CalloutMarks;
+  /** Filled with every callout drawn on a numeric or date x, for the overlay labels, which are placed
+   *  after the callouts (marks/overlay.ts). Absent: nobody asks. */
+  drawnCallouts?: DrawnCallout[];
   /** The resolved x-axis domain as a numeric span [min,max] (ms for dates) — the coordinate space
    *  the marks are actually DRAWN in, so px estimates match what a reader sees. A date axis' span
    *  includes any marker, band or callout past the data (x-adapter.ts `drawnDateDomain`). Used to
@@ -504,6 +508,7 @@ export function assemblePlot({
   spec,
   points,
   calloutMarks,
+  drawnCallouts,
   xAxisDomain,
   width,
   height,
@@ -1676,10 +1681,14 @@ export function assemblePlot({
         : fyFaceted
           ? { data: { x: v, row: px, slot: (layers.yScaleOpts as { domain: unknown[] }).domain[0] }, channels: { x: "x", fy: "row", y: "slot" } }
           : { data: { x: v, row: px }, channels: { x: "x", y: "row" } };
+    // Its leader and the marker or dot that ends in, px from the point.
+    let shaft: DrawnCallout["leader"];
+    let end: DrawnCallout["end"];
     // A straight line `length` px long from (`fromX`, `fromY`) px off the callout's point, toward
     // (`ux`, `uy`): for a scale with no data coordinate between its categories.
     const pxLine = (v: number, fromX: number, fromY: number, ux: number, uy: number, length: number): void => {
       const b = bind(v);
+      shaft = [fromX, fromY, fromX + ux * length, fromY + uy * length];
       marks.push(
         Plot.vector([b.data], {
           ...b.channels,
@@ -1703,6 +1712,7 @@ export function assemblePlot({
     // The small dot a leader ends on where the chart draws nothing at the point.
     const pointDot = (): void => {
       const b = bind(py);
+      end = { x: 0, y: 0, r: CALLOUT_POINT_R };
       marks.push(Plot.dot([b.data], { ...b.channels, r: CALLOUT_POINT_R, fill: pColor, className: CALLOUT_POINT_CLASS }));
     };
     if (bar) {
@@ -1728,6 +1738,7 @@ export function assemblePlot({
         const labelN = baseN + dx * dppx;
         const labelX = typeof px === "number" ? labelN : new Date(labelN);
         const labelY = py - dy * dppy;
+        shaft = [dx - (dx / len) * startInset, dy - (dy / len) * startInset, (dx / len) * endInset, (dy / len) * endInset];
         marks.push(
           Plot.arrow([{ x1: labelX, y1: labelY, x2: px, y2: py }], {
             x1: "x1",
@@ -1751,6 +1762,7 @@ export function assemblePlot({
       if (length > 0 && bare.has(pi)) pointDot();
       const lineSeries = endsOnLine.get(pi);
       const [ex, ey] = calloutPx(p) ?? [NaN, NaN];
+      if (length > 0 && lineSeries != null) end = { x: tx, y: ty, r: calloutMarks!.lineEnds!.r };
       // One marker to a place on a line, however many leaders end there.
       if (length > 0 && lineSeries != null && !endMarkers.some((m) => m.series === lineSeries && Math.hypot(m.x - ex - tx, m.y - ey - ty) < 0.5)) {
         const b = bind(py);
@@ -1774,6 +1786,7 @@ export function assemblePlot({
     } else if (!spot && p.connector === true && (p.dx != null || p.dy != null || p.position != null)) {
       // No px geometry to draw a leader with: a pinned callout's point is marked with a dot instead.
       const b = bind(py);
+      end = { x: 0, y: 0, r: 3 };
       marks.push(Plot.dot([b.data], { ...b.channels, r: 3, fill: pColor }));
     }
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the
@@ -1796,6 +1809,16 @@ export function assemblePlot({
     );
     const at = calloutPx({ ...p, y: ty });
     if (at) drawnBoxes.push(bar ? barBlockBox(p, at) : calloutDrawnBox(labelLines, at[0] + dx, at[1] + dy, anchor, TBL.size.annotation));
+    if (drawnCallouts && !horizontal && typeof px !== "string") {
+      let box: PxBox;
+      if (bar) {
+        // The halo on all four sides; a block printed on its bar's fill has none.
+        const b0 = barBlockBox(p, [0, 0]);
+        const r = CALLOUT_HALO_RIM;
+        box = bar.inside ? { ...b0, x0: b0.x0 + r, x1: b0.x1 - r } : { ...b0, y0: b0.y0 - r, y1: b0.y1 + r };
+      } else box = calloutDrawnBox(labelLines, dx, dy, anchor, TBL.size.annotation);
+      drawnCallouts.push({ x: px, y: ty, leaderY: py, box, ...(shaft ? { leader: shaft } : {}), ...(end ? { end } : {}) });
+    }
   }
 
   // The markers leaders end in, over every leader and under every label.

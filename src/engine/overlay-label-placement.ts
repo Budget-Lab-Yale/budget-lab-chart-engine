@@ -2,9 +2,11 @@
 // the plot's own scales, from inside the Plot render, so the live chart and the PNG export (which
 // re-renders from the spec) each place their labels on the frame they actually draw.
 //
-// A label moves only when, at its default place, it leaves the frame or covers another label or a
-// dot. Every other label keeps its default place exactly: a figure whose labels were already clear
-// renders byte-identically.
+// A label moves only when, at its default place, it leaves the frame or covers another label, a dot or
+// a point callout (its text or its leader). Every other label keeps its default place exactly: a
+// figure whose labels were already clear renders byte-identically.
+
+import { segMeetsBox, type Seg } from "./callout-placement";
 
 export interface PxPoint { x: number; y: number }
 export interface PxRect { x0: number; x1: number; y0: number; y1: number }
@@ -28,6 +30,16 @@ export interface OverlayLabel {
  *  points. */
 export interface OverlayLine { runs: PxPoint[][]; dots: PxDot[] }
 
+/** A point callout as drawn. The callouts are placed first and never move for an overlay label. */
+export interface OverlayCallout {
+  /** Its text, the white halo included. */
+  box: PxRect;
+  /** Its leader's shaft. */
+  leader?: Seg;
+  /** The marker or small dot its leader ends in, where the callout draws one. */
+  end?: { x: number; y: number; r: number };
+}
+
 /** How far a default label may pass the frame before it counts as outside (rounding, half-pixels). */
 const FRAME_SLACK = 0.5;
 /** A default label this close to another label or a dot counts as covering it: with less than a pixel
@@ -41,6 +53,9 @@ const LINE_GAP = 3;
 const STEEP_GAP = 9;
 /** Distance along the line between the places tried. */
 const STEP = 12;
+
+/** `segMeetsBox` counts a segment that only touches the box's edge; this much inside it does not. */
+const EDGE = 1e-6;
 
 const overlap = (a: PxRect, b: PxRect, pad: number): boolean =>
   a.x0 < b.x1 + pad && b.x0 < a.x1 + pad && a.y0 < b.y1 + pad && b.y0 < a.y1 + pad;
@@ -106,6 +121,18 @@ function crosses(line: OverlayLine, b: PxRect): boolean {
     return t0 < t1 || (p === q && t0 <= t1);
   }));
 }
+
+/** Is any of the callout's leader, the marker it ends in included, under the box? */
+const onLeader = (b: PxRect, c: OverlayCallout): boolean =>
+  (c.leader != null && segMeetsBox(c.leader, { x0: b.x0 + EDGE, x1: b.x1 - EDGE, y0: b.y0 + EDGE, y1: b.y1 - EDGE })) || (c.end != null && coversDot(b, c.end, 0));
+
+/** What a box covers, worst first: labels, callouts' texts, dots, callouts' leaders. */
+type Covered = [number, number, number, number];
+/** Below 0 when `a` covers less than `b`, by the first kind they differ in. */
+const compare = (a: readonly number[], b: readonly number[]): number => {
+  const i = a.findIndex((v, k) => v !== b[k]);
+  return i < 0 ? 0 : a[i]! - b[i]!;
+};
 
 /** A place on the line: the point, and whether the line is steeper than 45 degrees there. */
 interface Place extends PxPoint { steep: boolean }
@@ -180,48 +207,51 @@ function boxesAt(place: Place, isAnchor: boolean, label: OverlayLabel, line: Ove
  *
  *  1. Pinned labels stay, whatever they cover.
  *  2. In draw order, a label that at its default place is inside the frame, is TOUCH clear of
- *     every dot and of every label settled before it stays.
+ *     every dot and of every label settled before it, and meets no callout's text or leader, stays.
  *  3. In draw order, each remaining label takes the best box inside the frame out of those its line
- *     offers (`placesAlong` x `boxesAt`): the fewest settled labels overlapped, then the fewest dots
- *     covered, then the fewest other overlay lines crossed, then the first in order. When that is no
+ *     offers (`placesAlong` x `boxesAt`): the fewest settled labels overlapped, then the fewest
+ *     callout texts met, then the fewest dots covered, then the fewest leaders met, then the fewest
+ *     other overlay lines crossed, then the first in order. PAD is kept from labels and dots; a
+ *     callout's box has its halo in it, and is only not to be met. When that is no
  *     improvement on a default place inside the frame, the label stays; when no box lies inside the
  *     frame, the default box is pushed inside it.
  */
 export function placeOverlayLabels(
-  labels: OverlayLabel[], lines: OverlayLine[], chartDots: PxDot[], frame: PxRect,
+  labels: OverlayLabel[], lines: OverlayLine[], chartDots: PxDot[], frame: PxRect, callouts: OverlayCallout[] = [],
 ): Array<{ dx: number; dy: number }> {
   const inFrame = (d: PxDot): boolean => d.x >= frame.x0 && d.x <= frame.x1 && d.y >= frame.y0 && d.y <= frame.y1;
   const dots = [...chartDots, ...lines.flatMap((l) => l.dots)].filter(inFrame);
   const settled: Array<PxRect | null> = labels.map((l) => (l.pinned ? l.box : null));
-  const count = (box: PxRect, pad: number): [number, number] => [
+  const count = (box: PxRect, pad: number): Covered => [
     settled.reduce((n, s) => n + (s && overlap(box, s, pad) ? 1 : 0), 0),
+    callouts.reduce((n, c) => n + (overlap(box, c.box, 0) ? 1 : 0), 0),
     dots.reduce((n, d) => n + (coversDot(box, d, pad) ? 1 : 0), 0),
+    callouts.reduce((n, c) => n + (onLeader(box, c) ? 1 : 0), 0),
   ];
   labels.forEach((l, i) => {
     if (settled[i] || outside(l.box, frame)) return;
-    const [onLabels, onDots] = count(l.box, TOUCH);
-    if (!onLabels && !onDots) settled[i] = l.box;
+    if (count(l.box, TOUCH).every((n) => n === 0)) settled[i] = l.box;
   });
   labels.forEach((l, i) => {
     if (settled[i]) return;
     const line = lines[l.line]!;
     // The frame's width plus its height: no line that only rises or only falls is longer than that.
     const reach = frame.x1 - frame.x0 + (frame.y1 - frame.y0);
-    let best: { box: PxRect; cost: [number, number, number] } | null = null;
+    let best: { box: PxRect; covered: Covered; crossed: number } | null = null;
     search: for (const [k, place] of placesAlong(line, l.anchor, reach).entries()) {
       for (const box of boxesAt(place, k === 0, l, line, frame)) {
         if (outside(box, frame)) continue;
-        const [onLabels, onDots] = count(box, PAD);
-        if (best && (onLabels > best.cost[0] || (onLabels === best.cost[0] && onDots > best.cost[1]))) continue;
+        const covered = count(box, PAD);
+        const worse = best ? compare(covered, best.covered) : -1;
+        if (worse > 0) continue;
         const crossed = lines.reduce((n, other, j) => n + (j !== l.line && crosses(other, box) ? 1 : 0), 0);
-        if (best && onLabels === best.cost[0] && onDots === best.cost[1] && crossed >= best.cost[2]) continue;
-        best = { box, cost: [onLabels, onDots, crossed] };
-        if (!onLabels && !onDots && !crossed) break search;
+        if (best && worse === 0 && crossed >= best.crossed) continue;
+        best = { box, covered, crossed };
+        if (!crossed && covered.every((n) => n === 0)) break search;
       }
     }
     if (!outside(l.box, frame)) {
-      const [onLabels, onDots] = count(l.box, TOUCH);
-      if (!best || onLabels < best.cost[0] || (onLabels === best.cost[0] && onDots <= best.cost[1])) {
+      if (!best || compare(count(l.box, TOUCH), best.covered) <= 0) {
         settled[i] = l.box;
         return;
       }
