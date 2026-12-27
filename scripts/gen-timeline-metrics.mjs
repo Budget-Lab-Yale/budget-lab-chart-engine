@@ -30,6 +30,19 @@ const chars = [];
 for (let c = 32; c <= 126; c++) chars.push(String.fromCharCode(c));
 for (let c = 0xa0; c <= 0xff; c++) chars.push(String.fromCharCode(c));
 chars.push("–", "—", "‘", "’", "“", "”", "…", "•");
+const TABLE = chars.length;
+// Figtree's other characters (its cmap, less combining marks and controls): arrows, Latin Extended,
+// super- and subscripts, a few symbols. They stay out of FIGTREE_CHARS, whose fallback width published
+// layouts already rest on; timelineRealWidth reads them to tell how wide a line really draws.
+const EXTRA_RANGES = [
+  [0x100, 0x113], [0x116, 0x127], [0x12a, 0x12b], [0x12e, 0x137], [0x139, 0x13e], [0x141, 0x148], [0x14a, 0x14d],
+  [0x150, 0x161], [0x164, 0x165], [0x16a, 0x17e], [0x1cd, 0x1ce], [0x218, 0x21b], [0x237, 0x237], [0x2c6, 0x2c7],
+  [0x2d8, 0x2dd], [0x1e80, 0x1e85], [0x1e9e, 0x1e9e], [0x1ef2, 0x1ef3], [0x201a, 0x201a], [0x201e, 0x201e],
+  [0x2020, 0x2021], [0x2039, 0x203a], [0x2044, 0x2044], [0x2070, 0x2070], [0x2074, 0x2079], [0x2080, 0x2089],
+  [0x20ac, 0x20ac], [0x20b9, 0x20b9], [0x2122, 0x2122], [0x215b, 0x215e], [0x2190, 0x2193], [0x2196, 0x2199],
+  [0x2212, 0x2212], [0x2215, 0x2215], [0x2260, 0x2260], [0x2264, 0x2265],
+];
+for (const [a, b] of EXTRA_RANGES) for (let c = a; c <= b; c++) chars.push(String.fromCharCode(c));
 
 const fontB64 = (await readFile(FONT_PATH)).toString("base64");
 const browser = await chromium.launch();
@@ -58,7 +71,7 @@ try {
   // The fallback for a character outside the table is the mean advance of the ASCII letters and
   // digits at that weight: an unknown character is most likely a letter of another alphabet, and
   // that mean sits between the narrow and wide letters where a fixed 0.55em would not track weight.
-  const alnum = chars.map((c, i) => [c, i]).filter(([c]) => /[A-Za-z0-9]/.test(c)).map(([, i]) => i);
+  const alnum = chars.slice(0, TABLE).map((c, i) => [c, i]).filter(([c]) => /[A-Za-z0-9]/.test(c)).map(([, i]) => i);
   const fallback = Object.fromEntries(
     WEIGHTS.map((w) => [w, round(alnum.reduce((s, i) => s + table[w][i], 0) / alnum.length)]),
   );
@@ -70,11 +83,20 @@ try {
     "// in the table (each character is measured alone).",
     "",
     "/** The characters the table covers, in the order of each weight's advances. */",
-    `export const FIGTREE_CHARS = ${esc(chars.join(""))};`,
+    `export const FIGTREE_CHARS = ${esc(chars.slice(0, TABLE).join(""))};`,
     "",
     "/** Advance per character of FIGTREE_CHARS, per 1000 em, by font weight. */",
     "export const FIGTREE_ADVANCE: Record<500 | 700, readonly number[]> = {",
-    ...WEIGHTS.map((w) => `  ${w}: [${table[w].map(round).join(", ")}],`),
+    ...WEIGHTS.map((w) => `  ${w}: [${table[w].slice(0, TABLE).map(round).join(", ")}],`),
+    "};",
+    "",
+    "/** Figtree's other characters: the layout's estimate gives them FIGTREE_FALLBACK, and only",
+    " *  timelineRealWidth reads their own advances. */",
+    `export const FIGTREE_EXTRA_CHARS = ${esc(chars.slice(TABLE).join(""))};`,
+    "",
+    "/** Advance per character of FIGTREE_EXTRA_CHARS, per 1000 em, by font weight. */",
+    "export const FIGTREE_EXTRA_ADVANCE: Record<500 | 700, readonly number[]> = {",
+    ...WEIGHTS.map((w) => `  ${w}: [${table[w].slice(TABLE).map(round).join(", ")}],`),
     "};",
     "",
     "/** Advance for a character outside the table, per 1000 em: the mean of the ASCII letters and",
@@ -83,7 +105,7 @@ try {
     "",
   ];
   await writeFile(OUT_PATH, lines.join("\n"), "utf8");
-  console.log(`wrote ${OUT_PATH}: ${chars.length} characters; fallback 500=${fallback[500]} 700=${fallback[700]}`);
+  console.log(`wrote ${OUT_PATH}: ${TABLE} characters and ${chars.length - TABLE} extra; fallback 500=${fallback[500]} 700=${fallback[700]}`);
 } finally {
   await browser.close();
 }

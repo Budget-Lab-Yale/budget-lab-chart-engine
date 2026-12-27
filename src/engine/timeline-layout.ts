@@ -9,9 +9,14 @@
 // row on the other side beats a crossing row on the preferred side; failing that, the first free row.
 // That preference is dropped for a track when it would not fit, so `fits` is always plain
 // first-fit's (see assignRows). Overflow rows past `maxRows` never drop a label.
+//
+// The one exception to table widths is a label the frame would cut as it really draws
+// (layoutTimelineWhole): it is laid out again at its real width, which the caller supplies and a
+// browser may measure (timelineRealWidth), so such a chart can differ between browsers. Print
+// (latex-templates tblchart_timeline.lua M.whole, M.track_ends) follows the same rule.
 import { d3 } from "./vendor";
 import { TBL } from "./theme";
-import { graphemes, timelineTextWidth } from "./timeline-text";
+import { graphemes, timelineTextWidth, type TimelineWeight } from "./timeline-text";
 
 export const TL_GEOM = {
   dotR: 4.5,
@@ -61,6 +66,9 @@ export const LINE_STYLE: Record<LineRole, { size: number; lineH: number; bold: b
 /** Lane-name type in the horizontal lanes gutter. */
 export const LANE_SIZE = 12;
 export const LANE_LINE_H = 15;
+/** Slack for a width that must exactly fit what it was measured from: floating-point rounding must not
+ *  split a line. */
+const EPS = 1e-6;
 /** The lanes gutter never takes more than this share of the width, however long a lane name is. */
 const LANE_GUTTER_MAX_SHARE = 0.3;
 
@@ -102,7 +110,18 @@ export interface TimelineLayoutInput {
    *  export's portrait frame (E3) lays out at its widest chart area and trims the frame to the
    *  block. Absent: `width`. Horizontal ignores it. */
   budgetWidth?: number;
+  /** The pinned axis (`xAxisPolicy.min` / `max`) as [lo, hi] in epoch ms, lo < hi: proportional
+   *  spacing runs over it whatever the events' dates, which all lie inside. Absent: first date to last. */
+  domain?: readonly [number, number];
+  /** What is laid out at its real width (layoutTimelineWhole). Absent: nothing. */
+  real?: RealWidths;
 }
+
+/** Draws-as width of a line, never less than timelineTextWidth's (timelineRealWidth). */
+export type RealWidth = (text: string, sizePx: number, weight: TimelineWeight) => number;
+
+/** The labels (event ids), and whether the lane names, that take their real widths. */
+export interface RealWidths { events: ReadonlySet<number>; names: boolean; width: RealWidth }
 
 export interface PlacedLine { role: LineRole; text: string; x: number; y: number; anchor: "start" | "middle" | "end" }
 export interface Box { x0: number; y0: number; x1: number; y1: number }
@@ -145,6 +164,18 @@ function textW(role: LineRole, s: string): number {
 }
 /** Width of a lane name (bold, LANE_SIZE). */
 const laneW = (s: string): number => timelineTextWidth(s, LANE_SIZE, 700);
+
+type RoleWidth = (role: LineRole, s: string) => number;
+const realTextW = (width: RealWidth): RoleWidth => (role, s) =>
+  width(s, LINE_STYLE[role].size, LINE_STYLE[role].bold ? 700 : 500);
+/** How `e`'s label is measured: at its real widths if it is in `inp.real`, else by the table. */
+const widthOf = (inp: TimelineLayoutInput, e: LayoutEvent): RoleWidth =>
+  inp.real?.events.has(e.id) ? realTextW(inp.real.width) : textW;
+/** How the lane names are measured. */
+const laneWidthOf = (inp: TimelineLayoutInput): ((s: string) => number) => {
+  const real = inp.real;
+  return real?.names ? (s) => real.width(s, LANE_SIZE, 700) : laneW;
+};
 /** Width of a tick label: TBL.size.axis at weight 500, as marks/timeline.ts draws it. */
 const tickTextW = (s: string): number => timelineTextWidth(s, TBL.size.axis, 500);
 
@@ -313,13 +344,13 @@ export function hardBreakDate(line: string, framePx: number, measure: (s: string
 
 /** Each line wraps to `maxPx`. A title or description word wider than that breaks (wrapBreaking), so
  *  it cannot widen the box and cost rows; a date word widens the box instead, up to `framePx`. */
-function buildBlock(e: LayoutEvent, maxPx: number, framePx: number): TextBlock {
+function buildBlock(e: LayoutEvent, maxPx: number, framePx: number, width: RoleWidth = textW): TextBlock {
   const roles: LineRole[] = [];
   const texts: string[] = [];
   const wrapPx = Math.min(maxPx, framePx);
   const push = (role: LineRole, text: string | null): void => {
     if (!text) return;
-    const measure = (s: string): number => textW(role, s);
+    const measure = (s: string): number => width(role, s);
     const wrappedLines = role === "date" ? wrapDate(text, wrapPx, measure) : wrapBreaking(text, wrapPx, measure);
     // A date line is only over-wide as one unit, which may carry a glued dash: hardBreakDate keeps
     // the dash on its word, where plain hardBreak could strand it on a line of its own.
@@ -334,11 +365,11 @@ function buildBlock(e: LayoutEvent, maxPx: number, framePx: number): TextBlock {
   push("date", e.dateText);
   push("title", e.title);
   push("description", e.description);
-  return measureBlock(roles, texts);
+  return measureBlock(roles, texts, width);
 }
 
-function measureBlock(roles: LineRole[], texts: string[]): TextBlock {
-  const w = Math.max(0, ...texts.map((t, i) => textW(roles[i] as LineRole, t)));
+function measureBlock(roles: LineRole[], texts: string[], width: RoleWidth): TextBlock {
+  const w = Math.max(0, ...texts.map((t, i) => width(roles[i] as LineRole, t)));
   const h = roles.reduce((s, r) => s + LINE_STYLE[r].lineH, 0);
   return { roles, texts, w, h };
 }
@@ -353,13 +384,19 @@ interface TimeScale {
 
 /** Time → px along the axis. Proportional: a d3 time scale over every start and closed end.
  *  Even: one equal slot per distinct date (starts and closed span ends). A single distinct date
- *  sits at the midpoint. `scale` is returned only for proportional (the axis needs it). */
+ *  sits at the midpoint. `scale` is returned only for proportional (the axis needs it). With `domain`
+ *  (a pinned axis, always proportional) the scale runs over it, whatever the dates. */
 function positioner(
   events: LayoutEvent[],
   spacing: "proportional" | "even",
   r0: number,
   r1: number,
+  domain?: readonly [number, number],
 ): { pos: (d: Date) => number; scale: TimeScale | null } {
+  if (domain) {
+    const pinned: TimeScale = d3.scaleTime().domain([new Date(domain[0]), new Date(domain[1])]).range([r0, r1]);
+    return { pos: (d) => pinned(d), scale: pinned };
+  }
   const times = events.flatMap((e) => (e.end ? [+e.start, +e.end] : [+e.start]));
   const distinct = [...new Set(times)].sort((a, b) => a - b);
   const mid = (r0 + r1) / 2;
@@ -464,9 +501,30 @@ function placeLines(block: TextBlock, box: Box, anchor: "start" | "middle" | "en
 }
 
 /** A lane name wrapped to `px` between words; a word wider than `px` alone is split. */
-function laneNameLines(label: string, px: number): string[] {
-  return wrapWords(label, px, laneW).flatMap((l) => hardBreak(l, px, laneW));
+function laneNameLines(label: string, px: number, width: (s: string) => number): string[] {
+  return wrapWords(label, px, width).flatMap((l) => hardBreak(l, px, width));
 }
+
+/** The track's ends [r0, r1], as far apart as they can be: r0 at least `A` and r1 at most `B`, the
+ *  first date (at the share u0 of the axis) at `a` or further right, the last (at u1) at `b` or
+ *  further left. On an axis that is not pinned u0 is 0 and u1 is 1, so the ends are max(A, a) and
+ *  min(B, b). Print's rule (M.track_ends). */
+export function trackEnds(A: number, B: number, a: number, b: number, u0: number, u1: number): [number, number] {
+  let r0 = u0 < 1 ? Math.max(A, (a - B * u0) / (1 - u0)) : A;
+  let r1 = u1 > 0 ? Math.min(B, (b - r0 * (1 - u1)) / u1) : B;
+  // Moving r1 in took the first date back past `a`: both dates sit exactly at their limits.
+  if (u0 > 0 && u1 > u0 && r0 * (1 - u0) + r1 * u0 < a - EPS) {
+    const len = (b - a) / (u1 - u0);
+    r0 = a - u0 * len;
+    r1 = r0 + len;
+  }
+  return [r0, Math.max(r0, r1)];
+}
+
+/** The least share of the room right of the lane names that making room for a cut end label may leave
+ *  the track. Two labels at the default label_width leave more even at 480px with a third of it lane
+ *  names; under it most of the chart would be empty line. */
+const MIN_TRACK_SHARE = 1 / 3;
 
 function layoutHorizontal(inp: TimelineLayoutInput, preferClearStems = true): TimelineLayout {
   const G = TL_GEOM;
@@ -474,27 +532,60 @@ function layoutHorizontal(inp: TimelineLayoutInput, preferClearStems = true): Ti
   // exactly the drawn events, and an undrawn event must not stretch the scale.
   const laneKeys = inp.lanes ? new Set(inp.lanes.map((l) => l.key)) : null;
   const events = inp.events.filter((e) => !laneKeys || laneKeys.has(e.category)).sort(byTime);
+  const nameW = laneWidthOf(inp);
   const gutter = inp.lanes
     ? Math.min(
-        Math.max(0, ...inp.lanes.map((l) => laneW(l.label))) + G.laneGutterPad,
+        Math.max(0, ...inp.lanes.map((l) => nameW(l.label))) + G.laneGutterPad,
         inp.width * LANE_GUTTER_MAX_SHARE,
       )
     : 0;
-  const laneTextPx = Math.max(0, gutter - G.laneGutterPad);
-  const laneLines = (label: string): string[] => laneNameLines(label, laneTextPx);
+  const laneTextPx = Math.max(0, gutter - G.laneGutterPad) + (inp.real?.names ? EPS : 0);
+  const laneLines = (label: string): string[] => laneNameLines(label, laneTextPx, nameW);
   const framePx = Math.max(0, inp.width - gutter);
-  const blocks = new Map(events.map((e) => [e.id, buildBlock(e, inp.labelWidth, framePx)]));
+  // A label in `real` keeps its lines and only its box widens, unless that is wider than its room:
+  // then it wraps again by its real widths. `tableW` keeps its width by the table.
+  const tableW = new Map<number, number>();
+  const blocks = new Map(events.map((e) => {
+    const block = buildBlock(e, inp.labelWidth, framePx);
+    if (!inp.real?.events.has(e.id)) return [e.id, block];
+    tableW.set(e.id, block.w);
+    const width = widthOf(inp, e);
+    const real = measureBlock(block.roles, block.texts, width);
+    return [e.id, real.w > framePx ? buildBlock(e, inp.labelWidth, framePx, width) : real];
+  }));
   // Inset each end of the range by half the widest centred label anchored at that end's date, so an
   // edge label is not clipped. Only point events count: span labels are start-anchored, and the
   // last date may be a span's END, where no label sits.
   const times = events.flatMap((e) => (e.end ? [+e.start, +e.end] : [+e.start]));
-  const halfAt = (t: number): number =>
-    Math.max(0, ...events.filter((e) => !isSpan(e) && +e.start === t).map((e) => (blocks.get(e.id) as TextBlock).w / 2));
-  const r0 = gutter + Math.max(G.dotR, times.length ? halfAt(Math.min(...times)) : 0);
-  const r1 =
-    inp.width -
-    Math.max(G.dotR, times.length ? halfAt(Math.max(...times)) : 0, events.some((e) => e.ongoing) ? G.fade : 0);
-  const { pos, scale } = positioner(events, inp.spacing, r0, Math.max(r0, r1));
+  const tMin = Math.min(...times);
+  const tMax = Math.max(...times);
+  const halfAt = (t: number, real: boolean): number =>
+    Math.max(0, ...events.filter((e) => !isSpan(e) && +e.start === t).map((e) =>
+      ((real ? undefined : tableW.get(e.id)) ?? (blocks.get(e.id) as TextBlock).w) / 2));
+  const [lo, hi] = inp.domain ?? [tMin, tMax];
+  const [u0, u1] = times.length && hi > lo ? [(tMin - lo) / (hi - lo), (tMax - lo) / (hi - lo)] : [0, 1];
+  const ends = (realLeft: boolean, realRight: boolean): [number, number] =>
+    trackEnds(
+      gutter + G.dotR,
+      inp.width - Math.max(G.dotR, events.some((e) => e.ongoing) ? G.fade : 0),
+      gutter + (times.length ? halfAt(tMin, realLeft) : 0),
+      inp.width - (times.length ? halfAt(tMax, realRight) : 0),
+      u0, u1,
+    );
+  let [r0, r1] = ends(true, true);
+  if (tableW.size && tMax > tMin) {
+    // The floor: room for both cut end labels, else for the one that needs less (the left on a tie),
+    // else for neither. A label refused room keeps its real width, so the clamp below slides it
+    // inward, whole, off the centre of its event.
+    const [e0, e1] = ends(false, false);
+    const least = Math.min(framePx * MIN_TRACK_SHARE, e1 - e0);
+    if (r1 - r0 < least) {
+      const left = halfAt(tMin, true) - halfAt(tMin, false) <= halfAt(tMax, true) - halfAt(tMax, false);
+      [r0, r1] = ends(left, !left);
+      if (r1 - r0 < least) [r0, r1] = [e0, e1];
+    }
+  }
+  const { pos, scale } = positioner(events, inp.spacing, r0, r1, inp.domain);
   const rowH = Math.max(0, ...[...blocks.values()].map((b) => b.h)) + G.rowGap;
 
   // Horizontal extents, clamped inside [gutter, width]. The stem stays on the date; only the box moves.
@@ -644,9 +735,6 @@ const V_EDGE = 4;
 /** Floors for a compressed vertical sub-track band. */
 const V_MIN_BAR = 3;
 const V_MIN_TRACK_GAP = 1;
-/** Slack for a column sized to a measured width: a date unit that exactly fits its column must
- *  never be split by floating-point rounding. */
-const V_EPS = 1e-6;
 /** A vertical label whose first line's centre sits more than this below its item is "displaced":
  *  it gets a leader, and on a single track its right-hand placement counts as a collision (E1). */
 const V_DISPLACED = 0.5;
@@ -667,24 +755,24 @@ function placeBlock(col: VColumn, id: number, y: number, block: TextBlock, top: 
 /** A vertical label block: bold date line(s), then the title, then the description, each wrapped to
  *  `colW`. A date wraps only between `dateUnits` (bold-aware); `hardBreakDate` splits only a unit
  *  wider than the whole column. */
-function vBlock(e: LayoutEvent, colW: number): TextBlock {
+function vBlock(e: LayoutEvent, colW: number, width: RoleWidth): TextBlock {
   const roles: LineRole[] = [];
   const texts: string[] = [];
   const add = (role: LineRole, lines: string[]): void => {
     for (const s of lines) { roles.push(role); texts.push(s); }
   };
-  const frame = colW + V_EPS;
-  const dateW = (s: string): number => textW("date", s);
+  const frame = colW + EPS;
+  const dateW = (s: string): number => width("date", s);
   if (e.dateText) {
     add("date", wrapDate(e.dateText, frame, dateW).flatMap((ln) => hardBreakDate(ln, frame, dateW)));
   }
   for (const role of ["title", "description"] as const) {
     const text = role === "title" ? e.title : e.description;
     if (!text) continue;
-    const measure = (s: string): number => textW(role, s);
+    const measure = (s: string): number => width(role, s);
     add(role, wrapWords(text, colW, measure).flatMap((ln) => hardBreak(ln, colW, measure)));
   }
-  return measureBlock(roles, texts);
+  return measureBlock(roles, texts, width);
 }
 
 /** The widest piece of `e`'s vertical label that cannot wrap: a date unit (bold) or a title or
@@ -695,12 +783,14 @@ function widestUnit(e: LayoutEvent): number {
 }
 
 /** The widest unwrapped line (bold-aware) among `evs`' vertical labels: a column this wide wraps
- *  none of them. */
-function naturalLineWidth(evs: LayoutEvent[]): number {
-  const widest = (role: LineRole, s: string | null): number[] => (s ? s.split("\n").map((x) => textW(role, x)) : []);
-  return Math.max(0, ...evs.flatMap((e) => [
-    ...widest("date", e.dateText), ...widest("title", e.title), ...widest("description", e.description),
-  ]));
+ *  none of them. In the PNG's trimmed frame (`budgetWidth`) a label in `inp.real` counts at its real
+ *  width, so the column and the frame widen for it; on screen the column stays, as print's does. */
+function naturalLineWidth(inp: TimelineLayoutInput, evs: LayoutEvent[]): number {
+  return Math.max(0, ...evs.flatMap((e) => {
+    const width = inp.budgetWidth !== undefined ? widthOf(inp, e) : textW;
+    const widest = (role: LineRole, s: string | null): number[] => (s ? s.split("\n").map((x) => width(role, x)) : []);
+    return [...widest("date", e.dateText), ...widest("title", e.title), ...widest("description", e.description)];
+  }));
 }
 
 /** Height of a column's blocks stacked with no slack: the shortest axis that can hold them. */
@@ -883,7 +973,7 @@ function layoutVertical(inp: TimelineLayoutInput): VBlockLayout {
   // A candidate with a word wider than the whole left share could never swap, so it must not widen
   // the column (Ruling 36).
   const share = V_SIDE_SHARE * inp.width;
-  const candidates = new Set(inp.events.filter((e) => a.displacedMain.has(e.id) && widestUnit(e) <= share + V_EPS).map((e) => e.id));
+  const candidates = new Set(inp.events.filter((e) => a.displacedMain.has(e.id) && widestUnit(e) <= share + EPS).map((e) => e.id));
   if (!candidates.size) return a;
   const b = layoutSingleTrack(inp, candidates);
   return b.swapped && b.layout.stems.length <= a.layout.stems.length ? b : a;
@@ -956,7 +1046,7 @@ function layoutSingleTrack(
     if (!evs.length) return { need: 0, word: 0, nat: 0 };
     const rawWord = Math.max(0, ...evs.flatMap((e) => dateUnits(e.dateText).map((u) => textW("date", u))));
     const word = Math.min(capWord ? share : Infinity, G.vTextColumnMax, rawWord);
-    const nat = naturalLineWidth(evs);
+    const nat = naturalLineWidth(inp, evs);
     return { need: Math.max(word, Math.min(share, G.vTextColumnMax, nat)), word, nat };
   };
   const leftNeed = needOf(leftSizing, true);
@@ -1017,7 +1107,7 @@ function layoutSingleTrack(
     const x0 = ruleX + rightOf(barW);
     const rightCol: VColumn = { x0, x1: W, anchor: "start" };
     const colR = W - x0 > cap ? wrapR : Math.max(0, W - x0);
-    const blocks = new Map(events.map((e) => [e.id, vBlock(e, kOf(e) > 0 ? leftW : colR)]));
+    const blocks = new Map(events.map((e) => [e.id, vBlock(e, kOf(e) > 0 ? leftW : colR, widthOf(inp, e))]));
     const stackOf = (evs: LayoutEvent[]): number => vStack(evs.map((e) => blocks.get(e.id) as TextBlock));
     const L = Math.max(G.minVerticalHeight - 2 * G.vPad - tail, stackOf(left), stackOf(right));
     return { tickW, ruleX, barW, gap, band, leftW, leftCol, rightCol, blocks, L };
@@ -1028,7 +1118,7 @@ function layoutSingleTrack(
   let ticks: Date[] = [];
   let tickFmt: ((d: Date) => string) | null = null;
   let tickNeed = 0;
-  const probe = inp.axis ? positioner(events, inp.spacing, 0, 1).scale : null;
+  const probe = inp.axis ? positioner(events, inp.spacing, 0, 1, inp.domain).scale : null;
   if (probe) {
     const n = Math.max(2, Math.floor(geometry(0).L / 80));
     ticks = probe.ticks(n);
@@ -1038,7 +1128,7 @@ function layoutSingleTrack(
   }
   const { tickW, ruleX, barW, gap, band, leftW, leftCol, rightCol, blocks, L } = geometry(tickNeed);
   if (!tickW) ticks = []; // the column did not fit: omitted, not squeezed
-  const { pos, scale } = positioner(events, inp.spacing, G.vPad, G.vPad + L);
+  const { pos, scale } = positioner(events, inp.spacing, G.vPad, G.vPad + L, inp.domain);
 
   let placedList: VPlaced[];
   let onLeft: Set<number>;
@@ -1061,10 +1151,10 @@ function layoutSingleTrack(
     const outerActive = (y: number): boolean => outerAt.some(([y0, y1]) => y0 <= y && y <= y1);
     // Any outer bar active beside a block spanning [top, bottom] (Ruling 35 over the block's height).
     const outerOver = (top: number, bottom: number): boolean => outerAt.some(([y0, y1]) => y0 <= bottom && top <= y1);
-    const mayGoLeft = (e: LayoutEvent, y: number): boolean => widestUnit(e) <= leftW + V_EPS && !outerActive(y);
+    const mayGoLeft = (e: LayoutEvent, y: number): boolean => widestUnit(e) <= leftW + EPS && !outerActive(y);
     const res = placeSwapping(leftCol, rightCol, right.map((e) => {
       const y = pos(e.start);
-      return { id: e.id, y, right: blocks.get(e.id) as TextBlock, left: mayGoLeft(e, y) ? vBlock(e, leftW) : null };
+      return { id: e.id, y, right: blocks.get(e.id) as TextBlock, left: mayGoLeft(e, y) ? vBlock(e, leftW, widthOf(inp, e)) : null };
     }), fixed, outerOver);
     placedList = [...fixed, ...res.placed];
     onLeft = new Set([...left.map((e) => e.id), ...res.onLeft]);
@@ -1171,6 +1261,7 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
   const G = TL_GEOM;
   const W = inp.width;
   const keys = lanes.map((l) => l.key);
+  const laneNameW = laneWidthOf(inp);
   const events = inp.events.filter((e) => keys.includes(e.category)).sort(byTime);
   const laneEvs = keys.map((k) => events.filter((e) => e.category === k));
   const laneIx = new Map(events.map((e) => [e.id, keys.indexOf(e.category)]));
@@ -1187,7 +1278,7 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
   const fixed = 2 * G.vLabelGap + V_LANE_GAP;
   // Ruling 39: once a lane's column would pass vTextColumnMax it wraps at its widest line, at most
   // the cap, exactly as a full column of the cap's width would.
-  const laneNat = laneEvs.map(naturalLineWidth);
+  const laneNat = laneEvs.map((evs) => naturalLineWidth(inp, evs));
   const tickRoom = W - 2 * word - fixed - nSubs.reduce((s, n) => s + bandOf(n, V_MIN_BAR, V_MIN_TRACK_GAP), 0);
 
   // Step 2: one bar width and gap for both lanes, solved directly as layoutVertical's is. The solve
@@ -1225,7 +1316,7 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
     const capped = colFree > G.vTextColumnMax;
     const beyond = (i: number): number => G.vLabelGap + bands[i]! - V_LANE_NAME_INSET;
     const wrap = capped ? laneNat.map((n) => Math.min(G.vTextColumnMax, n)) : [colFree, colFree];
-    const blocks = new Map(events.map((e) => [e.id, vBlock(e, wrap[laneIx.get(e.id) as number]!)]));
+    const blocks = new Map(events.map((e) => [e.id, vBlock(e, wrap[laneIx.get(e.id) as number]!, widthOf(inp, e))]));
     const rules = [tickW + colFree + G.vLabelGap + bands[0]!];
     rules.push(rules[0]! + V_LANE_GAP);
     const cols: VColumn[] = [
@@ -1233,10 +1324,10 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
       { x0: rules[1]! + bands[1]! + G.vLabelGap, x1: W, anchor: "start" },
     ];
     const names = capped
-      ? lanes.map((l, i) => laneNameLines(l.label, G.vTextColumnMax + beyond(i) + V_EPS))
+      ? lanes.map((l, i) => laneNameLines(l.label, G.vTextColumnMax + beyond(i) + EPS, laneNameW))
       : [
-          laneNameLines(lanes[0]!.label, Math.max(0, rules[0]! - V_LANE_NAME_INSET - tickW)),
-          laneNameLines(lanes[1]!.label, Math.max(0, W - rules[1]! - V_LANE_NAME_INSET)),
+          laneNameLines(lanes[0]!.label, Math.max(0, rules[0]! - V_LANE_NAME_INSET - tickW), laneNameW),
+          laneNameLines(lanes[1]!.label, Math.max(0, W - rules[1]! - V_LANE_NAME_INSET), laneNameW),
         ];
     const top = Math.max(...names.map((n) => n.length)) * LANE_LINE_H + G.rowGap;
     const L = Math.max(
@@ -1250,7 +1341,7 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
   let ticks: Date[] = [];
   let tickFmt: ((d: Date) => string) | null = null;
   let tickNeed = 0;
-  const probe = inp.axis ? positioner(events, inp.spacing, 0, 1).scale : null;
+  const probe = inp.axis ? positioner(events, inp.spacing, 0, 1, inp.domain).scale : null;
   if (probe) {
     const n = Math.max(2, Math.floor(geometry(0).L / 80));
     ticks = probe.ticks(n);
@@ -1261,7 +1352,7 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
   const { tickW, barW, gap, bands, rules, cols, names, top, blocks, L } = geometry(tickNeed);
   if (!tickW) ticks = [];
   const y0 = top + G.vPad;
-  const { pos, scale } = positioner(events, inp.spacing, y0, y0 + L);
+  const { pos, scale } = positioner(events, inp.spacing, y0, y0 + L, inp.domain);
 
   const placed = new Map(
     laneEvs.flatMap((evs, i) =>
@@ -1310,7 +1401,7 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
   }
   // Step 5's block (Ruling 43): each lane hugs what it holds — its labels, its name and its bars —
   // with the tick column moved in against lane 0.
-  const nameW = (i: number): number => Math.max(0, ...names[i]!.map(laneW));
+  const nameW = (i: number): number => Math.max(0, ...names[i]!.map(laneNameW));
   const laneBoxes = (i: number): Box[] => laneEvs[i]!.map((e) => (placed.get(e.id) as VPlaced).box);
   const inkL = Math.min(rules[0]! - bands[0]!, rules[0]! - V_LANE_NAME_INSET - nameW(0), ...laneBoxes(0).map((b) => b.x0));
   const blockW = Math.max(rules[1]! + bands[1]!, rules[1]! + V_LANE_NAME_INSET + nameW(1), ...laneBoxes(1).map((b) => b.x1));
@@ -1324,6 +1415,65 @@ function layoutLaneColumns(inp: TimelineLayoutInput, lanes: Array<{ key: string;
 
 export function layoutTimeline(inp: TimelineLayoutInput): TimelineLayout {
   return inp.orientation === "vertical" ? layoutVerticalCentred(inp) : layoutHorizontal(inp);
+}
+
+/** A line that crosses its room by this much or less is not cut: that is the space beside its outer
+ *  glyphs. */
+const CUT_PX = 0.5;
+
+/** The labels and lane names of `l` that would be cut as they really draw: some line, at its real
+ *  width and its own anchor, crosses its room by more than CUT_PX, left and right added. A label's
+ *  room is the layout's width, right of the lane names on a horizontal timeline; a lane name's is the
+ *  whole width. */
+function cutLabels(l: TimelineLayout, width: RealWidth): { events: number[]; names: boolean } {
+  const cut = (x: number, anchor: "start" | "middle" | "end", w: number, left: number): boolean => {
+    const x0 = x - (anchor === "middle" ? w / 2 : anchor === "end" ? w : 0);
+    return Math.max(0, left - x0) + Math.max(0, x0 + w - l.width) > CUT_PX;
+  };
+  const left = l.orientation === "horizontal" ? (l.rules[0]?.x1 ?? 0) : 0;
+  const lineW = realTextW(width);
+  return {
+    events: l.labels.filter((lab) => lab.lines.some((ln) => cut(ln.x, ln.anchor, lineW(ln.role, ln.text), left))).map((lab) => lab.id),
+    names: l.laneLabels.some((n) => n.lines.some((s) => cut(n.x, n.anchor, width(s, LANE_SIZE, 700), 0))),
+  };
+}
+
+/** `inp` with everything `layout(inp)` cuts moved to its real width, until a pass finds nothing new
+ *  (each adds a label or the names, so it ends). */
+function withRealWidths<T extends { layout: TimelineLayout }>(
+  inp: TimelineLayoutInput, width: RealWidth, layout: (inp: TimelineLayoutInput) => T,
+): T {
+  let real: RealWidths = { events: new Set(), names: false, width };
+  let out = layout(inp);
+  for (;;) {
+    const cut = cutLabels(out.layout, width);
+    const events = new Set([...real.events, ...cut.events]);
+    const names = real.names || cut.names;
+    if (events.size === real.events.size && names === real.names) return out;
+    real = { events, names, width };
+    out = layout({ ...inp, real });
+  }
+}
+
+/** The layout a timeline is drawn at: layoutTimeline's, with every label and lane name whole. One the
+ *  frame would cut is laid out again at its real width. Across, its box is that much wider, so the
+ *  track's end moves in for a label at the first or last date (down to MIN_TRACK_SHARE) and any other
+ *  slides off the edge; one wider than its room wraps in it. Down, it wraps in its column by its real
+ *  widths. With nothing cut this is layoutTimeline's own result. The caller settles the orientation on
+ *  layoutTimeline first, so no label turns a timeline vertical: one that then needs a further row gets
+ *  it, past maxRows. */
+export function layoutTimelineWhole(inp: TimelineLayoutInput, width: RealWidth): TimelineLayout {
+  return withRealWidths(inp, width, (i) => ({ layout: layoutTimeline(i) })).layout;
+}
+
+/** Vertical: the frame width the PNG export gives this timeline (E3): the block the layout needs at
+ *  `inp.width` (verticalBlockWidth), rounded up and at least `min`, at most `inp.width`. A label that
+ *  frame would cut counts at its real width, so the frame widens for it. */
+export function verticalFrameWidth(inp: TimelineLayoutInput, min: number, width: RealWidth): number {
+  return withRealWidths({ ...inp, budgetWidth: inp.width }, width, (i) => {
+    const frame = Math.min(i.width, Math.max(min, Math.ceil(verticalBlockWidth(i))));
+    return { frame, layout: layoutTimeline({ ...i, width: frame }) };
+  }).frame;
 }
 
 /** Vertical: the width the laid-out block needs at `inp.width` — its tick column, text columns,

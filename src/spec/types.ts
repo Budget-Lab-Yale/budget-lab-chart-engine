@@ -276,10 +276,12 @@ export interface XAxisPolicy {
   /** Numeric `line`, `area` and `scatter` only: a hard left end for the x-axis, exact (not niced).
    *  Set alone, the right end still fits the data. Never reversed: `min` > `max` is a validation
    *  error. A lone bound past all of the data still gives an ascending axis (scales.ts
-   *  `resolveHardDomain`). Data past it is clipped at the frame; a marker past it is not drawn. */
-  min?: number;
+   *  `resolveHardDomain`). Data past it is clipped at the frame; a marker past it is not drawn.
+   *  On a `timeline`: the date the axis starts at, a year or `YYYY-MM-DD` (text is accepted there
+   *  only); an event wholly past it is not drawn and a span is cut at it. */
+  min?: number | string;
   /** As `min`, for the right end. */
-  max?: number;
+  max?: number | string;
   /** Numeric `line`, `area` and `scatter` only: approximate target number of x-ticks. Default: Plot
    *  picks by width. Not with `x_ticks`. */
   tickCount?: number;

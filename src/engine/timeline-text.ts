@@ -35,7 +35,10 @@
 // moves all of them; every other chart text keeps estimateLabelWidth, byte-identical.
 import { EXTENDED_PICTOGRAPHIC, GRAPHEME_EXTEND } from "./grapheme-data";
 import { SCRIPT_ADVANCE, SCRIPT_CHARS } from "./script-metrics";
-import { FIGTREE_ADVANCE, FIGTREE_CHARS, FIGTREE_FALLBACK } from "./timeline-metrics";
+import { TBL } from "./theme";
+import {
+  FIGTREE_ADVANCE, FIGTREE_CHARS, FIGTREE_EXTRA_ADVANCE, FIGTREE_EXTRA_CHARS, FIGTREE_FALLBACK,
+} from "./timeline-metrics";
 
 /** The two weights a timeline draws: 500 (titles, descriptions, ticks), 700 (dates, lane names). The
  *  treemap draws the same two. */
@@ -44,6 +47,12 @@ export type TimelineWeight = 500 | 700;
 const ADVANCE: Record<TimelineWeight, Map<string, number>> = {
   500: new Map([...FIGTREE_CHARS].map((ch, i) => [ch, FIGTREE_ADVANCE[500][i]!])),
   700: new Map([...FIGTREE_CHARS].map((ch, i) => [ch, FIGTREE_ADVANCE[700][i]!])),
+};
+
+/** ADVANCE and Figtree's other characters (arrows, Latin Extended...), for timelineRealWidth alone. */
+const FULL_ADVANCE: Record<TimelineWeight, Map<string, number>> = {
+  500: new Map([...ADVANCE[500], ...[...FIGTREE_EXTRA_CHARS].map((ch, i) => [ch, FIGTREE_EXTRA_ADVANCE[500][i]!] as const)]),
+  700: new Map([...ADVANCE[700], ...[...FIGTREE_EXTRA_CHARS].map((ch, i) => [ch, FIGTREE_EXTRA_ADVANCE[700][i]!] as const)]),
 };
 
 /** Advance, per 1000 em, for a BMP East Asian Wide/Fullwidth character (中 한 Ａ: an em in
@@ -194,11 +203,14 @@ function continues(prev: number, cp: number, ri: number, zwjAfterPictographic: b
 /** Width in px of `text` set in Figtree at `sizePx` and `weight`. Text the table covers sums one
  *  advance per character; any other text is measured by grapheme (graphemesEm). */
 export function timelineTextWidth(text: string, sizePx: number, weight: TimelineWeight): number {
-  const table = ADVANCE[weight];
+  return tableWidth(text, sizePx, weight, ADVANCE[weight]);
+}
+
+function tableWidth(text: string, sizePx: number, weight: TimelineWeight, table: ReadonlyMap<string, number>): number {
   let em = 0;
   for (const ch of text) {
     const a = table.get(ch);
-    if (a === undefined) return (graphemesEm(text, weight) * sizePx) / 1000;
+    if (a === undefined) return (graphemesEm(text, weight, table) * sizePx) / 1000;
     em += a;
   }
   return (em * sizePx) / 1000;
@@ -217,8 +229,7 @@ const isEmojiPart = (cp: number): boolean =>
  *  platform whose emoji font lacks the combined glyph draws the parts side by side — Chromium on
  *  Windows 10 draws 🧑‍💻 at 2.68em, Linux an unknown flag as its two letter tiles — and even one it
  *  has can run past an em and a half (👨‍👩‍👧‍👦 1.94em). Any other grapheme sums its code points. */
-function graphemesEm(text: string, weight: TimelineWeight): number {
-  const table = ADVANCE[weight];
+function graphemesEm(text: string, weight: TimelineWeight, table: ReadonlyMap<string, number>): number {
   let em = 0;
   for (const g of graphemes(text)) {
     const cps = Array.from(g, (ch) => ch.codePointAt(0)!);
@@ -229,4 +240,35 @@ function graphemesEm(text: string, weight: TimelineWeight): number {
     for (const ch of g) em += table.get(ch) ?? fallbackEm(ch, weight);
   }
   return em;
+}
+
+/** The canvas context timelineRealWidth measures with: undefined until first asked for, null where
+ *  there is none (Node, jsdom). */
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+
+function canvasWidth(line: string, sizePx: number, weight: TimelineWeight): number {
+  if (measureCtx === undefined) {
+    try {
+      measureCtx = typeof document === "undefined" ? null : (document.createElement("canvas").getContext("2d") ?? null);
+    } catch {
+      measureCtx = null;
+    }
+  }
+  if (!measureCtx) return 0;
+  measureCtx.font = `${weight} ${sizePx}px ${TBL.font}`;
+  return measureCtx.measureText(line).width;
+}
+
+/** How wide `text` really draws, never less than timelineTextWidth: the widest of that estimate, the
+ *  font's own advances (arrows and Latin Extended included, which the estimate gives a mean letter's
+ *  width) and, in a browser, the canvas's measure in the font stack the timeline draws with, which
+ *  sees a fallback font or a web font that has not loaded. The advances stay in the maximum because
+ *  the PNG export embeds Figtree whether or not the page has it. Whitespace is taken as SVG text
+ *  draws it: runs collapsed, ends dropped. Not deterministic across browsers, so a layout reads it
+ *  only to find a cut label and make room for it (layoutTimelineWhole). */
+export function timelineRealWidth(text: string, sizePx: number, weight: TimelineWeight): number {
+  const estimate = timelineTextWidth(text, sizePx, weight);
+  const line = text.replace(/[ \t\r\n]+/g, " ").replace(/^ | $/g, "");
+  if (!line) return estimate;
+  return Math.max(estimate, tableWidth(line, sizePx, weight, FULL_ADVANCE[weight]), canvasWidth(line, sizePx, weight));
 }

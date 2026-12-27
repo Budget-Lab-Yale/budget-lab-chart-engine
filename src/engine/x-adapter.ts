@@ -2,6 +2,7 @@
 // string, which in-memory field holds the parsed x, how to validate a row, and how
 // to build the per-chart x options (domain, axis marks, bottom margin, tooltip
 // formatters). Generic across chart types — the line builder consumes `xField`.
+import { numericXPolicy } from "../spec/x-bounds";
 import { d3 } from "./vendor";
 import {
   tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, binEdgeTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth,
@@ -286,11 +287,12 @@ export function makeXAdapter(
         // than pairing with the data's far end (Ruling 74). Nothing folds in: a marker past a pinned
         // end does not widen it (assemble-plot leaves such a marker undrawn). A small-multiples pane
         // takes the figure's `sharedX`, the union of its probes' domains, each resolved here.
-        const pinned = xAxisPolicy?.min != null || xAxisPolicy?.max != null;
+        const { min: pinMin, max: pinMax } = numericXPolicy(xAxisPolicy) ?? {};
+        const pinned = pinMin != null || pinMax != null;
         if (pinned && !sharedX) {
           const hard = resolveHardDomain({
-            ...(xAxisPolicy?.min != null ? { min: xAxisPolicy.min } : {}),
-            ...(xAxisPolicy?.max != null ? { max: xAxisPolicy.max } : {}),
+            ...(pinMin != null ? { min: pinMin } : {}),
+            ...(pinMax != null ? { max: pinMax } : {}),
             ...(Number.isFinite(xMin) && Number.isFinite(xMax) ? { auto: { min: xMin, max: xMax } } : {}),
             ...(xAxisPolicy?.tickCount != null ? { tickCount: xAxisPolicy.tickCount } : {}),
           });

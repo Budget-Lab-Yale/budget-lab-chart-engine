@@ -15,12 +15,13 @@ import { parseDate, temporalValueError } from "../../spec/parse-time";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { ownValue } from "../../spec/own-key";
 import {
-  resolveTimelineConfig, timelineColumns, parseEndCell, deriveDateFormat, TIMELINE_EVENT_WARN_COUNT,
+  resolveTimelineConfig, timelineColumns, timelinePin, pastPin, parseEndCell, deriveDateFormat, TIMELINE_EVENT_WARN_COUNT,
 } from "../../spec/timeline";
 import {
-  layoutTimeline, verticalBlockWidth, TL_GEOM, LINE_STYLE, LANE_SIZE, LANE_LINE_H,
+  layoutTimeline, layoutTimelineWhole, verticalFrameWidth, TL_GEOM, LINE_STYLE, LANE_SIZE, LANE_LINE_H,
   type LayoutEvent, type TimelineLayout, type TimelineLayoutInput, type PlacedSpan,
 } from "../timeline-layout";
+import { timelineRealWidth } from "../timeline-text";
 import { resolveLegendPosition, LEGEND_COLUMN_WIDTH, LEGEND_GAP } from "../legend-layout";
 import { W, INNER_W, MARGIN } from "../../embed/figure-chrome";
 
@@ -56,7 +57,8 @@ export function prepareTimeline(spec: ChartSpec, rows: TidyRow[]): { events: Lay
     const end = endCell.kind === "date" ? parseDate(endCell.value) : null;
     return { ...e, start, end, ongoing: endCell.kind === "ongoing" };
   });
-  // One granularity per chart, derived from every start and closed end actually drawn.
+  // One granularity per chart, derived from every start and closed end of these events (one that a
+  // pinned axis then leaves out included).
   const fmt: (d: Date) => string = d3.timeFormat(
     cfg.dateFormat ?? deriveDateFormat(parsed.flatMap((e) => (e.end ? [e.start, e.end] : [e.start]))),
   );
@@ -75,6 +77,50 @@ export function prepareTimeline(spec: ChartSpec, rows: TidyRow[]): { events: Lay
     };
   });
   return { events, seriesNames };
+}
+
+const DAY_MS = 86_400_000;
+
+/** The axis `xAxisPolicy.min` / `max` pin: the events it draws, its domain, and the events wholly past
+ *  a bound, which are not drawn. The bounds are hard, as on a numeric x: an event on one is drawn and
+ *  a span across one is cut there (its text is made already, so it keeps its full dates). An end with
+ *  no bound is the events' own first or last date. That can leave a lone bound no date on its open
+ *  side (only an ongoing event is left past a late `min`, or the bound is the outermost date); the
+ *  open end then goes one step past the bound, as resolveHardDomain's does: d3's tick step over the
+ *  events' dates and the bound, at least a day, or 365 days when those are one date. So the axis
+ *  always runs forwards and has a width. Unpinned: the events as they are, and no domain. Print's rule
+ *  (latex-templates tblchart_timeline.lua M.pin). */
+export function pinTimeline(spec: ChartSpec, events: LayoutEvent[]): {
+  events: LayoutEvent[]; domain?: [number, number]; dropped: Array<{ event: LayoutEvent; bound: "min" | "max" }>;
+} {
+  const pin = timelinePin(spec);
+  if (!pin || !events.length) return { events, dropped: [] };
+  const times = events.flatMap((e) => (e.end ? [+e.start, +e.end] : [+e.start]));
+  const first = Math.min(...times);
+  const last = Math.max(...times);
+  let lo = pin.min ?? first;
+  let hi = pin.max ?? last;
+  if (lo >= hi) {
+    const from = Math.min(first, lo, hi);
+    const to = Math.max(last, lo, hi);
+    const step = to > from ? Math.max(DAY_MS, Math.floor(d3.tickStep(from, to, 5))) : 365 * DAY_MS;
+    if (pin.min !== null) hi = lo + step;
+    else lo = hi - step;
+  }
+  const kept: LayoutEvent[] = [];
+  const dropped: Array<{ event: LayoutEvent; bound: "min" | "max" }> = [];
+  for (const event of events) {
+    const bound = pastPin(pin, event);
+    if (bound) dropped.push({ event, bound });
+    else {
+      kept.push({
+        ...event,
+        start: new Date(Math.max(+event.start, lo)),
+        end: event.end && new Date(Math.min(+event.end, hi)),
+      });
+    }
+  }
+  return { events: kept, domain: [lo, hi], dropped };
 }
 
 interface Built {
@@ -118,30 +164,45 @@ function layoutInput(
   spec: ChartSpec, rows: TidyRow[], width: number, orientation: Orientation, budgetWidth?: number,
 ): Omit<Built, "layout"> & { input: TimelineLayoutInput } {
   const cfg = resolveTimelineConfig(spec);
-  const { events, seriesNames } = prepareTimeline(spec, rows);
+  const { events: all, seriesNames } = prepareTimeline(spec, rows);
+  const { events, domain } = pinTimeline(spec, all);
   const lanesOn = lanesDrawn(spec, seriesNames.length, orientation);
   const input: TimelineLayoutInput = {
     events, width, orientation, spacing: cfg.spacing,
     lanes: lanesOn ? seriesNames.map((k) => ({ key: k, label: ownValue(spec.series_labels, k) ?? k })) : null,
     axis: cfg.axis, labelWidth: cfg.labelWidth, maxRows: cfg.maxRows,
     ...(budgetWidth !== undefined ? { budgetWidth } : {}),
+    ...(domain ? { domain } : {}),
   };
   return { input, events, seriesNames, lanesOn };
 }
 
+/** The layout as drawn: every label and lane name whole (layoutTimelineWhole). */
 function build(spec: ChartSpec, rows: TidyRow[], width: number, orientation: Orientation, budgetWidth?: number): Built {
   const { input, ...rest } = layoutInput(spec, rows, width, orientation, budgetWidth);
-  return { layout: layoutTimeline(input), ...rest };
+  return { layout: layoutTimelineWhole(input, timelineRealWidth), ...rest };
 }
+
+/** Everything a drawn timeline's text can hold and its two weights, for the live mount to ask the page
+ *  whether the font they draw in has loaded; and its layout as a string, to tell whether that moved
+ *  anything (live/chart-body.ts). */
+export function timelineFontRequest(spec: ChartSpec, rows: TidyRow[]): { fonts: string[]; text: string } {
+  const { events, seriesNames } = prepareTimeline(spec, rows);
+  const text = [...events.flatMap((e) => [e.dateText, e.title, e.description ?? ""]), ...seriesNames.map((k) => ownValue(spec.series_labels, k) ?? k)];
+  return { fonts: [500, 700].map((w) => `${w} ${LANE_SIZE}px ${TBL.font.split(",")[0]}`), text: [...new Set(text.join(""))].join("") };
+}
+export const timelineLayoutKey = (spec: ChartSpec, rows: TidyRow[], width: number, orientation: Orientation): string =>
+  JSON.stringify(build(spec, rows, width, orientation).layout);
 
 /** Live auto-switch (spec §5.4): an authored horizontal with `auto_vertical` renders vertical when
  *  the chart is narrower than TL_GEOM.autoVerticalMinWidth or the horizontal rows do not fit. An
- *  authored vertical never switches. */
+ *  authored vertical never switches. Decided on the estimated widths, before any cut label gets room
+ *  (layoutTimelineWhole), so no such label turns a timeline vertical. */
 export function resolveTimelineOrientation(spec: ChartSpec, rows: TidyRow[], chartWidth: number): Orientation {
   const authored = spec.orientation ?? "horizontal";
   if (authored === "vertical" || !resolveTimelineConfig(spec).autoVertical) return authored;
   if (chartWidth < TL_GEOM.autoVerticalMinWidth) return "vertical";
-  return build(spec, rows, chartWidth, "horizontal").layout.fits ? "horizontal" : "vertical";
+  return layoutTimeline(layoutInput(spec, rows, chartWidth, "horizontal").input).fits ? "horizontal" : "vertical";
 }
 
 /** Content height at this width and orientation (default: the authored one), and, for the
@@ -156,7 +217,8 @@ export function timelineHeight(
  *  AUTHORED orientation, because that is what the PNG draws (the auto-switch is live only). */
 export function timelineWarnings(spec: ChartSpec, rows: TidyRow[], exportWidth: number): string[] {
   const out: string[] = [];
-  const { events, seriesNames } = prepareTimeline(spec, rows);
+  const { events: all, seriesNames } = prepareTimeline(spec, rows);
+  const { events, dropped } = pinTimeline(spec, all);
   if (events.length > TIMELINE_EVENT_WARN_COUNT) {
     out.push(`timeline has ${events.length} events; more than ${TIMELINE_EVENT_WARN_COUNT} is hard to read — consider splitting it`);
   }
@@ -164,6 +226,12 @@ export function timelineWarnings(spec: ChartSpec, rows: TidyRow[], exportWidth: 
   if (resolveTimelineConfig(spec).lanes && spec.timeline?.vertical_lanes === "columns" && seriesNames.length >= 3) {
     out.push(
       `timeline.vertical_lanes "columns" draws lane columns only for exactly two lanes; with ${seriesNames.length} lanes a vertical render draws one track`,
+    );
+  }
+  const oneLine = (s: string): string => s.replace(/\s+/g, " ");
+  for (const { event, bound } of dropped) {
+    out.push(
+      `timeline event "${oneLine(event.title)}" (${oneLine(event.dateText)}) lies ${bound === "min" ? "before" : "after"} xAxisPolicy.${bound} and is not drawn`,
     );
   }
   if ((spec.orientation ?? "horizontal") === "horizontal" && !build(spec, rows, exportWidth, "horizontal").layout.fits) {
@@ -202,8 +270,8 @@ export interface TimelineExportFrame {
  *
  *  Vertical (E3, Ruling 33): a portrait frame. The layout budgets its columns at the widest chart
  *  area (TIMELINE_PORTRAIT_MAX_FRAME less both margins, 560px), and the chart width is that
- *  layout's block (verticalBlockWidth: each text column hugging its content, at most
- *  vTextColumnMax), rounded up and
+ *  layout's block (verticalFrameWidth: each text column hugging its content, at most
+ *  vTextColumnMax, and a label that would be cut at its real width), rounded up and
  *  never below the live floor TL_GEOM.minLiveWidth — so the frame is 360-640px wide and hugs the
  *  timeline, which the layout centres in it. The legend always goes above the chart: a portrait
  *  frame is narrower than the card width at which the live card keeps a right-hand column.
@@ -215,8 +283,7 @@ export interface TimelineExportFrame {
 export function timelineExportFrame(spec: ChartSpec, rows: TidyRow[]): TimelineExportFrame {
   if ((spec.orientation ?? "horizontal") === "vertical") {
     const budgetWidth = TIMELINE_PORTRAIT_MAX_FRAME - 2 * MARGIN;
-    const block = verticalBlockWidth(layoutInput(spec, rows, budgetWidth, "vertical").input);
-    const chartW = Math.min(budgetWidth, Math.max(TL_GEOM.minLiveWidth, Math.ceil(block)));
+    const chartW = verticalFrameWidth(layoutInput(spec, rows, budgetWidth, "vertical").input, TL_GEOM.minLiveWidth, timelineRealWidth);
     return { frameW: chartW + 2 * MARGIN, chartW, rightLegend: false, budgetWidth };
   }
   const legendCount = timelineLegendRowCount(spec, rows, "horizontal");
