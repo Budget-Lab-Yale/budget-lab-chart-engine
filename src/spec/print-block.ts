@@ -145,41 +145,67 @@ export function printWarnings(spec: ChartSpec): string[] {
   return ["print.title is ignored: one option of title_selectors prints, a single chart whose title has its token filled in"];
 }
 
-/** Every null in `v`, named as print names it. */
-const nullPlaces = (v: unknown, where: string): string[] =>
-  v === null ? [where]
-    : Array.isArray(v) ? v.flatMap((x, i) => nullPlaces(x, `${where} entry ${i + 1}`))
-    : typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => nullPlaces(x, `${where}.${k}`))
-    : [];
+/** The value a schema error is about. */
+const valueAt = (spec: unknown, keys: string[]): unknown =>
+  keys.reduce<unknown>((node, k) => (node as Record<string, unknown>)[k], spec);
 
-/** Whether a table's schema error is in its `print` block. */
-export const inPrintBlock = (e: ErrorObject): boolean => /^\/print(\/|$)/.test(e.instancePath);
+/** Every null in `v`, named as print names it. `seen`: a YAML alias can make a value contain itself. */
+function nullPlaces(v: unknown, where: string, seen = new Set<unknown>()): string[] {
+  if (v === null) return [where];
+  if (typeof v !== "object" || seen.has(v)) return [];
+  seen.add(v);
+  return Array.isArray(v)
+    ? v.flatMap((x, i) => nullPlaces(x, `${where} entry ${i + 1}`, seen))
+    : Object.entries(v).flatMap(([k, x]) => nullPlaces(x, `${where}.${k}`, seen));
+}
 
-/** The faults the schema finds in a table's block, in print's words, each once: the schema reports a
- *  bad width once per form it could have taken. */
-export function printTableMessages(errors: readonly ErrorObject[], spec: unknown): string[] {
-  const own = errors.filter(inPrintBlock);
-  if (!own.length) return [];
-  const out = nullPlaces((spec as { print: unknown }).print, "print").map((where) =>
-    `${where} is empty (null); no table field takes null: give it a value or remove it`);
-  for (const e of own) {
-    const keys = pointerKeys(e.instancePath);
-    const value = keys.reduce<unknown>((node, k) => (node as Record<string, unknown>)[k], spec);
-    if (value === null) continue;
-    if (e.keyword === "additionalProperties") {
-      out.push(`print: unknown key '${e.params.additionalProperty}' (print takes width, stub_width and column_widths)`);
-    } else if (keys.length === 1) {
-      out.push("print must be a mapping, e.g. { width: natural, stub_width: 0.3 }");
-    } else if (keys[1] === "width") {
-      out.push("print.width must be natural or full");
-    } else if (keys[1] === "column_widths" && keys.length === 2) {
-      out.push("print.column_widths must be a mapping of column keys to widths, e.g. { c1: 60pt }");
-    } else {
-      const points = typeof value === "number" && value > 1 && Number.isFinite(value) ? `; for points write ${value}pt` : "";
-      out.push(`${keys.join(".")} must be a width in points (120pt) or a fraction of the text width (0.3)${points}`);
-    }
+/** A schema error in a table's block, in print's words. */
+function printTableMessage(e: ErrorObject, keys: string[], value: unknown): string {
+  if (e.keyword === "additionalProperties") {
+    return `print: unknown key '${e.params.additionalProperty}' (print takes width, stub_width and column_widths)`;
   }
-  return [...new Set(out)];
+  if (keys.length === 1) return "print must be a mapping, e.g. { width: natural, stub_width: 0.3 }";
+  if (keys[1] === "width") return "print.width must be natural or full";
+  if (keys[1] === "column_widths" && keys.length === 2) {
+    return "print.column_widths must be a mapping of column keys to widths, e.g. { c1: 60pt }";
+  }
+  const points = typeof value === "number" && value > 1 && Number.isFinite(value) ? `; for points write ${value}pt` : "";
+  return `${keys.join(".")} must be a width in points (120pt) or a fraction of the text width (0.3)${points}`;
+}
+
+/** The web's layout fields, whose shapes print checks before its own block. */
+const LAYOUT_FIELDS = new Set([
+  "sticky", "sort", "collapsible", "cell_hover_column", "pane_column_width", "stub_width", "stub_min_width",
+  "stub_wrap", "stub_nowrap", "column_width", "column_wrap", "header_max_lines",
+]);
+
+/** A table's schema errors as messages: those in its `print` block in print's words, each once (the
+ *  schema reports a bad width once per form it could have taken), the others as `message` words them.
+ *  With a fault in the block, they stand in the order print checks (tbltable.lua `load`): unknown
+ *  fields, nulls in the file's order, layout fields, the block, the rest. Without one, the schema's. */
+export function tableSchemaMessages(errors: readonly ErrorObject[], spec: unknown, message: (e: ErrorObject) => string): string[] {
+  const inBlock = (e: ErrorObject): boolean => /^\/print(\/|$)/.test(e.instancePath);
+  if (!errors.some(inBlock)) return errors.map(message);
+  const fields = Object.keys(spec as object);
+  const nullStep = (field: string): number => 1 + fields.indexOf(field) / fields.length;
+  const out = nullPlaces((spec as { print: unknown }).print, "print").map((where) => ({
+    step: nullStep("print"), text: `${where} is empty (null); no table field takes null: give it a value or remove it`,
+  }));
+  for (const e of errors) {
+    const keys = pointerKeys(e.instancePath);
+    const value = valueAt(spec, keys);
+    if (inBlock(e)) {
+      if (value === null) continue;
+      const text = printTableMessage(e, keys, value);
+      if (!out.some((m) => m.text === text)) out.push({ step: 3, text });
+      continue;
+    }
+    const step = !keys.length ? (e.keyword === "additionalProperties" ? 0 : 4)
+      : value === null ? nullStep(keys[0]!)
+      : LAYOUT_FIELDS.has(keys[0]!) ? 2 : 4;
+    out.push({ step, text: message(e) });
+  }
+  return out.sort((x, y) => x.step - y.step).map((m) => m.text);
 }
 
 /** A table's block against its columns, given as each one's value in the last `header` field, in

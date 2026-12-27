@@ -260,7 +260,7 @@ describe("print on a table", () => {
     expect(tableErrs(print)).toEqual([message]);
   });
 
-  it("every fault in the block is reported once, beside the spec's other errors", () => {
+  it("every fault in the block is reported once", () => {
     expect(tableErrs({ size: "page", width: "wide", stub_width: null, column_widths: { y: 90, z: "60pt", w: [null] } })).toEqual([
       `print.stub_width ${NULL}`,
       `print.column_widths.w entry 1 ${NULL}`,
@@ -269,9 +269,47 @@ describe("print on a table", () => {
       `print.column_widths.y ${WIDTH}; for points write 90pt`,
       `print.column_widths.w ${WIDTH}`,
     ]);
-    expect(validateTableSpec({ ...TABLE, title: 5, print: { width: "wide" } }).errors).toEqual([
-      "print.width must be natural or full", "/title: must be string",
+  });
+
+  it("the block's faults stand where print meets them among the spec's other errors", () => {
+    const { value: _value, ...noValue } = TABLE;
+    // Unknown fields, nulls in the file's order, the web's layout fields, the block, then the rest.
+    expect(validateTableSpec({
+      ...noValue, title: 5, source: null, print: { width: "wide", stub_width: null }, subtitle: null, sort: "yes", colour: "grey",
+    }).errors).toEqual([
+      '(root): unknown property "colour"',
+      "/source: must be string",
+      `print.stub_width ${NULL}`,
+      "/subtitle: must be string",
+      "/sort: must be boolean",
+      "print.width must be natural or full",
+      "(root): must have required property 'value'",
+      "/title: must be string",
     ]);
+    expect(validateTableSpec({ ...TABLE, footnotes: { x: { a: "b" } }, print: { width: "wide" } }).errors).toEqual([
+      expect.stringMatching(/^footnotes\.x: per-pane/), "print.width must be natural or full",
+    ]);
+  });
+
+  it("with no fault in the block, the other errors keep the schema's order", () => {
+    const { value: _value, ...noValue } = TABLE;
+    expect(validateTableSpec({ ...noValue, title: 5, sort: "yes", source: null, colour: "grey", print: { width: "full" } }).errors).toEqual([
+      "(root): must have required property 'value'",
+      '(root): unknown property "colour"',
+      "/title: must be string",
+      "/sort: must be boolean",
+      "/source: must be string",
+    ]);
+  });
+
+  it("a block that contains itself (a YAML alias) is refused, not followed for ever", () => {
+    const block: Obj = { width: null };
+    block.bad = block;
+    block.list = [block];
+    expect(tableErrs(block)).toEqual([`print.width ${NULL}`, unknownKey("bad"), unknownKey("list")]);
+    const widths: Obj = {};
+    widths.y = widths;
+    expect(tableErrs({ column_widths: widths })).toEqual([`print.column_widths.y ${WIDTH}`]);
   });
 
   it("a column width names a column of the table, in table order", () => {
