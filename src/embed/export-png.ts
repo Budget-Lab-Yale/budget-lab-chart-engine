@@ -11,7 +11,7 @@ import { normalizeSpec } from "../engine/util.js";
 import { horizontalPanes } from "../spec/facet-groups.js";
 import { HPANE_GAP, HPANE_TITLE_FONT_PX } from "../engine/horizontal-panes.js";
 import type { FigureRenderResult, LegendItem } from "../engine/index.js";
-import { horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../engine/figure.js";
+import { horizontalBarChartHeight, figurePaneHeight, growsWithRows, mayStackMarkers } from "../engine/figure.js";
 import { gapLabelsLifted } from "../engine/marks/dumbbell.js";
 import { timelineHeight, timelineExportFrame } from "../engine/marks/timeline.js";
 import { treemapHeight } from "../engine/marks/treemap.js";
@@ -810,8 +810,16 @@ export function buildExportSvg(
     const liftedLabels =
       rowsCap !== undefined && spec.chartType === "dumbbell" && Boolean(spec.gap_annotation) &&
       gapLabelsLifted(renderChart(spec, rows, { width: chartW, heightFromModel: true, ...finalPassOpts(finalInput, undefined) }).svg);
+    // Stacked marker labels add to the height a row-sized chart draws at (assemble-plot.ts MarkerRoom), by
+    // an amount set by its width alone: the rows are fitted to what that leaves.
+    let markerRoomPx = 0;
+    if (rowsCap !== undefined && mayStackMarkers(spec)) {
+      const h = horizontalBarChartHeight(spec, drawnRows);
+      const drawn = renderChart(spec, rows, { width: chartW, height: h, heightFromModel: true, ...finalPassOpts(finalInput, undefined) }).svg;
+      markerRoomPx = Math.max(0, (Number(drawn.getAttribute("height")) || h) - h);
+    }
     contentHeight = rowSized
-      ? horizontalBarChartHeight(spec, drawnRows, rowsCap !== undefined ? { maxHeight: rowsCap, gapLabelsLifted: liftedLabels } : {})
+      ? horizontalBarChartHeight(spec, drawnRows, rowsCap !== undefined ? { maxHeight: rowsCap - markerRoomPx, gapLabelsLifted: liftedLabels } : {})
       : isTimeline
         ? timelineHeight(spec, rows, chartW, undefined, tlFrame?.budgetWidth)
         : isTreemap
@@ -875,7 +883,8 @@ export function buildExportSvg(
     const chartSvg = rendered.svg;
     // A `min_plot_height` the frame leaves short raised the plot: the chart region, and H_eff with
     // it, grow to the height drawn. (A row-sized chart's floor is already in its height above.)
-    if (spec.min_plot_height != null && !rowSized && !isTimeline && !isTreemap) {
+    // Stacked marker labels raise a row-sized chart the same way.
+    if ((rowSized ? mayStackMarkers(spec) : spec.min_plot_height != null) && !isTimeline && !isTreemap) {
       plotHeight = Math.max(plotHeight, Number(chartSvg.getAttribute("height")) || 0);
       contentHeight = plotHeight;
     }

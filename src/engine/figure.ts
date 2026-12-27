@@ -26,6 +26,8 @@ import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
 import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
+import type { MarkerRoom } from "./assemble-plot";
+import { resolveAnnotations } from "../spec/annotations";
 import { figureSeriesColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
 import { endLabelsMarginRight } from "./marks/line";
@@ -81,6 +83,11 @@ function firstPainted<T>(perPane: Array<Map<string, T>>): Map<string, T> {
     for (const [series, v] of painted) if (!out.has(series)) out.set(series, v);
   }
   return out;
+}
+
+/** Whether a horizontal chart has two or more labelled value-axis markers, the least that can stack. */
+export function mayStackMarkers(spec: ChartSpec): boolean {
+  return resolveAnnotations(spec).xAxis.filter((m) => m.label).length > 1;
 }
 
 /** Default grid-column count for `n` panes: ≈ ceil(sqrt(n)), capped at 4. */
@@ -982,7 +989,9 @@ export function renderFigure(
     const fit = opts.rowsMaxHeight != null ? { maxHeight: opts.rowsMaxHeight } : {};
     opts = { ...opts, height: horizontalPanesHeight(spec, rows, hp.order, fit), heightFromModel: true };
   }
-  const effHeight = opts.height;
+  let effHeight = opts.height;
+  // What stacked marker labels add to that height above the rows, once the panes are probed (below).
+  let markerRoomPx = 0;
   // The panes the axes are probed over: every pane of the unfiltered figure, so a pane an option
   // empties still holds the shared axes where they were.
   const allPaneValues = filtering ? figurePaneValues(spec, allRows, facetField) : paneValues;
@@ -1237,8 +1246,20 @@ export function renderFigure(
     const gapRowLines = gapLines.length
       ? { rows: Math.max(...gapLines.map((l) => l.rows)), headerRows: Math.max(...gapLines.map((l) => l.headerRows)) }
       : undefined;
+    // Stacked marker labels take room above the rows (assemble-plot.ts MarkerRoom): every pane leaves the
+    // most any one needs, so the rows line up, and rows fitted under `rowsMaxHeight` leave it free.
+    let markerRoom: MarkerRoom | undefined;
+    if (hp && mayStackMarkers(spec)) {
+      const rooms = paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), hooks: undefined }, `p${i}`).markerRoom ?? []);
+      if (rooms.length) {
+        markerRoom = { top: Math.max(...rooms.map((r) => r.top)), gap: Math.max(...rooms.map((r) => r.gap)) };
+        const gaps = hp.order.sectionOf ? new Set(hp.order.categories.map((c) => hp.order.sectionOf!.get(c))).size - 1 : 0;
+        if (opts.heightFromModel) markerRoomPx = markerRoom.top + markerRoom.gap * Math.max(0, gaps);
+        if (opts.rowsMaxHeight != null) effHeight = horizontalPanesHeight(spec, rows, hp.order, { maxHeight: opts.rowsMaxHeight - markerRoomPx });
+      }
+    }
     const panes: FigurePane[] = paneValues.map((value, i) => {
-      const p = renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), ...(gapRowLines ? { gapRowLines } : {}) }, `p${i}`);
+      const p = renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), ...(gapRowLines ? { gapRowLines } : {}), ...(markerRoom ? { markerRoom } : {}) }, `p${i}`);
       if (i === 0) {
         firstLayers = p.layers;
         firstFormatValue = p.formatValue;
@@ -1431,7 +1452,7 @@ export function renderFigure(
         ...(hp.order.sectionOf ? { rowSectionOf: hp.order.sectionOf } : {}),
         titleDx: horizontalPaneTitleDx(i % columns, hp.gutter),
       })),
-      paneHeights: result.panes.map(() => effHeight as number),
+      paneHeights: result.panes.map(() => (effHeight as number) + markerRoomPx),
     };
   }
 

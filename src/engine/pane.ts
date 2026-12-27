@@ -46,7 +46,7 @@ import { binValues, histogramThresholds, normalizeBinned } from "./histogram-bin
 import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
-import { assemblePlot, calloutLabelPrinter, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type ResolvedPointCallout } from "./assemble-plot";
+import { assemblePlot, calloutLabelPrinter, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { type SeriesHatch } from "./hatch";
@@ -188,6 +188,9 @@ export interface RenderOptions {
   /** Vertical dumbbell panes whose gap labels stand over the plot: the lines every pane keeps for
    *  them, so the panes' plots align (figure.ts). */
   gapRowLines?: GapRowLines;
+  /** Horizontal panes: the most room any pane's stacked marker labels take above its rows, left in
+   *  every pane so their rows line up (figure.ts). */
+  markerRoom?: MarkerRoom;
   /** Histogram small multiples (shared mode): the bin thresholds computed ONCE by the figure
    *  orchestrator over ALL in-scope rows, so every pane bins to the SAME edges (and therefore
    *  shares one continuous x-domain). Threaded into `binValues`/`computeThresholds` as the
@@ -293,6 +296,8 @@ export interface PaneResult {
    *  set, plus the chart's affixes). Carried so a `{value}` token in a keyed annotation's legend
    *  label reads exactly as the in-frame label would have. */
   formatValue: (v: number) => string;
+  /** Set when stacked marker labels took room above a horizontal chart's rows (see markerRoom above). */
+  markerRoom?: MarkerRoom;
   /** Set when gap labels stand over or beside the plot: the lines they take (see gapRowLines above). */
   gapRowLines?: GapRowLines;
   dataInScope: PreparedRow[];
@@ -1971,8 +1976,9 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted } = assemblePlot({
+  const { svg, seriesHatches, seriesPainted, markerRoom } = assemblePlot({
     layers,
+    ...(opts.markerRoom ? { markerRoom: opts.markerRoom } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
     ...(spec.overlays?.length ? { drawnTexts } : {}),
     yDomain,
@@ -2019,6 +2025,7 @@ function assemblePaneResult(
       affixes: valueAffixes,
     }),
     dataInScope,
+    ...(markerRoom ? { markerRoom } : {}),
     ...(gapLabels?.aside ? { gapRowLines: { rows: gapLabels.aside.rows, headerRows: gapLabels.aside.headerRows } } : {}),
     ...(xExtent ? { xDataExtent: xExtent } : {}),
     ...(xExtent ? { xScaleDomain: numericAxisDomain((svg as any).scale?.("x")?.domain) ?? xExtent } : {}),

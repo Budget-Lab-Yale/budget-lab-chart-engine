@@ -140,3 +140,160 @@ describe("beside a wide category gutter the label is fitted where its line is dr
     expectFlipped(renderChart(fb.spec, fb.rows, { width: 728, height: 400, document }).svg as SVGSVGElement, 90);
   });
 });
+
+// Labels that would print over one another are stacked above the rows (marker-stack.ts).
+describe("top labels that would overlap on a horizontal chart are stacked above the rows", () => {
+  const m = (x: number, label: string, o: Record<string, unknown> = {}) => ({ x, label, ...o });
+  const CLOSE = [m(20, "Median household"), m(22, "National average"), m(24, "Average before the law")];
+  const rows = ["North", "South", "East", "West"].map((group, i) => ({ group, v: String(20 + i * 9) })) as unknown as TidyRow[];
+  const bar = (markers: unknown[], extra: Record<string, unknown> = {}): ChartSpec =>
+    spec("bar", markers, { columns: { x: "group", value: "v" }, yAxisPolicy: { min: 0, max: 60 }, ...extra });
+  const draw = (s: ChartSpec, o: Record<string, unknown> = {}, r = rows): SVGSVGElement =>
+    renderChart(s, r, { width: 400, height: 200, heightFromModel: true, document, ...o }).svg as SVGSVGElement;
+  const plotOf = (root: Element): SVGSVGElement[] => [...root.querySelectorAll("svg")].filter((x) => (x as SVGSVGElement).dataset.marginLeft) as SVGSVGElement[];
+  const H = (svg: Element): number => Number(svg.getAttribute("height"));
+  const top = (svg: SVGSVGElement): number => Number(svg.dataset.marginTop);
+  const rects = (svg: Element): string[] => [...svg.querySelectorAll('g[aria-label="bar"] rect')].map((r) => `${r.getAttribute("width")}x${r.getAttribute("height")}`);
+  const stems = (svg: Element): Element[] => [...svg.querySelectorAll("g.tbl-marker-stem path")];
+  const box = (l: ReturnType<typeof label>) => ({ x: span(l), y: [l.y, l.y + l.lines.length * 11] as [number, number] });
+  const expectApart = (svg: SVGSVGElement, texts: string[]): void => {
+    const bs = texts.map((t) => box(label(svg, t)));
+    bs.forEach((a, i) => {
+      expect(a.y[0]).toBeGreaterThanOrEqual(0);
+      expect(a.x[0]).toBeGreaterThanOrEqual(0);
+      expect(a.x[1]).toBeLessThanOrEqual(Number(svg.getAttribute("width")));
+      for (const b of bs.slice(i + 1)) expect(a.x[0] < b.x[1] && b.x[0] < a.x[1] && a.y[0] < b.y[1] && b.y[0] < a.y[1]).toBe(false);
+    });
+  };
+  const NAMES = ["Median", "National", "Average"];
+
+  it("live, every width from 390px: none over another, each with its line carried up to it", () => {
+    for (let width = 390; width <= 760; width += 10) {
+      const svg = draw(bar(CLOSE), { width });
+      expectApart(svg, NAMES);
+      expect(stems(svg)).toHaveLength(3);
+    }
+  });
+
+  it("in the PNG export", () => {
+    const [svg] = plotOf(buildExportSvg(bar(CLOSE), rows));
+    expectApart(svg!, NAMES);
+    expect(stems(svg!)).toHaveLength(3);
+  });
+
+  it("right of the lines the rightmost line's label is lowest; left of them the leftmost line's", () => {
+    const y = (svg: SVGSVGElement) => NAMES.map((t) => label(svg, t).y);
+    const [a, b, c] = y(draw(bar(CLOSE)));
+    expect(a!).toBeLessThan(b!);
+    expect(b!).toBeLessThan(c!);
+    const right = draw(bar([m(55, "Median household"), m(57, "National average"), m(59, "Average before the law")]));
+    expect(label(right, "Median").anchor).toBe("end");
+    const [d, e, f] = y(right);
+    expect(d!).toBeGreaterThan(e!);
+    expect(e!).toBeGreaterThan(f!);
+  });
+
+  it("labels that do not overlap draw no stem and take no room", () => {
+    const svg = draw(bar([m(5, "Low"), m(40, "High")]));
+    expect(stems(svg)).toHaveLength(0);
+    expect(H(svg)).toBe(200);
+    expect(label(svg, "Low").y).toBe(label(svg, "High").y);
+  });
+
+  it("the chart grows by the stack's room and the rows keep their size; a host's height holds", () => {
+    const plain = draw(bar([]));
+    const svg = draw(bar(CLOSE));
+    expect(H(svg)).toBeGreaterThan(200);
+    expect(H(svg) - 200).toBe(top(svg) - top(plain));
+    expect(rects(svg)).toEqual(rects(plain));
+    const host = draw(bar(CLOSE), { heightFromModel: undefined });
+    expect(H(host)).toBe(200);
+    expectApart(host, NAMES);
+    expect(rects(host)).not.toEqual(rects(plain));
+  });
+
+  it("a label with its own labelDy stays where it was, and the others clear it", () => {
+    const svg = draw(bar([m(20, "Median household"), m(22, "National average", { labelDy: 4 })]));
+    const own = label(svg, "National");
+    const lone = draw(bar([m(22, "National average", { labelDy: 4 })]));
+    expect(own.y - top(svg)).toBeCloseTo(label(lone, "National").y - top(lone), 5);
+    expect(stems(svg)).toHaveLength(1);
+    expectApart(svg, ["Median", "National"]);
+  });
+
+  it("a label with its own labelSide or labelDx keeps it in the stack", () => {
+    const svg = draw(bar([m(38, "Median household", { labelSide: "left" }), m(36, "National average", { labelSide: "left" }), m(37, "Middle one", { labelSide: "middle" }), m(39, "Shifted", { labelDx: -20 })]));
+    expect([label(svg, "Median").anchor, label(svg, "National").anchor, label(svg, "Middle").anchor]).toEqual(["end", "end", "middle"]);
+    const lineX = Number(svg.dataset.marginLeft) + (39 / 60) * (400 - Number(svg.dataset.marginLeft) - Number(svg.dataset.marginRight));
+    expect(Math.abs(label(svg, "Shifted").x - (lineX - 20))).toBeLessThan(1);
+    expectApart(svg, ["Median", "National", "Middle", "Shifted"]);
+  });
+
+  it("more labels than are laid out one by one, and labels no layout fits, still stand apart", () => {
+    const seven = [10, 12, 14, 16, 18, 20, 22].map((x, i) => m(x, `Reference label ${i}`));
+    expectApart(draw(bar(seven)), seven.map((s) => s.label));
+    const long = "Averyveryverylongsinglewordthatfitsonneithersideofitsline";
+    const svg = draw(bar([m(30, `A${long}`), m(31, `B${long}`)]));
+    expect(label(svg, "AAv").y).not.toBe(label(svg, "BAv").y);
+    expectApart(svg, ["AAv", "BAv"]);
+  });
+
+  it("clear of value ticks drawn above the rows", () => {
+    for (const extra of [{}, { columns: { x: "group", value: "v", section: "sec" } }]) {
+      const svg = draw(bar(CLOSE, { x_axis_ticks: "top", ...extra }), {}, rows.map((r, i) => ({ ...r, sec: i < 2 ? "One" : "Two" })) as unknown as TidyRow[]);
+      const ticks = [...svg.querySelectorAll("text")].filter((t) => /^\d+$/.test(t.textContent!));
+      expect(ticks.length).toBeGreaterThan(3);
+      const ys = ticks.map((t) => label({ querySelectorAll: () => [t] } as unknown as Element, "").y);
+      for (const n of NAMES) for (const y of ys) {
+        const l = label(svg, n);
+        expect(l.y + l.lines.length * 11 <= y + 2 || l.y >= y + 8).toBe(true);
+      }
+    }
+  });
+
+  const TWO = ["A", "B"].flatMap((s) => rows.map((r) => ({ ...r, s }))) as unknown as TidyRow[];
+  const paned = (markers: unknown[], extra: Record<string, unknown> = {}): ChartSpec =>
+    bar(markers, { columns: { x: "group", value: "v", facet: "s", ...extra }, small_multiples: {} });
+
+  it("horizontal panes leave the same room, so a pane without a stack keeps its rows level", () => {
+    const s = paned([m(20, "Median household", { facet: "A" }), m(22, "National average", { facet: "A" }), m(24, "National average", { facet: "B" })]);
+    const fig = renderFigure(s, TWO, { width: 900, document } as never) as { panes: Array<{ svg: SVGSVGElement }>; paneHeights?: number[] };
+    const cells = plotOf(buildExportSvg(s, TWO));
+    for (const svgs of [fig.panes.map((p) => p.svg), cells]) {
+      expect(stems(svgs[0]!)).toHaveLength(2);
+      expect(stems(svgs[1]!)).toHaveLength(0);
+      expect(top(svgs[0]!)).toBeGreaterThan(18);
+      expect(top(svgs[1]!)).toBe(top(svgs[0]!));
+      expect(H(svgs[1]!)).toBe(H(svgs[0]!));
+      expectApart(svgs[0]!, ["Median", "National"]);
+    }
+    expect(fig.paneHeights).toEqual(fig.panes.map((p) => H(p.svg)));
+    expect(cells[0]!.getAttribute("viewBox") ?? `0 0 0 ${H(cells[0]!)}`).toContain(String(H(cells[0]!)));
+  });
+
+  it("panes folded into one chart: grouped by the facet, and in blocks, where the section gap grows", () => {
+    const g = fallbackSpec(paned([m(20, "Total one", { facet: "A" }), m(22, "Total two", { facet: "B" })], { series: "s" }), TWO, "grouped");
+    for (const width of [390, 400, 560]) expectApart(draw(g.spec, { width, paletteSeries: g.paletteSeries }, g.rows), ["A: Total", "B: Total"]);
+    const inB = [m(20, "Median household", { facet: "B" }), m(22, "National average", { facet: "B" }), m(23, "Average before the law", { facet: "B" }), m(24, "Yet another label", { facet: "B" })];
+    const fb = fallbackSpec(paned(inB), TWO, "blocks");
+    const none = fallbackSpec(paned([]), TWO, "blocks");
+    const svg = draw(fb.spec, { height: 400 }, fb.rows);
+    const plain = draw(none.spec, { height: 400 }, none.rows);
+    expectApart(svg, [...NAMES, "Yet"]);
+    expect(H(svg)).toBeGreaterThan(H(plain));
+    expect(rects(svg)).toEqual(rects(plain));
+    expect(top(svg)).toBe(top(plain));
+  });
+
+  it("a framed export with fitRows stays on its frame", () => {
+    const many = Array.from({ length: 24 }, (_, i) => ({ group: `Row ${i}`, v: String(20 + i) })) as unknown as TidyRow[];
+    const frame = { width: 1000, height: 600, fitRows: true };
+    const out = buildExportSvg(bar(CLOSE), many, { frame } as never);
+    expect(H(out)).toBe(600);
+    expectApart(plotOf(out)[0]!, NAMES);
+    const two = ["A", "B"].flatMap((s) => many.map((r) => ({ ...r, s }))) as unknown as TidyRow[];
+    const panes = buildExportSvg(paned(CLOSE), two, { frame } as never);
+    expect(H(panes)).toBe(600);
+    expectApart(plotOf(panes)[0]!, NAMES);
+  });
+});
