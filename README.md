@@ -22,7 +22,7 @@ that pins a version of this engine.
 | `src/spec/` | `ChartSpec` type + ajv schema + validation (one chart = one spec). |
 | `src/theme/` | `tokens.ts`, **generated** from the Style-Guide `palette/colors.json` (single source of truth). |
 | `src/embed/` | Web component + iframe page (shared versioned engine bundle) + standalone/PNG/SVG export. |
-| `src/cli/` | `tbl-chart` CLI: `validate`, `render`, `serve`, `snapshot` (implemented); `new`, `catalog` (planned). |
+| `src/cli/` | `tbl-chart` CLI: `validate`, `freeze`, `render`, `serve`, `snapshot` (implemented); `new`, `catalog` (planned). |
 | `src/snapshot/` | Headless-Chromium PNG render + pixel-diff harness (the visual locking gate). |
 | `scripts/` | `sync-theme.mjs` (colors.json → tokens.ts), `gen-assets.mjs` (logo/font → assets.ts), `build.mjs` (esbuild). |
 | `style-guide/` | Vendored Style-Guide build inputs only: `logos/` (logo SVG/PNG) + `palette/` (colors.json/css). The full Style-Guide (chart-type specs, conventions, etc.) lives in `Budget-Lab-Yale/Style-Guide`. |
@@ -55,6 +55,7 @@ import { loadData }     from "budget-lab-chart-engine/data";      // CSV/remote 
 
 ```sh
 tbl-chart validate <chart.yaml>            # structural + cross-ref + CSV checks
+tbl-chart freeze   <chart.yaml> [--check]  # frozen CSV of a remote source, for the print port
 tbl-chart render   <chart.yaml> -o out.html # self-contained interactive chart
 tbl-chart assets   -o <dir>                 # the shared runtime + stylesheet (see below)
 tbl-chart serve    [dir] [--port 5173]      # local review gallery of every chart.yaml under dir
