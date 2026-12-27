@@ -156,7 +156,7 @@ export function buildDumbbellMarks(
   // Truncated value axis (see assemblePaneResult's clip gate): clip the dots + stems to the frame.
   // Reachable here more easily than on other types, because a dumbbell fits its data instead of
   // forcing a zero baseline, so an author-set yAxisPolicy min/max is ordinary. Gap labels stay
-  // unclipped — a half-cut number is worse than one sitting past the axis.
+  // unclipped: one is drawn only when both its dots are on the axis (dumbbell-gap.ts), whole.
   const clipOpt = ctx.clipMarks ? { clip: true as const } : {};
 
   const connOpts = {

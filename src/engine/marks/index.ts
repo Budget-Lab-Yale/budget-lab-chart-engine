@@ -126,7 +126,7 @@ export interface MarkContext {
    *  a hard `yAxisPolicy.min`/`max`, or a shared figure domain that cuts into the data. Honored by
    *  EVERY chart type — a builder that ignores it silently stops clipping. Value labels, gap
    *  annotations and reference markers are deliberately never clipped: a half-cut label reads worse
-   *  than one sitting past the axis. */
+   *  than one sitting past the axis. A gap label whose dots are not both on the axis is not drawn. */
   clipMarks?: boolean;
   /** Area: visual stack order bottom→top, overriding series_order for stacking only (legend +
    *  colors stay series_order). Set by the live layer for selected-to-bottom restacking. */

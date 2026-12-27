@@ -9,7 +9,7 @@
 // default spot would cover. That is for two series. With three or more a label among the dots does not
 // say which two it measures, so the labels stand outside the plot under a header that does (GapAside).
 
-import { groupThousands } from "../scales";
+import { domainBounds, groupThousands } from "../scales";
 import { TBL, TBL_MARGIN_TOP } from "../theme";
 import { measuredLabelWidth, wrapToWidth } from "../axes";
 import { ownValue } from "../../spec/own-key";
@@ -153,7 +153,8 @@ export interface GapLabel { cat: string; a: number; b: number; mid: number; text
 /** What placing a chart's gap labels needs, in data values. */
 export interface GapLabelChart {
   horizontal: boolean;
-  /** The labels drawn, in category order: one per category whose pair both exist and differ. */
+  /** The labels drawn, in category order: one per category whose pair both exist, differ (unless they
+   *  stand aside) and are on the axis. */
   labels: GapLabel[];
   /** Every category's dots. */
   columns: Array<{ cat: string; values: number[] }>;
@@ -210,7 +211,7 @@ function fmtValue(v: number, f: ValueFormat | undefined, group: boolean): string
 
 /** The gap labels a dumbbell draws over its prepared rows, or null when it draws none.
  *  `categories` in drawn order; `catOf` a row's category. `plot` lays the labels out over a vertical
- *  plot; `seriesCount` is the series the whole chart draws (a pane may lack some), `lines` the least
+ *  plot; `axis` is the value axis' final domain; `seriesCount` is the series the whole chart draws (a pane may lack some), `lines` the least
  *  lines to keep. */
 export function gapLabelChart(
   data: PreparedRow[],
@@ -218,7 +219,7 @@ export function gapLabelChart(
   seriesNames: string[],
   categories: string[],
   catOf: (row: PreparedRow) => string | undefined,
-  opts: { seriesCount?: number; plot?: { width: number; marginLeft: number; marginRight: number }; lines?: GapRowLines } = {},
+  opts: { axis?: readonly [number, number]; seriesCount?: number; plot?: { width: number; marginLeft: number; marginRight: number }; lines?: GapRowLines } = {},
 ): GapLabelChart | null {
   const gap = spec.gap_annotation;
   if (!gap) return null;
@@ -233,12 +234,19 @@ export function gapLabelChart(
   // The label annotates the GAP, not a point value competing with the value axis, so it is
   // prefixed with a Δ: a small delta (e.g. "Δ1.7pp") must not be mistaken for a rate.
   const isAside = (opts.seriesCount ?? seriesNames.length) >= ASIDE_FROM_SERIES;
+  // Under an axis that cuts the data, a dot past either end is not drawn and its stem stops at the
+  // frame. A label there would state a gap the chart does not show, so both dots must be on the axis
+  // (the tolerance is the clip gate's, pane.ts).
+  const [lo, hi] = opts.axis ? domainBounds([...opts.axis]) : [-Infinity, Infinity];
+  const eps = opts.axis ? (hi - lo) * 1e-9 : 0;
+  const onAxis = (v: number): boolean => v >= lo - eps && v <= hi + eps;
   const labels = categories
     .map((cat) => {
       const a = valueAt(cat, seriesA);
       const b = valueAt(cat, seriesB);
-      // In a column a blank reads as missing data, so two equal values print their zero there.
-      if (a == null || b == null || (a === b && !isAside)) return null;
+      if (a == null || b == null || !onAxis(a) || !onAxis(b)) return null;
+      // In a column a blank reads as a gap that cannot be shown, so two equal values print their zero.
+      if (a === b && !isAside) return null;
       return { cat, a, b, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), format, spec.thousands_separator === true)}` };
     })
     .filter((g): g is GapLabel => g != null);
