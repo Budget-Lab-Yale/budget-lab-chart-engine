@@ -16,6 +16,7 @@ import { fallbackSpec } from "../src/engine/horizontal-panes";
 import type { FigureRenderResult, FigurePane } from "../src/engine/index";
 import { buildStackedMarks } from "../src/engine/marks/stacked";
 import type { PreparedRow, MarkLayers } from "../src/engine/marks/index";
+import { boxesMeet, textBox } from "./helpers/callout-geometry";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 import { assemblePlot } from "../src/engine/assemble-plot";
@@ -2162,9 +2163,18 @@ describe("golden figure — horizontal panes", () => {
       paletteSeries: fb.paletteSeries,
       document,
     });
-    const text = [...svg.querySelectorAll("text")].map((el) => el.textContent);
-    expect(text).toContain("Pre-substitution: Total 0.79%");
-    expect(text).toContain("Post-substitution: Total 0.67%");
+    // At this width each label wraps to two lines: both in full, inside the svg, and clear of each other.
+    const boxes = ["Pre-substitution: Total 0.79%", "Post-substitution: Total 0.67%"].map((label) => {
+      const els = [...svg.querySelectorAll("text")].filter((el) => [...el.querySelectorAll("tspan")].map((s) => s.textContent).join(" ") === label);
+      expect(els, label).toHaveLength(1);
+      return textBox(els[0]!);
+    });
+    for (const b of boxes) {
+      expect(b.x0).toBeGreaterThanOrEqual(0);
+      expect(b.x1).toBeLessThanOrEqual(400);
+      expect(b.y0).toBeGreaterThanOrEqual(0);
+    }
+    expect(boxesMeet(boxes[0]!, boxes[1]!)).toBe(false);
     await expect(svg.outerHTML).toMatchFileSnapshot("./fixtures/hpanes-fallback-grouped.golden.svg");
   });
 
