@@ -5,7 +5,7 @@ import type { TableSpec } from "./table-types.js";
 import type { TidyRow } from "../data/index.js";
 import { validateRichText } from "../table/richtext.js";
 import { validateCellStyles } from "../table/cell-styles.js";
-import { printColumnErrors, printWidthMessages } from "./print-block.js";
+import { printColumnErrors, tableSchemaMessages } from "./print-block.js";
 import { buildTableModel } from "../table/model.js";
 
 const labelOf = (e: string | { label: string }) => (typeof e === "string" ? e : e.label);
@@ -142,13 +142,11 @@ function perPaneFootnoteMaps(spec: unknown): Map<string, string> {
 export function validateTableSpec(spec: unknown) {
   const ok = structural(spec);
   if (!ok) {
-    const replaced = new Map([...perPaneFootnoteMaps(spec), ...printWidthMessages(structural.errors ?? [], spec)]);
-    return { valid: false, errors: [
-      ...replaced.values(),
-      ...(structural.errors ?? []).filter((e) => !replaced.has(e.instancePath)).map((e) =>
-        `${e.instancePath || "(root)"}: ${e.keyword === "additionalProperties"
-          ? `unknown property "${(e.params as any).additionalProperty}"` : e.message}`),
-    ] };
+    const replaced = perPaneFootnoteMaps(spec);
+    const others = tableSchemaMessages((structural.errors ?? []).filter((e) => !replaced.has(e.instancePath)), spec, (e) =>
+      `${e.instancePath || "(root)"}: ${e.keyword === "additionalProperties"
+        ? `unknown property "${(e.params as any).additionalProperty}"` : e.message}`);
+    return { valid: false, errors: [...replaced.values(), ...others] };
   }
   // Inline-math markup check on the supported linear subset (rejects \frac, \sqrt, etc.).
   const errors: string[] = [...treeSpecErrors(spec as TableSpec)];
