@@ -65,6 +65,10 @@ export function areaDrawRows(rows: readonly PreparedRow[], sequence: readonly st
 export interface AreaLayout {
   rows: PreparedRow[];
   stack: Map<PreparedRow, { y1: number; y2: number }>;
+  /** The rows at which a band starts again on the other side of zero: each is the second of two rows its
+   *  series has at that x. The outline breaks before it, or its stroke would run between the two totals
+   *  as a line across the other bands. */
+  turns: Set<PreparedRow>;
   /** Whether `rows`/`stack` differ from what Plot's own stack makes of the data: some series has no
    *  value at an x of the stack, or a zero belongs on the negative side. */
   tapered: boolean;
@@ -116,6 +120,7 @@ export function areaLayout(rows: readonly PreparedRow[], sequence: readonly stri
   let tapered = sorted.some((r) => !Number.isFinite(r._y));
   const out: PreparedRow[] = [];
   const stack: AreaLayout["stack"] = new Map();
+  const turns: AreaLayout["turns"] = new Set();
   const totals = { [1]: new Map<string, number>(), [-1]: new Map<string, number>() };
   const put = (r: PreparedRow, side: 1 | -1): void => {
     const k = areaStackKey(r);
@@ -141,24 +146,27 @@ export function areaLayout(rows: readonly PreparedRow[], sequence: readonly stri
       }
       if (side < 0) tapered = true;
       if (sides[i + 1] && sides[i + 1] !== side) {
-        put({ ...r }, sides[i + 1] as 1 | -1);
+        const again = { ...r };
+        put(again, sides[i + 1] as 1 | -1);
+        turns.add(again);
         tapered = true;
       }
     });
   }
-  return { rows: out, stack, tapered };
+  return { rows: out, stack, turns, tapered };
 }
 
 /** One unbroken piece of an area's band: its base and top at each x (epoch ms on a date axis). */
 export type BandRun = Array<{ x: number | string; y1: number; y2: number }>;
 
-/** The pieces of band an area draws: each series' rows joined along x, broken at an x with no position. A
- *  piece at one x has no width and is left out. */
-export function areaBandRuns({ rows, stack }: AreaLayout, xField: string): BandRun[] {
+/** The pieces of band an area draws: each series' rows joined along x, broken at an x with no position and
+ *  where the band changes side. A piece at one x has no width and is left out. */
+export function areaBandRuns({ rows, stack, turns }: AreaLayout, xField: string): BandRun[] {
   const bySeries = new Map<string, BandRun[]>();
   for (const r of rows) {
     let runs = bySeries.get(r.series);
     if (!runs) bySeries.set(r.series, (runs = [[]]));
+    if (turns.has(r)) runs.push([]);
     const v = (r as unknown as Record<string, unknown>)[xField];
     const x = v instanceof Date ? v.getTime() : (v as number | string | null | undefined);
     if (x == null || (typeof x === "number" && !Number.isFinite(x))) runs.push([]);

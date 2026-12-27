@@ -35,7 +35,7 @@ export function buildAreaMarks(
   // Rows bottom series first (Plot stacks z groups in first-appearance order), each series along x.
   // A copy: the hover, the downloaded data and the callouts read `data` in its own order.
   const layout = areaLayout(data, stackSeq, xField);
-  const { rows: sorted, stack } = layout;
+  const { rows: sorted, stack, turns } = layout;
 
   // Plot stacks the rows itself unless some series has an empty place in the stack (areaLayout), which
   // Plot would put at the positive total whatever its series' own place.
@@ -55,11 +55,14 @@ export function buildAreaMarks(
 
   // Single filled band (one series) vs stacked bands (many): the same areaY call covers both —
   // with one z group it fills to the zero baseline.
+  // A row with no place ahead of each change of side ends the outline's piece there: Plot starts a new one
+  // in the same path, so a series still has one path.
+  const outline = turns.size ? sorted.flatMap((r) => (turns.has(r) ? [{ ...r }, r] : [r])) : sorted;
   const overlay: unknown[] = [
     Plot.areaY(
-      sorted,
+      outline,
       layout.tapered
-        ? { ...band, y1: (r: PreparedRow) => stack.get(r)!.y1, y2: (r: PreparedRow) => stack.get(r)!.y2 }
+        ? { ...band, y1: (r: PreparedRow) => stack.get(r)?.y1 ?? NaN, y2: (r: PreparedRow) => stack.get(r)?.y2 ?? NaN }
         : { ...band, y: "_y" },
     ),
   ];
