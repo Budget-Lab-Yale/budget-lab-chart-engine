@@ -84,13 +84,14 @@ Point callouts:
   rounded as they are drawn, so a label's place matches its point to the pixel.
 - **Many callouts take bounded work.** Placement is unchanged below the limits `CONFIG-SPEC.md`
   states (20 in a crowd, 100 in a pane).
-- **Text over a bar reaches 4.5:1 where any ink can.** A callout inside its bar, one held over its
-  bar for want of room, and one the author placed over a bar with no `color` of its own print in
-  white if white reaches 4.5:1 on every colour under the text, else in the heading colour, else in
-  black, with no halo. Where no ink reaches it the best is used, with a halo if it is dark, and
-  `tbl-chart validate` warns. A placed callout with its own `color` keeps it, and validate warns if
-  it falls short. Before, inside callouts took white or navy only, and a held callout kept its
-  series colour, which could match its bar.
+- **Text over a bar prints in the ink that stands out most.** A callout inside its bar, one held
+  over its bar for want of room, and one the author placed over a bar with no `color` of its own
+  print in white or the heading colour, whichever differs more in lightness from the colours under
+  the text (lightness is 100 times the square root of relative luminance), or in black where
+  neither differs by 42 from all of them and black differs more. Where the ink differs by less than
+  42, `tbl-chart validate` warns, and a dark ink keeps its halo; otherwise there is no halo. A placed callout with its
+  own `color` keeps it, and validate warns if it falls short. Before, inside callouts took white or
+  navy by the WCAG ratio, and a held callout kept its series colour, which could match its bar.
 - **Callouts laid out against a bar keep clear of a callout the author placed** (`dx`, `dy` or
   `position`) and, where that moves them 40 px or less, of its leader.
 - **A dumbbell's gap label is drawn only when both its dots are on the value axis.** With a pinned
@@ -158,7 +159,10 @@ Timelines, markers and state maps:
   letters. Dates never break. Fewer rows are needed, so a timeline that switched to vertical for
   lack of rows can stay horizontal.
 - **Value-axis marker labels on horizontal bar, stacked and dumbbell charts are fitted to the plot's
-  edge,** as on vertical charts; one near the right edge was cut off.
+  edge,** as on vertical charts; one near the right edge was cut off. A label is fitted where its
+  line is drawn, wraps to two lines before it would cross the chart's edge, then changes side; and
+  labels that would overlap are moved apart above the rows. This moves marker labels on a chart
+  whose category names are wider or narrower than 44 px and whose label is near an edge.
 - **A state abbreviation on the outline map that lies mostly off its state (Hawaii) is never white:**
   where its ink would be white it takes the heading colour.
 - **A state map with no values shows only "No data"** in its legend, not a class labelled 0.
