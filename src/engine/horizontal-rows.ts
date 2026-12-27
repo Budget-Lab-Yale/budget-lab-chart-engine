@@ -1,6 +1,6 @@
 // Where a horizontal chart's rows are drawn, in svg px, worked out before the render from what the
 // mark layer hands Plot, so a callout can be placed against its row (pane.ts, assemble-plot.ts).
-import { Plot } from "./vendor";
+import { drawnBand } from "./drawn-band";
 import { fittedSectionGapPx } from "./axes";
 import { TBL_MARGIN_TOP } from "./theme";
 import type { MarkLayers } from "./marks/index";
@@ -50,19 +50,7 @@ export function horizontalRows(
   const bottom = height - (layers.marginBottom ?? marginBottom);
   const range = [top, bottom - gapTotal] as const;
   if (!(range[1] > range[0])) return null;
-  const scaleAt = (round: boolean) =>
-    Plot.scale({ y: { type: "band", ...opts, ...(round ? { round: true } : {}), range } }) as {
-      apply: (v: unknown) => number | undefined;
-      bandwidth?: number;
-      step?: number;
-    };
-  // Plot rounds a band to whole px when flooring its step loses at most 30px over the band
-  // (its autoScaleRound).
-  const plain = scaleAt(false);
-  const step = plain.step ?? 0;
-  const inner = Number(opts.paddingInner ?? opts.padding ?? 0);
-  const rounds = (step - Math.floor(step)) * (categories.length - inner) <= 30;
-  const scale = rounds ? scaleAt(true) : plain;
+  const scale = drawnBand(opts, range);
   const rank = new Map(categories.map((c, i) => [c, i] as const));
   const starts = (gaps?.before ?? []).map((c) => rank.get(c) ?? Infinity);
   return {

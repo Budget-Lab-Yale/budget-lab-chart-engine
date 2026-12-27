@@ -27,6 +27,7 @@ import {
   nearestOnLines,
   segsOf,
   placeCallouts,
+  PLACED_MAX,
   calloutSpots,
   onALine,
   leaderLabelInset,
@@ -41,6 +42,7 @@ import {
 } from "./callout-placement";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
+import { drawnBand } from "./drawn-band";
 import { setCalloutBoxes } from "./callout-boxes";
 import type { DrawnText } from "./marks/overlay";
 import { contrastText } from "./treemap-labels";
@@ -619,7 +621,7 @@ export function assemblePlot({
   const LABEL_FLIP_DX = 6;
   const staggerDy = new Map<string, number>();
   // A vertical chart's categorical x: a category's centre px on the scale the plot draws (Plot's band
-  // or point scale, built here from the same options and range), so a marker label can be fitted
+  // or point scale from the same options and range, rounded as it is: drawn-band.ts), so a marker label can be fitted
   // before the render. Grouped bars draw their categories on `fx`. Null on any other axis.
   let categoryBandPx = 0;
   const categoryPx = ((): ((c: string) => number | null) | null => {
@@ -628,13 +630,10 @@ export function assemblePlot({
       ? (layers.fxScaleOpts ?? {})
       : { ...(xOpts.xPlotOpts ?? {}), ...(layers.xScaleOpts ?? {}) }) as Record<string, unknown>;
     if (!Array.isArray(opts.domain)) return null;
-    const scale = Plot.scale({ x: { type: "band", ...opts, range: [effMarginLeft, width - effMarginRight] } }) as {
-      apply: (v: unknown) => number;
-      bandwidth?: number;
-    };
+    const scale = drawnBand(opts, [effMarginLeft, width - effMarginRight]);
     categoryBandPx = scale.bandwidth ?? 0;
     return (c) => {
-      const v = scale.apply(c);
+      const v = scale.apply(c) ?? NaN;
       return Number.isFinite(v) ? v + (scale.bandwidth ?? 0) / 2 : null;
     };
   })();
@@ -1556,9 +1555,11 @@ export function assemblePlot({
       const reach = marker ? Math.max(MARK_POINT_R, widest(marker.reach)) : MARK_POINT_R;
       const plainEnd = pinned && !horizontal && typeof xOpts.markerToX({ x: p.x! }) !== "string";
       const base = { x: px + tx, y: py + ty, ...(end ? { end: { x: end.x, y: end.y } } : {}), w: g.x1 - g.x0, up: -g.y0, down: g.y1, rows: lines.length, clear: plainEnd ? LEADER_END_INSET : reach + POSITION_AIR, marked: marker != null || (near != null && p.connector !== false && (!pinned || p.connector === true)) };
-      // A callout on a line has no mark of its own to sit beside, so its label always has a leader.
+      // A callout on a line has no mark of its own to sit beside, so its label always has a leader. Any other
+      // the engine places has one where its label is moved out past the places that touch its point. A
+      // `position` label off every mark has none: at a bar's end it would run through the label it moved for.
       const onLine = near != null || (spec.chartType === "line" && marker != null && onALine(px, py, linesPx, LEADER_END_INSET));
-      const leader = p.connector === true || (p.connector !== false && (marker != null || onLine));
+      const leader = p.connector === true || (p.connector !== false && (marker != null || onLine || !pinned));
       // A `position` label where that puts it stands at its point: a shaft there would be a stub a few px
       // long. One the frame hold moved has a leader once there is room for it short of the point's marker.
       const held = { dx: dx + sx - tx, dy: dy + sy - ty };
@@ -1599,7 +1600,7 @@ export function assemblePlot({
       leaderEnd.set(i, marker || near ? base.clear : 0);
     });
     // Crowds are set in columns first; everything else is placed around them.
-    if (!horizontal && spec.chartType !== "dumbbell") {
+    if (!horizontal && spec.chartType !== "dumbbell" && items.length <= PLACED_MAX) {
       const own = (j: number): ResolvedPointCallout => pointsAnn[itemOf[j]!]!;
       const fans = [...new Set(items.flatMap((_, j) => own(j).fan ?? []))].map((n) => items.flatMap((_, j) => (own(j).fan === n ? [j] : [])));
       const crowds = calloutCrowds(items, (j) => !items[j]!.pinned && own(j).position == null && own(j).connector !== false && own(j).fan == null);
