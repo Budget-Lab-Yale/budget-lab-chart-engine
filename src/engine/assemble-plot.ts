@@ -43,7 +43,7 @@ import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
-import { TEXT_CONTRAST, calloutColorWarning, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
+import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
 import { setCalloutBoxes } from "./callout-boxes";
 import type { DrawnText } from "./marks/overlay";
 import { paintedFill } from "./painted-fill";
@@ -1737,7 +1737,7 @@ export function assemblePlot({
       const fills = fillsUnder(calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation), paintedPx());
       if (fills && p.color == null) {
         const best = calloutInk(fills);
-        if (best.ratio < TEXT_CONTRAST) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills, best));
+        if (best.score < READS_AT) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills, best));
         ink = best;
       } else if (fills && measureOnly) {
         const warning = calloutColorWarning(p.label, String(p.x), paneFacetValue, fills, pColor);
