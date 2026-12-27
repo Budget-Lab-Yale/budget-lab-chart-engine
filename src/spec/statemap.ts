@@ -39,7 +39,7 @@ export function statemapValue(cell: string): number | null {
  *  `tooltip` and `logo`; of `value_format`, only `decimals` (the legend's precision); of
  *  `controls`, only menus. */
 export const STATEMAP_FIELDS: ReadonlySet<string> = new Set([
-  "chartType", "title", "title_selectors", "subtitle", "note", "source", "data", "tags", "xAxisType",
+  "chartType", "title", "title_selectors", "subtitle", "note", "source", "data", "tags", "print", "xAxisType",
   "map", "color_scale", "legend", "chrome", "controls",
   "value_prefix", "value_suffix", "value_format", "thousands_separator",
   "tooltip_decimals", "tooltip_units", "tooltip_significant_digits",

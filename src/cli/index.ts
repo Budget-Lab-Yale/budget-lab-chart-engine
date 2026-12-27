@@ -11,6 +11,8 @@ import type * as http from "node:http";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { loadSpecAndRows } from "./load-spec";
+import { noopFieldWarnings } from "../spec/noop-fields";
+import { printWarnings } from "../spec/print-block";
 import { buildStandaloneHtml } from "../embed/bundle-standalone";
 import type { SharedAssetsInput } from "../embed/bundle-standalone";
 import {
@@ -153,7 +155,7 @@ export async function runValidate(specPath: string): Promise<ValidateResult> {
   // Non-fatal: a timeline can publish, but these make it hard to read or overflow in the PNG.
   // Checked at the SAME width the export actually draws at (Ruling 17) — a right-hand legend
   // narrows that below INNER_W, and validate must not silently check the wider, unwarranted width.
-  const warnings =
+  const drawingWarnings =
     typedSpec.chartType === "timeline"
       ? timelineWarnings(typedSpec, rows, timelineExportChartWidth(typedSpec, rows))
       : typedSpec.chartType === "treemap"
@@ -166,6 +168,7 @@ export async function runValidate(specPath: string): Promise<ValidateResult> {
         // A lone yAxisPolicy min above, or max below, every value in a pane's data. A statement
         // about the data, not the drawing.
         : loneBoundWarnings(typedSpec, rows);
+  const warnings = [...drawingWarnings, ...noopFieldWarnings(typedSpec, rows), ...printWarnings(typedSpec)];
   return {
     exitCode: 0,
     message: [

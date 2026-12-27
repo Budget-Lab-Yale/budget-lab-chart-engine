@@ -886,5 +886,20 @@ export const CHART_SPEC_SCHEMA = {
 
     // Catalog facets
     tags: { type: "array", items: { type: "string" } },
+
+    // The print port's options (spec/print-block.ts)
+    print: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        size: { type: "string", enum: ["width", "page"] },
+        value_labels: { type: "string", enum: ["end", "none"] },
+        selectors: {
+          type: "object",
+          additionalProperties: { type: "array", items: { type: "string" }, minItems: 1, uniqueItems: true },
+        },
+        title: { type: "string", minLength: 1 },
+      },
+    },
   },
 } as const;

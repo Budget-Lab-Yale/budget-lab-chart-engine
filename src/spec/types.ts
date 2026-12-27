@@ -1155,4 +1155,16 @@ export interface ChartSpec {
 
   /** Catalog facets. */
   tags?: string[];
+
+  /** The print port's own options. Checked, and otherwise ignored on the web (spec/print-block.ts). */
+  print?: ChartPrint;
+}
+
+/** What the LaTeX print port reads from a chart's `print` block. */
+export interface ChartPrint {
+  size?: "width" | "page";
+  value_labels?: "end" | "none";
+  /** Title selector key → the option ids that print, in order. */
+  selectors?: Record<string, string[]>;
+  title?: string;
 }
