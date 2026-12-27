@@ -382,7 +382,7 @@ export function makeXAdapter(
       parseX: (v) => parseXValue("categorical", v),
       xField: "_xc",
       validate: (r) => typeof r._xc === "string" && r._xc !== "",
-      buildXOpts(data, { labelMode = "single", tagCategoryLabels = false }: BuildXOptsOptions = {}) {
+      buildXOpts(data, { labelMode = "single", tagCategoryLabels = false, dataWidth }: BuildXOptsOptions = {}) {
         // Category domain in data-encounter order (Style-Guide: declaration order is
         // authoritative; never auto-sort by magnitude).
         const seen = new Set<string>();
@@ -391,13 +391,14 @@ export function makeXAdapter(
           if (typeof cat === "string" && cat !== "") seen.add(cat);
         }
         const categories = Array.from(seen);
+        const slot = dataWidth != null && dataWidth > 0 ? dataWidth / categories.length : undefined;
 
         // padding: 0.2 (inner gap between bands). paddingOuter leaves a small inset so
         // groups sit inside the frame. Grouped/stacked builders may override band padding
         // via mark-layer scale opts in a later task (A6/A7). The bottom margin grows to fit
         // wrapped (two-line) or rotated (45°) labels.
         return {
-          marginBottom: bandLabelMarginBottom(categories, labelMode),
+          marginBottom: bandLabelMarginBottom(categories, labelMode, slot),
           xPlotOpts: {
             type: "band",
             domain: categories,
@@ -409,6 +410,7 @@ export function makeXAdapter(
             "x",
             labelMode,
             tagCategoryLabels,
+            slot,
           ),
           // Categorical: a marker/point `x` resolves to the category string itself, which Plot's
           // band scale positions at the band (bar) center; unknown categories → null (dropped).

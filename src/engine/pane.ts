@@ -1942,7 +1942,7 @@ function assemblePaneResult(
     ...(monoBasis ? { monoBasis } : {}),
     // Grouped bars label their categories on `fx`; pass the layout mode so those labels match
     // the single-band/line labels (the adapter handles the `x` band path).
-    ...(xLabelMode !== "single" ? { xLabelMode } : {}),
+    ...(xLabelMode !== "single" ? { xLabelMode, ...(dataWidthForX > 0 && catsForX.length ? { xLabelSlot: dataWidthForX / catsForX.length } : {}) } : {}),
     // Dynamic stack order (area): the live layer passes a reordered list when a series is selected
     // (selected-to-bottom); the mark stacks in this order while legend/colors stay series_order.
     ...(opts.stackOrder ? { stackOrder: opts.stackOrder } : {}),

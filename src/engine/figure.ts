@@ -1120,11 +1120,12 @@ export function renderFigure(
       const catList = Array.from(
         new Set(rows.filter((r) => (r[facetField] as string) === value).map((r) => r[cols.x] as string).filter(Boolean)),
       );
-      return { cats: catList, mode: bandLabelMode(catList, dataWByCol[col] ?? 0) };
+      const dataW = dataWByCol[col] ?? 0;
+      return { cats: catList, mode: bandLabelMode(catList, dataW), ...(dataW > 0 ? { slot: dataW / catList.length } : {}) };
     });
     let worst: BandLabelMode = "single";
     for (const p of paneCats) if (rank[p.mode] > rank[worst]) worst = p.mode;
-    return { mode: worst, marginBottom: Math.max(...paneCats.map((p) => bandLabelMarginBottom(p.cats, worst))) };
+    return { mode: worst, marginBottom: Math.max(...paneCats.map((p) => bandLabelMarginBottom(p.cats, worst, p.slot))) };
   };
 
   const paneRowsOf = (value: string): TidyRow[] => rows.filter((r) => (r[facetField] as string) === value);

@@ -112,6 +112,8 @@ export interface MarkContext {
   /** Categorical x-axis label layout ("wrap" → two lines, "rotate" → 45°), decided in renderChart
    *  from width + labels to avoid collision. Grouped bars use it for their `fx` group labels. */
   xLabelMode?: BandLabelMode;
+  /** With `xLabelMode`: the px each category has across (axes.ts bandLabelLines). */
+  xLabelSlot?: number;
   /** Point charts: the PreparedRow field holding the shape value (`"_shape"`) when a shape
    *  channel is active. Absent ⇒ single shape (circle). */
   shapeField?: string;

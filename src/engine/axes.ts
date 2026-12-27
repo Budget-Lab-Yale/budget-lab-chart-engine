@@ -512,9 +512,11 @@ export function tblBandXAxis(
    *  line, dot plot) via x-adapter.ts's single-band "x" path — only bar/stacked callers pass true,
    *  so line/dotplot output (out of this task's scope) stays byte-identical. */
   tagCategoryLabels = false,
+  /** The px each category has across, for `bandLabelLines`. */
+  slot = Infinity,
 ): Mark[] {
   const cls = { className: tagCategoryLabels ? CAT_LABEL_CLASS : undefined };
-  const textOf = (s: string): string => (mode === "wrap" ? wrapBandLabel(s) : s);
+  const textOf = (s: string): string => bandLabelLines(s, mode, slot).join("\n");
   const years = isYearAxis(categories);
   const thin = years ? { render: thinYearLabels(categories, scaleField) } : {};
   // Per-mode layout props. Rotated labels are CENTER-anchored and turned 45° (counter-clockwise,
@@ -527,7 +529,11 @@ export function tblBandXAxis(
       ? { rotate: -45, textAnchor: "middle" as const, dy: rotatedLabelDy(categories) }
       : mode === "wrap"
         ? { textAnchor: "middle" as const, lineAnchor: "top" as const, dy: 9 }
-        : { textAnchor: "middle" as const, dy: 12 };
+        : maxBandLabelLines(categories, mode, slot) > 1
+          ? // Broken by its author: hung from its first line, which stands where a one-line label does (Plot
+            // sets a bottom-anchored baseline on the anchor, a top-anchored one 0.71em below).
+            { textAnchor: "middle" as const, lineAnchor: "top" as const, dy: 12 - 0.71 * TBL.size.axis }
+          : { textAnchor: "middle" as const, dy: 12 };
 
   if (scaleField === "fx") {
     // GROUPED: each category is its own FACET frame. Facet the text mark on `fx` (one label
@@ -568,10 +574,33 @@ export function tblBandXAxis(
   ];
 }
 
+/** A line break its author wrote in a category, as Plot reads one. */
+const HARD_BREAK = /\r\n?|\n/;
+
+/** The lines a band label is drawn on. One with its author's own breaks keeps them, unless the axis wraps
+ *  and one of those lines is wider than `slot` (the px each category has): then it is split in two like any
+ *  other label. On a tilted axis it keeps them unless they would run into the next label, `slot` along: then it
+ *  is one line, each break a space. */
+export function bandLabelLines(label: string, mode: BandLabelMode, slot = Infinity): string[] {
+  const own = label.split(HARD_BREAK);
+  if (own.length > 1) {
+    // Turned 45°, neighbouring labels are slot / √2 apart.
+    if (mode === "rotate") return own.length * TBL.size.axis <= slot / Math.SQRT2 ? own : [own.join(" ")];
+    if (mode === "single" || Math.max(...own.map((l) => estimateLabelWidth(l))) <= slot) return own;
+  }
+  return mode === "wrap" ? wrapBandLabel(label).split("\n") : [label];
+}
+
+const maxBandLabelLines = (categories: string[], mode: BandLabelMode, slot?: number): number =>
+  Math.max(1, ...categories.map((c) => bandLabelLines(c, mode, slot).length));
+
 /** Longest estimated category-label width (axis font), used for the layout decision. */
 function maxBandLabelWidth(categories: string[]): number {
   return categories.reduce((w, c) => Math.max(w, estimateLabelWidth(c)), 0);
 }
+
+/** Width of a label as written: its widest line, where its author broke it. */
+const ownWidth = (label: string): number => Math.max(...label.split(HARD_BREAK).map((l) => estimateLabelWidth(l)));
 
 /** Width of a label after an optional two-line wrap: for a multi-WORD label, the narrower of the
  *  balanced two-line splits (max of the two line widths); single-word labels (no spaces — hyphens
@@ -579,7 +608,7 @@ function maxBandLabelWidth(categories: string[]): number {
 function wrappedLabelWidth(label: string): number {
   const words = label.split(/\s+/);
   if (words.length < 2) return estimateLabelWidth(label);
-  let best = Infinity;
+  let best = ownWidth(label);
   for (let i = 1; i < words.length; i++) {
     const a = estimateLabelWidth(words.slice(0, i).join(" "));
     const b = estimateLabelWidth(words.slice(i).join(" "));
@@ -614,7 +643,7 @@ export function wrapBandLabel(label: string): string {
 export function bandLabelMode(categories: string[], plotWidth: number): BandLabelMode {
   if (categories.length < 2 || !(plotWidth > 0) || isYearAxis(categories)) return "single";
   const step = plotWidth / categories.length;
-  if (maxBandLabelWidth(categories) <= step) return "single";
+  if (Math.max(...categories.map(ownWidth)) <= step) return "single";
   const wrappedMax = Math.max(...categories.map(wrappedLabelWidth));
   return wrappedMax <= step ? "wrap" : "rotate";
 }
@@ -626,13 +655,15 @@ function rotatedLabelDy(categories: string[]): number {
 
 /** Bottom margin to fit each band-label layout (vs the ~22px single-line default). A year axis in
  *  "rotate" mode draws flat (see tblBandXAxis), so it takes the single-line margin. */
-export function bandLabelMarginBottom(categories: string[], mode: BandLabelMode): number {
+export function bandLabelMarginBottom(categories: string[], mode: BandLabelMode, slot?: number): number {
   // A 45° label drops by ~sin(45)·width below the axis; reserve that (plus a little padding) so it
   // isn't clipped by the frame. Cap high enough for realistic long labels (~24 chars) — beyond that
   // the author should shorten the category or rely on pane titles rather than have a giant margin.
   if (mode === "rotate" && !isYearAxis(categories)) return Math.round(Math.min(120, 18 + maxBandLabelWidth(categories) * 0.71));
-  if (mode === "wrap") return 36; // room for a second line
-  return 22;
+  const lines = maxBandLabelLines(categories, mode, slot);
+  // Room for a second line, and for each more an author's own breaks make.
+  if (mode === "wrap") return 36 + Math.ceil(Math.max(0, lines - 2) * TBL.size.axis);
+  return 22 + Math.ceil((lines - 1) * TBL.size.axis);
 }
 
 // Approximate the rendered px width of a string at the axis font size. No canvas/DOM
