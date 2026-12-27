@@ -150,9 +150,11 @@ describe("state map callout offsets", () => {
         expect(plates[0]!.getAttribute("fill")).toBe("#FFFFFF");
         expect(plates[0]!.getAttribute("pointer-events")).toBe("none");
         const kids = [...svg.children];
-        const first = kids.findIndex((k) => k.classList.contains("statemap-callout"));
-        expect(kids.indexOf(plates[0]!)).toBe(first - 1);
-        expect(kids.slice(first).every((k) => k.classList.contains("statemap-callout"))).toBe(true);
+        // The plate, then both callouts' casings, then the callouts, and nothing after them.
+        const at = kids.indexOf(plates[0]!);
+        expect(kids.slice(at + 1).map((k) => k.getAttribute("class"))).toEqual([
+          "statemap-callout-casing", "statemap-callout-casing", "statemap-callout", "statemap-callout",
+        ]);
       }
       const b = of(live.layout, "IL").box;
       near(px(live.layout.offsets!.plates[0]!.box), [b.x0 - 3, b.y0 - 3, b.x1 + 3, b.y1 + 3]);

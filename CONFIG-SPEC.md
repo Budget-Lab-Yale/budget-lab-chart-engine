@@ -1681,7 +1681,8 @@ runs from the text to a dot on the state, no more than 45 degrees off level (for
 state) or off upright (for one above or below it). For DC on an outline it ends at the edge of DC's
 own circle, with no dot, and for Hawaii on an outline on the Big Island. A state labelled in the
 Atlantic can instead be reached through that label, from a text to the label's right: the leader ends
-just past the label, with no dot, and the label's own leader runs on to the state.
+just past the label, with no dot, and the label's own leader runs on to the state. A callout's leader
+and dot have white 1.5px wide along each side, as its text does, so that they show over a dark state.
 
 Of the places that fit, each callout takes the one whose leader crosses the fewest other states, and
 then the nearest: a short, straight leader and a text centred on it, that neither makes the chart
