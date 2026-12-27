@@ -35,6 +35,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   - `data.map is ignored when data.format is "csv"`;
   - a `url` spec with no current frozen copy.
 
+### Changed
+- **Validation words shared with the print port.** A missing data file is reported as
+  `cannot find the data file <path>`. A fault in a table's `print:` block is reported in the print
+  port's words and order. `freeze --check` refuses a `data.frozen.json` that repeats a key.
+
 ### Fixed
 Defects found by the LaTeX print port. All are on by default, and none of the fixes adds a spec key.
 
@@ -73,6 +78,23 @@ Point callouts:
   keeps its leader.
 - **The hover value pill gives way to a callout** on bars, stacks and histograms (live only): it
   moves just inside the bar's end, or along the value axis to a clear place.
+- **An engine-placed label moved off its point always has a leader** unless `connector` is
+  `false`; some crowded placements drew none.
+- **A crowd's order no longer depends on the order of the rows,** and category positions are
+  rounded as they are drawn, so a label's place matches its point to the pixel.
+- **Many callouts take bounded work.** Placement is unchanged below the limits `CONFIG-SPEC.md`
+  states (20 in a crowd, 100 in a pane).
+- **Text over a bar reaches 4.5:1 where any ink can.** A callout inside its bar, one held over its
+  bar for want of room, and one the author placed over a bar with no `color` of its own print in
+  white if white reaches 4.5:1 on every colour under the text, else in the heading colour, else in
+  black, with no halo. Where no ink reaches it the best is used, with a halo if it is dark, and
+  `tbl-chart validate` warns. A placed callout with its own `color` keeps it, and validate warns if
+  it falls short. Before, inside callouts took white or navy only, and a held callout kept its
+  series colour, which could match its bar.
+- **Callouts laid out against a bar keep clear of a callout the author placed** (`dx`, `dy` or
+  `position`) and, where that moves them 40 px or less, of its leader.
+- **A dumbbell's gap label is drawn only when both its dots are on the value axis.** With a pinned
+  `yAxisPolicy` bound cutting a row, the label was left alone at the plot's edge.
 
 Overlays:
 - **Overlay labels stay inside the plot and apart.** A label that would be cut at the frame, or that
@@ -121,6 +143,8 @@ Area charts:
   fade is drawn; an area's dots at an x where every row is projected are hollow.
 - **An overlay label inside the projected stretch is drawn over the fade** at full strength; the
   overlay's line stays under it.
+- **A band's white outline no longer runs across the stack** where a series changes side of zero
+  over a blank or a zero. No point moves.
 
 Timelines, markers and state maps:
 - **A timeline makes room for a label at its first or last event.** A label that would cross the
@@ -148,6 +172,8 @@ Timelines, markers and state maps:
   offshore label or leader; otherwise it runs to the state itself.
 - **Hawaii on the outline map:** its abbreviation moves up to 4 px to stay 1 px clear of every
   island on outlines under about 717 px wide, and a callout on Hawaii ends on the Big Island.
+- **A state map callout's leader has a white casing under it,** so it stays visible where it
+  crosses a dark state or an outline.
 
 ### Upgrading
 - **Callouts** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found by

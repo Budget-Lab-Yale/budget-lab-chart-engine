@@ -232,6 +232,9 @@ function fitRowsUnder(
   return Math.min(natural, Math.max(maxHeight, floorPx));
 }
 
+/** The on-screen height (px) of a single chart whose height does not follow its content. */
+export const FIXED_CHART_HEIGHT = 400;
+
 /** Whether a chart's height grows with its category rows: horizontal bar/stacked, and a horizontal
  *  dumbbell (orientation omitted included). The one predicate the live mount (computeChartHeight)
  *  and the PNG export (buildExportSvg) both ask, so the two cannot drift apart. With `columns.facet`
@@ -1250,7 +1253,7 @@ export function renderFigure(
     // most any one needs, so the rows line up, and rows fitted under `rowsMaxHeight` leave it free.
     let markerRoom: MarkerRoom | undefined;
     if (hp && mayStackMarkers(spec)) {
-      const rooms = paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), hooks: undefined }, `p${i}`).markerRoom ?? []);
+      const rooms = paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), hooks: undefined, ...(opts.measureOnly ? { measureOnly: () => {} } : {}) }, `p${i}`).markerRoom ?? []);
       if (rooms.length) {
         markerRoom = { top: Math.max(...rooms.map((r) => r.top)), gap: Math.max(...rooms.map((r) => r.gap)) };
         const gaps = hp.order.sectionOf ? new Set(hp.order.categories.map((c) => hp.order.sectionOf!.get(c))).size - 1 : 0;

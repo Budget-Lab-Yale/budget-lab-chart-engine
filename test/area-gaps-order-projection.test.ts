@@ -131,12 +131,13 @@ describe("an area chart with one x, projected", () => {
   });
 });
 
-/** A band's base and top in px at `x` px, off its drawn outline (out along the top, back along the base).
- *  `x` must not be one of the band's own vertices. */
+/** A band's base and top in px at `x` px, off its drawn outline (each piece out along the top, back along
+ *  the base). `x` must not be one of the band's own vertices. */
 const spanAt = (p: Element, x: number): [number, number] | undefined => {
-  const parts = pieces(p);
-  expect(parts).toHaveLength(1);
-  const v = parts[0]!;
+  const over = pieces(p).filter((v) => Math.min(...v.map((q) => q[0])) < x && x < Math.max(...v.map((q) => q[0])));
+  expect(over.length).toBeLessThan(2);
+  const v = over[0];
+  if (!v) return undefined;
   const n = v.length / 2;
   const at = (leg: Array<[number, number]>): number | undefined => {
     const i = leg.findIndex((q, k) => k > 0 && leg[k - 1]![0] < x && x < q[0]);
@@ -167,6 +168,22 @@ const expectSolid = (svg: Element, label: string): void => {
     }
   }
 };
+/** Every upright stretch of the bands' outlines (a line the stroke shows with no band beside it to edge),
+ *  other than the edges a band has at the two ends of the chart. */
+const strayLines = (svg: Element): string[] => {
+  const all = bands(svg);
+  const xs = all.flatMap((p) => pieces(p).flat().map((q) => q[0]));
+  const [lo, hi] = [Math.min(...xs), Math.max(...xs)];
+  return all.flatMap((p) =>
+    pieces(p).flatMap((v) =>
+      v.flatMap((a, i) => {
+        const b = v[(i + 1) % v.length]!;
+        const upright = Math.abs(a[0] - b[0]) < 0.01 && Math.abs(a[1] - b[1]) > 0.05;
+        return upright && a[0] > lo + 0.01 && a[0] < hi - 0.01 ? [`${p.getAttribute("data-series")} ${a} to ${b}`] : [];
+      }),
+    ),
+  );
+};
 const ORDERS = [["A", "B", "C"], ["A", "C", "B"], ["B", "A", "C"], ["B", "C", "A"], ["C", "A", "B"], ["C", "B", "A"]];
 /** One row per cell, x 1, 2, 3...; `undefined` leaves the row out. */
 const table = (t: Record<string, Array<number | null | undefined>>): TidyRow[] =>
@@ -184,6 +201,8 @@ describe("a blank value in an area", () => {
     "all negative, with zeros": table({ A: [-3, -4, -3, -5], B: [-2, 0, -2, 0], C: [-1, -2, 0, -1] }),
     "mixed signs": table({ A: [3, 4, 3, 5], B: [-2, -2, null, -3], C: [1, null, 2, 1] }),
     "a sign change across blanks": table({ A: [3, 4, 3, 5, 4], B: [2, null, null, -3, -2], C: [-1, -2, -2, -1, -2] }),
+    "a sign change across blanks, from negative": table({ A: [3, 4, 3, 5, 4], B: [-2, null, null, 3, 2], C: [-1, -2, -2, -1, -2] }),
+    "two sign changes": table({ A: [3, 4, 3, 5, 4], B: [2, null, -3, null, 2], C: [-1, -2, -2, -1, -2] }),
     "a sign change across a zero": table({ A: [3, 4, 3], B: [2, 0, -3], C: [1, 2, 2] }),
     "rows left out": table({ A: [3, 4, 1, 5, 4], B: [2, 2, undefined, 3, 2], C: [undefined, 2, 2, 1, undefined] }),
   };
@@ -193,11 +212,13 @@ describe("a blank value in an area", () => {
         for (const [where, svg] of both(withSpec({ series_order: order }), data)) {
           expect(bands(svg)).toHaveLength(3);
           expectSolid(svg, `${where} ${order}`);
+          expect(strayLines(svg), `${where} ${order}`).toEqual([]);
         }
         // The order a legend click restacks to.
         const live = renderChart(AREA, data, { ...OPTS, stackOrder: order }).svg as unknown as Element;
         expect(bands(live).map((p) => p.getAttribute("data-series"))).toEqual(order);
         expectSolid(live, `restacked ${order}`);
+        expect(strayLines(live), `restacked ${order}`).toEqual([]);
       }
     });
   }
@@ -206,7 +227,7 @@ describe("a blank value in an area", () => {
     for (const data of Object.values(SOLID)) {
       const counts = ORDERS.map((stackOrder) => {
         const svg = renderChart(AREA, data, { ...OPTS, stackOrder }).svg as unknown as Element;
-        return ["A", "B", "C"].map((s) => pieces(band(svg, s))[0]!.length);
+        return ["A", "B", "C"].map((s) => pieces(band(svg, s)).map((v) => v.length));
       });
       for (const c of counts) expect(c).toEqual(counts[0]);
     }
@@ -223,6 +244,25 @@ describe("a blank value in an area", () => {
       }
       expect(c![7]![1] - c![2]![1]).toBeGreaterThan(5);
       expect(dots(svg)).toHaveLength(0);
+    }
+  });
+
+  it("where the side of zero changes, the outline closes on one side and starts again on the other", () => {
+    const data = table({ A: [3, 4, 3, 5, 4], B: [2, null, null, -3, -2], C: [-1, -2, -2, -1, -2] });
+    for (const [where, svg] of both(withSpec({ series_order: ["A", "C", "B"] }), data)) {
+      const [a, b, c] = ["A", "B", "C"].map((s) => pieces(band(svg, s)));
+      expect([a!.length, b!.length, c!.length], where).toEqual([1, 2, 1]);
+      const [above, below] = b!;
+      // x 1 to 3 on A's top, then x 3 to 5 under C; at x 3 each piece is a point.
+      expect([above!.length, below!.length]).toEqual([6, 6]);
+      for (const v of [above![2]!, above![3]!]) {
+        near(v[0], a![0]![2]![0]);
+        near(v[1], a![0]![2]![1]);
+      }
+      for (const v of [below![0]!, below![5]!]) {
+        near(v[0], c![0]![2]![0]);
+        near(v[1], c![0]![2]![1]);
+      }
     }
   });
 

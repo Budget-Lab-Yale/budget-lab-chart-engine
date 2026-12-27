@@ -366,8 +366,8 @@ export interface PointCallout {
   /** The side of its point the label sits on, at the marker clearance; pinned, like `dx`/`dy`, and
    *  exclusive of them (validated). */
   position?: "above" | "below" | "left" | "right";
-  /** Whether a leader line joins the label to its point. Omitted: when the point is on a mark and
-   *  placement moved the label away from it. `false` never draws one; `true` also draws one for a
+  /** Whether a leader line joins the label to its point. Omitted: when placement moved the
+   *  label away from it (a `position` callout: only where the point is on a mark). `false` never draws one; `true` also draws one for a
    *  callout with its own `dx`, `dy` or `position`. */
   connector?: boolean;
   /** Wrap the label to at most this width (px), breaking on spaces into multiple lines. Omit ⇒

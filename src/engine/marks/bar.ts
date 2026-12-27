@@ -186,6 +186,7 @@ export function buildBarMarks(
     // the header categories (phantom facets), which starves every real bar's height and prints raw
     // domain values as Plot's default fy-axis text (the fig09/fig10 defect, D1). Keeping every sectioned horizontal chart on fy, regardless of
     // series count, means the header marks are always correct for the topology Plot actually uses.
+    const rectFill = { of: (d: PreparedRow): string => (typeof fill === "function" ? fill(d) : fill) };
     overlay.push(
       horizontal && sectioned
         ? Plot.barX(data, { fy: xField, y: "series", x: "_y", fill, ...clipOpt })
@@ -224,6 +225,7 @@ export function buildBarMarks(
         return {
           underlay: [],
           overlay,
+          rectFill,
           tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags }, ...catLabelTagging],
           dashedNames: new Set<string>(),
           yScaleOpts: { type: "band", domain: [onlySeries], padding: 0, axis: null },
@@ -234,6 +236,7 @@ export function buildBarMarks(
       return {
         underlay: [],
         overlay,
+        rectFill,
         tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags }, ...catLabelTagging],
         dashedNames: new Set<string>(),
         yScaleOpts: { type: "band", domain: bandDomain, paddingInner: HBAND_PADDING_INNER, paddingOuter: HBAND_PADDING_OUTER, align: 0, axis: null },
@@ -249,6 +252,7 @@ export function buildBarMarks(
     return {
       underlay: [],
       overlay,
+      rectFill,
       tagging: [
         { selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags },
         // Vertical single-series: the adapter (x-adapter.ts) supplies the category label marks

@@ -19,7 +19,8 @@ vi.mock("../src/embed/export-png", async (importOriginal) => {
 
 import { validateSpec, validateChart } from "../src/spec/validate";
 import { validateTableSpec } from "../src/spec/table-validate";
-import { renderChart } from "../src/engine/index";
+import { renderChart, renderFigure } from "../src/engine/index";
+import { boxesMeet, chartOf, labelBox } from "./helpers/callout-geometry";
 import { mountChart } from "../src/engine/render-live";
 import { mountTable } from "../src/table/mount";
 import { buildExportSvg, exportChartPng } from "../src/embed/export-png";
@@ -1247,5 +1248,77 @@ describe("CONFIG-SPEC table collapsible.control", () => {
     const btn = control(host);
     expect(btn.closest("th")).toBeNull();
     expect(btn.parentElement!.querySelector('button[aria-label="Download image (PNG)"]')).not.toBeNull();
+  });
+});
+
+describe("CONFIG-SPEC annotations.points: many callouts", () => {
+  type P = Record<string, unknown>;
+  const DOTS: TidyRow[] = [["0", "0"], ["100", "100"]].flatMap(([x, v]) => ["P", "Q"].map((pane) => ({ x, v, pane }))) as unknown as TidyRow[];
+  const scatter = (points: P[], extra: P = {}): ChartSpec =>
+    ({ chartType: "scatter", title: "t", xAxisType: "numeric", columns: { x: "x", value: "v" }, annotations: { points }, ...extra }) as unknown as ChartSpec;
+  const both = (spec: ChartSpec, rows: TidyRow[]): Array<[string, Element]> => [
+    ["live", chartOf(renderChart(spec, rows, { document, width: 728, height: 400 }).svg)],
+    ["export", chartOf(buildExportSvg(spec, rows))],
+  ];
+  // Two labels on one point. Settled together, the first goes below it and the second above; in one
+  // pass the first takes the place above and the second goes below.
+  const PAIR: P[] = ["First of the pair", "Second of the pair"].map((label) => ({ x: 50, y: 76, label }));
+  const firstIsBelow = (el: Element): boolean => labelBox(el, "First of the pair").y0 > labelBox(el, "Second of the pair").y0;
+  const others = (n: number, extra: P = {}): P[] => Array.from({ length: n }, (_, i) => ({ x: 5 + (i % 8) * 12, y: 5 + Math.floor(i / 8) * 9, label: `f${i}`, ...extra }));
+
+  it("over 20 counts only callouts with a choice: 30 with `dx`/`dy`, or a `position` that need not move, leave the full search", () => {
+    for (const [where, el] of both(scatter(PAIR), DOTS)) expect(firstIsBelow(el), where).toBe(true);
+    for (const fixed of [{ dx: 0, dy: 6 }, { position: "above" }]) {
+      for (const [where, el] of both(scatter([...PAIR, ...others(30, fixed)]), DOTS)) expect(firstIsBelow(el), `${where} ${JSON.stringify(fixed)}`).toBe(true);
+    }
+    // 18 more with a choice make 20; 19 make 21, and the pass.
+    for (const [where, el] of both(scatter([...PAIR, ...others(18)]), DOTS)) expect(firstIsBelow(el), where).toBe(true);
+    for (const [where, el] of both(scatter([...PAIR, ...others(19)]), DOTS)) expect(firstIsBelow(el), where).toBe(false);
+  });
+
+  it("over 20 leaves out callouts set in columns", () => {
+    const crowd = Array.from({ length: 21 }, (_, i) => ({ x: 50, y: 30, label: `c${i}` }));
+    for (const [where, el] of both(scatter([...PAIR, ...crowd]), DOTS)) {
+      expect(new Set(crowd.map((c) => labelBox(el, c.label).anchor)), where).toEqual(new Set(["start", "end"]));
+      expect(firstIsBelow(el), where).toBe(true);
+    }
+  });
+
+  it("each pane counts its own", () => {
+    // Whether the pair in pane P is left piled up, live and export, with 99 more callouts in `pane`.
+    const piled = (pane: string): boolean[] => {
+      const more = others(99, { x: 20, y: 10, dx: 0, dy: 6, facet: pane });
+      const spec = scatter([...PAIR.map((p) => ({ ...p, facet: "P" })), ...more], { columns: { x: "x", value: "v", facet: "pane" }, small_multiples: { columns: 1 } });
+      return [renderFigure(spec, DOTS, { document, width: 728, height: 400 }).panes[0]!.svg!, buildExportSvg(spec, DOTS)].map(
+        (el) => boxesMeet(labelBox(el, "First of the pair"), labelBox(el, "Second of the pair")),
+      );
+    };
+    expect(piled("Q")).toEqual([false, false]);
+    expect(piled("P")).toEqual([true, true]);
+  });
+
+  it("over 100 counts pinned callouts too: the pair stays at its first place, one label on the other", () => {
+    for (const [n, piled] of [[98, false], [99, true]] as const) {
+      for (const [where, el] of both(scatter([...PAIR, ...others(n, { x: 20, y: 10, dx: 0, dy: 6 })]), DOTS)) {
+        expect(boxesMeet(labelBox(el, "First of the pair"), labelBox(el, "Second of the pair")), `${where} ${n + 2}`).toBe(piled);
+      }
+    }
+  });
+
+  it("101 on one vertical bar still stack, and so do 101 on one bin", () => {
+    const labels = Array.from({ length: 101 }, (_, i) => `n${i}`);
+    const bar = { chartType: "bar", title: "t", xAxisType: "categorical", columns: { x: "c", value: "v" }, annotations: { points: labels.map((label) => ({ x: "A", y: 10, label })) } } as unknown as ChartSpec;
+    const bins = { chartType: "histogram", title: "t", xAxisType: "numeric", columns: { value: "v" }, annotations: { points: labels.map((label) => ({ x: 5, y: 1, label })) } } as unknown as ChartSpec;
+    const cases: Array<[ChartSpec, TidyRow[]]> = [
+      [bar, [{ c: "A", v: "10" }, { c: "B", v: "6" }] as unknown as TidyRow[]],
+      [bins, Array.from({ length: 40 }, (_, i) => ({ v: String(i % 10) })) as unknown as TidyRow[]],
+    ];
+    for (const [spec, rows] of cases) {
+      const el = chartOf(renderChart(spec, rows, { document, width: 728, height: 2400 }).svg);
+      const ys = labels.map((l) => labelBox(el, l).y0).sort((a, b) => a - b);
+      for (let i = 1; i < ys.length; i++) expect(ys[i]! - ys[i - 1]!, spec.chartType).toBeGreaterThan(10);
+      const out = chartOf(buildExportSvg(spec, rows));
+      expect(labelBox(out, "n0").y0, spec.chartType).not.toBe(labelBox(out, "n1").y0);
+    }
   });
 });
