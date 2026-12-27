@@ -6,8 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 
 ## [Unreleased]
 
+### Added
+- **`dx` and `dy` on a state map callout** (`map.labels[]`, both forms): px, `dx` positive right and
+  `dy` positive up, as on `annotations.points`, from -2000 to 2000. The callout is placed as if it
+  had no offset and then moved; its leader follows, other callouts move only if they are in the
+  way, and the map narrows only if the text would leave the chart. A text moved onto the map gets a
+  white plate under it, on screen and in the PNG. `tbl-chart validate` warns, at the PNG's width,
+  for a text held at the chart's edge, a plate over a state's abbreviation, and two texts that
+  overlap. A map with no `dx` or `dy` is unchanged.
+- **`xAxisPolicy.min` and `xAxisPolicy.max` on a timeline:** each a year or a `YYYY-MM-DD` date, to
+  pin the axis wider or narrower than the events. An event wholly past a bound is not drawn and a
+  span is cut at it; `tbl-chart validate` warns for each event left out. `tickCount`,
+  `anchorAtZero`, `markers`, `bands`, and either bound with `spacing: even`, stay refused on a
+  timeline. Other chart types still take numbers only.
+
 ### Fixed
-Defects found by the LaTeX print port. All are on by default; none adds a spec key.
+Defects found by the LaTeX print port. All are on by default, and none of the fixes adds a spec key.
 
 Point callouts:
 - **A callout keeps clear of the mark it points at.** Its own marker, a dumbbell's dots, stems and
@@ -84,6 +98,12 @@ Area charts:
   overlay's line stays under it.
 
 Timelines, markers and state maps:
+- **A timeline makes room for a label at its first or last event.** A label that would cross the
+  frame is laid out at its real width and the track's end moves in, so it prints whole with nothing
+  set; the track never shrinks under a third of the room, and below that the label slides inward.
+  A vertical timeline wraps the label in its column, and its PNG widens up to 640 px first. A
+  timeline drawn before its web font loads is checked once more when it has. A timeline with no
+  cut label is unchanged.
 - **A horizontal timeline breaks a title or description word wider than `timeline.label_width`:**
   after a hyphen or slash the word already has where one fits, else with an added hyphen between
   letters. Dates never break. Fewer rows are needed, so a timeline that switched to vertical for
