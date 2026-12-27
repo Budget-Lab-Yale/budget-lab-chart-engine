@@ -543,6 +543,9 @@ export function assemblePlot({
   // chrome flips — vertical gridlines + x value-tick labels + a vertical zero baseline,
   // and the layer supplies its own category labels on the y band via xAxisMarks.
   const horizontal = layers.yScaleOpts != null;
+  // The plot frame's left edge as drawn (`plotOpts` marginLeft): a horizontal chart's is its category
+  // gutter, which effMarginLeft does not know.
+  const frameLeft = horizontal ? (marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT) : effMarginLeft;
   // Faceted (vertical grouped bars): categories live on the `fx` group scale, so Plot
   // repeats the chrome per facet. We tag the chrome marks with findable classNames ONLY in
   // this case so the post-render collapse pass can find them; non-faceted output stays
@@ -1185,7 +1188,7 @@ export function assemblePlot({
     // render, as a vertical chart's marker labels are (fitMarkerLabel). Null without a width.
     const valueScale = width == null || xAxisAnn.length === 0
       ? null
-      : (Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [effMarginLeft, width - effMarginRight] } }) as { apply: (v: number) => number });
+      : (Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - effMarginRight] } }) as { apply: (v: number) => number });
     xAxisAnn.forEach((m, i) => {
       const vx = Number(m.x);
       if (!Number.isFinite(vx)) return;
@@ -1319,7 +1322,6 @@ export function assemblePlot({
   //     shifts it inside by the least distance instead. On the left it is the inner FRAME edge,
   //     because the left margin is the y-tick-label gutter.
   const rows = horizontal && height != null ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom) : null;
-  const frameLeft = horizontal ? (marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT) : effMarginLeft;
   const innerWForPx = width != null ? width - frameLeft - effMarginRight : null;
   const innerHForPx = height == null ? null : horizontal ? (rows ? rows.bottom - rows.top : null) : height - vMarginTop - xOpts.marginBottom;
   const frame =

@@ -2,7 +2,8 @@
 // A horizontal chart's value-axis marker label (annotations.xAxis) is fitted to the svg as a
 // vertical chart's is (annotation-paint.ts fitMarkerLabel), live and in the PNG export.
 import { describe, it, expect } from "vitest";
-import { renderChart } from "../src/engine/index";
+import { renderChart, renderFigure } from "../src/engine/index";
+import { fallbackSpec } from "../src/engine/horizontal-panes";
 import { buildExportSvg } from "../src/embed/export-png";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../src/engine/annotation-paint";
 import type { ChartSpec } from "../src/spec/types";
@@ -69,5 +70,73 @@ describe("a value-axis marker label on a horizontal chart stays inside the svg",
     const s = spec("dumbbell", [{ x: "25", label: "Target" }, { x: "50", label: "Edge" }], { yAxisPolicy: { min: 0, max: 50 } });
     expect(label(live(s), "Target").anchor).toBe("start");
     expect(label(live(s), "Edge").anchor).toBe("end");
+  });
+});
+
+// Print's fixture (latex-templates tests/fixtures/charts/bar-horizontal-marker-gutter): the value axis
+// starts at the category gutter, 240px here, so that is where a label's line has to be measured from.
+describe("beside a wide category gutter the label is fitted where its line is drawn", () => {
+  const WIDE = "Households with a net worth of one billion dollars or more";
+  const PINNED = "Oneverylongwordtoowideforeithersideofitslinesoitispinnedinsidethesvgsrightedge".repeat(2);
+  // Each value's label crosses the right edge as drawn: 90 on the 728px chart, 92 on the 920px export.
+  const near = (x = 90) => ({ x, label: "Near the edge" });
+  const rows = (o: Record<string, string>[] = [{}]): TidyRow[] => o.flatMap((extra) =>
+    [[WIDE, "20"], ["Middle", "60"], ["Lower", "35"]].map(([group, v]) => ({ group, v, ...extra }))) as unknown as TidyRow[];
+  const wide = (markers: unknown[], extra: Record<string, unknown> = {}): ChartSpec =>
+    spec("bar", markers, { columns: { x: "group", value: "v" }, yAxisPolicy: { min: 0, max: 100 }, ...extra });
+  const both = (s: ChartSpec, r: TidyRow[]): Array<[string, SVGSVGElement]> => [
+    ["live", renderChart(s, r, { width: 728, height: 300, document }).svg as SVGSVGElement],
+    ["export", [...buildExportSvg(s, r).querySelectorAll("svg")].find((x) => (x as SVGSVGElement).dataset.marginLeft) as SVGSVGElement],
+  ];
+  /** Inside the svg, and 4px to the left of the line at `x` on the axis as drawn. */
+  const expectFlipped = (svg: SVGSVGElement, x: number): void => {
+    const l = label(svg, "Near");
+    const W = Number(svg.getAttribute("width")), ml = Number(svg.dataset.marginLeft), mr = Number(svg.dataset.marginRight);
+    expect(ml).toBeGreaterThan(100);
+    expect(l.anchor).toBe("end");
+    expect(Math.abs(l.x - (ml + (x / 100) * (W - ml - mr) - 4))).toBeLessThan(1);
+    expect(span(l)[1]).toBeLessThanOrEqual(W - FRAME_LABEL_EDGE_PAD);
+  };
+
+  const TWO = [{ s: "A" }, { s: "B" }];
+  const shapes: Array<[string, Record<string, unknown>, TidyRow[]]> = [
+    ["plain", {}, rows()],
+    ["grouped", { columns: { x: "group", value: "v", series: "s" } }, rows(TWO)],
+    ["sectioned", { columns: { x: "group", value: "v", section: "s" } }, rows(TWO)],
+    ["stacked", { chartType: "stacked", columns: { x: "group", value: "v", series: "s" } }, rows([{ s: "A" }])],
+    ["dumbbell", { chartType: "dumbbell", columns: { x: "group", value: "v", series: "s" } }, rows(TWO)],
+  ];
+  for (const [name, extra, r] of shapes) {
+    it(`${name}: live`, () => expectFlipped(both(wide([near()], extra), r)[0]![1], 90));
+    it(`${name}: in the export`, () => expectFlipped(both(wide([near(92)], extra), r)[1]![1], 92));
+  }
+
+  it("a label too wide for either side is pinned inside the right edge", () => {
+    for (const [, svg] of both(wide([{ x: 50, label: PINNED, labelPosition: "bottom" }]), rows())) {
+      expect(Math.abs(span(label(svg, "Onevery"))[1] - (Number(svg.getAttribute("width")) - FRAME_LABEL_EDGE_PAD))).toBeLessThan(1);
+    }
+  });
+
+  it("a label on the left of a line near the gutter fits, so it keeps the side its author gave", () => {
+    for (const [, svg] of both(wide([{ x: 0, label: "Zero reference", labelSide: "left" }]), rows())) {
+      expect(label(svg, "Zero").anchor).toBe("end");
+    }
+  });
+
+  it("horizontal panes: each pane by its own edges, live and in the export", () => {
+    const s = wide([near(85)], { columns: { x: "group", value: "v", facet: "s" }, small_multiples: {} });
+    const fig = renderFigure(s, rows(TWO), { width: 1100, document } as never) as { panes: Array<{ svg: SVGSVGElement }> };
+    const cells = [...buildExportSvg(s, rows(TWO)).querySelectorAll("svg")].filter((c) => (c as SVGSVGElement).dataset.marginLeft) as SVGSVGElement[];
+    for (const svgs of [fig.panes.map((p) => p.svg), cells]) {
+      expect(svgs).toHaveLength(2);
+      expectFlipped(svgs[0]!, 85); // the pane with the gutter
+      expect(span(label(svgs[1]!, "Near"))[1]).toBeLessThanOrEqual(Number(svgs[1]!.getAttribute("width")) - FRAME_LABEL_EDGE_PAD);
+    }
+  });
+
+  it("horizontal panes folded into one chart, with a line of one pane only", () => {
+    const s = wide([{ ...near(), facet: "B" }], { columns: { x: "group", value: "v", facet: "s" }, small_multiples: {} });
+    const fb = fallbackSpec(s, rows(TWO), "blocks");
+    expectFlipped(renderChart(fb.spec, fb.rows, { width: 728, height: 400, document }).svg as SVGSVGElement, 90);
   });
 });
