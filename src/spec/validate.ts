@@ -9,6 +9,7 @@
 //                     xAxisType; `value` and CI columns are numeric or empty.
 // Layers 2-3 need the data, so they live in validateChartData(spec, rows). Each failure is a
 // pointed, fix-oriented message (matching the tracker's build-failure style).
+import { chartCellErrors, chartTextErrors } from "./control-chars";
 import type { ErrorObject } from "ajv";
 // Precompiled from schema.ts by scripts/gen-validators.mjs. Runtime `ajv.compile` would generate
 // code with `new Function`, which the CSP of published pages forbids, and this module ships in the
@@ -1416,6 +1417,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(categoryLegendSpecError),
   // The print port's rules on its own block come after every rule of the engine's.
   printBlockErrors,
+  chartTextErrors,
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>
@@ -1649,6 +1651,11 @@ function validateTreemapKeys(spec: ChartSpec, rows: TidyRow[]): ValidationResult
 /** Layers 2-3: cross-reference + CSV-format checks over the chart's data rows. Assumes the
  * spec already passed structural validation. */
 export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationResult {
+  const errors = [...chartDataErrors(spec, rows).errors, ...chartCellErrors(spec, rows)];
+  return { valid: errors.length === 0, errors };
+}
+
+function chartDataErrors(spec: ChartSpec, rows: TidyRow[]): ValidationResult {
   const errors: string[] = [];
   if (!rows.length) {
     return { valid: false, errors: ["data has no rows"] };

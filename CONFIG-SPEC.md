@@ -3163,6 +3163,22 @@ with `columns.section`; `x_order`, `category_order` and `category_colors` on a c
 and `x_labels` on a dumbbell, a standalone categorical line, area or dot plot, or a chart whose
 callout label uses `{x}`.
 
+### Control characters
+
+Text a chart or table prints may not hold a control character: U+0000 to U+0008, U+000B, U+000C,
+U+000E to U+001F, or U+007F. Tab, line feed and carriage return are accepted. Validation names the
+field or the data row and the character. It reads:
+
+- **In the spec:** every title, label, note, prefix, suffix and other text field that is printed, whether
+  or not this chart draws it. Column names, `tags` and the `print` block are not checked.
+- **In a chart's data:** cells printed as text, such as series, categories, panes, sections, a timeline's
+  labels and descriptions, and hover text. A cell that `series_labels`, `section_labels`, `shape_labels`
+  or `pane_titles` renames is not printed, so it may hold one; a category renamed by `x_labels` still
+  prints on its axis. So may a row that `series_order`, `section_order`, `shape_order` or `pane_order`
+  leaves out, or that no title selector or menu option can show.
+- **In a table's data:** row, group, column and pane labels that no label map renames, text cells,
+  footnote markers and hover text.
+
 ### Dates
 
 One grammar applies wherever a date is read: a data x cell, a timeline `end` cell, and every x

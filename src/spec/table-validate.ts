@@ -6,6 +6,7 @@ import type { TidyRow } from "../data/index.js";
 import { validateRichText } from "../table/richtext.js";
 import { validateCellStyles } from "../table/cell-styles.js";
 import { printColumnErrors, tableSchemaMessages } from "./print-block.js";
+import { tableCellErrors, tableTextErrors } from "./control-chars.js";
 import { buildTableModel } from "../table/model.js";
 
 const labelOf = (e: string | { label: string }) => (typeof e === "string" ? e : e.label);
@@ -149,7 +150,7 @@ export function validateTableSpec(spec: unknown) {
     return { valid: false, errors: [...replaced.values(), ...others] };
   }
   // Inline-math markup check on the supported linear subset (rejects \frac, \sqrt, etc.).
-  const errors: string[] = [...treeSpecErrors(spec as TableSpec)];
+  const errors: string[] = [...treeSpecErrors(spec as TableSpec), ...tableTextErrors(spec as TableSpec)];
   for (const { where, value } of richStrings(spec as TableSpec)) {
     const bad = validateRichText(value);
     if (bad.length) errors.push(richError(where, bad));
@@ -191,6 +192,7 @@ export function validateTableData(spec: TableSpec, rows: TidyRow[]) {
   if (spec.print?.column_widths) {
     errors.push(...printColumnErrors(spec, buildTableModel(spec, rows).leaves.map((l) => l.lastValue)));
   }
+  errors.push(...tableCellErrors(spec, rows));
   // Inline-math check on the CSV-derived text that becomes labels and text cells (row/group
   // labels come from the stub columns, column banners from the header columns). Deduped by value.
   const textRoles = [...stubCols, ...spec.header, spec.value];
