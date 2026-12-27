@@ -245,6 +245,7 @@ function buildMultiPaneExportSvg(
     const lines = footnoteListLines(list, {
       maxWidth: width - MARGIN * 2,
       measure: (s) => richWidth(s, FN_FONT, FOOTNOTE_LIST_WEIGHT, measureText),
+      space: measureText(" ", FN_FONT, FOOTNOTE_LIST_WEIGHT),
       markerWidth: (m) => measureText(m, FOOTNOTE_MARKER_SIZE, FOOTNOTE_LIST_WEIGHT),
     });
     const g = document.createElementNS(SVG_NS, "g");

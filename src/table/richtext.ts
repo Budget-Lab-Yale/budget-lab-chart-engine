@@ -417,16 +417,69 @@ function skipScripts(s: string, i: number): number {
   return i;
 }
 
-/** Total advance width of a rich string at `fontPx`/`weight`, via the caller's text measurer.
- *  For a string with no math this is exactly `measure(s, fontPx, weight)`. */
+/** What shares a string's line with it: text drawn right before it (`lead`: a footnote's marker) or
+ *  right after it (`trail`: a cell's or heading's marker). A space on that side is drawn; one at the
+ *  line's own end is not. */
+export interface LineNeighbours { lead?: boolean; trail?: boolean }
+
+/** White space HTML and SVG text both collapse: space, tab, line feed, carriage return. A no-break or
+ *  other Unicode space is drawn as written. */
+const COLLAPSIBLE = /[ \t\n\r]+/g;
+
+/** One line of plain text as the browser draws it: each run of white space as one space, and none at
+ *  the line's ends. Everything that measures or draws table text uses this or `drawnRuns`: canvas
+ *  measureText counts every space, and SVG text keeps a space before a line break, where HTML drops it. */
+export function collapseSpace(s: string, beside: LineNeighbours = {}): string {
+  let t = s.replace(COLLAPSIBLE, " ");
+  if (!beside.lead) t = t.replace(/^ /, "");
+  if (!beside.trail) t = t.replace(/ $/, "");
+  return t;
+}
+
+/** A rich string's runs as the browser draws them: white space collapsed as `collapseSpace` does, over
+ *  each whole line, so a run that starts with a space after one that ends with a space loses it. */
+function drawnRuns(s: string, beside: LineNeighbours = {}): RichRun[] {
+  const out: RichRun[] = [];
+  let afterSpace = !beside.lead; // at a line's start, or after a space: another space draws nothing
+  const endLine = (): void => {
+    const last = out[out.length - 1];
+    if (last == null || last.kind === "break" || last.kind === "subsup" || !last.text.endsWith(" ")) return;
+    out.pop();
+    if (last.text !== " ") out.push({ ...last, text: last.text.slice(0, -1) });
+  };
+  for (const run of parseRich(s)) {
+    if (run.kind === "break") {
+      endLine();
+      out.push(run);
+      afterSpace = true;
+    } else if (run.kind === "subsup") {
+      out.push({ ...run, sub: collapseSpace(run.sub), sup: collapseSpace(run.sup) });
+      afterSpace = false;
+    } else if (run.text === "") {
+      out.push(run);
+    } else {
+      const text = collapseSpace(run.text, { lead: !afterSpace, trail: true });
+      if (text === "") continue;
+      out.push({ ...run, text });
+      afterSpace = text.endsWith(" ");
+    }
+  }
+  if (!beside.trail) endLine();
+  return out;
+}
+
+/** Width of a rich string as drawn at `fontPx`/`weight`, via the caller's text measurer. For a string
+ *  with no math, break or collapsible white space this is exactly `measure(s, fontPx, weight)`.
+ *  `followed`: a marker comes right after it on its last line, so a space at its end is drawn. */
 export function richWidth(
   s: string,
   fontPx: number,
   weight: number,
   measure: (s: string, fontPx: number, weight: number) => number,
+  followed = false,
 ): number {
-  if (!hasMath(s) && !hasBreak(s)) return measure(s, fontPx, weight);
-  const runs = parseRich(s);
+  if (!hasMath(s) && !hasBreak(s)) return measure(collapseSpace(s, { trail: followed }), fontPx, weight);
+  const runs = drawnRuns(s, { trail: followed });
   const sf = fontPx * SCRIPT_SCALE;
   // A broken string is as wide as its WIDEST line, not the sum: track the current line's width and
   // keep the running max across breaks.
@@ -509,13 +562,15 @@ export interface RichSvgOpts {
   fill: string;
   cls?: string;
   measure: (s: string, fontPx: number, weight: number) => number;
+  /** What is drawn on the same line before the first line or after the last. */
+  beside?: LineNeighbours;
 }
 
 /** Build a single <text> element for a rich string, with <tspan>s for scripts and stacked
  *  sub+super clusters. Horizontal alignment is done by measuring the total width and placing the
  *  (start-anchored) text manually, so stacked clusters with back-shifted tspans still align. */
 export function renderRichSvgText(doc: Document, s: string, opts: RichSvgOpts): SVGElement {
-  const runs = parseRich(s);
+  const runs = drawnRuns(s, opts.beside);
   const sf = opts.fontSize * SCRIPT_SCALE;
   const m = opts.measure;
 

@@ -11,7 +11,7 @@ import { isBoldStyle } from "./model";
 import type { TableSpec, ColumnAlign, KeyEntry } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
-import { richWidth, hasBreak, hasMath, splitBreaks, splitRichWords, splitRichAtoms } from "./richtext";
+import { richWidth, collapseSpace, hasBreak, hasMath, splitBreaks, splitRichWords, splitRichAtoms } from "./richtext";
 import { KEY_GAP, keyColumnWidth, keyListHeight } from "./notes-key";
 
 export interface LayoutOptions {
@@ -167,16 +167,29 @@ export const BODY_MARKER_SIZE = 13 * 0.7;
 /** Stands for a marker glued to the end of a label while it is wrapped (a private-use character). */
 const MARK = "\uE000";
 
+/** Width of text as drawn (`richWidth` at one size and weight). `followed`: a marker comes right after
+ *  it, so a space at its end counts. */
+type LineMeasure = (s: string, followed?: boolean) => number;
+
 /** `measure`, counting a trailing MARK as `markW` px. */
-function gluedMeasure(measure: (s: string) => number, markW: number): (s: string) => number {
-  return (s) => (s.endsWith(MARK) ? measure(s.slice(0, -1)) + markW : measure(s));
+function gluedMeasure(measure: LineMeasure, markW: number): LineMeasure {
+  return (s) => (s.endsWith(MARK) ? measure(s.slice(0, -1), true) + markW : measure(s));
+}
+
+/** A line of text as it is drawn (`collapseSpace`). A line with math is kept as written: its white space
+ *  collapses when its runs are measured and drawn. `followed`: a marker comes right after it. */
+const drawnLine = (s: string, followed = false): string => (hasMath(s) ? s : collapseSpace(s, { trail: followed }));
+
+/** A string's lines when only its hard breaks split it. `followed`: a marker comes after the last. */
+function brokenLines(s: string, followed: boolean): string[] {
+  return splitBreaks(s).map((seg, i, segs) => drawnLine(seg, followed && i === segs.length - 1));
 }
 
 /** A label's width with a `markW` px marker after its last line (each `\\` segment measured alone). */
-function markedWidth(label: string, markW: number, measure: (s: string) => number): number {
-  if (!hasBreak(label)) return measure(label) + markW;
+function markedWidth(label: string, markW: number, measure: LineMeasure): number {
+  if (!hasBreak(label)) return measure(label, true) + markW;
   const segs = splitBreaks(label);
-  return Math.max(...segs.map((seg, i) => measure(seg) + (i === segs.length - 1 ? markW : 0)));
+  return Math.max(...segs.map((seg, i) => (i === segs.length - 1 ? measure(seg, true) + markW : measure(seg))));
 }
 
 /** A label with a `markW` px footnote marker after it, wrapped to `maxWidth` as the browser wraps
@@ -185,7 +198,7 @@ function markedWidth(label: string, markW: number, measure: (s: string) => numbe
  *  marker room after it, so the marker always shows. The lines do not include the marker. Used by
  *  the layout (PNG) and the live table's header fit (mount.ts), so both break a label alike. */
 export function wrapWithMarker(
-  label: string, markW: number, maxWidth: number, maxLines: number, measure: (s: string) => number,
+  label: string, markW: number, maxWidth: number, maxLines: number, measure: LineMeasure,
 ): string[] {
   const all = wrapToLines(label + MARK, maxWidth, UNLIMITED_LINES, gluedMeasure(measure, markW))
     .map((ln) => (ln.endsWith(MARK) ? ln.slice(0, -1) : ln));
@@ -199,7 +212,7 @@ export function wrapWithMarker(
  *  wider than that breaks by characters, as the live corner's `overflow-wrap: anywhere` does. */
 function wrapCorner(
   label: string, stubWidth: number, marker: string | undefined,
-  measureText: LayoutOptions["measureText"], measure: (s: string) => number,
+  measureText: LayoutOptions["measureText"], measure: LineMeasure,
 ): string[] | undefined {
   if (!label) return undefined;
   const markW = marker ? measureText(marker, HEADER_MARKER_SIZE, headerWeight) : 0;
@@ -270,15 +283,16 @@ export interface FootnoteLine { marker?: string; text: string }
 
 /** The footnote list as drawn, one entry per line. A `\\` in a footnote starts a new line, and with
  *  `wrap` a line also soft-wraps to `wrap.maxWidth` (`wrap.measure` measures at the list's size).
- *  The first line's room is less the marker as drawn (`wrap.markerWidth`) and the space after it. */
+ *  The first line's room is less the marker as drawn (`wrap.markerWidth`) and the space after it
+ *  (`wrap.space`, its width, which `wrap.measure` gives as 0: a line of only a space draws nothing). */
 export function footnoteListLines(
   footnotes: Array<{ marker: string; text: string }>,
-  wrap?: { maxWidth: number; measure: (s: string) => number; markerWidth: (marker: string) => number },
+  wrap?: { maxWidth: number; measure: (s: string) => number; space: number; markerWidth: (marker: string) => number },
 ): FootnoteLine[] {
   return footnotes.flatMap((fn) => {
     const lines = splitBreaks(fn.text).flatMap((seg, i) => wrap
-      ? wrapSegment(seg, wrap.maxWidth, UNLIMITED_LINES, wrap.measure, i === 0 ? wrap.markerWidth(fn.marker) + wrap.measure(" ") : 0)
-      : [seg]);
+      ? wrapSegment(seg, wrap.maxWidth, UNLIMITED_LINES, wrap.measure, i === 0 ? wrap.markerWidth(fn.marker) + wrap.space : 0)
+      : [drawnLine(seg)]);
     const drawn = hasBreak(fn.text) ? lines.map((l) => l.trim()) : lines;
     return drawn.map((text, i): FootnoteLine => (i === 0 ? { marker: fn.marker, text: text && ` ${text}` } : { text }));
   });
@@ -297,7 +311,7 @@ export function keyListLines(entries: KeyEntry[], measure: (s: string) => number
   const columnWidth = keyColumnWidth(entries, measure);
   const room = maxWidth == null ? undefined : Math.max(1, maxWidth - columnWidth - KEY_GAP);
   const lines = entries.flatMap((entry) => {
-    const segs = splitBreaks(entry.text).map((s) => (hasBreak(entry.text) ? s.trim() : s));
+    const segs = splitBreaks(entry.text).map((s) => (hasBreak(entry.text) ? drawnLine(s).trim() : drawnLine(s)));
     const drawn = room == null ? segs : segs.flatMap((s) => wrapSegment(s, room, UNLIMITED_LINES, measure));
     return drawn.map((text, i): KeyLine => (i === 0 ? { entry, text } : { text }));
   });
@@ -321,11 +335,11 @@ function wrapToLines(s: string, maxWidth: number, maxLines: number, measure: (s:
 
 /** Greedy word-wrap into at most `maxLines` lines that each fit `maxWidth` px (via `measure`).
  * The final line absorbs any overflow rather than dropping words, so no text is lost. Returns a
- * single-element array when the text fits on one line. The first line has `firstIndent` px less
+ * single-element array when the text fits on one line. The lines are the text as drawn (`drawnLine`). The first line has `firstIndent` px less
  * room (taken by something drawn before it); a first word that does not fit beside that starts the
  * second line, leaving the first empty. */
 function wrapSegment(s: string, maxWidth: number, maxLines: number, measure: (s: string) => number, firstIndent = 0): string[] {
-  if (maxLines <= 1 || measure(s) + firstIndent <= maxWidth) return [s];
+  if (maxLines <= 1 || measure(s) + firstIndent <= maxWidth) return [drawnLine(s)];
   const words = splitRichWords(s);
   const lines: string[] = [];
   let cur = "";
@@ -346,7 +360,7 @@ function wrapSegment(s: string, maxWidth: number, maxLines: number, measure: (s:
   }
   const rest = words.slice(consumed).join(" ");
   if (rest) lines.push(rest);
-  return lines.length ? lines.slice(0, maxLines) : [s];
+  return lines.length ? lines.slice(0, maxLines) : [drawnLine(s)];
 }
 
 /** A cell's widest drawn line with its footnote marker, which follows the last line with no break
@@ -357,7 +371,7 @@ function cellRunWidth(
   const segs = splitBreaks(cell.text);
   let widest = richWidth(cell.text, bodyFontPx, weight, measure);
   if (cell.footnote != null) {
-    const last = richWidth(segs[segs.length - 1]!, bodyFontPx, weight, measure);
+    const last = richWidth(segs[segs.length - 1]!, bodyFontPx, weight, measure, true);
     widest = Math.max(widest, last + measure(cell.footnote, CELL_MARKER_SIZE, weight));
   }
   return widest;
@@ -466,7 +480,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
   const headerMaxLines = normalizeMaxLines(opts.headerMaxLines);
   // Rich-aware measurers: text without math delimiters measures exactly as before, so plain
   // tables size identically; math markup measures at its RENDERED width (not the raw source).
-  const measureHeader = (s: string) => richWidth(s, headerFontPx, headerWeight, measureText);
+  const measureHeader: LineMeasure = (s, followed) => richWidth(s, headerFontPx, headerWeight, measureText, followed);
   const measureNote = (s: string) => richWidth(s, noteFontPx, bodyWeight, measureText);
 
   // Body rows only (group entries don't have per-leaf cells).
@@ -559,7 +573,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       const weight = heavyRowWeight(b.row) ?? bodyWeight;
       const rowMark = rowMarkerOf(opts, b.row);
       const w = rowMark
-        ? markedWidth(b.row.label, measureText(rowMark, BODY_MARKER_SIZE, weight), (s) => richWidth(s, bodyFontPx, weight, measureText))
+        ? markedWidth(b.row.label, measureText(rowMark, BODY_MARKER_SIZE, weight), (s, followed) => richWidth(s, bodyFontPx, weight, measureText, followed))
         : richWidth(b.row.label, bodyFontPx, weight, measureText);
       stubNatural = Math.max(stubNatural, w + b.row.level * INDENT_STEP);
     }
@@ -641,7 +655,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       const all = wrapToLines(leaf.label, avail, UNLIMITED_LINES, measureHeader);
       lines = all.length > headerMaxLines ? clampWithEllipsis(all, headerMaxLines, avail, measureHeader) : all;
     } else {
-      lines = wrapToLines(leaf.label, avail, 1, measureHeader);
+      lines = brokenLines(leaf.label, !!headMark);
     }
     return lines.length > 1 || lines[0] !== leaf.label ? lines : null;
   });
@@ -736,15 +750,17 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
     // and column_wrap columns soft-wrap to their width; every cell hard-breaks on `\\`.
     // A row drawn heavier than body text measures its label and values at that weight.
     const rowWeight = heavyRowWeight(entry.row) ?? bodyWeight;
-    const measureRow = (s: string) => richWidth(s, bodyFontPx, rowWeight, measureText);
+    const measureRow: LineMeasure = (s, followed) => richWidth(s, bodyFontPx, rowWeight, measureText, followed);
     let maxLines = 1;
     let stubLines: string[] | undefined;
     if (opts.stubWrap || hasBreak(entry.row.label)) {
       const avail = Math.max(1, stubWidth - padX - entry.row.level * INDENT_STEP);
-      const rowMark = opts.stubWrap ? rowMarkerOf(opts, entry.row) : undefined;
-      const lines = rowMark
-        ? wrapWithMarker(entry.row.label, measureText(rowMark, BODY_MARKER_SIZE, rowWeight), avail, UNLIMITED_LINES, measureRow)
-        : wrapToLines(entry.row.label, avail, opts.stubWrap ? 99 : 1, measureRow);
+      const rowMark = rowMarkerOf(opts, entry.row);
+      const lines = !opts.stubWrap
+        ? brokenLines(entry.row.label, rowMark != null)
+        : rowMark
+          ? wrapWithMarker(entry.row.label, measureText(rowMark, BODY_MARKER_SIZE, rowWeight), avail, UNLIMITED_LINES, measureRow)
+          : wrapToLines(entry.row.label, avail, 99, measureRow);
       if (lines.length > 1) { stubLines = lines; maxLines = Math.max(maxLines, lines.length); }
     }
     let cellLines: (string[] | undefined)[] | undefined;
@@ -754,9 +770,11 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       if (!softWrap && !hasBreak(cell.text)) return;
       const avail = Math.max(1, colW[i]! - padX);
       // A soft-wrapping cell's footnote marker moves to a new line with its last word, as live.
-      const lines = softWrap && cell.footnote != null
-        ? wrapWithMarker(cell.text, measureText(cell.footnote, CELL_MARKER_SIZE, rowWeight), avail, UNLIMITED_LINES, measureRow)
-        : wrapToLines(cell.text, avail, softWrap ? 99 : 1, measureRow);
+      const lines = !softWrap
+        ? brokenLines(cell.text, cell.footnote != null)
+        : cell.footnote != null
+          ? wrapWithMarker(cell.text, measureText(cell.footnote, CELL_MARKER_SIZE, rowWeight), avail, UNLIMITED_LINES, measureRow)
+          : wrapToLines(cell.text, avail, 99, measureRow);
       if (lines.length > 1) {
         if (!cellLines) cellLines = leaves.map(() => undefined);
         cellLines[i] = lines;
