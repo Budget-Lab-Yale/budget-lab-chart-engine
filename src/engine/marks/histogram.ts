@@ -58,6 +58,7 @@ export function buildHistogramMarks(data: PreparedRow[], spec: ChartSpec, ctx: M
   return {
     underlay: [],
     overlay,
+    rectFill: { of: (d) => fillFor(d.series), opacity: FILL_OPACITY },
     tagging: [{ selector: 'g[aria-label="rect"] rect', seriesOrder, fill: true }],
     dashedNames: new Set<string>(),
   };

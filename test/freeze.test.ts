@@ -277,6 +277,16 @@ describe("tbl-chart freeze --check, and validate's warning", () => {
     await expectProblem("data.frozen.json is for a different url than the spec's");
     writeFileSync(file("data.frozen.json"), "{");
     await expectProblem("data.frozen.json is not valid JSON");
+    // A key given twice, the second spelled with an escape too: JSON.parse would keep the last value.
+    for (const twice of [`{"url": "${base}/old.json",` + sidecar.trim().slice(1), sidecar.trim().slice(0, -1) + `, "\\u0072ows": 2}`]) {
+      expect(JSON.parse(twice)).toEqual(JSON.parse(sidecar));
+      writeFileSync(file("data.frozen.json"), twice);
+      await expectProblem("data.frozen.json is not valid JSON");
+    }
+    // Not a repeat: the same name inside a value, in text that looks like a key, or in a nested object.
+    const more = { ...JSON.parse(sidecar), note: 'a "url": b, {"rows": 1}', "url\"": 1, nested: { url: 1, rows: 2 }, list: ["url", "url", { url: 1 }, { url: 2 }] };
+    writeFileSync(file("data.frozen.json"), JSON.stringify(more));
+    expect(await runFreeze(spec, { check: true })).toMatchObject({ exitCode: 0 });
     rmSync(file("data.frozen.json"));
     await expectProblem("there is no data.frozen.json");
     mkdirSync(file("data.frozen.json"));

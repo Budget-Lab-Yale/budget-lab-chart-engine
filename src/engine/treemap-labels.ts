@@ -72,7 +72,7 @@ export function tileFill(hueBase: string, rank: number, n: number, shading: "siz
 
 /** WCAG 2 relative luminance of a colour as painted on the white card: a translucent fill is
  *  composited over white first. Null when the colour does not parse. */
-function luminance(color: string): number | null {
+export function luminance(color: string): number | null {
   const c = parseCssColor(color);
   if (!c) return null;
   const { r, g, b, opacity } = c;
@@ -87,7 +87,8 @@ function luminance(color: string): number | null {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }
 
-function contrast(a: number, b: number): number {
+/** WCAG 2 contrast between two luminances. */
+export function contrast(a: number, b: number): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 

@@ -611,10 +611,31 @@ export interface BarCalloutSpot {
   toPoint?: true;
 }
 
+/** The px a laid-out callout may stand further from its bar to keep clear of a hand-placed leader. */
+export const LEADER_DODGE_MAX = 40;
+
+/** A callout its author placed, in the frame's px: the laid-out ones keep clear of its label's `box`
+ *  (the halo included across, not up and down, as a block's) and of its `leader`. `anchor` is its point's
+ *  value, which its px are measured from when the axis is rescaled. */
+export interface HandObstacle {
+  anchor: number;
+  box: PxBox;
+  leader?: Seg | undefined;
+}
+
+/** The part of a segment between `x0` and `x1`, as the span it covers up and down, or null when none is. */
+function spanWithin([ax, ay, bx, by]: Seg, x0: number, x1: number): [number, number] | null {
+  if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1) return null;
+  if (ax === bx) return [Math.min(ay, by), Math.max(ay, by)];
+  const at = (x: number): number => ay + ((Math.min(Math.max(x, Math.min(ax, bx)), Math.max(ax, bx)) - ax) / (bx - ax)) * (by - ay);
+  const [p, q] = [at(x0), at(x1)];
+  return [Math.min(p, q), Math.max(p, q)];
+}
+
 /** `v` held inside the frame's domain: a bar past a pinned end is drawn to the frame's edge. */
 const inDomain = (v: number, f: BarFrame): number =>
   Math.min(Math.max(f.domain[0], f.domain[1]), Math.max(Math.min(f.domain[0], f.domain[1]), v));
-const pxOf = (v: number, f: BarFrame): number => {
+export const pxOf = (v: number, f: BarFrame): number => {
   const [d0, d1] = f.domain;
   return f.top + ((d1 - inDomain(v, f)) / (d1 - d0)) * (f.bottom - f.top);
 };
@@ -627,8 +648,10 @@ const pxOf = (v: number, f: BarFrame): number => {
  * Blocks are then placed nearest the baseline first, and one that would overlap a block already
  * placed moves past it, BAR_CALLOUT_STACK_GAP px beyond. Nothing here keeps a block inside the
  * frame's top and bottom, and blocks already set (`fixed`, inside their bars) are kept clear of the same way: barCalloutDomain says how far the value axis must grow for that.
+ * So are the callouts placed by hand (`hand`), which never move: a block moves past the label, and past as
+ * much of the leader as runs over or under the block's width.
  */
-export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: BarFrame, clamp = false, fixed: Array<{ c: BarCalloutIn; spot: BarCalloutSpot }> = []): BarCalloutSpot[] {
+export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: BarFrame, clamp = false, fixed: Array<{ c: BarCalloutIn; spot: BarCalloutSpot }> = [], hand: HandObstacle[] = []): BarCalloutSpot[] {
   const ascending = f.domain[1] >= f.domain[0];
   type Placed = { x0: number; x1: number; y0: number; y1: number; spot: BarCalloutSpot; h: number };
   const start = callouts.map((c) => {
@@ -662,6 +685,10 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
     const mid = c.cx + spot.dx;
     return { x0: mid - c.w / 2, x1: mid + c.w / 2, y0: Math.min(near, near + spot.dir * c.h), y1: Math.max(near, near + spot.dir * c.h), spot, h: c.h };
   });
+  /** A span up and down the frame, as a block standing on it: `off` from the px of `anchor`. */
+  const standing = (x0: number, x1: number, y0: number, y1: number, anchor: number): Placed => ({ x0, x1, y0, y1, spot: { dx: 0, anchor, off: y1 - pxOf(anchor, f), dir: -1 }, h: y1 - y0 });
+  for (const o of hand) placed.push(standing(o.box.x0, o.box.x1, o.box.y0, o.box.y1, o.anchor));
+  const legs = hand.filter((o) => o.leader);
   const kept = [...placed];
   const spots: BarCalloutSpot[] = new Array(callouts.length);
   for (const i of order) {
@@ -673,12 +700,19 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
       const near = pxOf(anchor, f) + off;
       return s.dir < 0 ? [near - h, near] : [near, near + h];
     };
-    for (let k = 0; k <= placed.length; k++) {
+    // Its part of each hand-placed leader.
+    const reach = BAR_CALLOUT_STACK_GAP - 1e-6;
+    const lines = legs.flatMap((o) => {
+      const span = spanWithin(o.leader!, s.x0 - reach, s.x1 + reach);
+      return span ? [standing(s.x0, s.x1, span[0], span[1], o.anchor)] : [];
+    });
+    const inWay = lines.length ? [...placed, ...lines] : placed;
+    for (let k = 0; k <= inWay.length; k++) {
       const [y0, y1] = box();
       // Closer than the stack gap, less a hair, so a block just moved past one does not hit it again
       // by a rounding error.
       const g = BAR_CALLOUT_STACK_GAP - 1e-6;
-      const hit = placed.find((p) => p.x0 < s.x1 + g && s.x0 < p.x1 + g && p.y0 < y1 + g && y0 < p.y1 + g);
+      const hit = inWay.find((p) => p.x0 < s.x1 + g && s.x0 < p.x1 + g && p.y0 < y1 + g && y0 < p.y1 + g);
       if (!hit) break;
       // Past the block it hit, measured from that block's own anchor so the two stay together when
       // the axis is rescaled.
@@ -812,10 +846,10 @@ const BAR_LEADER_AIR = 2;
 /**
  * Horizontal bars: which laid-out blocks need a leader. A block moved out past its own bar's end (it
  * would have covered a longer bar beside it, or another block) is joined to that end by a level line,
- * 2px clear at both ends, when the line is at least LEADER_MIN_SHAFT px long and crosses no other bar
- * and no other block. `ends` is each callout's own bar end, as the slot it was laid out against.
+ * 2px clear at both ends, when the line is at least LEADER_MIN_SHAFT px long and crosses no other bar,
+ * no other block and no label placed by hand (`hand`). `ends` is each callout's own bar end, as the slot it was laid out against.
  */
-export function barCalloutLeaders(callouts: BarCalloutIn[], spots: BarCalloutSpot[], ends: BarSlot[], bars: BarSlot[], f: BarFrame): BarCalloutSpot[] {
+export function barCalloutLeaders(callouts: BarCalloutIn[], spots: BarCalloutSpot[], ends: BarSlot[], bars: BarSlot[], f: BarFrame, hand: PxBox[] = []): BarCalloutSpot[] {
   const near = spots.map((s) => pxOf(s.anchor, f) + s.off);
   return spots.map((s, i) => {
     const own = ends[i]!;
@@ -833,7 +867,8 @@ export function barCalloutLeaders(callouts: BarCalloutIn[], spots: BarCalloutSpo
       return Math.min(near[j]!, far) < b && Math.max(near[j]!, far) > a;
     });
     const overBar = bars.some((o) => o.x0 < cross && o.x1 > cross && Math.min(pxOf(o.lo, f), pxOf(o.hi, f)) < b && Math.max(pxOf(o.lo, f), pxOf(o.hi, f)) > a);
-    return overBlock || overBar ? s : { ...s, leader: length };
+    const overHand = hand.some((o) => o.x0 < cross && o.x1 > cross && o.y0 < b && o.y1 > a);
+    return overBlock || overBar || overHand ? s : { ...s, leader: length };
   });
 }
 
@@ -859,9 +894,10 @@ const INSIDE_NEAR = 2;
  * bar's end, growing toward the baseline. `segment` is the part of the bar it must fit in (values,
  * [near zero, far end]: the whole bar, or a stack's outermost segment). `past` px of blocks already in it,
  * from its end, come first. It stands past any net dot it would touch (`dots`: the dot's centre across the
- * bars and its value, its radius in px). Null when it does not fit.
+ * bars and its value, its radius in px), and BAR_CALLOUT_STACK_GAP px past a hand-placed label or leader
+ * (`hand`) in its way. Null when it does not fit.
  */
-export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean, past = 0, dots: Array<{ across: number; value: number; r: number }> = []): BarCalloutSpot | null {
+export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean, past = 0, dots: Array<{ across: number; value: number; r: number }> = [], hand: HandObstacle[] = []): BarCalloutSpot | null {
   const near = pxOf(segment[0], f);
   const end = pxOf(segment[1], f);
   const dir: 1 | -1 = end < near ? 1 : -1; // back from the end, toward the baseline
@@ -869,10 +905,18 @@ export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, n
   if (across + 2 * INSIDE_PAD > own.x1 - own.x0) return null;
   const mid = (own.x0 + own.x1) / 2;
   // Px from the bar's end back to each dot in its way, near side and far side.
-  const inWay = dots
-    .filter((d) => Math.abs(d.across - mid) < across / 2 + d.r + INSIDE_NEAR)
-    .map((d) => ({ from: dir * (pxOf(d.value, f) - end) - d.r - INSIDE_NEAR, to: dir * (pxOf(d.value, f) - end) + d.r + INSIDE_NEAR }))
-    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const g = BAR_CALLOUT_STACK_GAP - 1e-6;
+  const [x0, x1] = [mid - across / 2 - g, mid + across / 2 + g];
+  const spans = hand.flatMap((o): Array<[number, number]> => {
+    const leg = o.leader && spanWithin(o.leader, x0, x1);
+    return [...(o.box.x0 < x1 && o.box.x1 > x0 ? [[o.box.y0, o.box.y1] as [number, number]] : []), ...(leg ? [leg] : [])];
+  });
+  const inWay = [
+    ...dots
+      .filter((d) => Math.abs(d.across - mid) < across / 2 + d.r + INSIDE_NEAR)
+      .map((d) => ({ from: dir * (pxOf(d.value, f) - end) - d.r - INSIDE_NEAR, to: dir * (pxOf(d.value, f) - end) + d.r + INSIDE_NEAR })),
+    ...spans.map(([a, b]) => ({ from: Math.min(dir * (a - end), dir * (b - end)) - BAR_CALLOUT_STACK_GAP, to: Math.max(dir * (a - end), dir * (b - end)) + BAR_CALLOUT_STACK_GAP })),
+  ].sort((a, b) => a.from - b.from || a.to - b.to);
   for (const d of inWay) if (d.from < BAR_CALLOUT_GAP + past + c.h && d.to > BAR_CALLOUT_GAP + past) past = d.to - BAR_CALLOUT_GAP;
   if (BAR_CALLOUT_GAP + past + c.h + INSIDE_NEAR > Math.abs(near - end)) return null;
   return { dx: (own.x0 + own.x1) / 2 - c.cx, anchor: inDomain(segment[1], f), off: dir * (BAR_CALLOUT_GAP + past), dir, inside: true };
@@ -882,13 +926,15 @@ export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, n
  * Histogram callouts with `connector: true` that stand off their point (more than a touching block's
  * BAR_CALLOUT_GAP, by enough for a shaft). `leaders`: the length of a straight leader from 2px off the
  * block to the point, where nothing is in its way. `fans`: where another callout is, the callouts to
- * set in columns beside the point instead, the ones in the way included (unless `connector: false`).
+ * set in columns beside the point instead, the ones in the way included (unless `connector: false`), and
+ * where a label placed by hand (`hand`) is, the callout alone.
  */
 export function histogramCalloutLeaders(
   callouts: BarCalloutIn[],
   spots: BarCalloutSpot[],
   f: BarFrame,
   connector: (k: number) => boolean | undefined,
+  hand: PxBox[] = [],
 ): { leaders: Map<number, number>; fans: number[][] } {
   const nearOf = (k: number): number => pxOf(spots[k]!.anchor, f) + spots[k]!.off;
   const leaders = new Map<number, number>();
@@ -905,7 +951,7 @@ export function histogramCalloutLeaders(
       const far = nearOf(j) + spots[j]!.dir * o.h;
       return Math.min(nearOf(j), far) < b && Math.max(nearOf(j), far) > a ? [j] : [];
     });
-    if (!inTheWay.length) {
+    if (!inTheWay.length && !hand.some((o) => o.x0 - CALLOUT_HALO_RIM < c.cx && o.x1 + CALLOUT_HALO_RIM > c.cx && o.y0 < b && o.y1 > a)) {
       leaders.set(k, length);
       return;
     }
