@@ -120,6 +120,10 @@ describe("a line break in a category", () => {
       expect(label.getAttribute("transform")).toContain("rotate(-45)");
       return linesOf(label);
     };
+    // 28 characters: 162px by the estimate, too long for one line, but 133px as drawn.
+    const cats = [...short(3), "Group 4\nwith a break\nor two", ...short(24).slice(4)];
+    const svg = renderChart(spec("bar", {}), rows(cats, ONE), { width: 728, height: 400, document }).svg as SVGSVGElement;
+    expect(linesOf(labels(svg, cats)[3]!)).toEqual(["Group 4 with a break or two"]);
     expect(draw(6)).toEqual(["Households", "with children"]);
     expect(draw(20)).toEqual(["Households with children"]);
   });

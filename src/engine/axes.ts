@@ -605,7 +605,7 @@ const HALF_LINE_45 = (TBL.size.axis / 2) * Math.SQRT1_2;
  *  reaches as far as the same length. Any other label keeps the estimate. */
 function rotatedLength(label: string, lines: string[]): number {
   if (!HARD_BREAK.test(label)) return estimateLabelWidth(label);
-  return Math.max(...lines.map((l) => Math.max(estimateLabelWidth(l), measuredLabelWidth(l)))) + (lines.length - 1) * TBL.size.axis;
+  return Math.max(...lines.map((l) => measuredLabelWidth(l))) + (lines.length - 1) * TBL.size.axis;
 }
 
 /** The lines every category's label is drawn on, in order. On a tilted axis a label its author broke keeps its
