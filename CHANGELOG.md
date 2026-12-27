@@ -20,6 +20,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `anchorAtZero`, `markers`, `bands`, and either bound with `spacing: even`, stay refused on a
   timeline. Other chart types still take numbers only.
 
+- **A root `print:` block** in `chart.yaml` and `table.yaml`: options read by the print port
+  (`size`, `value_labels`, `selectors`, `title`; for a table `width`, `stub_width`,
+  `column_widths`). The engine checks its shape, repeats the print port's own cross-field rules in
+  the same words, ignores it when drawing, and leaves it out of the published page.
+- **`tbl-chart freeze <chart.yaml>`**: for a chart whose `data` is a `url`, writes
+  `data.frozen.csv` (the rows exactly as the chart receives them) and `data.frozen.json` (the url,
+  fetch time, `sha256`, row count and engine build) beside the spec, for the print port, which
+  cannot fetch. `freeze --check` reports a missing or stale copy without fetching. The web chart
+  never reads the copy.
+- **`tbl-chart validate` warnings** (exit 0, never an error):
+  - `<field> draws nothing on chartType "<type>"`, with a condition where one applies (for example
+    `with two or more series`), when a field is accepted on a chart type that draws nothing for it;
+  - `data.map is ignored when data.format is "csv"`;
+  - a `url` spec with no current frozen copy.
+
 ### Fixed
 Defects found by the LaTeX print port. All are on by default, and none of the fixes adds a spec key.
 
@@ -64,8 +79,18 @@ Overlays:
   meets another overlay label, a dot or another overlay line, slides along its own line to the
   first clear place within the frame's width plus height. A label with `labelDx` or `labelDy` set
   (even to 0) never moves.
+- **Overlay labels keep clear of other text in the plot:** placed callouts (their text, leader and
+  end marker) and the labels of reference lines and bands are obstacles. Those are placed first
+  and never move for an overlay label. A label with `labelDx` or `labelDy` still stays put.
 - **A lone point in a `column` overlay draws a visible dot** (radius 3.6 px, 3.3 px in small
   multiples, or 1.5 times the stroke width if larger), where it was a speck.
+
+Validation:
+- **A spec the chart refuses to draw is refused by validation,** in the words the chart's error card
+  uses: small multiples whose facet column leaves no pane; no row left after `section_order`; an
+  `area` series with a `series_patterns` texture and no value to paint; and a histogram whose
+  `bins` or `binWidth` asks for more than 100,000,000 bins. The check never refuses a spec that
+  draws, and combined menu picks are not checked.
 
 Axes, histograms and dumbbell gap labels:
 - **An all-zero value axis paints nothing.** A waterfall or histogram whose values are all zero drew
@@ -141,6 +166,13 @@ Timelines, markers and state maps:
   identically, live and in the PNG, for the value-axis, bin-count, gap-label and bin-edge changes
   (no published spec is all zero, uses automatic bins, sets `gap_annotation`, or bins a date axis),
   and the published specs with overlays are identical at every live width.
+- **Validation and warnings:** no published spec changes validity. Six gain a `draws nothing`
+  warning and draw as before: `atr-by-decile`, `debt-to-gdp`, `revenue-headline` and
+  `revisions-since-2015` (`valueLabels` on a `bar`), and `effective-tax-rates-top-groups` and
+  `delta-range` (`value_format` on a dumbbell without `gap_annotation`; `delta-range` also
+  `value_axis_title`). A spec that only showed an error card now fails validation.
+- **Overlay labels and other text** move no published figure: `scorecard-scatter`'s overlay label
+  is in the legend and `regressions` has no annotations.
 - **Area, timeline, marker and state-map fixes** move no published figure: no published spec is an
   area chart or a state map, and the two published timelines and two published horizontal charts
   with value-axis markers render identically, live at 728 px and 375 px and in the PNG.
