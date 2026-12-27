@@ -56,14 +56,19 @@ const samples = (p: Pt, q: Pt): Pt[] => Array.from({ length: 401 }, (_, i) => [p
 
 describe("state map callouts: the same places as print", () => {
   const lines = readFileSync("test/fixtures/statemap-callouts-print.txt", "utf8").split(/\r?\n/).filter(Boolean);
-  it("every state alone at two widths, and sets of two and three, on both layouts", () => {
+  it("the fixture has every state alone at two widths, and sets of two and three, on both layouts, and reaches every pass of the search", () => {
     expect(lines.length).toBeGreaterThan(300);
-    const passes = new Set<string>();
-    for (const line of lines) {
+    expect([...new Set(lines.map((line) => line.split("|")[1]))].sort()).toEqual(["clear", "margins", "relaxed"]);
+  });
+  // In parts, every line in one of them, so that no test runs near its timeout on a loaded machine.
+  const PARTS = 8;
+  it.each(Array.from({ length: PARTS }, (_, i) => i + 1))(`every line of it is placed as print places it (part %i of ${PARTS})`, (part) => {
+    const mine = lines.filter((_, i) => i % PARTS === part - 1);
+    expect(mine.length).toBeGreaterThan(300 / PARTS);
+    for (const line of mine) {
       const [job, placed, k, left, top, height, ...rest] = line.split("|");
       const [layout, width, kind, set] = job!.split(" ") as [StatemapLayout, string, string, string];
       const l = lay(layout, Number(width), kind, set.split(","));
-      passes.add(placed!);
       expect(l.placed, job).toBe(placed);
       [l.frame.k, l.frame.left, l.frame.top, l.height].forEach((v, i) => expect(Math.abs(v - Number([k, left, top, height][i])), job).toBeLessThan(0.001));
       if (rest[0]!.startsWith("HI ") && rest.length > l.callouts.length) {
@@ -80,9 +85,7 @@ describe("state map callouts: the same places as print", () => {
         [c.box.x0, c.box.y0, c.box.x1, c.box.y1, ...c.from, ...c.to].forEach((v, j) => expect(Math.abs(v - Number(px[j])), `${job} ${j}`).toBeLessThan(0.001));
       });
     }
-    // The fixture reaches every pass of the search.
-    expect([...passes].sort()).toEqual(["clear", "margins", "relaxed"]);
-  });
+  }, 60_000);
 });
 
 describe("state map callouts: near their states (E1)", () => {
