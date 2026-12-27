@@ -910,8 +910,6 @@ export function shapeDomainOver(spec: ChartSpec, rows: TidyRow[]): string[] {
  *  assemblePlot → PaneResult. Consumed by BOTH the standard parse path (line/bar/…, which passes a
  *  data-fitted adapter) and the histogram path (which passes binned `_x0/_x1/_y` rows + a
  *  bin-edge-domain adapter). The y-extent block branches per chartType (histograms: `_y`, include 0). */
-/** What `measureOnly` returns for the drawing. */
-const NOT_DRAWN = { svg: {} as SVGSVGElement, seriesHatches: new Map<string, SeriesHatch>(), seriesPainted: new Map<string, string>() };
 type PrintedCallout = { point: PointCallout; label: string };
 type PrintedLabels = { callouts: PrintedCallout[]; gapLabels: GapLabelChart | null };
 type PaneArgs = [ChartSpec, RenderOptions, string | undefined, XAdapter, ResolvedColumns, PreparedRow[], MarkContext["monoBasis"]?];
@@ -1485,6 +1483,8 @@ function assemblePaneResult(
   const barSpotFor = new Map<number, BarCalloutSpot & { wrapPx: number }>();
   // Histogram callouts set in columns beside their points (assemblePlot), by the group they are in.
   const fanOf = new Map<number, number>();
+  // The bars, segments or bins as painted, in svg px: what lies under a callout its author placed.
+  let paintedPx: (() => PaintedBox[]) | undefined;
   const onItsSide = valueAxisIsX(spec);
   if (
     (((chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) && spec.xAxisType === "categorical") || chartType === "histogram") &&
@@ -1558,6 +1558,35 @@ function assemblePaneResult(
       const across = binSpan && cat != null && typeof cat !== "string" ? binPx(+cat) : at ? (at[0] + at[1]) / 2 : NaN;
       return Number.isFinite(across) ? [{ p, across }] : [];
     });
+    const frameAt = (domain: [number, number]): BarFrame =>
+      rows
+        ? { left: rows.top, right: rows.bottom, top: mRight - opts.width!, bottom: -mLeft, domain }
+        : { left: mLeft, right: opts.width! - mRight, top: TBL_MARGIN_TOP, bottom: height - xOpts.marginBottom, domain };
+    // The bars, segments or bins as painted, across and along the value axis.
+    let painted: PaintedBox[] | undefined;
+    const paintedBars = (): PaintedBox[] => {
+      if (painted) return painted;
+      const { rectFill } = probe ?? buildLayers();
+      const f = frameAt(yDomain);
+      const box = (x0: number, x1: number, a: number, b: number, r: PreparedRow): PaintedBox => {
+        const fill = rectFill!.of(r);
+        const char = ownValue(spec.series_patterns ?? {}, r.series);
+        return {
+          x0, x1, y0: Math.min(pxOf(a, f), pxOf(b, f)), y1: Math.max(pxOf(a, f), pxOf(b, f)),
+          fills: isHatchChar(char) ? [fill, resolveHatch(char, fill).stroke] : [fill],
+          ...(rectFill!.opacity != null ? { opacity: rectFill!.opacity } : {}),
+        };
+      };
+      const drawn = (r: PreparedRow): boolean => Number.isFinite(r._y as number);
+      // Series over series, as the marks are drawn.
+      if (binSpan) return painted = seriesNames.flatMap((s) => dataInScope.filter((r) => r.series === s && drawn(r) && r._x0 != null && r._x1 != null).map((r) => box(binPx(+r._x0!), binPx(+r._x1!), 0, r._y as number, r)));
+      const part = barSegments();
+      return painted = dataInScope.flatMap((r) => {
+        const at = r._xc != null && drawn(r) ? acrossOf(r._xc) : null;
+        return at ? [box(at[0], at[1], ...part(r), r)] : [];
+      });
+    };
+    paintedPx = () => paintedBars().map((b) => (rows ? { ...b, x0: -b.y1, x1: -b.y0, y0: b.x0, y1: b.x1 } : b));
     if (entries.length) {
       // A histogram's step is its widest bin.
       const step = binSpan ? Math.max(0, ...bins.map((b) => b.x1 - b.x0)) : (band?.step ?? bw / (1 - VBAND_PADDING_INNER));
@@ -1622,10 +1651,6 @@ function assemblePaneResult(
             : { cx, y: p.y as number, w, h };
         });
       };
-      const frameAt = (domain: [number, number]): BarFrame =>
-        rows
-          ? { left: rows.top, right: rows.bottom, top: mRight - opts.width!, bottom: -mLeft, domain }
-          : { left: mLeft, right: opts.width! - mRight, top: TBL_MARGIN_TOP, bottom: height - xOpts.marginBottom, domain };
       // The axis grows only at an end the engine chose, and to at most twice the span it had: past
       // that the bars would flatten. Callouts that still do not fit are clamped inside the frame.
       const free = opts.yDomain == null && !(onItsSide && opts.pane);
@@ -1788,27 +1813,6 @@ function assemblePaneResult(
         spots = barCalloutLeaders(callouts, spots, ends, bars, frameAt(yDomain), hand.map((o) => o.box)).map((s, k) => (wanted(k) ? s : spots[k]!));
       }
       // The ink of a callout with a bar under it: printed inside one, or held over its end (callout-ink.ts).
-      let painted: PaintedBox[] | undefined;
-      const paintedBars = (): PaintedBox[] => {
-        const { rectFill } = probe ?? buildLayers();
-        const box = (x0: number, x1: number, a: number, b: number, r: PreparedRow): PaintedBox => {
-          const fill = rectFill!.of(r);
-          const char = ownValue(spec.series_patterns ?? {}, r.series);
-          return {
-            x0, x1, y0: Math.min(pxOf(a, f), pxOf(b, f)), y1: Math.max(pxOf(a, f), pxOf(b, f)),
-            fills: isHatchChar(char) ? [fill, resolveHatch(char, fill).stroke] : [fill],
-            ...(rectFill!.opacity != null ? { opacity: rectFill!.opacity } : {}),
-          };
-        };
-        const drawn = (r: PreparedRow): boolean => Number.isFinite(r._y as number);
-        // Series over series, as the marks are drawn.
-        if (binSpan) return seriesNames.flatMap((s) => dataInScope.filter((r) => r.series === s && drawn(r) && r._x0 != null && r._x1 != null).map((r) => box(binPx(+r._x0!), binPx(+r._x1!), 0, r._y as number, r)));
-        const part = barSegments();
-        return dataInScope.flatMap((r) => {
-          const at = r._xc != null && drawn(r) ? acrossOf(r._xc) : null;
-          return at ? [box(at[0], at[1], ...part(r), r)] : [];
-        });
-      };
       entries.forEach(({ i }, k) => {
         if (fanOf.has(i)) return;
         const [s, c] = [spots[k]!, callouts[k]!];
@@ -1816,7 +1820,7 @@ function assemblePaneResult(
         const half = c.w / 2 - CALLOUT_HALO_RIM;
         const glyphs: PxBox = { x0: c.cx + s.dx - half, x1: c.cx + s.dx + half, y0: Math.min(near, near + s.dir * c.h), y1: Math.max(near, near + s.dir * c.h) };
         const onBar = s.inside || bars.some((b) => boxesMeet(glyphs, { x0: b.x0, x1: b.x1, y0: Math.min(pxOf(b.lo, f), pxOf(b.hi, f)), y1: Math.max(pxOf(b.lo, f), pxOf(b.hi, f)) }));
-        const fills = onBar ? fillsUnder(glyphs, (painted ??= paintedBars())) : null;
+        const fills = onBar ? fillsUnder(glyphs, paintedBars()) : null;
         const ink = fills ? calloutInk(fills) : null;
         if (fills && ink!.ratio < TEXT_CONTRAST && classNameSuffix !== "probe") {
           const p = pointsForPlot[i]!;
@@ -2086,8 +2090,10 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted } = opts.measureOnly ? NOT_DRAWN : assemblePlot({
+  const { svg, seriesHatches, seriesPainted } = assemblePlot({
     layers,
+    ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
+    ...(paintedPx ? { paintedPx } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
     ...(spec.overlays?.length ? { drawnTexts } : {}),
     yDomain,

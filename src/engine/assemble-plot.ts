@@ -43,6 +43,7 @@ import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
+import { TEXT_CONTRAST, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
 import { setCalloutBoxes } from "./callout-boxes";
 import type { DrawnText } from "./marks/overlay";
 import { paintedFill } from "./painted-fill";
@@ -324,6 +325,11 @@ export interface AssembleOptions {
    *  or date x, for the overlay labels, which are placed after them (marks/overlay.ts). Absent: nobody
    *  asks. */
   drawnTexts?: DrawnText[];
+  /** A bar, stacked or histogram chart's bars as painted, in svg px. A callout its author placed takes its
+   *  ink from those under it. */
+  paintedPx?: () => PaintedBox[];
+  /** Draw nothing: place the callouts and report each its author placed that no ink reads under (no DOM). */
+  measureOnly?: (warning: string) => void;
   /** The resolved x-axis domain as a numeric span [min,max] (ms for dates) — the coordinate space
    *  the marks are actually DRAWN in, so px estimates match what a reader sees. A date axis' span
    *  includes any marker, band or callout past the data (x-adapter.ts `drawnDateDomain`). Used to
@@ -465,6 +471,8 @@ export function assemblePlot({
   points,
   calloutMarks,
   drawnTexts,
+  paintedPx,
+  measureOnly,
   xAxisDomain,
   width,
   height,
@@ -1721,6 +1729,17 @@ export function assemblePlot({
       end = { x: 0, y: 0, r: 3 };
       marks.push(Plot.dot([b.data], { ...b.channels, r: 3, fill: pColor }));
     }
+    // One its author placed, over a bar: its ink reads on every colour under its text, as a laid-out one's
+    // does. An explicit `color` stays, halo and all.
+    let ink: { ink: string; halo: boolean } | undefined = bar?.ink;
+    const own = calloutPx(p);
+    if (paintedPx && own && (p.dx != null || p.dy != null || p.position != null)) {
+      const fills = fillsUnder(calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation), paintedPx());
+      const best = fills ? calloutInk(fills) : null;
+      if (best && best.ratio < TEXT_CONTRAST) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills!, best));
+      if (best && p.color == null) ink = best;
+    }
+    const noHalo = bar?.inside || ink?.halo === false;
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the
     // declaration), so a LATER callout's leader cannot paint over an EARLIER callout's text.
     const b = bind(ty);
@@ -1732,12 +1751,12 @@ export function assemblePlot({
         dy,
         textAnchor: anchor,
         ...(barLineAnchor ? { lineAnchor: barLineAnchor } : {}),
-        fill: bar?.ink?.ink ?? pColor,
+        fill: ink?.ink ?? pColor,
         fontSize: TBL.size.annotation,
         fontWeight: 600,
         ...(bar?.inside ? { className: `${INSIDE_CLASS}-${pi}` } : {}),
         // On a bar's fill the ink is picked to read without the white halo.
-        ...(bar?.inside || bar?.ink?.halo === false ? {} : LABEL_HALO),
+        ...(noHalo ? {} : LABEL_HALO),
       }),
     );
     const at = calloutPx({ ...p, y: ty });
@@ -1748,11 +1767,13 @@ export function assemblePlot({
         // The halo on all four sides; a block printed on its bar's fill has none.
         const b0 = barBlockBox(p, [0, 0]);
         const r = CALLOUT_HALO_RIM;
-        box = bar.inside || bar.ink?.halo === false ? { ...b0, x0: b0.x0 + r, x1: b0.x1 - r } : { ...b0, y0: b0.y0 - r, y1: b0.y1 + r };
-      } else box = calloutDrawnBox(labelLines, dx, dy, anchor, TBL.size.annotation);
+        box = noHalo ? { ...b0, x0: b0.x0 + r, x1: b0.x1 - r } : { ...b0, y0: b0.y0 - r, y1: b0.y1 + r };
+      } else box = (noHalo ? calloutGlyphBox : calloutDrawnBox)(labelLines, dx, dy, anchor, TBL.size.annotation);
       drawnTexts.push({ x: px, y: ty, leaderY: py, box, ...(shaft ? { leader: shaft } : {}), ...(end ? { end } : {}) });
     }
   }
+
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map() };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));

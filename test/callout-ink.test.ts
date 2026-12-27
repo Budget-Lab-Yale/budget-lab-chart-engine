@@ -175,6 +175,87 @@ describe("a callout held at the frame's edge over its bar", () => {
   });
 });
 
+describe("a callout placed by hand", () => {
+  const warned = (spec: Spec, rows: TidyRow[]): string[] => calloutInkWarnings(spec as unknown as ChartSpec, rows);
+  const WAYS: Spec[] = [{ position: "below" }, { dy: -30 }, { dx: 5, dy: -30 }];
+
+  it("over its bar: the ink that reads there and no halo, in the place it had", () => {
+    for (const how of WAYS) for (const make of [bar, stack]) for (const [fill, ink] of [["blue", WHITE], ["amber", NAVY], ["green", BLACK]] as const) {
+      const point = { x: "A", y: 10, label: "Hand", ...how };
+      const spec = (p: Spec): Spec => make([p], { ...PINNED, bar_color: fill, series_colors: { S: fill } });
+      const kept = both(spec({ ...point, color: "red" }), ONE);
+      both(spec(point), ONE).forEach(([where, chart], n) => {
+        const at = `${JSON.stringify(how)} ${fill} ${where}`;
+        expect(print(chart, "Hand"), at).toEqual({ ink, halo: null });
+        expect(labelBox(chart, "Hand"), at).toEqual(labelBox(kept[n]![1], "Hand"));
+        // An explicit colour stays, with its halo.
+        expect(print(kept[n]![1], "Hand"), at).toEqual({ ink: "#B8302C", halo: WHITE });
+      });
+      expect(warned(spec(point), ONE)).toEqual([]);
+      expect(warned(spec({ ...point, color: "red" }), ONE)).toEqual([]);
+    }
+  });
+
+  it("on a horizontal bar, and over a histogram's bins at half strength", () => {
+    for (const [where, chart] of both(bar([{ x: "A", y: 10, label: "Hand", position: "left" }], { ...PINNED, orientation: "horizontal", bar_color: "green" }), ONE)) {
+      expect(print(chart, "Hand"), where).toEqual({ ink: BLACK, halo: null });
+    }
+    const rows = rowsOf(["x"], [1], [1.1], [1.2], [3], [4], [4.1]);
+    const spec = { chartType: "histogram", title: "t", xAxisType: "numeric", columns: { x: "x" }, histogram: { bins: 4 }, yAxisPolicy: { min: 0, max: 3 }, series_colors: { "": "amber" }, annotations: { points: [{ x: 1.4, y: 3, label: "Hand", position: "below" }] } };
+    for (const [where, chart] of both(spec, rows)) expect(print(chart, "Hand"), where).toEqual({ ink: NAVY, halo: null });
+  });
+
+  it("across a stack's seam, reads on both segments", () => {
+    const rows = rowsOf(["c", "s", "v"], ["A", "p", 5], ["A", "q", 5]);
+    const spec = (p: string, q: string): Spec => stack([{ x: "A", y: 5, label: "Seam", dy: 0 }], { ...PINNED, valueLabels: { show: false }, series_order: ["p", "q"], series_colors: { p, q } });
+    for (const [where, chart] of both(spec("amber", "#F4AB1A"), rows)) {
+      expect(barRects(chart).filter((r) => boxesMeet(r, labelBox(chart, "Seam"))).length, where).toBe(2);
+      expect(print(chart, "Seam"), where).toEqual({ ink: NAVY, halo: null });
+    }
+    // White reads on the blue and black on the amber: neither reads on both.
+    expect(warned(spec("blue", "amber"), rows)).toEqual([expect.stringMatching(/^callout "Seam" \(x "A"\) lies over #\w{6}, #\w{6}: no text colour reaches 4\.5:1 on both/)]);
+  });
+
+  it("part over the bar and part over the card: black with the halo and a warning, which an explicit colour gets too", () => {
+    const label = "A label wider than its bar";
+    const warning = `callout "${label}" (x "B") lies over #0072B2, #FFFFFF: no text colour reaches 4.5:1 on both (the best, #000000, reaches 4.0:1)`;
+    for (const [color, ink] of [[undefined, BLACK], ["red", "#B8302C"]] as const) {
+      const spec = bar([{ x: "B", y: 10, label, position: "below", ...(color ? { color } : {}) }], PINNED);
+      for (const [where, chart] of both(spec, TWELVE)) expect(print(chart, label), where).toEqual({ ink, halo: WHITE });
+      const doc = globalThis.document;
+      delete (globalThis as { document?: Document }).document;
+      try {
+        expect(warned(spec, TWELVE)).toEqual([warning]);
+      } finally {
+        globalThis.document = doc;
+      }
+    }
+  });
+
+  it("clear of every bar, keeps the colour and halo it has; its leader keeps the colour everywhere", () => {
+    for (const [how, over] of [[{ dy: 20 }, false], [{ dy: -40 }, true]] as const) {
+      const spec = stack([{ x: "B", series: "S", label: "Hand", connector: true, ...how }], { valueLabels: { show: false }, series_colors: { S: "blue" } });
+      for (const [where, chart] of both(spec, THREE)) {
+        expect(print(chart, "Hand"), where).toEqual(over ? { ink: WHITE, halo: null } : { ink: "#0072B2", halo: WHITE });
+        expect(leaders(chart).length, where).toBe(1);
+        expect(chart.innerHTML, where).toMatch(/aria-label="vector"[^>]*stroke="#0072B2"/);
+      }
+    }
+  });
+
+  it("one that had to move takes the ink of where it ends up", () => {
+    // Bars to the top of the frame all the way across, so the second has only bars to stand over.
+    const spec = bar(["One", "Two"].map((label) => ({ x: "F", y: 10, label, position: "below" })), { ...PINNED, bar_color: "green" });
+    for (const [where, chart] of both(spec, TWELVE)) {
+      const [one, two] = [labelBox(chart, "One"), labelBox(chart, "Two")];
+      expect(boxesMeet(one, two), where).toBe(false);
+      expect(Math.abs(two.x0 - one.x0) > 1 || Math.abs(two.y0 - one.y0) > 1, where).toBe(true);
+      expect(barRects(chart).some((r) => boxesMeet(r, two)), where).toBe(true);
+      expect(print(chart, "Two"), where).toEqual({ ink: BLACK, halo: null });
+    }
+  });
+});
+
 describe("tbl-chart validate", () => {
   const dir = mkdtempSync(join(tmpdir(), "callout-ink-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
