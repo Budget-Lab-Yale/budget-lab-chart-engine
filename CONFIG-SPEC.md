@@ -3163,6 +3163,18 @@ with `columns.section`; `x_order`, `category_order` and `category_colors` on a c
 and `x_labels` on a dumbbell, a standalone categorical line, area or dot plot, or a chart whose
 callout label uses `{x}`.
 
+### Control characters
+
+A control character is a validation error in any string or key of the spec, and in any cell of a data column
+the spec reads: U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, and U+007F. Tab, line feed and
+carriage return are accepted. The error names the field, or the data row and column, and the character.
+
+The rule does not depend on what is drawn. It covers every row, including one that `series_order`,
+`pane_order`, a selector or a menu leaves out; a cell that a label map such as `series_labels` renames; and a
+number's cell. The columns it reads are those the spec names in any field, and those read by default:
+`time`, `value` and `series`; on a timeline `time`, `label` and `series`; on a state map `state` and `value`.
+Other columns in the file are not checked.
+
 ### Dates
 
 One grammar applies wherever a date is read: a data x cell, a timeline `end` cell, and every x
