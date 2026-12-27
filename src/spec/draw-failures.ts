@@ -25,28 +25,26 @@ function views(spec: ChartSpec): ViewState[] {
   return [opening, ...others];
 }
 
-/** The spec and rows of every view, under every selection of the title selectors that filter rows. */
-function drawnStates(spec: ChartSpec, rows: TidyRow[]): Array<{ spec: ChartSpec; rows: TidyRow[] }> {
+/** The rows each selection of the title selectors that filter keeps; `rows` alone when none does. */
+function selectedRows(spec: ChartSpec, rows: TidyRow[]): TidyRow[][] {
   if (selectionCount(spec) > SELECTOR_COMBINATION_LIMIT) return []; // refused already (validate.ts)
-  const filtering = [...filteringSelections(spec)];
-  const all = filtering.length ? filtering : [{}]; // no selector filters rows: one state per view
-  return views(spec).flatMap((view) => {
-    const drawn = applyControls(spec, rows, view);
-    return all.map((selections) => ({
-      spec: drawn.spec,
-      rows: filterRowsBySelections(drawn.spec, drawn.rows, selections),
-    }));
-  });
+  const kept = [...filteringSelections(spec)].map((selections) => filterRowsBySelections(spec, rows, selections));
+  return kept.length ? kept : [rows];
 }
 
-/** No row in the sections drawn (engine/pane.ts), or no pane: every facet cell there is blank
+/** The rows in the sections `section_order` draws. */
+const rowsInScope = (spec: ChartSpec, rows: TidyRow[], { section }: ResolvedColumns): TidyRow[] =>
+  rowsInSectionOrder(rows, spec.section_order, section ? (r) => r[section] : null);
+
+/** No row to draw (engine/pane.ts), or no pane: every facet cell in the sections drawn is blank
  *  (engine/figure.ts). */
 function emptyStateError(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): string | null {
-  const { facet, section } = cols;
-  const inScope = rowsInSectionOrder(rows, spec.section_order, section ? (r) => r[section] : null);
-  if (spec.small_multiples && facet) {
-    return figurePaneValues(spec, inScope, facet).length ? null : "No panes: facet_field produced no values in scope.";
+  const inScope = rowsInScope(spec, rows, cols);
+  if (spec.small_multiples && cols.facet) {
+    return figurePaneValues(spec, inScope, cols.facet).length ? null : "No panes: facet_field produced no values in scope.";
   }
+  // With no row, a histogram the engine bins draws an empty frame.
+  if (spec.chartType === "histogram" && !isPreBinned(cols)) return null;
   return inScope.length ? null : "No data.";
 }
 
@@ -66,37 +64,70 @@ function unpaintedTextureErrors(spec: ChartSpec, rows: TidyRow[], cols: Resolved
     }));
 }
 
-/** More bins than an array can hold is an "Invalid array length" card; a browser gives out well before. */
+/** The render makes several objects and a bar for each bin, so this many need more memory than a
+ *  browser tab or Node has. */
 const MAX_BINS = 1e8;
 const DAY_MS = 86400000;
 
-/** An authored bin count or width that makes more than MAX_BINS bins (engine/histogram-bin.ts). A
- *  calendar interval cannot. */
-function binCountError(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): string | null {
+/** The rows each set of bin edges is cut over (engine/figure.ts figureBinThresholds, engine/pane.ts):
+ *  all of a lone chart's or a shared figure's, one pane's under `mode: per-pane`. A title selector
+ *  changes the bars, not the edges, so its options only decide which panes draw. */
+function binScopes(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): TidyRow[][] {
+  const { facet } = cols;
+  const inScope = rowsInScope(spec, rows, cols);
+  if (!spec.small_multiples || !facet || spec.small_multiples.mode !== "per-pane") return [inScope];
+  const drawn = new Set(selectedRows(spec, inScope).flatMap((kept) => figurePaneValues(spec, kept, facet)));
+  return [...drawn].map((pane) => inScope.filter((r) => r[facet] === pane));
+}
+
+/** The most bins an authored count or width cuts one scope of a raw histogram into, by the arithmetic
+ *  of engine/histogram-bin.ts computeThresholds, short last bin aside. 0 where the engine picks the
+ *  count or the width is a calendar interval. Never more than the engine cuts: a refusal reads it. */
+export function binCount(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): number {
   const { bins, binWidth, domain } = spec.histogram ?? {};
-  if (spec.chartType !== "histogram" || isPreBinned(cols)) return null;
+  if (spec.chartType !== "histogram" || isPreBinned(cols) || (bins == null && binWidth == null)) return 0;
   const temporal = spec.xAxisType === "temporal";
-  let count = binWidth == null ? (bins ?? 0) : 0;
-  const width = Number(binWidth);
-  if (width > 0) {
-    const cells = rows.map((r) => (r[cols.x] as string) ?? "");
-    const xs = domain ?? cells.map((c) => (temporal ? parseDate(c).getTime() : Number(c)));
-    const [min, max] = xs.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
-    count = (max! - min!) / (temporal ? width * DAY_MS : width);
-  }
+  const counts = binScopes(spec, rows, cols).map((scope) => {
+    let [min, max] = domain ?? [Infinity, -Infinity];
+    if (!domain) {
+      for (const r of scope) {
+        const cell = (r[cols.x] as string) ?? "";
+        const x = temporal ? parseDate(cell).getTime() : Number(cell);
+        if (!Number.isFinite(x)) continue;
+        min = Math.min(min, x);
+        max = Math.max(max, x);
+      }
+    }
+    // The engine closes on `max` from 1e-9 short of it, so a span that small is one bin.
+    if (!(max - min > 1e-9)) return 1;
+    const width = binWidth == null ? (max - min) / bins! : Number(binWidth) * (temporal ? DAY_MS : 1);
+    // Divided first: a span past the largest number is infinite, its bins need not be.
+    const count = max / width - min / width;
+    return Number.isNaN(count) ? 0 : count;
+  });
+  return Math.max(0, ...counts);
+}
+
+/** An authored bin count or width that cuts more than MAX_BINS bins. */
+function binCountError(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): string | null {
+  const count = binCount(spec, rows, cols);
   if (!(count > MAX_BINS)) return null;
+  const { bins, binWidth } = spec.histogram!;
   const field = binWidth == null ? `histogram.bins is ${bins}` : `histogram.binWidth ${JSON.stringify(binWidth)} cuts the x range into ${count.toPrecision(2)} bins`;
   return `${field}, more than a chart can draw`;
 }
 
-/** Why the chart cannot be drawn, each reason once. Assumes the columns the spec names exist and every
- *  x parses. */
+/** Why the chart cannot be drawn, each reason once, over every view and title selection. Assumes the
+ *  columns the spec names exist and every x parses. */
 export function drawFailures(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): string[] {
-  const errors = drawnStates(spec, rows).flatMap((state) => {
-    const empty = emptyStateError(state.spec, state.rows, cols);
-    return empty ? [empty] : unpaintedTextureErrors(state.spec, state.rows, cols);
+  const errors = views(spec).flatMap((view) => {
+    const drawn = applyControls(spec, rows, view);
+    const states = selectedRows(drawn.spec, drawn.rows).flatMap((kept) => {
+      const empty = emptyStateError(drawn.spec, kept, cols);
+      return empty ? [empty] : unpaintedTextureErrors(drawn.spec, kept, cols);
+    });
+    const bins = binCountError(drawn.spec, drawn.rows, cols);
+    return bins ? [...states, bins] : states;
   });
-  const bins = binCountError(spec, rows, cols);
-  if (bins) errors.push(bins);
   return [...new Set(errors)];
 }

@@ -1148,8 +1148,8 @@ A `category_colors` entry overrides all three fills for its category's bar.
 
 | field | type | notes |
 |---|---|---|
-| `histogram.bins` | integer | Target bin **count**, from 1 to 100,000,000. Ignored when `binWidth` is set. |
-| `histogram.binWidth` | number \| string | Bin **width**. Numeric x: a number in x-units. Temporal x: a calendar interval name — `day` \| `week` \| `month` \| `quarter` \| `year` — **or** a plain number (bare, or quoted as `"7"`), interpreted as a day count. The number or day count must be greater than 0 and cut the x range into at most 100,000,000 bins. Any other string, or any string on a numeric axis, is a validation error. |
+| `histogram.bins` | integer | Target bin **count**, at least 1. More than 100,000,000 is a validation error, except where every x is the same, which draws one bin. Ignored when `binWidth` is set. |
+| `histogram.binWidth` | number \| string | Bin **width**. Numeric x: a number in x-units. Temporal x: a calendar interval name — `day` \| `week` \| `month` \| `quarter` \| `year` — **or** a plain number (bare, or quoted as `"7"`), interpreted as a day count. The number or day count must be greater than 0. One that cuts the x range into more than 100,000,000 bins is a validation error; the range is one pane's under `small_multiples.mode: per-pane`, and the rows one option keeps under a `menu` control. Any other string, or any string on a numeric axis, is a validation error. |
 | `histogram.domain` | `[number, number]` | Explicit binning range `[min, max]`, with `min` less than `max` (validation rejects anything else). Default: the data extent. |
 | `histogram.normalize` | enum | Bar-height normalization: `none` (default, raw counts/weights) \| `proportion` (each series' bins sum to 1) \| `density` (each series' area — Σ height × bin width — sums to 1). |
 | `histogram.weight` | string | Column **summed** per bin (a weighted histogram) instead of counting rows. Default: row count. Ignored (and rejected — see below) for pre-binned data. |
@@ -3111,10 +3111,11 @@ columns (plus optional `pane`, `emphasis_column`, `footnote_column`, `cell_style
 numbers, blanks, or text strings.
 
 Validation parses every row and fails on malformed x-values, missing required columns, a
-small-multiples figure with no panes (every facet cell is blank in the sections drawn), a chart with
-no row in the sections drawn, or referenced keys that don't appear in the data. The no-panes and
+small-multiples figure with no panes (every facet cell is blank in the sections drawn), a chart
+other than a histogram with no row in the sections drawn, or referenced keys that don't appear in the data. The no-panes and
 no-row checks cover the opening view, each option of a `title_selectors` entry with a `column`, and
-each option of a `menu` control with a `column`. Where the chart does not read a field, a key the data
+each option of a `menu` control with a `column`, the other menus at their defaults; a figure that
+yields no panes only under two menus' picks together is not reported. Where the chart does not read a field, a key the data
 lacks changes nothing, so some fields are checked only on some charts: `highlightSeries` on a bar
 or histogram, the only chart types that accept it; `series_marker` and `gap_annotation` on a dumbbell; `barStack.stackOrder` on a stacked
 chart; `series_styles` and `confidence_bands` on every chart type but a histogram; `shape_order` and
