@@ -6,7 +6,7 @@ import type { DrawnDot } from "./drawn-dots";
 import type { BandRun } from "./stack-order";
 import type { ChartSpec, ChartType } from "../../spec/types";
 import type { NetMode } from "../../spec/bar-stack";
-import type { BandLabelMode } from "../axes";
+import type { BandLabelMode, BandRoom } from "../axes";
 import type { RenderHooks } from "../../spec/hooks";
 import { buildLineMarks } from "./line";
 import { buildAreaMarks } from "./area";
@@ -112,8 +112,8 @@ export interface MarkContext {
   /** Categorical x-axis label layout ("wrap" → two lines, "rotate" → 45°), decided in renderChart
    *  from width + labels to avoid collision. Grouped bars use it for their `fx` group labels. */
   xLabelMode?: BandLabelMode;
-  /** With `xLabelMode`: the px each category has across (axes.ts bandLabelLines). */
-  xLabelSlot?: number;
+  /** With `xLabelMode`: the room the labels have across (axes.ts bandAxisLines). */
+  xLabelRoom?: BandRoom;
   /** Point charts: the PreparedRow field holding the shape value (`"_shape"`) when a shape
    *  channel is active. Absent ⇒ single shape (circle). */
   shapeField?: string;

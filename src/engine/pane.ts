@@ -1310,8 +1310,8 @@ function assemblePaneResult(
     spec.xAxisType === "categorical"
       ? Array.from(new Set(dataInScope.map((r) => r._xc).filter((c): c is string => !!c)))
       : [];
-  const dataWidthForX =
-    (opts.width ?? 720) - (opts.marginLeft ?? TBL_MARGIN_LEFT) - (marginRight ?? TBL_MARGIN_RIGHT);
+  const sideMargins = { left: opts.marginLeft ?? TBL_MARGIN_LEFT, right: marginRight ?? TBL_MARGIN_RIGHT };
+  const dataWidthForX = (opts.width ?? 720) - sideMargins.left - sideMargins.right;
   // A figure-forced mode (worst case across panes) wins, so every pane reserves the same bottom
   // margin and their baselines align; otherwise decide per-pane from this pane's width + categories.
   const xLabelMode = opts.xLabelMode ?? bandLabelMode(catsForX, dataWidthForX);
@@ -1347,6 +1347,7 @@ function assemblePaneResult(
     tagCategoryLabels: chartType === "bar" || chartType === "stacked",
     bottomGutter: rugAllowance(spec),
     dataWidth: dataWidthForX,
+    sideMargins,
     ...(opts.xTickWidth != null ? { tickWidth: opts.xTickWidth } : {}),
     ...(xTickCandidates(spec, adapter, dataInScope, opts.xTickValues) ?? {}),
     ...(sharedX ? { sharedX } : {}),
@@ -1942,7 +1943,7 @@ function assemblePaneResult(
     ...(monoBasis ? { monoBasis } : {}),
     // Grouped bars label their categories on `fx`; pass the layout mode so those labels match
     // the single-band/line labels (the adapter handles the `x` band path).
-    ...(xLabelMode !== "single" ? { xLabelMode, ...(dataWidthForX > 0 && catsForX.length ? { xLabelSlot: dataWidthForX / catsForX.length } : {}) } : {}),
+    ...(xLabelMode !== "single" ? { xLabelMode, ...(dataWidthForX > 0 && catsForX.length ? { xLabelRoom: { slot: dataWidthForX / catsForX.length, ...sideMargins } } : {}) } : {}),
     // Dynamic stack order (area): the live layer passes a reordered list when a series is selected
     // (selected-to-bottom); the mark stacks in this order while legend/colors stay series_order.
     ...(opts.stackOrder ? { stackOrder: opts.stackOrder } : {}),

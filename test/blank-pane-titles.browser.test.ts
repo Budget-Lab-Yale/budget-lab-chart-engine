@@ -75,6 +75,10 @@ describe.skipIf(!HAS_BROWSER)("a blank pane title", () => {
     const short = await tops(figure({ P: "Before", Q: "" }), rows(["P", "Q"]));
     expect(wrapped.live[0]!).toBeGreaterThan(short.live[0]! + 10);
     level(wrapped.live);
+    // Three lines are 49.5px: a height read in whole pixels leaves the blank pane half a pixel low.
+    const three = await tops(figure({ P: `${LONG}, and longer still, so that it runs on over a third line of the narrow pane`, Q: "" }), rows(["P", "Q"]));
+    expect(three.live[0]!).toBeGreaterThan(wrapped.live[0]! + 10);
+    expect(Math.abs(three.live[1]! - three.live[0]!)).toBeLessThan(0.1);
     level(wrapped.png);
   });
 

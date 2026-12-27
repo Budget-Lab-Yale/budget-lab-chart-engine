@@ -57,15 +57,17 @@ const GRID_GAP = 16;
  *  the tallest title in its row, so the row's plots start level, as the PNG export's do. A row of blank titles
  *  takes no room. Vertical panes only: horizontal ones are bottom-aligned, so already level. */
 function levelBlankTitles(titles: HTMLElement[], columns: number): void {
+  // Fractional, and unscaled where the page scales the card.
+  const height = (el: HTMLElement): number => parseFloat(getComputedStyle(el).height) || 0;
   const blank = (el: HTMLElement): boolean => !/[^ \t\r\n\f]/.test(el.textContent ?? "");
   for (let r = 0; r < titles.length; r += columns) {
     const row = titles.slice(r, r + columns);
     const blanks = row.filter(blank);
     if (!blanks.length || blanks.length === row.length) continue;
-    const tallest = Math.max(...row.map((el) => el.offsetHeight));
+    const tallest = Math.max(...row.map(height));
     for (const el of blanks) {
       el.textContent = "\u00a0";
-      if (tallest > el.offsetHeight) el.style.minHeight = `${tallest}px`;
+      if (tallest > height(el)) el.style.minHeight = `${tallest}px`;
     }
   }
 }

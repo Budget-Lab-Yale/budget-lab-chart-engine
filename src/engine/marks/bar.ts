@@ -335,7 +335,7 @@ export function buildBarMarks(
     fxScaleOpts: groupBandOpts,
     xScaleOpts: innerBandOpts,
     xScaleField: "fx",
-    xAxisMarks: tblBandXAxis(categories, "fx", ctx.xLabelMode ?? "single", true, ctx.xLabelSlot),
+    xAxisMarks: tblBandXAxis(categories, "fx", ctx.xLabelMode ?? "single", true, ctx.xLabelRoom),
   };
 }
 
