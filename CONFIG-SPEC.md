@@ -1148,8 +1148,8 @@ A `category_colors` entry overrides all three fills for its category's bar.
 
 | field | type | notes |
 |---|---|---|
-| `histogram.bins` | integer | Target bin **count**, at least 1. Ignored when `binWidth` is set. |
-| `histogram.binWidth` | number \| string | Bin **width**. Numeric x: a number in x-units. Temporal x: a calendar interval name — `day` \| `week` \| `month` \| `quarter` \| `year` — **or** a plain number (bare, or quoted as `"7"`), interpreted as a day count. The number or day count must be greater than 0. Any other string, or any string on a numeric axis, is a validation error. |
+| `histogram.bins` | integer | Target bin **count**, from 1 to 100,000,000. Ignored when `binWidth` is set. |
+| `histogram.binWidth` | number \| string | Bin **width**. Numeric x: a number in x-units. Temporal x: a calendar interval name — `day` \| `week` \| `month` \| `quarter` \| `year` — **or** a plain number (bare, or quoted as `"7"`), interpreted as a day count. The number or day count must be greater than 0 and cut the x range into at most 100,000,000 bins. Any other string, or any string on a numeric axis, is a validation error. |
 | `histogram.domain` | `[number, number]` | Explicit binning range `[min, max]`, with `min` less than `max` (validation rejects anything else). Default: the data extent. |
 | `histogram.normalize` | enum | Bar-height normalization: `none` (default, raw counts/weights) \| `proportion` (each series' bins sum to 1) \| `density` (each series' area — Σ height × bin width — sums to 1). |
 | `histogram.weight` | string | Column **summed** per bin (a weighted histogram) instead of counting rows. Default: row count. Ignored (and rejected — see below) for pre-binned data. |
@@ -1236,7 +1236,7 @@ reuses `category_order` (or `x_order`); faceting reuses `columns.facet` + `small
 | `connector` | object | Stem styling: `connector.color` (a palette name or a CSS color; see [Colors](#colors)), `connector.width` (px, default 1.5), `connector.style` (`solid` default \| `dashed` \| `dotted`). Default a subtle neutral line drawn behind the dots. A single-dot (or exactly-coincident) category draws no stem. |
 | `dot_radius` | number | Dot radius in px. Default 5. |
 | `gap_annotation` | boolean \| object | Label the numeric gap between two series in each category. `true` uses the first two series in order; an object names them: `{ series_a, series_b, format? }`. `format` (else `value_format`) formats the number, to 1 decimal place unless it sets `decimals`. It is the absolute difference, printed `Δ2.3`. Where it goes, and the header a chart of three or more series gives it: see **Gap label placement** below. Default off. |
-| `value_axis_title` | string | Short caption on the value axis. |
+| `value_axis_title` | string | Accepted and has no effect. |
 | `value_format` | object | Number format for values in labels: `{ decimals, prefix, suffix }` (e.g. `{ decimals: 1, suffix: "%" }`). Thousands group only under `thousands_separator`. A treemap uses the same field differently — thousands always grouped, `decimals` defaulting to 0; see [Treemap options](#treemap-options). |
 
 The value axis **fits the data** and does **not** force a zero baseline (a 2%–35% rate view keeps
@@ -1287,7 +1287,6 @@ category_order: [Quintile 1, Quintile 2, Quintile 3, Quintile 4, Quintile 5]
 series_order: [current_law, static, collected]
 series_labels: { current_law: Current law, static: Static rate, collected: Collected after behavior }
 series_marker: { current_law: ink, static: hollow, collected: filled }
-value_axis_title: Effective tax rate
 value_format: { decimals: 1, suffix: "%" }
 gap_annotation: { series_a: static, series_b: collected }
 ```
@@ -1400,7 +1399,7 @@ past `xAxisPolicy.min` or `max` and is not drawn (one warning each, naming the e
 vertical render draws those on one track).
 
 **Accepted fields.** A timeline accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
-`xAxisType`, `data`, `tags`, `columns` (roles `x`, `end`, `label`, `description`, `date_label`,
+`xAxisType`, `data`, `tags`, `print`, `columns` (roles `x`, `end`, `label`, `description`, `date_label`,
 `series`), `series_order`, `series_colors`, `series_labels`, `palette`, `series_ramp`, `projected_field`, `orientation`,
 `legend`, `legendPosition`, `series_legend`, `x_axis_title` (with `timeline.axis`), `xAxisPolicy` (`min` and
 `max` only), `chrome` (`chrome.logo` only) and `timeline`.
@@ -1592,7 +1591,7 @@ more than half the tiles are unlabelled at the export's chart width (920px, or 7
 right-hand legend), and on more than seven groups with no `series_colors` set.
 
 **Accepted fields.** A treemap accepts only `chartType`, `title`, `subtitle`, `note`, `source`,
-`xAxisType`, `data`, `tags`, `columns` (roles `x`, `value`, `series`), `series_order`,
+`xAxisType`, `data`, `tags`, `print`, `columns` (roles `x`, `value`, `series`), `series_order`,
 `series_colors`, `series_labels`, `palette`, `value_format`, `tooltip_decimals`, `chrome` (`chrome.tooltip`
 and `chrome.logo` only), `legend`, `legendPosition`, `series_legend` and `treemap`. Every other field is a validation
 error — among them `value_prefix` and `value_suffix` (use `value_format`), `series_ramp`, `annotations`,
@@ -1628,7 +1627,7 @@ The `map:` block is a validation error on every other chart type.
 | `map.color_scale` | object | `{ type?, hue?, hues?, midpoint?, classes?, breaks? }`: the scale the tiles are filled by, as described under [Colour scale](#colour-scale-color_scale). It wins over a top-level `color_scale`; with neither, the scale's defaults apply (five `quantile` classes of blue). |
 
 A statemap reads only these other fields: `title` (with `title_selectors`), `subtitle`, `note`,
-`source`, `data`, `tags`, `xAxisType` (ignored), `color_scale`, `legend`, `controls` (menus only),
+`source`, `data`, `tags`, `print`, `xAxisType` (ignored), `color_scale`, `legend`, `controls` (menus only),
 `value_prefix`, `value_suffix`, `value_format.decimals`, `thousands_separator`, `tooltip_decimals`,
 `tooltip_units`, `tooltip_significant_digits`, `data_units`, `axis_units`, `axis_decimals`, and
 `chrome.tooltip` and `chrome.logo`. Any other
@@ -2037,6 +2036,66 @@ dumbbells).
 | field | type | notes |
 |---|---|---|
 | `tags` | array | Free-form facet tags (recorded by consuming repos' catalogs; ignored by the renderer). |
+
+### Print
+
+Read by the print port (the LaTeX package that draws these charts in documents), ignored on the web.
+The block changes nothing on the live chart or in the PNG export, and `tbl-chart render` leaves it out
+of the page. Every chart type accepts it. What each key does in print is the print port's to document.
+
+| field | type | notes |
+|---|---|---|
+| `print` | object | The print port's options; an unknown key is a validation error, and so is `null` anywhere in the block. `{}` is valid. |
+| `print.size` | enum | `width` \| `page`. `page` is a validation error on a horizontal `bar`, `stacked` or `dumbbell` and on a `timeline`, `treemap` or `statemap`. |
+| `print.value_labels` | enum | `end` \| `none`. `end` is a validation error on every chart type but `line`. |
+| `print.selectors` | object | `{ <title_selectors key>: [<option id>, ...] }`: a non-empty list of distinct option ids, as text (quote a year: `"2024"`). A key or an id `title_selectors` does not have is a validation error, and so is the field on a chart without `title_selectors`, or more than one id for a selector on a `statemap`. |
+| `print.title` | string | Not empty; needs `title_selectors`. Where exactly one selector prints more than one option, its `{key}` token in the title is a validation error. A selector prints one option when `print.selectors` lists one, when it has only one, or when `print.selectors` leaves it out and it has no `column`. Where every selector prints one option (always, on a `statemap`), the title is not used and `tbl-chart validate` warns. |
+
+The print port can refuse a block these rules accept, for reasons that depend on the page.
+
+### Fields a chart type does not draw
+
+These combinations validate and draw nothing, and `tbl-chart validate` warns of each with one
+sentence: `<field> draws nothing on chartType "<type>"`, followed by the condition where there is one,
+as in `bar_color draws nothing on chartType "bar" with two or more series`. The chart publishes as it
+would without the field. A value that asks for nothing (`false`, `{}`, `[]`, `orientation: vertical`,
+`series_styles` with no `dashed: true`) does not warn.
+
+| fields | chart types | condition |
+|---|---|---|
+| `waterfall`, `columns.kind` | `line`, `area`, `bar`, `stacked`, `scatter`, `dotplot`, `histogram`, `dumbbell` |  |
+| `histogram`, `columns.x0`, `columns.x1` | `line`, `area`, `bar`, `stacked`, `scatter`, `dotplot`, `waterfall`, `dumbbell` |  |
+| `barStack` | `line`, `area`, `bar`, `scatter`, `dotplot`, `waterfall`, `histogram`, `dumbbell` |  |
+| `barStack.netLabelColor` | `stacked` |  |
+| `valueLabels` | `line`, `area`, `bar`, `scatter`, `dotplot`, `histogram`, `dumbbell` |  |
+| `valueLabels.signed` | `stacked`, `waterfall` |  |
+| `connector`, `dot_radius`, `gap_annotation`, `series_marker`, `value_format` | `line`, `area`, `bar`, `stacked`, `scatter`, `dotplot`, `waterfall`, `histogram` |  |
+| `value_format` | `dumbbell` | without gap_annotation |
+| `value_axis_title` | `line`, `area`, `bar`, `stacked`, `scatter`, `dotplot`, `waterfall`, `histogram`, `dumbbell` |  |
+| `category_colors` | `line`, `area`, `stacked`, `scatter`, `dotplot`, `histogram`, `dumbbell` |  |
+| `category_colors`, `annotations.points`, `annotations.bands`, `xAxisPolicy.bands` | `bar` | with two or more series |
+| `bar_color` | `line`, `area`, `stacked`, `scatter`, `dotplot`, `waterfall`, `dumbbell` |  |
+| `bar_color` | `bar`, `histogram` | with two or more series |
+| `columns.shape`, `shape_order`, `shape_labels`, `shape_legend_title`, `color_legend_title` | `line`, `area`, `bar`, `stacked`, `waterfall`, `histogram`, `dumbbell` |  |
+| `shape_order`, `shape_labels`, `shape_legend_title`, `color_legend_title` | `scatter`, `dotplot` | without columns.shape |
+| `orientation` | `line`, `area`, `scatter`, `dotplot`, `histogram` |  |
+| `projected_field`, `projected_style` | `bar`, `stacked`, `scatter`, `dotplot`, `waterfall`, `histogram`, `dumbbell` |  |
+| `projected_style` | `line`, `area` | without projected_field |
+| `confidence_bands` | `area`, `bar`, `stacked`, `waterfall`, `histogram`, `dumbbell` |  |
+| `points` | `bar`, `stacked`, `waterfall`, `histogram`, `dumbbell` |  |
+| `series_styles` | `area`, `bar`, `stacked`, `scatter`, `dotplot`, `waterfall`, `histogram`, `dumbbell` |  |
+| `section_order`, `section_labels` | `line`, `area`, `scatter`, `dotplot`, `waterfall`, `histogram` |  |
+| `section_order`, `section_labels` | `bar`, `stacked`, `dumbbell` | without columns.section |
+| `x_order`, `category_order` | `scatter`, `histogram` |  |
+| `x_order`, `category_order` | `line`, `area` | without a categorical x-axis |
+| `annotations.bands`, `xAxisPolicy.bands` | `bar`, `stacked`, `dumbbell` | when horizontal |
+
+*With two or more series* is judged pane by pane, over the series `series_order` keeps: one pane with
+a single series is enough to draw the field, so there is no warning. Nor is there one on a chart with
+`controls` or a `title_selectors` entry with a `column`, which can leave one series; for bands
+where one has `legend: true`, which draws its legend row; or for a `bar_color` or
+`category_colors` on a horizontal `stacked` chart whose panes are its series, whose narrow-screen
+layout can use them.
 
 ### Customisation
 
@@ -2741,6 +2800,19 @@ collapse state (or the spec's defaults, when exported without interaction).
 | `notes` | string \| array | Explanatory note(s). An array is **joined into a single note paragraph** (it does not render one paragraph per entry). `\\` starts a new line at that point, on screen and in the PNG export (same token and YAML quoting as below; a block scalar such as `>-` keeps it as written). Inline math is **not** rendered in `notes`. A chart's `note` does not take `\\`. Supports inline links: `[text](url)` renders the text as a link on screen. **The URL needs an explicit `http://`, `https://` or `mailto:` scheme** — anything else (including a bare `www.` or a relative path) is not a link and renders as the literal characters you typed, silently. Nothing else from Markdown is supported, there is no escape syntax, and any incomplete construct is literal text, so existing lines are untouched. A URL longer than 2048 characters is not a link either — the parser stops looking there, which is what keeps a malformed line from being expensive to parse. In a **PNG export** the link text is underlined but not clickable and the URL is not shown — a raster image cannot carry a link target. |
 | `chrome.logo` | boolean | `false` leaves the logo out of the live table card, as `mountTable`'s `screenChrome.logo: false` does; either one set to `false` hides it. The PNG export keeps the logo. Default `true`. |
 
+### Print options
+
+Read by the print port (the LaTeX package that draws these tables in documents), ignored on the web.
+The block changes nothing on the live table or in the PNG export, and `tbl-chart render` leaves it out
+of the page. What each key does in print is the print port's to document.
+
+| field | type | notes |
+|---|---|---|
+| `print` | object | The print port's options; an unknown key is a validation error, and so is `null` anywhere in the block. `{}` is valid. |
+| `print.width` | enum | `natural` \| `full`. |
+| `print.stub_width` | number \| string | A fraction of the text width (above 0, at most 1), or points as text: `120pt`, `60.5 pt`. |
+| `print.column_widths` | object | `{ <column key>: width }`, each width as in `print.stub_width`. The key is the column's value in the last `header` field, as in `column_width`; one the table has no column for is a validation error. |
+
 ### Inline math & special characters
 
 Any table text — cell values, row/column labels, headers, sublabels, group labels & notes, the
@@ -2825,6 +2897,9 @@ Notes:
 - **An unrecognized value is rejected at load**, never rendered flat. Density repeats (`"//"`) are
   deliberately unsupported: more ink per unit area reads as a darker shade, which is what the tonal
   scale already controls precisely through `series_colors`.
+- **On an `area`, a textured series needs a value.** A chart, pane, title-selector option or menu
+  option where every `value` cell of a textured series is blank is a validation error, because an
+  area with no values draws nothing to texture. The other filled types accept it.
 - The texture reaches the chart, the legend key, the **PNG export** — the export re-renders from the
   spec, so a texture applied by a consumer's stylesheet would not — and the hover tooltip **on the
   chart types that draw one**. That last clause is narrow: textures are restricted to the filled
@@ -3035,8 +3110,11 @@ columns (plus optional `pane`, `emphasis_column`, `footnote_column`, `cell_style
 `cell_hover_column`, `cell_decimals_column`). The `value` column may hold
 numbers, blanks, or text strings.
 
-Validation parses every row and fails on malformed x-values, missing required columns, or
-referenced keys that don't appear in the data. Where the chart does not read a field, a key the data
+Validation parses every row and fails on malformed x-values, missing required columns, a
+small-multiples figure with no panes (every facet cell is blank in the sections drawn), a chart with
+no row in the sections drawn, or referenced keys that don't appear in the data. The no-panes and
+no-row checks cover the opening view, each option of a `title_selectors` entry with a `column`, and
+each option of a `menu` control with a `column`. Where the chart does not read a field, a key the data
 lacks changes nothing, so some fields are checked only on some charts: `highlightSeries` on a bar
 or histogram, the only chart types that accept it; `series_marker` and `gap_annotation` on a dumbbell; `barStack.stackOrder` on a stacked
 chart; `series_styles` and `confidence_bands` on every chart type but a histogram; `shape_order` and

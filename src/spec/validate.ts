@@ -45,6 +45,8 @@ import { validateStatemap, statemapDataErrors, statemapColumns, statemapGateErro
 import { validateAnnotationToggles } from "./annotation-toggles";
 import { validateControls } from "./controls";
 import { hoverRoundingErrors } from "./hover-rounding";
+import { drawFailures } from "./draw-failures";
+import { printBlockErrors, printSchemaMessage } from "./print-block";
 
 export interface ValidationResult {
   valid: boolean;
@@ -54,6 +56,8 @@ export interface ValidationResult {
 /** One Ajv error as the author-facing message. Exported for test/generated-validators.test.ts. */
 export function formatAjvError(e: ErrorObject, spec: unknown): string {
   const path = e.instancePath || "(root)";
+  const print = printSchemaMessage(e, spec);
+  if (print) return print;
   if (e.keyword === "uniqueItems") {
     // Name the value, not ajv's item indexes: `/series_order: "M" appears more than once`.
     const list = e.instancePath.split("/").slice(1).reduce<unknown>((node, key) => (node as Record<string, unknown> | undefined)?.[key], spec);
@@ -1210,7 +1214,7 @@ function legendAndRugErrors(spec: ChartSpec): string[] {
 export const TIMELINE_ALLOWED_FIELDS: readonly string[] = [
   "chartType", "columns", "title", "subtitle", "source", "note", "x_axis_title", "xAxisType",
   "series_order", "series_colors", "series_labels", "palette", "series_ramp", "projected_field",
-  "orientation", "legendPosition", "legend", "series_legend", "data", "tags", "timeline",
+  "orientation", "legendPosition", "legend", "series_legend", "data", "tags", "print", "timeline",
   // `min` and `max` only (spec/timeline.ts timelinePolicyErrors).
   "xAxisPolicy",
 ];
@@ -1286,7 +1290,7 @@ function timelineSpecErrors(chartSpec: ChartSpec): string[] {
  *  these two lists — test/treemap-spec.test.ts enforces it. Inside `chrome`, only `tooltip` and
  *  `logo`. */
 export const TREEMAP_ALLOWED_FIELDS: readonly string[] = [
-  "chartType", "title", "subtitle", "note", "source", "xAxisType", "data", "tags", "columns",
+  "chartType", "title", "subtitle", "note", "source", "xAxisType", "data", "tags", "print", "columns",
   "series_order", "series_colors", "series_labels", "palette", "value_format", "tooltip_decimals", "chrome", "treemap",
   "legend", "legendPosition", "series_legend",
 ];
@@ -1410,6 +1414,8 @@ const SPEC_RULES: readonly SpecRule[] = [
   hoverRoundingErrors,
   single(endLabelsChartTypeError),
   single(categoryLegendSpecError),
+  // The print port's rules on its own block come after every rule of the engine's.
+  printBlockErrors,
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>
@@ -1567,6 +1573,7 @@ function validateHistogramData(
       if (!isNumericOrEmpty(valRaw)) errors.push(notNumericError(rowNum, cols.value, valRaw));
     }
     errors.push(...histogramReferenceErrors(spec, rows, cols, columns));
+    if (!errors.length) errors.push(...drawFailures(spec, rows, cols));
     return { valid: errors.length === 0, errors };
   }
 
@@ -1592,6 +1599,7 @@ function validateHistogramData(
     }
   }
   errors.push(...histogramReferenceErrors(spec, rows, cols, columns));
+  if (!errors.length) errors.push(...drawFailures(spec, rows, cols));
   return { valid: errors.length === 0, errors };
 }
 
@@ -2035,6 +2043,9 @@ export function validateChartData(spec: ChartSpec, rows: TidyRow[]): ValidationR
       }
     }
   }
+
+  // Last, and only on a chart nothing else refuses: these read the rows as the render does.
+  if (!errors.length) errors.push(...drawFailures(spec, rows, cols));
 
   return { valid: errors.length === 0, errors };
 }

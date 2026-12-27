@@ -37,6 +37,14 @@ const STUB_ITEM = {
   ],
 } as const;
 
+/** A printed width: a fraction of the text width, or digits and a decimal point then `pt`, over zero. */
+const PRINT_WIDTH = {
+  anyOf: [
+    { type: "number", exclusiveMinimum: 0, maximum: 1 },
+    { type: "string", pattern: "^[ \\t\\n\\v\\f\\r]*(?=[0-9.]*[1-9])[0-9]*\\.?[0-9]+[ \\t\\n\\v\\f\\r]*pt[ \\t\\n\\v\\f\\r]*$" },
+  ],
+} as const;
+
 export const TABLE_SPEC_SCHEMA = {
   $id: "https://budget-lab-yale.github.io/schemas/table-spec.json",
   type: "object",
@@ -176,6 +184,16 @@ export const TABLE_SPEC_SCHEMA = {
       type: "object",
       additionalProperties: false,
       properties: { logo: { type: "boolean" } },
+    },
+    // The print port's options (spec/print-block.ts)
+    print: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        width: { type: "string", enum: ["natural", "full"] },
+        stub_width: PRINT_WIDTH,
+        column_widths: { type: "object", additionalProperties: PRINT_WIDTH },
+      },
     },
   },
 } as const;

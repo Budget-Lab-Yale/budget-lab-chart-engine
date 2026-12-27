@@ -55,7 +55,7 @@ function singleSeriesColorMap(accent: { grounds: Paint[]; always: boolean }, ser
 
 /** The rows each drawn pane holds: one pane for a single chart, one per rendered facet value for
  *  small multiples. `section_order` drops the sections it omits. */
-function paneRows(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): TidyRow[][] {
+export function paneRows(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): TidyRow[][] {
   const facet = cols.facet;
   const sectionField = cols.section;
   const sectionOrder = spec.section_order;
@@ -66,11 +66,11 @@ function paneRows(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): Tidy
   return figurePaneValues(spec, drawn, facet).map((v) => drawn.filter((r) => r[facet] === v));
 }
 
-const seriesOf = (r: TidyRow, cols: ResolvedColumns): string =>
+export const seriesOf = (r: TidyRow, cols: ResolvedColumns): string =>
   cols.series ? ((r[cols.series] as string) ?? "") : SINGLE_SERIES_KEY;
 
 /** A pane's series, as the engine scopes them (engine/pane.ts `scopeToSeries`). */
-function paneSeries(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): string[] {
+export function paneSeries(spec: ChartSpec, rows: TidyRow[], cols: ResolvedColumns): string[] {
   const present = [...new Set(rows.map((r) => seriesOf(r, cols)))];
   return spec.series_order?.length ? spec.series_order.filter((s) => present.includes(s)) : present;
 }

@@ -54,7 +54,9 @@ function safeJsonForScript(value: unknown): string {
  * the spec + data stay inline.
  */
 export function buildStandaloneHtml(input: StandaloneInput): string {
-  const { spec, rows, liveBundleJs, css, assets, title, eyebrow, mountFn = "mountChart" } = input;
+  const { rows, liveBundleJs, css, assets, title, eyebrow, mountFn = "mountChart" } = input;
+  // The print port's options (spec/print-block.ts) are not the page's.
+  const { print: _print, ...spec } = input.spec as Record<string, unknown>;
 
   if (!assets && liveBundleJs == null) {
     throw new Error("buildStandaloneHtml: liveBundleJs is required unless `assets` is set");

@@ -5,6 +5,8 @@ import type { TableSpec } from "./table-types.js";
 import type { TidyRow } from "../data/index.js";
 import { validateRichText } from "../table/richtext.js";
 import { validateCellStyles } from "../table/cell-styles.js";
+import { printColumnErrors, printWidthMessages } from "./print-block.js";
+import { buildTableModel } from "../table/model.js";
 
 const labelOf = (e: string | { label: string }) => (typeof e === "string" ? e : e.label);
 
@@ -140,10 +142,10 @@ function perPaneFootnoteMaps(spec: unknown): Map<string, string> {
 export function validateTableSpec(spec: unknown) {
   const ok = structural(spec);
   if (!ok) {
-    const removed = perPaneFootnoteMaps(spec);
+    const replaced = new Map([...perPaneFootnoteMaps(spec), ...printWidthMessages(structural.errors ?? [], spec)]);
     return { valid: false, errors: [
-      ...removed.values(),
-      ...(structural.errors ?? []).filter((e) => !removed.has(e.instancePath)).map((e) =>
+      ...replaced.values(),
+      ...(structural.errors ?? []).filter((e) => !replaced.has(e.instancePath)).map((e) =>
         `${e.instancePath || "(root)"}: ${e.keyword === "additionalProperties"
           ? `unknown property "${(e.params as any).additionalProperty}"` : e.message}`),
     ] };
@@ -188,6 +190,9 @@ export function validateTableData(spec: TableSpec, rows: TidyRow[]) {
   }
   if (spec.stub_depth != null) errors.push(...treeDataErrors(spec, rows));
   errors.push(...validateCellStyles(spec, rows));
+  if (spec.print?.column_widths) {
+    errors.push(...printColumnErrors(spec, buildTableModel(spec, rows).leaves.map((l) => l.lastValue)));
+  }
   // Inline-math check on the CSV-derived text that becomes labels and text cells (row/group
   // labels come from the stub columns, column banners from the header columns). Deduped by value.
   const textRoles = [...stubCols, ...spec.header, spec.value];

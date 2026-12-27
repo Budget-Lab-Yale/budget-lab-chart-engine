@@ -187,6 +187,46 @@ describe("runValidate / runRender — columns.facet on a horizontal dumbbell", (
 });
 
 // ---------------------------------------------------------------------------
+// validate: fields that draw nothing, and the print block
+// ---------------------------------------------------------------------------
+
+describe("runValidate — fields that draw nothing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tbl-noop-"));
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const validate = (extra: string, csv = "x,series,value\na,A,1\na,B,2\nb,A,3\nb,B,4\n") => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "d.csv"), csv);
+    writeFileSync(join(dir, "chart.yaml"), `chartType: bar\n${/^title:/m.test(extra) ? "" : "title: T\n"}xAxisType: categorical\ndata: d.csv\ncolumns: { x: x }\n${extra}`);
+    return runValidate(join(dir, "chart.yaml"));
+  };
+
+  it("warns with exit 0, naming the condition, which the data decides", async () => {
+    const field = "bar_color: blue\n";
+    const two = await validate(field);
+    expect(two.exitCode).toBe(0);
+    expect(two.message.split("\n").filter((l) => l.includes("warning:")).map((l) => l.replace(/^.*warning: /, ""))).toEqual([
+      'bar_color draws nothing on chartType "bar" with two or more series',
+    ]);
+    const one = await validate(field, "x,series,value\na,A,1\nb,A,3\n");
+    expect(one.exitCode).toBe(0);
+    expect(one.message).not.toMatch(/warning:/);
+  });
+
+  it("accepts a print block, and warns when its title is ignored", async () => {
+    const plain = await validate("print: { size: page }\n");
+    expect(plain.exitCode).toBe(0);
+    expect(plain.message).not.toMatch(/warning:/);
+    const selectors =
+      "title_selectors: { k: { default: A, options: [{ id: A }, { id: B }] } }\nprint: { selectors: { k: [A] }, title: X }\n";
+    const titled = await validate(selectors.replace("print:", "title: T {k}\nprint:"));
+    expect(titled.exitCode).toBe(0);
+    expect(titled.message).toMatch(/warning: print\.title/);
+    const bad = await validate("print: { sise: page }\n");
+    expect(bad.exitCode).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // validate: timeline warnings
 // ---------------------------------------------------------------------------
 

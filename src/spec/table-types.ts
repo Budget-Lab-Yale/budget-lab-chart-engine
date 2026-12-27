@@ -205,4 +205,17 @@ export interface TableSpec {
     /** The live table's logo. */
     logo?: boolean;
   };
+  /** The print port's own options. Checked, and otherwise ignored on the web (spec/print-block.ts). */
+  print?: TablePrint;
+}
+
+/** A printed width: a fraction of the text width (above 0, at most 1), or points ("120pt"). */
+export type PrintWidth = number | string;
+
+/** What the LaTeX print port reads from a table's `print` block. */
+export interface TablePrint {
+  width?: "natural" | "full";
+  stub_width?: PrintWidth;
+  /** Leaf column key → its width. */
+  column_widths?: Record<string, PrintWidth>;
 }
