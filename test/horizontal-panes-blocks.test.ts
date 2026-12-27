@@ -272,7 +272,12 @@ describe("horizontal panes: fallbackSpec, blocks", () => {
   it("distinct pane and section pairs stay distinct blocks, whatever characters their values hold", () => {
     // ("a", "b\u0000c") and ("a\u0000b", "c") joined with a separator would be one block.
     const fb = fallbackSpec(COLLIDE, collideRows(), "blocks");
-    expect(validateChart(COLLIDE, collideRows()).errors).toEqual([]);
+    // Validation refuses a control character; with another character in its place the figure is valid.
+    const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v).replaceAll("\\u0000", "|")) as T;
+    expect(validateChart(plain(COLLIDE), plain(collideRows())).errors).toEqual([]);
+    const refused = validateChart(COLLIDE, collideRows()).errors;
+    expect(refused.length).toBeGreaterThan(0);
+    expect(refused.filter((e) => !e.includes("has a control character (U+0000)"))).toEqual([]);
     expect([...fb.blocks!.values()]).toEqual([
       { facet: "a", section: "b\u0000c" },
       { facet: "a", section: "c" },

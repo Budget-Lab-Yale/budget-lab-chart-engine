@@ -3165,19 +3165,15 @@ callout label uses `{x}`.
 
 ### Control characters
 
-Text a chart or table prints may not hold a control character: U+0000 to U+0008, U+000B, U+000C,
-U+000E to U+001F, or U+007F. Tab, line feed and carriage return are accepted. Validation names the
-field or the data row and the character. It reads:
+A control character is a validation error in any string or key of the spec, and in any cell of a data column
+the spec reads: U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, and U+007F. Tab, line feed and
+carriage return are accepted. The error names the field, or the data row and column, and the character.
 
-- **In the spec:** every title, label, note, prefix, suffix and other text field that is printed, whether
-  or not this chart draws it. Column names, `tags` and the `print` block are not checked.
-- **In a chart's data:** cells printed as text, such as series, categories, panes, sections, a timeline's
-  labels and descriptions, and hover text. A cell that `series_labels`, `section_labels`, `shape_labels`
-  or `pane_titles` renames is not printed, so it may hold one; a category renamed by `x_labels` still
-  prints on its axis. So may a row that `series_order`, `section_order`, `shape_order` or `pane_order`
-  leaves out, or that no title selector or menu option can show.
-- **In a table's data:** row, group, column and pane labels that no label map renames, text cells,
-  footnote markers and hover text.
+The rule does not depend on what is drawn. It covers every row, including one that `series_order`,
+`pane_order`, a selector or a menu leaves out; a cell that a label map such as `series_labels` renames; and a
+number's cell. The columns it reads are those the spec names in any field, and those read by default:
+`time`, `value` and `series`; on a timeline `time`, `label` and `series`; on a state map `state` and `value`.
+Other columns in the file are not checked.
 
 ### Dates
 

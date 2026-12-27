@@ -9,7 +9,7 @@
 //                     xAxisType; `value` and CI columns are numeric or empty.
 // Layers 2-3 need the data, so they live in validateChartData(spec, rows). Each failure is a
 // pointed, fix-oriented message (matching the tracker's build-failure style).
-import { chartCellErrors, chartTextErrors } from "./control-chars";
+import { chartCellErrors, specTextErrors } from "./control-chars";
 import type { ErrorObject } from "ajv";
 // Precompiled from schema.ts by scripts/gen-validators.mjs. Runtime `ajv.compile` would generate
 // code with `new Function`, which the CSP of published pages forbids, and this module ships in the
@@ -1417,7 +1417,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(categoryLegendSpecError),
   // The print port's rules on its own block come after every rule of the engine's.
   printBlockErrors,
-  chartTextErrors,
+  (spec) => specTextErrors(spec),
 ];
 
 const ajvValidationErrors = (spec: unknown): string[] =>

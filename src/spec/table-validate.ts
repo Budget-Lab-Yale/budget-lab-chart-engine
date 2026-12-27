@@ -6,7 +6,7 @@ import type { TidyRow } from "../data/index.js";
 import { validateRichText } from "../table/richtext.js";
 import { validateCellStyles } from "../table/cell-styles.js";
 import { printColumnErrors, tableSchemaMessages } from "./print-block.js";
-import { tableCellErrors, tableTextErrors } from "./control-chars.js";
+import { specTextErrors, tableCellErrors } from "./control-chars.js";
 import { buildTableModel } from "../table/model.js";
 
 const labelOf = (e: string | { label: string }) => (typeof e === "string" ? e : e.label);
@@ -150,7 +150,7 @@ export function validateTableSpec(spec: unknown) {
     return { valid: false, errors: [...replaced.values(), ...others] };
   }
   // Inline-math markup check on the supported linear subset (rejects \frac, \sqrt, etc.).
-  const errors: string[] = [...treeSpecErrors(spec as TableSpec), ...tableTextErrors(spec as TableSpec)];
+  const errors: string[] = [...treeSpecErrors(spec as TableSpec), ...specTextErrors(spec)];
   for (const { where, value } of richStrings(spec as TableSpec)) {
     const bad = validateRichText(value);
     if (bad.length) errors.push(richError(where, bad));

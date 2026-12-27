@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 //
-// Control characters no browser prints: validation refuses them wherever the chart or table prints the
-// text, and nowhere else (CONFIG-SPEC "Control characters").
+// Control characters no browser prints: validation refuses them in every string of the spec and every
+// cell of a data column the spec reads, printed or not (CONFIG-SPEC "Control characters").
 import { describe, it, expect } from "vitest";
 import { validateChart, validateChartData, validateSpec } from "../src/spec/validate";
 import { validateTableData, validateTableSpec } from "../src/spec/table-validate";
-import { CHART_TEXT_FIELDS, TABLE_TEXT_FIELDS, chartTextErrors, tableTextErrors } from "../src/spec/control-chars";
+import { chartCellErrors, specTextErrors, tableCellErrors } from "../src/spec/control-chars";
 import { CHART_SPEC_SCHEMA } from "../src/spec/schema";
 import { TABLE_SPEC_SCHEMA } from "../src/spec/table-schema";
 import { mountChart } from "../src/engine/render-live";
@@ -20,7 +20,6 @@ type Obj = Record<string, any>;
 const BAD = "\u0001";
 const LINE: Obj = { chartType: "line", title: "T", xAxisType: "numeric", data: "d.csv" };
 const TABLE: Obj = { title: "T", data: "d.csv", stub: ["g", "row"], header: ["h", "col"], value: "v" };
-const LINE_ROWS = [{ time: "1", value: "1" }, { time: "2", value: "2" }] as unknown as TidyRow[];
 
 describe("which characters", () => {
   const titled = (c: string): string[] => validateSpec({ ...LINE, title: `a${c}b` }).errors;
@@ -47,70 +46,121 @@ describe("which characters", () => {
   });
 });
 
-describe("spec text", () => {
-  /** Every free-text place in a schema, as the field lists write it. */
-  const places = (schema: unknown): string[] => {
-    const out = new Set<string>();
-    const walk = (s: Obj, path: string): void => {
-      for (const k of ["anyOf", "oneOf", "allOf"]) for (const x of s[k] ?? []) walk(x, path);
-      if ([s.type].flat().includes("string") && !s.enum) out.add(path);
-      for (const [k, v] of Object.entries(s.properties ?? {})) walk(v as Obj, path ? `${path}.${k}` : k);
-      if (s.items) walk(s.items, `${path}[]`);
-      if (s.additionalProperties && typeof s.additionalProperties === "object") {
-        out.add(`${path}.<key>`);
-        walk(s.additionalProperties, `${path}.*`);
-      }
-    };
-    walk(schema as Obj, "");
-    return [...out];
+/** Every place in a schema that holds free text (`[]` an item, `*` a mapping's value, `<key>` its key). */
+function places(schema: unknown): string[] {
+  const out = new Set<string>();
+  const walk = (s: Obj, path: string): void => {
+    for (const k of ["anyOf", "oneOf", "allOf"]) for (const x of s[k] ?? []) walk(x, path);
+    if ([s.type].flat().includes("string") && !s.enum) out.add(path);
+    for (const [k, v] of Object.entries(s.properties ?? {})) walk(v as Obj, path ? `${path}.${k}` : k);
+    if (s.items) walk(s.items, `${path}[]`);
+    if (s.additionalProperties && typeof s.additionalProperties === "object") {
+      out.add(`${path}.<key>`);
+      walk(s.additionalProperties, `${path}.*`);
+    }
   };
-  // Column names, keys that must match the data or another field, dates, colours, the print port's own
-  // block. `id` of a title selector's option and `column` of a treemap's hover row print only without
-  // a label, which has its own test.
-  const CHART_UNPRINTED = [
-    /^(columns|data|tags|print)\b/, /\.<key>$/, /[cC]olors?$/, /_colors\.\*$/, /^waterfall\.colors\./, /^barStack\./, /^map\.columns\./,
-    /\.(facet|toggle|legend_group|x|start|end|from|to|point|series|default|column|column_value|id|state|fun|lower|upper|series_a|series_b)$/,
-    /(_order|x_ticks|highlightSeries|no_hover_series|\.series|\.default)\[\]$/, /^xAxisPolicy\.(min|max)$/,
-    /^(projected_field|histogram\.binWidth|histogram\.weight|treemap\.tooltip_note)$/,
-  ];
-  const TABLE_UNPRINTED = [
-    /^(data|value|pane|stub\[\]|stub\[\]\.label|stub_depth|stub_role|header\[\])$/, /_column$/, /^(?!footnotes).*\.<key>$/,
-    /_order(\[\])+$/, /^(emphasis_rows|figure_marks|collapsible\.(expanded|collapsed))\[\]$/, /^print\./,
-  ];
-  /** A spec holding only `text` at `path`. */
-  const holding = (path: string, text: string): Obj => {
-    const steps = path.replace(/\[\]/g, ".[]").split(".");
-    return steps.reduceRight<unknown>((v, s) => (s === "<key>" ? { [text]: "t" } : s === "[]" ? [v] : { [s === "*" ? "k" : s]: v }), text) as Obj;
-  };
+  walk(schema as Obj, "");
+  return [...out];
+}
+/** A spec holding only `text`, at `path`. */
+const holding = (path: string, text: string): Obj =>
+  path.replace(/\[\]/g, ".[]").split(".").reduceRight<unknown>(
+    (v, s) => (s === "<key>" ? { [text]: "t" } : s === "[]" ? [v] : { [s === "*" ? "k" : s]: v }), text) as Obj;
 
-  it.each([
-    ["chart", CHART_SPEC_SCHEMA, CHART_TEXT_FIELDS, CHART_UNPRINTED, chartTextErrors],
-    ["table", TABLE_SPEC_SCHEMA, TABLE_TEXT_FIELDS, TABLE_UNPRINTED, tableTextErrors],
-  ] as const)("%s: each text field of the schema is printed and refused, or known not to be printed", (_n, schema, printed, unprinted, check) => {
+describe("spec text", () => {
+  it.each([["chart", CHART_SPEC_SCHEMA], ["table", TABLE_SPEC_SCHEMA]] as const)("%s: refused in every text field and key of the schema", (_n, schema) => {
     const all = places(schema);
-    expect(printed.filter((p) => !all.includes(p))).toEqual([]);
-    const neither = all.filter((p) => !printed.includes(p) && !unprinted.some((r) => r.test(p)));
-    const both = printed.filter((p) => unprinted.some((r) => r.test(p)));
-    expect({ neither, both }).toEqual({ neither: [], both: [] });
-    for (const p of printed) {
-      expect(check(holding(p, `a${BAD}b`) as never).length, p).toBe(1);
-      expect(check(holding(p, "a\tb\nc\rd \u00e9") as never), p).toEqual([]);
+    expect(all.length).toBeGreaterThan(70);
+    for (const p of all) {
+      expect(specTextErrors(holding(p, `a${BAD}b`)), p).toHaveLength(1);
+      expect(specTextErrors(holding(p, "a\tb\nc\rd \u00e9")), p).toEqual([]);
     }
   });
 
-  it("names the place, a key that holds one written out", () => {
-    expect(chartTextErrors({ ...LINE, series_labels: { [`k${BAD}`]: `v${BAD}` }, controls: [{ options: [{ label: "ok" }, { label: BAD }] }] } as never)
-      .map((e) => e.split(': "')[0])).toEqual([String.raw`series_labels."k\u0001"`, "controls[0].options[1].label"]);
-    expect(tableTextErrors({ ...TABLE, footnotes: { [`k${BAD}`]: "note" } } as never)[0]).toMatch(/^footnotes: the key: /);
+  it("through the validators, in fields that are not printed too", () => {
+    const at = (r: { errors: string[] }): string[] => r.errors.map((e) => e.split(': "')[0]!);
+    expect(at(validateSpec({ ...LINE, tags: ["ok", BAD], print: { size: "width" } }))).toEqual(["tags[1]"]);
+    expect(at(validateSpec({ ...LINE, series_labels: { [`k${BAD}`]: `v${BAD}` } }))).toEqual(["series_labels: the key", String.raw`series_labels."k\u0001"`]);
+    expect(at(validateTableSpec({ ...TABLE, emphasis_column: BAD, footnotes: { a: BAD } }))).toEqual(["emphasis_column", "footnotes.a"]);
   });
 
-  it("an option's id and a hover row's column name are printed only without a label", () => {
-    const options = (o: Obj): Obj => ({ ...LINE, title: "T {k}", title_selectors: { k: { options: [o, { id: "z" }] } } });
-    expect(validateSpec(options({ id: `a${BAD}`, label: "A" })).errors).toEqual([]);
-    expect(validateSpec(options({ id: `a${BAD}` })).errors).toEqual([expect.stringMatching(/^title_selectors\.k\.options\[0\]\.id: /)]);
-    const treemap = (t: Obj): string[] => chartTextErrors({ chartType: "treemap", treemap: { tooltip: [t] } } as never);
-    expect(treemap({ column: `c${BAD}`, label: "C" })).toEqual([]);
-    expect(treemap({ column: `c${BAD}` })).toHaveLength(1);
+  it("an object used twice, or inside itself, is read once", () => {
+    const shared = { label: BAD };
+    expect(specTextErrors({ a: shared, b: shared })).toHaveLength(1);
+    const loop: Obj = { label: BAD };
+    loop.self = loop;
+    expect(specTextErrors(loop)).toHaveLength(1);
+  });
+});
+
+describe("data columns: every cell of each the spec names or reads by default", () => {
+  const row = (column: string): TidyRow[] => [{ [column]: `a${BAD}` }] as unknown as TidyRow[];
+  const chartReads = (spec: Obj, column: string): boolean => chartCellErrors(spec as unknown as ChartSpec, row(column)).length === 1;
+  const tableReads = (spec: Obj, column: string): boolean => tableCellErrors({ stub: ["r"], header: ["h"], value: "v", ...spec } as unknown as TableSpec, row(column)).length === 1;
+
+  it("charts: every field that names a column", () => {
+    const named = places(CHART_SPEC_SCHEMA).filter((p) =>
+      /^(columns|map\.columns)\.|(^|\.)column$|^confidence_bands\[\]\.(lower|upper)$|^(projected_field|histogram\.weight|treemap\.tooltip_note)$/.test(p));
+    expect(named).toHaveLength(27);
+    for (const p of named) expect(chartReads(holding(p, "C"), "C"), p).toBe(true);
+    expect(chartReads(LINE, "C")).toBe(false);
+  });
+
+  it("charts: the default columns", () => {
+    const reads = (chartType: string): string[] => ["time", "value", "series", "label", "state", "other"].filter((c) => chartReads({ chartType }, c));
+    for (const type of ["line", "area", "scatter", "dotplot", "bar", "stacked", "waterfall", "histogram", "dumbbell", "treemap"]) {
+      expect(reads(type), type).toEqual(["time", "value", "series"]);
+    }
+    expect(reads("timeline")).toEqual(["time", "series", "label"]);
+    expect(reads("statemap")).toEqual(["value", "state"]);
+  });
+
+  it("tables: every field that names a column", () => {
+    const named = places(TABLE_SPEC_SCHEMA).filter((p) => /_column$|^(value|pane|stub_depth|stub_role|stub\[\]|stub\[\]\.label|header\[\])$/.test(p));
+    expect(named).toHaveLength(12);
+    for (const p of named) expect(tableReads(holding(p, "C"), "C"), p).toBe(true);
+    expect(tableReads({}, "C")).toBe(false);
+  });
+
+  it("a row the chart does not draw, a cell a label replaces, a number's cell: all refused", () => {
+    const rows = [{ time: "1", value: "1", series: "A" }, { time: "2", value: "2", series: `B${BAD}` }];
+    const errors = (spec: Obj, r: Obj[] = rows): string[] => validateChart({ ...LINE, ...spec }, r as unknown as TidyRow[]).errors;
+    const B = [String.raw`row 3: series: "B\u0001" has a control character (U+0001), which the web cannot print`];
+    expect(errors({ series_order: ["A"] })).toEqual(B);
+    expect(errors({ series_labels: { [`B${BAD}`]: "B" } })[0]).toMatch(/^series_labels: the key: /);
+    expect(validateChartData({ ...LINE, series_labels: { [`B${BAD}`]: "B" } } as unknown as ChartSpec, rows as unknown as TidyRow[]).errors).toEqual(B);
+    expect(errors({}, [{ time: "1", value: "1\f" }])).toEqual([expect.stringMatching(/^row 2: value: .*U\+000C/)]);
+    expect(errors({}, [{ time: "1", value: "1", unread: BAD }])).toEqual([]);
+  });
+
+  it("the review's cases", () => {
+    const refused = (spec: Obj, rows: Obj[]): boolean => {
+      expect(validateSpec(spec).errors).toEqual([]);
+      return validateChartData(spec as unknown as ChartSpec, rows as unknown as TidyRow[]).errors.some((e) => e.includes("control character"));
+    };
+    // A blank selector cell keeps its row in every selection.
+    expect(refused({ ...LINE, title: "T {k}", title_selectors: { k: { column: "pick", options: [{ id: "x", label: "X" }] } } },
+      [{ time: "1", value: "1", series: "A", pick: "x" }, { time: "2", value: "2", series: `B${BAD}`, pick: "" }])).toBe(true);
+    // The shape column is the series column.
+    const SCATTER = { ...LINE, chartType: "scatter" };
+    expect(refused({ ...SCATTER, columns: { shape: "series" }, shape_order: ["A"] },
+      [{ time: "1", value: "1", series: "A" }, { time: "2", value: "2", series: `B${BAD}` }])).toBe(true);
+    // A formatted treemap hover row prints text as written; a blank one, and a point with no value, draw none.
+    const TREEMAP = { chartType: "treemap", title: "T", xAxisType: "categorical", data: "d.csv" };
+    const tile = (extra: string): Obj[] => [{ time: "a", value: "1", extra }];
+    expect(refused({ ...TREEMAP, treemap: { tooltip: [{ column: "extra", format: { decimals: 1 } }] } }, tile("text\f"))).toBe(true);
+    expect(refused({ ...TREEMAP, treemap: { tooltip_note: "extra" } }, tile("\f"))).toBe(true);
+    expect(refused({ ...SCATTER, columns: { point_label: "name" } },
+      [{ time: "1", value: "1", name: "A" }, { time: "2", value: "", name: `B${BAD}` }])).toBe(true);
+  });
+
+  it("many rows with one bad text report it once, quickly", () => {
+    const n = 20000;
+    const rows = Array.from({ length: n }, (_, i) => ({ r: String(i), h: "y", v: "1", p: `p${i}`, hov: BAD })) as unknown as TidyRow[];
+    const spec = { stub: ["r"], header: ["h"], value: "v", pane: "p", pane_order: rows.map((r) => (r as Obj).p), cell_hover_column: "hov" };
+    const start = performance.now();
+    expect(tableCellErrors(spec as unknown as TableSpec, rows)).toHaveLength(1);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 
@@ -118,42 +168,41 @@ describe("spec text", () => {
 const reads = (el: Element): string =>
   [el.textContent, ...[...el.querySelectorAll("[aria-label],[title]")].flatMap((e) => [e.getAttribute("aria-label"), e.getAttribute("title")])].join("|");
 
-describe("data cells: refused exactly where the render prints them", () => {
+describe("data cells: whatever the render prints is refused", () => {
   const cross = (cols: Record<string, string[]>): Obj[] =>
     Object.entries(cols).reduce<Obj[]>((rows, [k, vs]) => rows.flatMap((r) => vs.map((v) => ({ ...r, [k]: v }))), [{}])
       .map((r, i) => ({ ...r, value: String(1 + (i % 5)) }));
   const CAT = { title: "T", data: "d.csv", xAxisType: "categorical" };
-  // [spec, rows, columns printed only in a hover card, which this test does not open]
-  const CHARTS: Record<string, [Obj, Obj[], string[]]> = {
-    line: [LINE, cross({ time: ["1", "2", "3"], series: ["A", "B"] }), []],
-    "line, series left out": [{ ...LINE, series_order: ["A"] }, cross({ time: ["1", "2", "3"], series: ["A", "B"] }), []],
-    "line, categorical": [{ ...LINE, xAxisType: "categorical" }, cross({ time: ["p", "q"], series: ["A", "B"] }), []],
-    "line, panes": [{ ...LINE, columns: { facet: "f" }, small_multiples: { columns: 2 } }, cross({ time: ["1", "2"], series: ["A", "B"], f: ["F", "G"] }), []],
+  const CHARTS: Record<string, [Obj, Obj[]]> = {
+    line: [LINE, cross({ time: ["1", "2", "3"], series: ["A", "B"] })],
+    "line, series left out": [{ ...LINE, series_order: ["A"] }, cross({ time: ["1", "2", "3"], series: ["A", "B"] })],
+    "line, categorical": [{ ...LINE, xAxisType: "categorical" }, cross({ time: ["p", "q"], series: ["A", "B"] })],
+    "line, panes": [{ ...LINE, columns: { facet: "f" }, small_multiples: { columns: 2 } }, cross({ time: ["1", "2"], series: ["A", "B"], f: ["F", "G"] })],
     "line, a pane left out": [{ ...LINE, columns: { facet: "f" }, small_multiples: { columns: 2, pane_order: ["F"] } },
-      cross({ time: ["1", "2"], series: ["A", "B"], f: ["F", "G"] }), []],
-    "line, shape column": [{ ...LINE, columns: { shape: "k" } }, cross({ time: ["1", "2"], series: ["A", "B"], k: ["K", "L"] }), []],
-    area: [{ ...LINE, chartType: "area" }, cross({ time: ["1", "2", "3"], series: ["A", "B"] }), []],
+      cross({ time: ["1", "2"], series: ["A", "B"], f: ["F", "G"] })],
+    "line, shape column": [{ ...LINE, columns: { shape: "k" } }, cross({ time: ["1", "2"], series: ["A", "B"], k: ["K", "L"] })],
+    area: [{ ...LINE, chartType: "area" }, cross({ time: ["1", "2", "3"], series: ["A", "B"] })],
     scatter: [{ ...LINE, chartType: "scatter", columns: { shape: "k", point_label: "p" } },
-      cross({ time: ["1", "2"], series: ["A", "B"], k: ["K", "L"], p: ["P", "Q"] }), ["p"]],
-    dotplot: [{ ...CAT, chartType: "dotplot" }, cross({ time: ["p", "q"], series: ["A", "B"] }), []],
-    bar: [{ ...CAT, chartType: "bar" }, cross({ time: ["p", "q"], series: ["A", "B"] }), []],
-    "bar, sections": [{ ...CAT, chartType: "bar", orientation: "horizontal", columns: { section: "sec" } }, cross({ time: ["p", "q"], sec: ["S", "U"] }), []],
+      cross({ time: ["1", "2"], series: ["A", "B"], k: ["K", "L"], p: ["P", "Q"] })],
+    dotplot: [{ ...CAT, chartType: "dotplot" }, cross({ time: ["p", "q"], series: ["A", "B"] })],
+    bar: [{ ...CAT, chartType: "bar" }, cross({ time: ["p", "q"], series: ["A", "B"] })],
+    "bar, sections": [{ ...CAT, chartType: "bar", orientation: "horizontal", columns: { section: "sec" } }, cross({ time: ["p", "q"], sec: ["S", "U"] })],
     "bar, a section left out": [{ ...CAT, chartType: "bar", orientation: "horizontal", columns: { section: "sec" }, section_order: ["S"] },
-      cross({ time: ["p", "q"], sec: ["S", "U"] }), []],
-    stacked: [{ ...CAT, chartType: "stacked" }, cross({ time: ["p", "q"], series: ["A", "B"] }), []],
-    waterfall: [{ ...CAT, chartType: "waterfall" }, cross({ time: ["p", "q", "r"] }), []],
-    histogram: [{ ...LINE, chartType: "histogram" }, cross({ time: ["1", "2", "3"], series: ["A", "B"] }), []],
-    dumbbell: [{ ...CAT, chartType: "dumbbell" }, cross({ time: ["p", "q"], series: ["A", "B"] }), []],
+      cross({ time: ["p", "q"], sec: ["S", "U"] })],
+    stacked: [{ ...CAT, chartType: "stacked" }, cross({ time: ["p", "q"], series: ["A", "B"] })],
+    waterfall: [{ ...CAT, chartType: "waterfall" }, cross({ time: ["p", "q", "r"] })],
+    histogram: [{ ...LINE, chartType: "histogram" }, cross({ time: ["1", "2", "3"], series: ["A", "B"] })],
+    dumbbell: [{ ...CAT, chartType: "dumbbell" }, cross({ time: ["p", "q"], series: ["A", "B"] })],
     timeline: [{ chartType: "timeline", title: "T", data: "d.csv", xAxisType: "temporal", columns: { x: "d", label: "l", description: "n", date_label: "w" } },
-      [["2001", "L", "N", "W", "A"], ["2010", "M", "O", "X", "B"]].map(([d, l, n, w, series]) => ({ d, l, n, w, series })), []],
+      [["2001", "L", "N", "W", "A"], ["2010", "M", "O", "X", "B"]].map(([d, l, n, w, series]) => ({ d, l, n, w, series }))],
     "timeline, a category left out": [{ chartType: "timeline", title: "T", data: "d.csv", xAxisType: "temporal", series_order: ["A"], columns: { x: "d", label: "l" } },
-      [["2001", "L", "A"], ["2010", "M", "B"]].map(([d, l, series]) => ({ d, l, series })), []],
+      [["2001", "L", "A"], ["2010", "M", "B"]].map(([d, l, series]) => ({ d, l, series }))],
     treemap: [{ ...CAT, chartType: "treemap", treemap: { tooltip_note: "n", tooltip: [{ column: "e" }] } },
-      cross({ time: ["p", "q"], series: ["A", "B"], n: ["N", "O"], e: ["E", "H"] }).map((r, i) => ({ ...r, time: `${r.time}${i}` })), ["n", "e"]],
+      cross({ time: ["p", "q"], series: ["A", "B"], n: ["N", "O"], e: ["E", "H"] }).map((r, i) => ({ ...r, time: `${r.time}${i}` }))],
     statemap: [{ chartType: "statemap", title: "T", data: "d.csv", map: { columns: { note: "n" } } },
-      [["CA", "N"], ["TX", "O"], ["NY", "Q"], ["FL", "R"], ["OH", "Z"], ["WA", "Y"]].map(([state, n], i) => ({ state, n, value: String(i + 1) })), []],
+      [["CA", "N"], ["TX", "O"], ["NY", "Q"], ["FL", "R"], ["OH", "Z"], ["WA", "Y"]].map(([state, n], i) => ({ state, n, value: String(i + 1) }))],
     "title selector": [{ ...LINE, title: "T {k}", title_selectors: { k: { column: "c", options: [{ id: "x", label: "X" }] } } },
-      cross({ time: ["1", "2"], series: ["A"], c: ["x"] }).concat(cross({ time: ["1", "2"], series: ["B"], c: ["y"] })), []],
+      cross({ time: ["1", "2"], series: ["A"], c: ["x"] }).concat(cross({ time: ["1", "2"], series: ["B"], c: ["y"] }))],
   };
   const draw = (spec: Obj, rows: Obj[]): string => {
     const el = document.createElement("div");
@@ -165,7 +214,7 @@ describe("data cells: refused exactly where the render prints them", () => {
   // Cells read as a number, a date, a state or a selection, not printed as written.
   const PARSED = new Set(["value", "d", "state", "c"]);
 
-  it.each(Object.entries(CHARTS))("%s", (_name, [spec, plain, hover]) => {
+  it.each(Object.entries(CHARTS))("%s", (_name, [spec, plain]) => {
     const rows: Obj[] = plain.map((r) => ({ ...r, spare: "s" }));
     expect(validateChart(spec, rows as unknown as TidyRow[]).errors).toEqual([]);
     for (const column of Object.keys(rows[0]!)) {
@@ -176,21 +225,8 @@ describe("data cells: refused exactly where the render prints them", () => {
       const errors = validateChartData(spec as unknown as ChartSpec, bad as unknown as TidyRow[]).errors;
       const refused = errors.some((e) => e.includes("U+0001"));
       expect(errors.every((e) => e.startsWith("row ") && e.includes(`: ${column}: `)), errors.join("\n")).toBe(true);
-      expect({ column, refused }).toEqual({ column, refused: hover.includes(column) || draw(spec, bad).includes(BAD) });
+      if (draw(spec, bad).includes(BAD)) expect({ column, refused }).toEqual({ column, refused: true });
     }
-  });
-
-  it("a cell a label replaces is not printed, except a category on its axis", () => {
-    const [spec, rows] = CHARTS["line, panes"]!;
-    const bad = rows.map((r) => ({ ...r, series: `${r.series}${BAD}`, f: `${r.f}${BAD}` }));
-    const labelled = { ...spec, series_labels: { [`A${BAD}`]: "A", [`B${BAD}`]: "B" }, small_multiples: { columns: 2, pane_titles: { [`F${BAD}`]: "F", [`G${BAD}`]: "G" } } };
-    expect(validateChart(labelled, bad as unknown as TidyRow[]).errors).toEqual([]);
-    expect(draw(labelled, bad)).not.toContain(BAD);
-    const [cat, catRows] = CHARTS.dotplot!;
-    const badCats = catRows.map((r) => ({ ...r, time: `${r.time}${BAD}` }));
-    const named = { ...cat, x_labels: { [`p${BAD}`]: "P", [`q${BAD}`]: "Q" } };
-    expect(validateChart(named, badCats as unknown as TidyRow[]).errors).toHaveLength(2);
-    expect(draw(named, badCats)).toContain(BAD);
   });
 
   const TABLE_ROWS: Obj[] = cross({ g: ["G", "J"], row: ["r", "s"], h: ["H", "I"], col: ["y", "z"] })
@@ -212,15 +248,7 @@ describe("data cells: refused exactly where the render prints them", () => {
       const bad = TABLE_ROWS.map((r) => (r[column] === last ? { ...r, [column]: `${last}${BAD}x` } : r));
       const labelled = JSON.parse(JSON.stringify(spec).replaceAll("\\u0001", "\\u0001x")) as Obj;
       const refused = validateTableData(labelled as unknown as TableSpec, bad as unknown as TidyRow[]).errors.some((e) => e.includes("U+0001"));
-      expect({ column, refused }).toEqual({ column, refused: drawTable(labelled, bad).includes(BAD) });
+      if (drawTable(labelled, bad).includes(BAD)) expect({ column, refused }).toEqual({ column, refused: true });
     }
-  });
-
-  it("white space the engine trims or reads through is not refused", () => {
-    // U+000B and U+000C are white space to a number and to trim().
-    expect(validateChart(LINE, LINE_ROWS.map((r) => ({ ...(r as Obj), value: "1\f" })) as unknown as TidyRow[]).errors).toEqual([]);
-    const rows = TABLE_ROWS.map((r, i) => ({ ...r, v: i % 2 ? "1\f" : "text\v" }));
-    expect(validateTableData(TABLE as unknown as TableSpec, rows as unknown as TidyRow[]).errors).toEqual([]);
-    expect(drawTable(TABLE, rows)).not.toMatch(/[\f\v]/);
   });
 });
