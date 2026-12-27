@@ -53,6 +53,25 @@ const PANE_MIN_WIDTH = 240;
 // Must match the column-gap in `.figure-grid` CSS so the per-pane width math lines up.
 const GRID_GAP = 16;
 
+/** Gives a blank pane title (none, or only spaces, tabs and line breaks, which draw as nothing) the height of
+ *  the tallest title in its row, so the row's plots start level, as the PNG export's do. A row of blank titles
+ *  takes no room. Vertical panes only: horizontal ones are bottom-aligned, so already level. */
+function levelBlankTitles(titles: HTMLElement[], columns: number): void {
+  // Fractional, and unscaled where the page scales the card.
+  const height = (el: HTMLElement): number => parseFloat(getComputedStyle(el).height) || 0;
+  const blank = (el: HTMLElement): boolean => !/[^ \t\r\n\f]/.test(el.textContent ?? "");
+  for (let r = 0; r < titles.length; r += columns) {
+    const row = titles.slice(r, r + columns);
+    const blanks = row.filter(blank);
+    if (!blanks.length || blanks.length === row.length) continue;
+    const tallest = Math.max(...row.map(height));
+    for (const el of blanks) {
+      el.textContent = "\u00a0";
+      if (tallest > height(el)) el.style.minHeight = `${tallest}px`;
+    }
+  }
+}
+
 /** Wire the hover + two-way selection onto one figure pane's mini-SVG (both modes draw one per
  *  pane), from the same per-family plan the single-chart body builds (live/hover-options.ts; the
  *  pane differences are listed there). Attach order: primary crosshair → click-to-pin (gated on
@@ -320,6 +339,7 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
     }
     grid.style.setProperty("--figure-cols", String(fig.columns));
     grid.replaceChildren();
+    const titles: HTMLElement[] = [];
     for (const pane of fig.panes) {
       const cell = doc.createElement("div");
       cell.className = "figure-pane";
@@ -332,10 +352,12 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
         title.style.paddingLeft = `${pane.titleDx}px`;
       }
       title.textContent = pane.title;
+      titles.push(title);
       cell.appendChild(title);
       if (pane.svg) cell.appendChild(pane.svg);
       grid.appendChild(cell);
     }
+    if (!hpanes) levelBlankTitles(titles, fig.columns);
     life.setSvgs(fig.panes.map((p) => (p.svg as SVGSVGElement | undefined) ?? undefined));
     for (const p of fig.panes) {
       if (p.svg) {

@@ -445,9 +445,13 @@ export function detectBandLabelMode(svgEl: SVGSVGElement, plotBottom: number): "
  *  the lines with no space, so a wrapped "A B" read as "AB": another category's name when both are
  *  on the axis. Joining the lines with one space reads it as drawn. Trimmed. */
 function axisLabelText(t: SVGTextElement): string {
+  return axisLabelLines(t).join(" ").trim();
+}
+
+/** The lines an axis label is drawn on. */
+function axisLabelLines(t: SVGTextElement): string[] {
   const lines = Array.from(t.children).filter((c) => c.localName === "tspan");
-  const text = lines.length ? lines.map((l) => l.textContent ?? "").join(" ") : (t.textContent ?? "");
-  return text.trim();
+  return lines.length ? lines.map((l) => l.textContent ?? "") : [t.textContent ?? ""];
 }
 
 /** Whitespace runs as one space, trimmed: the form an axis label and a category are compared in, so
@@ -457,13 +461,13 @@ function collapseSpace(s: string): string {
 }
 
 /** Locate the rendered x-axis label for `category` and return its box in SVG user coords (center
- *  + top/bottom), so the highlight can be aligned exactly to it regardless of mode. Matches on the
+ *  + top/bottom) and its lines, so the highlight can be aligned exactly to it regardless of mode. Matches on the
  *  label's text as read by `axisLabelText`, case-insensitively and with whitespace runs collapsed. */
 export function findAxisLabelBox(
   svgEl: SVGSVGElement,
   plotBottom: number,
   category: string,
-): { cx: number; cy: number; top: number; bot: number } | null {
+): { cx: number; cy: number; top: number; bot: number; lines: string[] } | null {
   const svgRect = svgEl.getBoundingClientRect();
   if (!svgRect.width || !svgRect.height) return null;
   const vb = svgEl.viewBox?.baseVal;
@@ -484,6 +488,7 @@ export function findAxisLabelBox(
       cy: ((r.top + r.bottom) / 2 - svgRect.top) * sy,
       top: (r.top - svgRect.top) * sy,
       bot: (r.bottom - svgRect.top) * sy,
+      lines: axisLabelLines(t),
     };
   }
   return null;

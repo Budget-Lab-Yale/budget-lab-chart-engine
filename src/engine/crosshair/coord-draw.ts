@@ -3,7 +3,7 @@
 import { TBL } from "../theme";
 import { categoryText } from "../../spec/section-key";
 import { symbolPathD } from "../symbols";
-import { wrapBandLabel } from "../axes";
+import { bandLabelLines } from "../axes";
 import { findAxisLabelBox } from "./dom-geometry";
 import { timelineTextWidth } from "../timeline-text";
 import { calloutBoxesOf } from "../callout-boxes";
@@ -329,21 +329,25 @@ export function addCoordCategoryHighlight(
     // Tilt the whole pill+label 45° about the label's center, mirroring the rotated axis label.
     const sub = doc.createElementNS(COORD_NS, "g");
     sub.setAttribute("transform", `rotate(-45 ${anchorX} ${anchorY})`);
-    addCoordAxisLabel(sub, doc, anchorX, [{ text: category, cy: anchorY }]);
+    const lines = box?.lines ?? bandLabelLines(category, mode);
+    addCoordAxisLabel(
+      sub,
+      doc,
+      anchorX,
+      lines.map((text, i) => ({ text, cy: anchorY + (i - (lines.length - 1) / 2) * TBL.size.axis })),
+    );
     g.appendChild(sub);
     return;
   }
   if (mode === "wrap") {
-    const lines = wrapBandLabel(category).split("\n");
+    // As drawn: beside a label its author broke, one that fits stays on one line.
+    const lines = box?.lines ?? bandLabelLines(category, mode);
     if (lines.length > 1) {
-      // Place the two highlight lines at the two tspan centers (¼ and ¾ of the label box) so it
-      // sits exactly over the wrapped axis label.
+      // Place the highlight's lines at the tspan centers (of two lines, ¼ and ¾ of the label box) so it
+      // sits exactly over the axis label.
       const top = box?.top ?? anchorY - 6.5;
-      const h = box ? box.bot - box.top : 13;
-      addCoordAxisLabel(g, doc, anchorX, [
-        { text: lines[0]!, cy: top + h * 0.25 },
-        { text: lines.slice(1).join(" "), cy: top + h * 0.75 },
-      ]);
+      const h = box ? box.bot - box.top : 6.5 * lines.length;
+      addCoordAxisLabel(g, doc, anchorX, lines.map((text, i) => ({ text, cy: top + h * ((i + 0.5) / lines.length) })));
       return;
     }
   }
