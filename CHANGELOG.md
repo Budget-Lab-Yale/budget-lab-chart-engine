@@ -73,6 +73,14 @@ Point callouts:
   keeps its leader.
 - **The hover value pill gives way to a callout** on bars, stacks and histograms (live only): it
   moves just inside the bar's end, or along the value axis to a clear place.
+- **An engine-placed label moved off its point always has a leader** unless `connector` is
+  `false`; some crowded placements drew none.
+- **A crowd's order no longer depends on the order of the rows,** and category positions are
+  rounded as they are drawn, so a label's place matches its point to the pixel.
+- **Many callouts take bounded work.** Placement is unchanged below the limits `CONFIG-SPEC.md`
+  states (20 in a crowd, 100 in a pane).
+- **A dumbbell's gap label is drawn only when both its dots are on the value axis.** With a pinned
+  `yAxisPolicy` bound cutting a row, the label was left alone at the plot's edge.
 
 Overlays:
 - **Overlay labels stay inside the plot and apart.** A label that would be cut at the frame, or that
@@ -121,6 +129,8 @@ Area charts:
   fade is drawn; an area's dots at an x where every row is projected are hollow.
 - **An overlay label inside the projected stretch is drawn over the fade** at full strength; the
   overlay's line stays under it.
+- **A band's white outline no longer runs across the stack** where a series changes side of zero
+  over a blank or a zero. No point moves.
 
 Timelines, markers and state maps:
 - **A timeline makes room for a label at its first or last event.** A label that would cross the
