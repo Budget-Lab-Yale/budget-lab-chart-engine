@@ -4,13 +4,14 @@
 import { tokens } from "../theme/tokens";
 import type { PxBox } from "./axes";
 import { parseCssColor } from "./palette";
-import { contrast, luminance } from "./treemap-labels";
+import { luminance } from "./treemap-labels";
 
-/** What ordinary text must reach (WCAG AA). Treemap tiles alone are exempt (treemap-labels.ts). */
-export const TEXT_CONTRAST = 4.5;
+/** The lightness difference at which text reads: a 3:1 ratio of luminances, the least ISO 9241-3 and
+ *  ANSI/HFES 100-1988 ask of ordinary text, taken against white: 100 * (1 - sqrt(1/3)) = 42.3. */
+export const READS_AT = 42;
 const CARD: string = tokens.structural.background;
-/** In order of preference: white, the heading colour, black. */
-const INKS: string[] = [CARD, tokens.structural.text_heading, "#000000"];
+const HEADING: string = tokens.structural.text_heading;
+const BLACK = "#000000";
 /** An overlap thinner than this (px) is the estimate's error, not a fill under the text. */
 const MIN_UNDER_PX = 0.5;
 
@@ -54,40 +55,52 @@ export function fillsUnder(box: PxBox, painted: PaintedBox[]): string[] | null {
   return [...found].filter((c) => c !== CARD).concat(found.has(CARD) ? [CARD] : []);
 }
 
-/** White where it reaches 4.5:1 on every one of `fills`, else the heading colour where that does, else
- *  black where that does, else whichever of the three has the highest lowest contrast. On one fill black
- *  always reaches it where the other two do not. `ratio` is the lowest contrast the ink has. */
-export function inkOver(fills: string[]): { ink: string; ratio: number } {
-  const ls = fills.map(luminance).filter((l): l is number => l !== null);
-  // Nothing readable as a colour: as the treemap's labels.
-  if (!ls.length) return { ink: INKS[1]!, ratio: Infinity };
-  const each = INKS.map((ink) => ({ ink, ratio: Math.min(...ls.map((l) => contrast(l, luminance(ink)!))) }));
-  return each.find((e) => e.ratio >= TEXT_CONTRAST) ?? each.reduce((a, b) => (b.ratio > a.ratio ? b : a));
+/** How light a colour looks beside a white card, 0 to 100: 100 * sqrt(Y), Y its relative luminance. The
+ *  square root is Priest's fit to equal-looking steps of grey (1920) and the L of Hunter's scale (1948).
+ *  The WCAG ratio is not used: it rates dark text on a mid-tone above white text that is easier to read. */
+export function seenLightness(color: string): number | null {
+  const y = luminance(color);
+  return y === null ? null : 100 * Math.sqrt(y);
 }
+
+/** The lowest lightness difference `ink` has from any of `lightnesses`. */
+const lowest = (ink: string, lightnesses: number[]): number => Math.min(...lightnesses.map((l) => Math.abs(l - seenLightness(ink)!)));
+
+/** White or the heading colour, whichever differs more in lightness from `fills` (white on a tie), by its
+ *  lowest difference over them. Black only where that one falls short of READS_AT and black differs more:
+ *  never on a single fill, where one of the two always reaches 44.6. `score` is the ink's own lowest. */
+export function inkOver(fills: string[]): { ink: string; score: number } {
+  const ls = fills.map(seenLightness).filter((l): l is number => l !== null);
+  // Nothing readable as a colour: as the treemap's labels.
+  if (!ls.length) return { ink: HEADING, score: Infinity };
+  const [white, heading, black] = [CARD, HEADING, BLACK].map((ink) => ({ ink, score: lowest(ink, ls) })) as [Scored, Scored, Scored];
+  const best = heading.score > white.score ? heading : white;
+  return best.score < READS_AT && black.score > best.score ? black : best;
+}
+type Scored = { ink: string; score: number };
 
 /** How a callout over bars prints. The white halo goes, except where no ink reads on everything under
  *  the text and the best is a dark one: there the halo is what keeps it apart from the darker fill. */
-export function calloutInk(fills: string[]): { ink: string; halo: boolean; ratio: number } {
-  const { ink, ratio } = inkOver(fills);
-  return { ink, ratio, halo: ratio < TEXT_CONTRAST && ink !== CARD };
+export function calloutInk(fills: string[]): { ink: string; halo: boolean; score: number } {
+  const { ink, score } = inkOver(fills);
+  return { ink, score, halo: score < READS_AT && ink !== CARD };
 }
 
 const named = (label: string, x: string, pane: string | undefined): string =>
   `callout ${JSON.stringify(label)} (x ${JSON.stringify(x)}${pane === undefined ? "" : `, pane ${JSON.stringify(pane)}`})`;
-const toOne = (ratio: number): string => `${(Math.floor(ratio * 10) / 10).toFixed(1)}:1`;
 
 /** `tbl-chart validate`'s warning for a callout no ink reads under. The print port prints it word for word. */
-export const calloutInkWarning = (label: string, x: string, pane: string | undefined, fills: string[], { ink, ratio }: { ink: string; ratio: number }): string =>
-  `${named(label, x, pane)} lies over ${fills.join(", ")}: ` +
-  `no text colour reaches 4.5:1 on ${fills.length === 2 ? "both" : "all of them"} (the best, ${ink}, reaches ${toOne(ratio)})`;
+export const calloutInkWarning = (label: string, x: string, pane: string | undefined, fills: string[], { ink, score }: Scored): string =>
+  `${named(label, x, pane)} lies over ${fills.join(", ")}: no text colour reaches a lightness difference of ${READS_AT} ` +
+  `on ${fills.length === 2 ? "both" : "all of them"} (the best, ${ink}, reaches ${Math.floor(score)})`;
 
 /** Its warning for a callout whose author gave it a colour that falls short on one of `fills`, whether or
- *  not another would read there. Null where the colour reaches 4.5:1 on them all. Word for word in print too. */
+ *  not another would read there. Null where the colour reads on them all. Word for word in print too. */
 export function calloutColorWarning(label: string, x: string, pane: string | undefined, fills: string[], color: string): string | null {
   const each = fills.flatMap((f) => {
-    const [a, b] = [luminance(over(color, 1, f)), luminance(f)];
-    return a === null || b === null ? [] : [contrast(a, b)];
+    const [a, b] = [seenLightness(over(color, 1, f)), seenLightness(f)];
+    return a === null || b === null ? [] : [Math.abs(a - b)];
   });
-  const ratio = Math.min(...each);
-  return ratio >= TEXT_CONTRAST ? null : `${named(label, x, pane)} is ${color} over ${fills.join(", ")}: it reaches ${toOne(ratio)}, under 4.5:1`;
+  const score = Math.min(...each);
+  return score >= READS_AT ? null : `${named(label, x, pane)} is ${color} over ${fills.join(", ")}: it reaches a lightness difference of ${Math.floor(score)}, under ${READS_AT}`;
 }

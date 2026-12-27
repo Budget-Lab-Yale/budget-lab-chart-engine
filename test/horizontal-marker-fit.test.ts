@@ -7,6 +7,8 @@ import { fallbackSpec } from "../src/engine/horizontal-panes";
 import { buildExportSvg } from "../src/embed/export-png";
 import { calloutBoxesOf } from "../src/engine/callout-boxes";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../src/engine/annotation-paint";
+import { calloutInk } from "../src/engine/callout-ink";
+import { barRects, chartOf, labelBox } from "./helpers/callout-geometry";
 import { CALLOUT_HALO_RIM } from "../src/engine/callout-placement";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -319,6 +321,50 @@ describe("top labels that would overlap on a horizontal chart are stacked above 
         expectClear(svg);
         expectApart(svg, EIGHT.map((x) => x.label));
       }
+    });
+
+    // Dark and light bars by turns, so a label judged against the rows before the stack takes the wrong ink.
+    const FILLS: Record<string, string> = { A: "#1A1A2E", B: "#F2E6B8", C: "#1A1A2E", D: "#F2E6B8" };
+    const inked = (o: Record<string, unknown>): ChartSpec =>
+      noted({ category_colors: FILLS, annotations: { xAxis: EIGHT, points: four.map((x, i) => ({ x, y: 30, label: `Ink${i}`, ...o })) } });
+    const long = four.map((group) => ({ group, v: "95" })) as unknown as TidyRow[];
+
+    it("their ink is chosen from the bars under them as drawn: laid out inside a bar, or placed there by hand", () => {
+      for (const heightFromModel of [true, false]) for (const o of [{}, { dx: 0, dy: 0 }]) {
+        const svg = draw(inked(o), { heightFromModel }, long);
+        const rects = barRects(chartOf(svg));
+        expect(rects).toHaveLength(4);
+        four.forEach((g, i) => {
+          const el = [...svg.querySelectorAll("text")].find((x) => x.textContent === `Ink${i}`)!;
+          const b = labelBox(chartOf(svg), `Ink${i}`);
+          const [cy, row] = [(b.y0 + b.y1) / 2, rects[i]!];
+          if (!("dy" in o)) expect(cy > row.y0 && cy < row.y1, `${g} on its row`).toBe(true);
+          const under = rects.flatMap((q, k) => (Math.min(q.y1, b.y1) - Math.max(q.y0, b.y0) > 0.5 ? [FILLS[four[k]!]!] : []));
+          if (under.length === 1) expect(el.closest("[fill]")!.getAttribute("fill"), `${g} ${JSON.stringify(o)}`).toBe(calloutInk(under).ink);
+        });
+      }
+    });
+
+    it("laid-out callouts keep clear of one placed by hand, where its row is drawn", () => {
+      const pts = points.map((p, i) => (i === 1 ? { ...p, position: "right" } : p));
+      const svg = draw(noted({ annotations: { xAxis: EIGHT, points: pts } }), { heightFromModel: false, height: 260 }, same);
+      expectClear(svg);
+    });
+
+    it("the validator is told of the layout drawn, once, and of no layout before it", () => {
+      const tight = noted({ category_colors: FILLS, annotations: { xAxis: EIGHT, points: four.map((x, i) => ({ x, y: 95, label: `Ink${i} first line\nsecond line\nthird line` })) } });
+      const told = (o: Record<string, unknown>): { warnings: string[]; room: unknown } => {
+        const warnings: string[] = [];
+        const r = renderChart(tight, long, { width: 400, height: 200, measureOnly: (w: string) => warnings.push(w), ...o } as never) as unknown as { markerRoom?: unknown };
+        return { warnings, room: r.markerRoom };
+      };
+      const first = told({});
+      expect(first.warnings.length).toBeGreaterThan(0);
+      expect(new Set(first.warnings).size).toBe(first.warnings.length);
+      const room = { top: top(draw(tight, { heightFromModel: false }, long)) - 18, gap: 0 };
+      expect(room.top).toBeGreaterThan(0);
+      // Given the room at the start there is one layout, so its warnings are the drawn chart's.
+      expect(first.warnings).toEqual(told({ markerRoom: room }).warnings);
     });
 
     it("in panes and in the PNG export", () => {

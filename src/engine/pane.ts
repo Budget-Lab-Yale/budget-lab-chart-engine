@@ -30,7 +30,7 @@ import {
 } from "./scales";
 import { barCalloutBlock } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
-import { TEXT_CONTRAST, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
+import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
 import { handPlacedOnBars } from "./callout-hand";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, boxesMeet, pxOf, LEADER_DODGE_MAX, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot, type HandObstacle } from "./callout-placement";
 import { d3 } from "./vendor";
@@ -1834,7 +1834,7 @@ function assemblePaneResult(
         const onBar = s.inside || bars.some((b) => boxesMeet(glyphs, { x0: b.x0, x1: b.x1, y0: Math.min(pxOf(b.lo, f), pxOf(b.hi, f)), y1: Math.max(pxOf(b.lo, f), pxOf(b.hi, f)) }));
         const fills = onBar ? fillsUnder(glyphs, paintedBars()) : null;
         const ink = fills ? calloutInk(fills) : null;
-        if (fills && ink!.ratio < TEXT_CONTRAST && classNameSuffix !== "probe") {
+        if (fills && ink!.score < READS_AT && classNameSuffix !== "probe") {
           const p = pointsForPlot[i]!;
           inkWarnings.push(calloutInkWarning(calloutLabelPrinter(spec, yTicks, affixes, opts.hooks)(p), String(p.x), opts.paneFacetValue, fills, ink!));
         }
