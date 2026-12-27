@@ -7,7 +7,7 @@ import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { computeChartHeight } from "../src/engine/live/chart-body";
 import { attachSecondaryBandCursor, attachHighlightPills } from "../src/engine/crosshair";
-import { contrastText } from "../src/engine/treemap-labels";
+import { inkOver } from "../src/engine/callout-ink";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 import { translateOf } from "./helpers/geometry";
@@ -289,7 +289,7 @@ describe("a bar callout is wholly outside its bar's end or wholly inside it", ()
       expect(only.bar.x1 - only.box.x1, where).toBeLessThan(8);
       const g = groupOf(ps[0]!, "Only in One");
       const fill = ps[0]!.querySelector('g[aria-label="bar"] rect')!.getAttribute("fill") ?? ps[0]!.querySelector('g[aria-label="bar"]')!.getAttribute("fill")!;
-      expect(g.getAttribute("fill"), where).toBe(contrastText(fill));
+      expect(g.getAttribute("fill"), where).toBe(inkOver([fill]).ink);
       expect(g.getAttribute("stroke"), `${where}: no white halo on the fill`).toBeNull();
       for (const p of ps) expect(standing(p, "Everywhere").side, where).not.toBe("across");
     }

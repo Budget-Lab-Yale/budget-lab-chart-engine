@@ -31,10 +31,13 @@ import {
   FACETED_CAT_LABEL_PX,
   CAT_LABEL_CLASS,
 } from "../axes";
-import { monoScale, rampScale, lightness } from "../palette";
+import { monoScale } from "../palette";
+import { inkOver } from "../callout-ink";
+import { isHatchChar, resolveHatch } from "../hatch";
 import { applyValueAffixes, resolveValueAffixes, applyValueLabelHook } from "../util";
 import type { ValueAffixes } from "../../spec/types";
 import type { ChartSpec } from "../../spec/types";
+import { ownValue } from "../../spec/own-key";
 import { resolveNetMode, drawsNetDots, stackedSegmentLabelsShown } from "../../spec/bar-stack";
 import type { DrawnDot } from "./drawn-dots";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
@@ -78,7 +81,6 @@ const SEGMENT_LABEL_MIN_PX = 25;
 // those <text> elements — and only those — to re-centre them on the segments it shrinks. Matching
 // them by position alone would also catch an annotation label that happened to land inside a bar.
 const SEGMENT_LABEL_CLASS = "tbl-segment-label";
-const WHITE = "#FFFFFF";
 
 /** `names` split by the sign of each series' SUMMED value over `rows` (negative below 0, else
  *  positive), each half in `names` order. */
@@ -430,21 +432,12 @@ export function buildStackedMarks(
   // `segmentLabelsDropped` rather than letting the pill side re-derive it.
   let segmentLabelsDropped = false;
   if (stackedSegmentLabelsShown(spec, netMode, pane)) {
-    // Mono light tiers (the two lightest, 100 & 200 per the Style-Guide) get dark text;
-    // everything else white. monoScale returns darkest-first, so the light tiers are the
-    // last two hexes assigned. A `series_ramp` stack does the same by lightness: a series at or
-    // lighter than the ramp hue's tier 200 (its computed shades between 100 and 200 included).
-    // Any other stack keeps white text throughout, as published.
-    let lightSeries: Set<string> | null = null;
-    if (monoTierForSeries) {
-      const lightHexes = new Set(monoScale(monoBase as string, monoSeries.length).slice(-2));
-      lightSeries = new Set<string>();
-      for (const [s, hex] of monoTierForSeries) if (lightHexes.has(hex)) lightSeries.add(s);
-    } else if (spec.series_ramp) {
-      const tier200 = lightness(rampScale(spec.series_ramp, 7)[1] as string) as number;
-      lightSeries = new Set<string>();
-      for (const [s, hex] of seriesColors) if ((lightness(hex) ?? 0) >= tier200) lightSeries.add(s);
-    }
+    // Each label's ink is read off its own segment's paint: the fill, and the band of a hatched one.
+    const inkOf = (d: PreparedRow): string => {
+      const fill = rectFill.of(d);
+      const char = ownValue(spec.series_patterns ?? {}, d.series);
+      return inkOver(isHatchChar(char) ? [fill, resolveHatch(char, fill).stroke] : [fill]).ink;
+    };
     const segLabels = buildSegmentLabels(data, categories, {
       catField,
       rank: stackRank,
@@ -453,7 +446,7 @@ export function buildStackedMarks(
       horizontal,
       plotHeight: ctx.plotHeight ?? 0,
       plotWidth: ctx.plotWidth ?? 0,
-      lightSeries,
+      inkOf,
       fmt: segFmt,
       hooks: ctx.hooks,
       facet: ctx.facet,
@@ -593,8 +586,8 @@ function buildSegmentLabels(
     horizontal: boolean;
     plotHeight: number;
     plotWidth: number;
-    /** Series whose labels take dark text (light mono tiers, light ramp shades); null: all white. */
-    lightSeries: Set<string> | null;
+    /** The text colour that reads on a row's segment. */
+    inkOf: (d: PreparedRow) => string;
     fmt: (d: number) => string;
     hooks: MarkContext["hooks"];
     facet: string | undefined;
@@ -604,7 +597,7 @@ function buildSegmentLabels(
 ): { marks: unknown[]; dropped: boolean } {
   const {
     catField, rank, posSumByCat, normalize,
-    horizontal, plotHeight, plotWidth, lightSeries, fmt, hooks, facet, rowChannels,
+    horizontal, plotHeight, plotWidth, inkOf, fmt, hooks, facet, rowChannels,
   } = opts;
 
   // Per-category totals (sum of |value| on each side) for normalization shares.
@@ -630,7 +623,7 @@ function buildSegmentLabels(
 
   // Compute label rows: for each category, walk positives up from 0 and negatives down,
   // in declaration order, tracking cumulative offsets.
-  type LabelRow = { _xc: string; mid: number; text: string; light: boolean };
+  type LabelRow = { _xc: string; mid: number; text: string; ink: string };
   const rows: LabelRow[] = [];
   // Did any segment that HAS a label-worthy value get its label refused below?
   let dropped = false;
@@ -679,25 +672,21 @@ function buildSegmentLabels(
         dropped = true;
         continue;
       }
-      // Light mono tiers (100/200) and light ramp shades get dark text; everything else white (§7).
-      const light = lightSeries != null && lightSeries.has(r.series);
       const text = applyValueLabelHook(fmt(labelNum), hooks, {
         series: r.series,
         category: cat,
         value: labelNum,
         facet,
       });
-      rows.push({ _xc: cat, mid, text, light });
+      rows.push({ _xc: cat, mid, text, ink: inkOf(r) });
     }
   }
 
   if (!rows.length) return { marks: [], dropped };
-  // Text color: white on categorical/dark mono/dark ramp; dark on light mono tiers and light ramp shades (per-row).
-  const fill = (d: LabelRow) => (d.light ? TBL.color.heading : WHITE);
   const common = {
     className: SEGMENT_LABEL_CLASS,
     text: (d: LabelRow) => d.text,
-    fill,
+    fill: (d: LabelRow) => d.ink,
     fontSize: 10,
     fontWeight: 600,
   };

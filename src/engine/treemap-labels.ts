@@ -1,7 +1,6 @@
 // Treemap colour and label fitting (spec §4, §5). PURE: no DOM. Every width comes from the calibrated
 // Figtree table (timelineTextWidth), so a label that fits here fits identically in the live mount, the
 // PNG export and the jsdom goldens. Drawing (marks/treemap) consumes these results as-is.
-import { tokens } from "../theme/tokens";
 import { locateOnRamp, parseCssColor } from "./palette";
 import { timelineTextWidth } from "./timeline-text";
 import { TM_GEOM, treemapTieKey } from "./treemap-layout";
@@ -90,16 +89,6 @@ export function luminance(color: string): number | null {
 /** WCAG 2 contrast between two luminances. */
 export function contrast(a: number, b: number): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-}
-
-/** White or navy, whichever has the higher WCAG contrast on `fill` (composited over white). Ties go
- *  to white; an unparseable colour gets navy. */
-export function contrastText(fill: string): string {
-  const white = tokens.structural.background;
-  const navy = tokens.structural.text_heading;
-  const lf = luminance(fill);
-  if (lf === null) return navy;
-  return contrast(lf, luminance(white)!) >= contrast(lf, luminance(navy)!) ? white : navy;
 }
 
 export type TileLabel =

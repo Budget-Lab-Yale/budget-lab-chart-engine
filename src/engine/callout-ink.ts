@@ -1,6 +1,7 @@
-// The ink of a callout printed over bars: which colours lie under it, and the text colour that reads on
-// all of them. Worked out from the layout and the marks' own fill rule, never read off a drawn chart, so
-// the live chart, the PNG export and `tbl-chart validate` (which has no DOM) share one answer.
+// The ink of text on a coloured fill (`inkOver`: a stack's value labels, treemap tiles, state map
+// abbreviations, callouts), and which colours lie under a callout printed over bars. Worked out from
+// the layout and the marks' own fill rule, never read off a drawn chart, so the live chart, the PNG
+// export and `tbl-chart validate` (which has no DOM) share one answer.
 import { tokens } from "../theme/tokens";
 import type { PxBox } from "./axes";
 import { parseCssColor } from "./palette";
@@ -71,7 +72,7 @@ const lowest = (ink: string, lightnesses: number[]): number => Math.min(...light
  *  never on a single fill, where one of the two always reaches 44.6. `score` is the ink's own lowest. */
 export function inkOver(fills: string[]): { ink: string; score: number } {
   const ls = fills.map(seenLightness).filter((l): l is number => l !== null);
-  // Nothing readable as a colour: as the treemap's labels.
+  // Nothing readable as a colour.
   if (!ls.length) return { ink: HEADING, score: Infinity };
   const [white, heading, black] = [CARD, HEADING, BLACK].map((ink) => ({ ink, score: lowest(ink, ls) })) as [Scored, Scored, Scored];
   const best = heading.score > white.score ? heading : white;
