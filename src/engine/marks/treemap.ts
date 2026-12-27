@@ -9,6 +9,7 @@ import { tokens } from "../../theme/tokens";
 import { buildColorMap } from "../color-map";
 import { withoutRepeatedOrderEntries } from "../util";
 import { ownValue } from "../../spec/own-key";
+import { inkOver } from "../callout-ink";
 import type { LegendItem, RenderOptions, RenderResult } from "../index";
 import { legendInRightColumn, LEGEND_COLUMN_WIDTH, LEGEND_GAP } from "../legend-layout";
 import { INNER_W } from "../../embed/figure-chrome";
@@ -20,7 +21,7 @@ import {
 } from "../../spec/treemap";
 import { layoutTreemap, treemapAreaHeight, TM_GEOM, TM_RETILINGS, TM_SQUARIFY, type TreemapTiling } from "../treemap-layout";
 import {
-  tileFill, contrastText, fitTileLabel, fitTileLabels, treemapLabelSize, TM_LABEL_SIZES, TM_LINE_HEIGHT as LINE_HEIGHT,
+  tileFill, fitTileLabel, fitTileLabels, treemapLabelSize, TM_LABEL_SIZES, TM_LINE_HEIGHT as LINE_HEIGHT,
   type TileLabel,
 } from "../treemap-labels";
 
@@ -295,7 +296,7 @@ function draw(doc: Document, spec: ChartSpec, b: Built): SVGSVGElement {
       class: "tbl-treemap-tile", x: t.x0, y: t.y0, width: r2(t.x1 - t.x0), height: r2(t.y1 - t.y0), fill: t.fill,
     }));
     if (t.label.mode !== "none") {
-      g.append(labelText(t.label, t.x0, t.y0, contrastText(t.fill)));
+      g.append(labelText(t.label, t.x0, t.y0, inkOver([t.fill]).ink));
     }
     svg.append(g);
   }

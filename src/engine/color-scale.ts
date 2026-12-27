@@ -5,8 +5,8 @@
 //
 // The spec is assumed valid (spec/color-scale-spec.ts): a known hue, ascending explicit breaks.
 import { tokens } from "../theme/tokens";
+import { inkOver } from "./callout-ink";
 import { rampScale } from "./palette";
-import { d3 } from "./vendor";
 import type { ColorScaleSpec } from "../spec/types";
 
 export interface ColorScale {
@@ -31,8 +31,6 @@ export interface ColorScale {
   noData: { fill: string; stroke: string; ink: string };
 }
 
-const BLACK = tokens.structural.mark_black;
-const WHITE = tokens.structural.background;
 /** The diverging midpoint's neutral. Lighter than every hue's tier 100, so it reads as the centre. */
 const NEUTRAL = tokens.scales.grey["50"];
 /** The no-data outline: 3:1 on white (WCAG non-text contrast). Not a token; engine chrome. */
@@ -41,23 +39,7 @@ const NO_DATA = { fill: tokens.structural.bg_subtle, stroke: NO_DATA_STROKE, ink
 
 const DEFAULT_CLASSES = 5;
 
-function luminance(hex: string): number {
-  const c = d3.rgb(hex);
-  const lin = (v: number): number => {
-    const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
-}
-
-/** Black or white, whichever contrasts more with `fill`. Pure black or white always reaches 4.58:1
- *  on an opaque fill, so the ink clears WCAG AA's 4.5:1 on every shade. */
-function inkOn(fill: string): string {
-  const l = luminance(fill);
-  return (1.05) / (l + 0.05) >= (l + 0.05) / 0.05 ? WHITE : BLACK;
-}
-
-const paint = (fill: string): { fill: string; ink: string } => ({ fill, ink: inkOn(fill) });
+const paint = (fill: string): { fill: string; ink: string } => ({ fill, ink: inkOver([fill]).ink });
 
 /** `sorted[floor(q * n)]`: with distinct values, each of k classes split at q = j/k holds
  *  floor or ceil of n/k values. */

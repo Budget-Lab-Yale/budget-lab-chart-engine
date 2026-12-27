@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
-  TM_LABEL_SIZES, treemapLabelSize, treemapBand, treemapShades, tileFill, contrastText, fitTileLabel, fitTileLabels,
+  TM_LABEL_SIZES, treemapLabelSize, treemapBand, treemapShades, tileFill, fitTileLabel, fitTileLabels,
   type TileLabel, type LabelTile,
 } from "../src/engine/treemap-labels";
+import { inkOver } from "../src/engine/callout-ink";
 import { TM_GEOM } from "../src/engine/treemap-layout";
 import { timelineTextWidth } from "../src/engine/timeline-text";
 import { tokens } from "../src/theme/tokens";
@@ -126,40 +127,41 @@ describe("tileFill", () => {
   });
 });
 
-describe("contrastText", () => {
+describe("the ink on a tile", () => {
   it("puts white on the darkest blue and navy on the lightest", () => {
-    expect(contrastText("#002B61")).toBe(WHITE);
-    expect(contrastText("#95DAFF")).toBe(NAVY);
+    expect(inkOver(["#002B61"]).ink).toBe(WHITE);
+    expect(inkOver(["#95DAFF"]).ink).toBe(NAVY);
   });
   it("puts navy on blue-100", () => {
-    expect(contrastText((tokens.scales as Record<string, Record<string, string>>).blue!["100"]!)).toBe(NAVY);
+    expect(inkOver([(tokens.scales as Record<string, Record<string, string>>).blue!["100"]!]).ink).toBe(NAVY);
   });
-  it("judges a computed midpoint shade on its own fill: white on blue's 450 and 350, navy on its 250", () => {
+  it("judges a computed midpoint shade on its own fill: white on blue's 450, 350 and 250, navy on amber's 250", () => {
     const blue = treemapShades("#0072B2")!;
-    expect(contrastText(blue[1]!)).toBe(WHITE);
-    expect(contrastText(blue[3]!)).toBe(WHITE);
-    expect(contrastText(blue[5]!)).toBe(NAVY);
+    expect(inkOver([blue[1]!]).ink).toBe(WHITE);
+    expect(inkOver([blue[3]!]).ink).toBe(WHITE);
+    expect(inkOver([blue[5]!]).ink).toBe(WHITE);
+    expect(inkOver([treemapShades("#E69F00")![5]!]).ink).toBe(NAVY);
   });
   it("puts navy on white and white on navy", () => {
-    expect(contrastText("#FFFFFF")).toBe(NAVY);
-    expect(contrastText(NAVY)).toBe(WHITE);
+    expect(inkOver(["#FFFFFF"]).ink).toBe(NAVY);
+    expect(inkOver([NAVY]).ink).toBe(WHITE);
   });
   it("parses CSS4 space syntax: rgb(0 0 0) is black, so white text", () => {
-    expect(contrastText("rgb(0 0 0)")).toBe(WHITE);
-    expect(contrastText("hsl(0 0% 0%)")).toBe(WHITE);
+    expect(inkOver(["rgb(0 0 0)"]).ink).toBe(WHITE);
+    expect(inkOver(["hsl(0 0% 0%)"]).ink).toBe(WHITE);
   });
   it("composites a translucent fill over white before judging it", () => {
-    expect(contrastText("#000000")).toBe(WHITE);
-    expect(contrastText("#0000001A")).toBe(NAVY);
-    expect(contrastText("rgb(0 0 0 / 10%)")).toBe(NAVY);
-    expect(contrastText("rgb(0 0 0 / 0.1)")).toBe(NAVY);
-    expect(contrastText("rgba(0, 0, 0, 0.1)")).toBe(NAVY);
-    expect(contrastText("hsl(0 0% 0% / 10%)")).toBe(NAVY);
-    expect(contrastText("transparent")).toBe(NAVY);
+    expect(inkOver(["#000000"]).ink).toBe(WHITE);
+    expect(inkOver(["#0000001A"]).ink).toBe(NAVY);
+    expect(inkOver(["rgb(0 0 0 / 10%)"]).ink).toBe(NAVY);
+    expect(inkOver(["rgb(0 0 0 / 0.1)"]).ink).toBe(NAVY);
+    expect(inkOver(["rgba(0, 0, 0, 0.1)"]).ink).toBe(NAVY);
+    expect(inkOver(["hsl(0 0% 0% / 10%)"]).ink).toBe(NAVY);
+    expect(inkOver(["transparent"]).ink).toBe(NAVY);
   });
   it("falls back to navy on an unparseable colour", () => {
-    expect(contrastText("not-a-colour")).toBe(NAVY);
-    expect(contrastText("")).toBe(NAVY);
+    expect(inkOver(["not-a-colour"]).ink).toBe(NAVY);
+    expect(inkOver([""]).ink).toBe(NAVY);
   });
 });
 

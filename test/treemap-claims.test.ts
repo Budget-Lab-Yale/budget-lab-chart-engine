@@ -10,7 +10,8 @@ import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { validateSpec, validateChartData } from "../src/spec/validate";
 import { layoutTreemap } from "../src/engine/treemap-layout";
-import { treemapBand, treemapShades, contrastText } from "../src/engine/treemap-labels";
+import { treemapBand, treemapShades } from "../src/engine/treemap-labels";
+import { inkOver } from "../src/engine/callout-ink";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { treemapChoice } from "../src/engine/marks/treemap";
 import { mountChart } from "../src/engine/render-live";
@@ -330,17 +331,17 @@ describe("treemap.shading", () => {
   });
 
   it("size: label text is judged on each tile's own fill, computed midpoint shades included", () => {
-    const blue = treemapShades(tokens.categorical[0]!.base)!;
+    const amber = treemapShades("#E69F00")!;
     const seven = Array.from({ length: 7 }, (_, i): [string, number] => [`t${i}`, 100 - i * 10]);
     const { svg } = renderChart(FLAT, flatRows(seven), { width: 920 });
     const labelled = q(svg, "g[role=img]").filter((g) => g.querySelector("text.tbl-treemap-label"));
     expect(labelled).toHaveLength(7);
     for (const g of labelled) {
       const fill = g.querySelector("rect")!.getAttribute("fill")!;
-      expect(g.querySelector("text.tbl-treemap-label")!.getAttribute("fill")).toBe(contrastText(fill));
+      expect(g.querySelector("text.tbl-treemap-label")!.getAttribute("fill")).toBe(inkOver([fill]).ink);
     }
     // Both text colours occur among the midpoints alone, so the choice is per tile, not per band.
-    expect(new Set([1, 3, 5].map((i) => contrastText(blue[i]!)))).toEqual(new Set([tokens.structural.background, tokens.structural.text_heading]));
+    expect(new Set([1, 3, 5].map((i) => inkOver([amber[i]!]).ink))).toEqual(new Set([tokens.structural.background, tokens.structural.text_heading]));
   });
 });
 

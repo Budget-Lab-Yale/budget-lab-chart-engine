@@ -11,7 +11,6 @@ import { buildExportSvg } from "../src/embed/export-png";
 import { runValidate } from "../src/cli/index";
 import { calloutColorWarning, calloutInk, fillsUnder, inkOver, seenLightness } from "../src/engine/callout-ink";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
-import { contrastText } from "../src/engine/treemap-labels";
 import { computeChartHeight } from "../src/engine/live/chart-body";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -61,8 +60,8 @@ describe("the ink over a fill", () => {
     for (const light of ["#E69F00", "#58A3E7", "#D4D4D4", WHITE!]) expect(inkOver([light]).ink, light).toBe(NAVY);
     // A translucent fill as painted on the white card.
     expect(inkOver(["rgba(0, 114, 178, 0.3)"]).ink).toBe(NAVY);
-    // A treemap tile keeps its own rule.
-    expect([inkOver(["#CC79A7"]).ink, contrastText("#CC79A7")]).toEqual([WHITE, NAVY]);
+    // Rose, which the WCAG ratio would have in navy.
+    expect(inkOver(["#CC79A7"]).ink).toBe(WHITE);
   });
 
   it("on every single fill, one of the two reads, and black is never needed", () => {

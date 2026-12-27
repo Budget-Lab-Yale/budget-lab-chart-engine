@@ -269,7 +269,7 @@ describe("series_ramp: stacked segment labels", () => {
   };
   const heading = TBL.color.heading.toLowerCase();
 
-  it("tiers 100 and 200 get heading-colour text, darker shades white, live and in the PNG export", () => {
+  it("light shades get heading-colour text, darker ones white, live and in the PNG export", () => {
     const ramped = { ...spec, series_ramp: "blue" } as ChartSpec;
     for (const svg of [renderChart(ramped, rows).svg, buildExportSvg(ramped, rows)]) {
       const fills = labelFills(svg);
@@ -284,15 +284,27 @@ describe("series_ramp: stacked segment labels", () => {
     // Seven series: tiers 100 and 200 dark text, tier 300 on white.
     const f7 = labelFills(renderChart({ ...ramped, series_ramp: "green" } as ChartSpec, oneBar(7), { height: 900 }).svg);
     expect([f7.get("100"), f7.get("101"), f7.get("102")]).toEqual([heading, heading, "#ffffff"]);
-    // Thirteen: the computed shade between 100 and 200 is dark text; the one between 200 and 300 is white.
+    // Thirteen: the computed shades up to tier 200 are dark text; the one between 200 and 300 is white.
     const f13 = labelFills(renderChart({ ...ramped, series_ramp: "green" } as ChartSpec, oneBar(13), { height: 1600 }).svg);
     expect([f13.get("101"), f13.get("102"), f13.get("103")]).toEqual([heading, heading, "#ffffff"]);
   });
 
-  it("without series_ramp every label stays white (unchanged)", () => {
-    const fills = labelFills(renderChart(spec, rows).svg);
-    expect(fills.size).toBeGreaterThan(0);
-    for (const f of fills.values()) expect(f).not.toBe(heading);
+  it("without series_ramp each label follows its own segment: navy on amber, white on blue; both inks on a hatch count", () => {
+    const colored = { ...spec, series_colors: { s01: "amber", s02: "blue", s03: "rose" } } as unknown as ChartSpec;
+    const inks = (s: ChartSpec): (string | undefined)[][] =>
+      [renderChart(s, rows).svg, buildExportSvg(s, rows)].map((svg) => ["10", "20", "30"].map((k) => labelFills(svg).get(k)));
+    for (const got of inks(colored)) expect(got).toEqual([heading, "#ffffff", "#ffffff"]);
+    // Hatched, the darker band is under the text too: navy on blue-200, but white once it is hatched.
+    const light = { ...spec, series_colors: { s01: "blue", s02: "blue-200", s03: "blue" } } as unknown as ChartSpec;
+    for (const got of inks(light)) expect(got[1]).toBe(heading);
+    for (const got of inks({ ...light, series_patterns: { s02: "/" } } as unknown as ChartSpec)) expect(got[1]).toBe("#ffffff");
+  });
+
+  it("a barStack.mono stack of few series, all of them dark shades, has white labels", () => {
+    const mono = { ...spec, barStack: { mono: { base: "blue" } } } as unknown as ChartSpec;
+    for (const svg of [renderChart(mono, rows).svg, buildExportSvg(mono, rows)]) {
+      expect(["10", "20", "30"].map((k) => labelFills(svg).get(k))).toEqual(["#ffffff", "#ffffff", "#ffffff"]);
+    }
   });
 });
 

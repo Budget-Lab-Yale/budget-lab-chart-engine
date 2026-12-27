@@ -32,7 +32,16 @@ describe("outline abbreviations", () => {
     expect(abbr(buildExportSvg(spec(), r), "HI").getAttribute("fill")).toBe(TBL.color.heading);
   });
 
-  it("Hawaii's keeps a dark ink that already reads on the page: black in a light class, the no-data grey", () => {
+  it("Hawaii's is the heading ink in a tier 300 class, whose own ink is white", () => {
+    const seven = spec({ color_scale: { hue: "blue", classes: 7 } });
+    const r = US_STATES.map((s, i) => ({ state: s.name, value: String(s.abbr === "HI" ? 17.5 : i) })) as unknown as TidyRow[];
+    const hi = statemapModel(seven, r).states.find((s) => s.abbr === "HI")!;
+    expect([hi.fill, hi.ink]).toEqual(["#3689CB", "#FFFFFF"]);
+    expect(abbr(renderStatemap(seven, r, { width: 975, medium: "html", document }), "HI").getAttribute("fill")).toBe(TBL.color.heading);
+    expect(abbr(buildExportSvg(seven, r), "HI").getAttribute("fill")).toBe(TBL.color.heading);
+  });
+
+  it("Hawaii's keeps a dark ink that already reads on the page: the heading ink in a light class, the no-data grey", () => {
     const light = US_STATES.map((s, i) => ({ state: s.name, value: String(s.abbr === "HI" ? -1 : i) })) as unknown as TidyRow[];
     const none = US_STATES.map((s, i) => ({ state: s.name, value: s.abbr === "HI" ? "" : String(i) })) as unknown as TidyRow[];
     for (const r of [light, none]) {

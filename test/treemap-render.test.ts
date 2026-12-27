@@ -5,7 +5,8 @@ import { mountChart } from "../src/engine/render-live";
 import { buildExportSvg } from "../src/embed/export-png";
 import { TREEMAP_CLASS, pickCandidate, treemapChoice, treemapHeight, treemapWarnings } from "../src/engine/marks/treemap";
 import { treemapAreaHeight, TM_GEOM } from "../src/engine/treemap-layout";
-import { contrastText, fitTileLabel, treemapShades } from "../src/engine/treemap-labels";
+import { fitTileLabel, treemapShades } from "../src/engine/treemap-labels";
+import { inkOver } from "../src/engine/callout-ink";
 import { tokens } from "../src/theme/tokens";
 import { d3 } from "../src/engine/vendor";
 import type { ChartSpec } from "../src/spec/types";
@@ -73,14 +74,14 @@ describe("treemap render", () => {
     expect(tileOf(svg, "Medicare").getAttribute("data-series")).toBe("Mandatory");
   });
 
-  it("puts white text on a dark tile and navy on a light one, per contrastText", () => {
+  it("puts white text on a dark tile and navy on a light one, whichever differs more in lightness", () => {
     const { svg } = render(FLAT_SPEC, BLS);
     const fills = new Set<string>();
-    for (const g of tiles(svg)) {
+    for (const g of [...tiles(svg), ...tiles(render(GROUPED_SPEC, GROUPED).svg)]) {
       const text = g.querySelector("text");
       if (!text) continue;
       const rectFill = g.querySelector("rect")!.getAttribute("fill")!;
-      expect(text.getAttribute("fill")).toBe(contrastText(rectFill));
+      expect(text.getAttribute("fill")).toBe(inkOver([rectFill]).ink);
       fills.add(text.getAttribute("fill")!);
     }
     expect(fills).toEqual(new Set([WHITE, NAVY]));

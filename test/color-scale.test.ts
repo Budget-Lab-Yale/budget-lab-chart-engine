@@ -3,6 +3,7 @@
 // (`color_scale`)".
 import { describe, it, expect } from "vitest";
 import { buildColorScale, type ColorScale } from "../src/engine/color-scale";
+import { READS_AT, seenLightness } from "../src/engine/callout-ink";
 import { rampScale } from "../src/engine/palette";
 import { validateSpec } from "../src/spec/validate";
 import { validateColorScale } from "../src/spec/color-scale-spec";
@@ -209,7 +210,7 @@ describe("class index and counts (the legend's linked hover reads them)", () => 
 describe("ink and no-data", () => {
   const HUES = ["blue", "amber", "violet", "green", "red", "rose", "russet", "grey"] as const;
 
-  it("every fill's ink is black or white with contrast >= 4.5", () => {
+  it("every fill's ink is white or the heading colour, whichever differs more in lightness", () => {
     const vs = range(0, 100);
     const scales: ColorScale[] = [];
     for (const hue of HUES) {
@@ -224,12 +225,15 @@ describe("ink and no-data", () => {
     for (const s of scales) for (const { fill, ink } of s.steps) pairs.set(fill, ink);
     const bad: string[] = [];
     for (const [fill, ink] of pairs) {
-      const other = ink === "#000000" ? "#FFFFFF" : "#000000";
-      if (!isHex(fill) || !["#000000", "#FFFFFF"].includes(ink) || contrast(fill, ink) < 4.5 || contrast(fill, ink) < contrast(fill, other)) bad.push(`${ink} on ${fill}`);
+      const gap = (c: string): number => Math.abs(seenLightness(c)! - seenLightness(fill)!);
+      const other = ink === "#1A1A2E" ? "#FFFFFF" : "#1A1A2E";
+      if (!isHex(fill) || !["#1A1A2E", "#FFFFFF"].includes(ink) || gap(ink) < READS_AT || gap(ink) < gap(other)) bad.push(`${ink} on ${fill}`);
     }
     expect(bad).toEqual([]);
     // Every tier of the seven hues (and grey) that a scale draws, and the diverging neutral.
     expect(pairs.size).toBeGreaterThanOrEqual(50);
+    // A tier 300, where black has the higher WCAG ratio.
+    expect(pairs.get(tokens.scales.blue["300"])).toBe("#FFFFFF");
   });
 
   it("no data: a pale fill, a dashed-outline grey #767676 at 3:1 on white, legible ink", () => {
