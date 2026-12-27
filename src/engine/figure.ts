@@ -225,6 +225,9 @@ function fitRowsUnder(
   return Math.min(natural, Math.max(maxHeight, floorPx));
 }
 
+/** The on-screen height (px) of a single chart whose height does not follow its content. */
+export const FIXED_CHART_HEIGHT = 400;
+
 /** Whether a chart's height grows with its category rows: horizontal bar/stacked, and a horizontal
  *  dumbbell (orientation omitted included). The one predicate the live mount (computeChartHeight)
  *  and the PNG export (buildExportSvg) both ask, so the two cannot drift apart. With `columns.facet`

@@ -26,7 +26,7 @@ import { TL_GEOM } from "../timeline-layout.js";
 import { treemapHeight } from "../marks/treemap.js";
 import { TM_GEOM } from "../treemap-layout.js";
 import { normalizeSpec } from "../util.js";
-import { horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../figure.js";
+import { FIXED_CHART_HEIGHT, horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../figure.js";
 import { horizontalPanes } from "../../spec/facet-groups.js";
 import { renderLegend } from "../legend.js";
 import { CROSSHAIR_HIT_SELECTOR } from "../hover-classes.js";
@@ -46,8 +46,7 @@ import type { MountOptions, SetHoverOptions } from "../render-live.js";
 import type { BlockOf } from "../crosshair/card.js";
 
 // MIN_CHART_WIDTH (legend-layout.ts): below it the chart stops shrinking and the scroll wrapper
-// takes over. Height is held constant as the width changes.
-const FIXED_CHART_HEIGHT = 400;
+// takes over. Height is held constant as the width changes (FIXED_CHART_HEIGHT).
 
 /** Compute the live-mount height for a chart. Horizontal bars scale with the number of category
  *  band slots (grouped → nSeries bars per category; stacked/single → one), plus the fixed section

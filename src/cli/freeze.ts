@@ -111,6 +111,24 @@ async function engineId(): Promise<string> {
   return `${version} (${commit || "unknown"})`;
 }
 
+/** Whether an object in `json`, valid JSON, names one of its own top-level keys twice. JSON.parse keeps the
+ *  last value and says nothing; print refuses the file. Keys are compared as read, escapes decoded. */
+function repeatsKey(json: string): boolean {
+  const seen = new Set<string>();
+  let depth = 0;
+  // Strings are taken whole, so a brace or a key-like text inside one is never looked at.
+  for (const [token, colon] of json.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}[\]]/g)) {
+    if (token === "{" || token === "[") depth++;
+    else if (token === "}" || token === "]") depth--;
+    else if (colon && depth === 1) {
+      const key = JSON.parse(token.slice(0, -colon.length)) as string;
+      if (seen.has(key)) return true;
+      seen.add(key);
+    }
+  }
+  return false;
+}
+
 /**
  * What is wrong with the frozen copy in `dir`, or null when there is nothing to freeze or the copy and
  * its sidecar agree with each other and with the spec's URL. Never fetches, so it cannot say whether the
@@ -136,7 +154,9 @@ export async function frozenCopyProblem(spec: unknown, dir: string): Promise<str
 
   let sidecar: Partial<FrozenSidecar> | null;
   try {
-    sidecar = JSON.parse(sidecarText.toString("utf8")) as Partial<FrozenSidecar> | null;
+    const json = sidecarText.toString("utf8");
+    sidecar = JSON.parse(json) as Partial<FrozenSidecar> | null;
+    if (repeatsKey(json)) throw new Error("a key twice");
   } catch {
     return `${FROZEN_SIDECAR} is not valid JSON`;
   }

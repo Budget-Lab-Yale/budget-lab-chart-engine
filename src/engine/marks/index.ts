@@ -177,6 +177,9 @@ export interface MarkLayers {
   underlay: unknown[];
   /** Marks painted on top of the chrome (the lines). */
   overlay: unknown[];
+  /** Bars, stacks and bins: the fill (and its opacity, where not 1) a row's rect is painted, before any
+   *  texture. The marks' own rule, for the ink of a callout printed over them (pane.ts). */
+  rectFill?: { of: (d: PreparedRow) => string; opacity?: number };
   /** Optional: a "veil" layer painted immediately above `overlay` — currently only the area
    *  builder's projected-range fade rect(s), which must paint over the area fill but UNDER the
    *  xAxis marker rules (fix-wave I1: painting it as part of `overlay` washed a marker rule

@@ -292,6 +292,8 @@ export function buildStackedMarks(
     fillChannel = (d: PreparedRow) => colors.get(d.series) || TBL.color.blue;
   }
 
+  const rectFill = { of: (d: PreparedRow): string => (typeof fillChannel === "function" ? fillChannel(d) : fillChannel) };
+
   // Resolved series → fill color: the source of truth for the legend swatches. Mono uses
   // the tonal tier per series; categorical uses the engine color map.
   const seriesColors = new Map<string, string>();
@@ -523,6 +525,7 @@ export function buildStackedMarks(
     return {
       underlay: [],
       overlay,
+      rectFill,
       dots,
       tagging: [
         { selector: 'g[aria-label="bar"] rect', seriesOrder: rectSeriesOrder, fill: true },
@@ -544,6 +547,7 @@ export function buildStackedMarks(
   return {
     underlay: [],
     overlay,
+    rectFill,
     dots,
     tagging: [
       { selector: 'g[aria-label="bar"] rect', seriesOrder: rectSeriesOrder, fill: true },
