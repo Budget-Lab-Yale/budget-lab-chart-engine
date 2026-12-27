@@ -29,8 +29,9 @@ import {
   makeTickFormatter,
 } from "./scales";
 import { barCalloutBlock } from "./annotation-paint";
+import { drawnBand } from "./drawn-band";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot } from "./callout-placement";
-import { Plot, d3 } from "./vendor";
+import { d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
 import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
 import { dumbbellDotRadius } from "./marks/dumbbell";
@@ -1478,32 +1479,17 @@ function assemblePaneResult(
     const mLeft = opts.marginLeft ?? probe?.marginLeft ?? TBL_MARGIN_LEFT;
     const mRight = marginRight ?? TBL_MARGIN_RIGHT;
     const { axis: _axis, label: _label, ...bandOpts } = (xOpts.xPlotOpts ?? {}) as Record<string, unknown>;
-    // The band the bars draw on, rounded to whole px where Plot's render rounds it (its
-    // autoScaleRound: when flooring the step loses at most 30px over the band).
     const nCats = Array.isArray(bandOpts.domain) ? bandOpts.domain.length : 0;
-    const roundLoss = ((): number => {
-      const m = nCats - VBAND_PADDING_INNER;
-      const s = (opts.width - mRight - mLeft) / Math.max(1, m + 2 * VBAND_PADDING_OUTER);
-      return (s - Math.floor(s)) * m;
-    })();
+    // The band the bars draw on.
     const band = !onItsSide && nCats > 0
-      ? (Plot.scale({
-          x: {
-            type: "band",
-            ...bandOpts,
-            paddingInner: VBAND_PADDING_INNER,
-            paddingOuter: VBAND_PADDING_OUTER,
-            ...(bandOpts.round === undefined && roundLoss <= 30 ? { round: true } : {}),
-            range: [mLeft, opts.width - mRight],
-          },
-        }) as { apply: (v: unknown) => number; bandwidth?: number; step?: number })
+      ? drawnBand({ ...bandOpts, paddingInner: VBAND_PADDING_INNER, paddingOuter: VBAND_PADDING_OUTER }, [mLeft, opts.width - mRight])
       : null;
     const fs = TBL.size.annotation;
     const bw = band?.bandwidth ?? 0;
     // A category's bar across the value axis: its left and right edges, or its row's top and bottom.
     const acrossOf = (cat: string): [number, number] | null => {
       if (rows) return rows.row(cat);
-      const x0 = band ? band.apply(cat) : NaN;
+      const x0 = band?.apply(cat) ?? NaN;
       return Number.isFinite(x0) ? [x0, x0 + bw] : null;
     };
     // A histogram: its bins as drawn, one per series and bin, on the continuous x the plot spans.

@@ -18,6 +18,8 @@ import {
 
 /** This many callouts near one another are a crowd. */
 export const CROWD_MIN = 5;
+/** Every split of a crowd is tried up to this many callouts; past it only the even one. */
+export const CROWD_SPLITS_MAX = 12;
 /** Two callouts are near when their labels, centred on their points, would come this close (px). */
 const CROWD_NEAR = 8;
 /** A crowd's points span at most this far each way (px): many labels on a few close points, not labels
@@ -182,23 +184,53 @@ const crosses = (a: Seg, b: Seg): boolean => {
   );
 };
 
+/** Points no more than this far across (px) from the one before them count as sharing its x. */
+const SAME_X = 1;
+
+/**
+ * A crowd from left to right, as indices into it. The points sorted by x fall into groups: a new one
+ * starts where a point is more than SAME_X from the point before it, so a group can be wider than
+ * SAME_X in all. The groups run left to right, and within one the points run by y, down the page for
+ * `up` 1 and up it for -1, equal ones in list order. A strict total order, so no sort algorithm shows.
+ */
+export function crowdOrder(crowd: Array<{ x: number; y: number }>, up: 1 | -1): number[] {
+  const byX = crowd.map((_, i) => i).sort((i, j) => crowd[i]!.x - crowd[j]!.x || i - j);
+  const group = new Array<number>(crowd.length).fill(0);
+  byX.forEach((i, k) => {
+    const before = byX[k - 1];
+    group[i] = before == null ? 0 : group[before]! + (crowd[i]!.x - crowd[before]!.x > SAME_X ? 1 : 0);
+  });
+  return byX.sort((i, j) => group[i]! - group[j]! || up * (crowd[i]!.y - crowd[j]!.y) || i - j);
+}
+
 /**
  * A crowd's labels in two columns, one each side of the crowd, every label joined to its point by a
  * leader. Null when neither side has room (placeCallouts then takes the callouts as it takes any).
  *
- * The points are split left and right by x (ties by y, both ways tried, then list order), the leftmost
+ * The points are split left and right in `crowdOrder`, both ways tried, the leftmost
  * to the left column. Each column's labels run down in the order of their points, flush on the edge
  * facing the crowd, at least a gap apart, and as near level with their points as that, the lines and
  * the text already placed allow; two leaders that would cross swap rows. Of every split, the one with
  * the least total cost is drawn, ties to the more even one tried first. The widest gap that covers
  * nothing is used, or, when every gap covers something, the cheapest.
+ *
+ * Past CROWD_SPLITS_MAX callouts the work is bounded: the points go down the page (`up` 1) only, and only
+ * the even split is tried, the odd one to the left, or, where one side has too little room, the whole
+ * crowd on the other.
  */
 export function crowdColumns(crowd: CalloutItem[], a: CrowdAround): CalloutSpot[] | null {
   const x0 = Math.min(...crowd.map((c) => c.x));
   const x1 = Math.max(...crowd.map((c) => c.x));
   const n = crowd.length;
-  const ways = [1, -1].map((up) => crowd.map((_, i) => i).sort((i, j) => (Math.abs(crowd[i]!.x - crowd[j]!.x) > 1 ? crowd[i]!.x - crowd[j]!.x : up * (crowd[i]!.y - crowd[j]!.y) || i - j)));
-  const splits = Array.from({ length: n + 1 }, (_, k) => k).sort((p, q) => Math.abs(2 * p - n) - Math.abs(2 * q - n) || q - p);
+  const large = n > CROWD_SPLITS_MAX;
+  const ways = (large ? ([1] as const) : ([1, -1] as const)).map((up) => crowdOrder(crowd, up));
+  // Whether a side has room for a column of the widest label.
+  const widest = Math.max(...crowd.map((c) => c.w)) + CALLOUT_HALO_RIM;
+  const hasLeft = x0 - widest - a.frame.x0 >= COLUMN_OFF_LEAST;
+  const hasRight = a.frame.x1 - widest - x1 >= COLUMN_OFF_LEAST;
+  const splits = large
+    ? [hasLeft && hasRight ? Math.ceil(n / 2) : hasLeft ? n : 0]
+    : Array.from({ length: n + 1 }, (_, k) => k).sort((p, q) => Math.abs(2 * p - n) - Math.abs(2 * q - n) || q - p);
   type Laid = { cost: number; cols: Array<[-1 | 1, Column]> };
   let best = null as Laid | null;
   const known = new Map<string, Float64Array>();
@@ -214,7 +246,8 @@ export function crowdColumns(crowd: CalloutItem[], a: CrowdAround): CalloutSpot[
       const tall = members.reduce((h, m) => h + crowd[m]!.up + crowd[m]!.down + 2 * CALLOUT_HALO_RIM + gap, -gap);
       const w = Math.max(...members.map((m) => crowd[m]!.w)) + CALLOUT_HALO_RIM;
       const room = side < 0 ? x0 - w - a.frame.x0 : a.frame.x1 - w - x1;
-      if (room < COLUMN_OFF_LEAST) return null;
+      // No room across, or labels taller together than the frame.
+      if (room < COLUMN_OFF_LEAST || tall > a.frame.y1 - a.frame.y0 + 1e-6) return null;
       const off = Math.min(room, clamp(tall * COLUMN_OFF_SHARE, COLUMN_OFF_MIN, COLUMN_OFF_MAX));
       const down = [...members].sort((i, j) => crowd[i]!.y - crowd[j]!.y || i - j);
       return layColumn(crowd, down, side, side < 0 ? x0 - off : x1 + off, gap, a, known);
