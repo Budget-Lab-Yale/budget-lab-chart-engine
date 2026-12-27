@@ -8,9 +8,26 @@ import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main, runFreeze, runRender, runValidate } from "../src/cli/index";
-import { frozenCsv } from "../src/cli/freeze";
-import { loadData, parseCsv } from "../src/data/load";
+import { frozenCsv as frozenBytes } from "../src/cli/freeze";
+import { loadData, parseCsv, rowsToCsv } from "../src/data/load";
 import type { DataSource } from "../src/spec/types";
+
+/** Set by a test to fail a file operation: return an error code for the call, or undefined. */
+const fault = vi.hoisted(() => ({ on: undefined as ((op: "read" | "rename", path: string) => string | undefined) | undefined }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  const guard = (op: "read" | "rename", path: unknown): void => {
+    const code = fault.on?.(op, String(path));
+    if (code) throw Object.assign(new Error(`${code}: injected`), { code });
+  };
+  return {
+    ...fs,
+    readFile: async (...a: Parameters<typeof fs.readFile>) => (guard("read", a[0]), fs.readFile(...a)),
+    rename: async (from: string, to: string) => (guard("rename", to), fs.rename(from, to)),
+  };
+});
+
+const frozenCsv = (rows: Array<Record<string, string>>): string => String(frozenBytes(rows));
 
 /** A strict RFC 4180 reader sharing no code with the engine's: no trimming, no blank-row skipping, no
  *  line-end conversion. LF is accepted as the record separator. */
@@ -50,7 +67,10 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "freeze-"));
   hits = 0;
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  fault.on = undefined;
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const file = (name: string): string => join(dir, name);
 const text = (name: string): string => readFileSync(file(name), "utf8");
@@ -165,11 +185,57 @@ describe("tbl-chart freeze", () => {
     const spec = jsonSpec();
     await runFreeze(spec);
     const csv = text("data.frozen.csv");
-    mkdirSync(file(`data.frozen.json.${process.pid}.tmp`));
+    mkdirSync(file(`data.frozen.json.new.${process.pid}.tmp`));
     serve([{ yr: "2022-01-01", who: "b", amt: 9 }]);
     const r = await runFreeze(spec).catch((e: Error) => ({ exitCode: 1, message: e.message }));
     expect(r.exitCode).toBe(1);
     expect(text("data.frozen.csv")).toBe(csv);
+  });
+});
+
+describe("tbl-chart freeze replaces the two files together or not at all", () => {
+  const NEW = [{ yr: "2022-01-01", who: "b", amt: 9 }];
+  const isSidecar = (p: string): boolean => p.endsWith("data.frozen.json");
+
+  it("puts the CSV back when the sidecar cannot be replaced", async () => {
+    serve(RECORDS);
+    const spec = jsonSpec();
+    await runFreeze(spec);
+    const pair = [text("data.frozen.csv"), text("data.frozen.json")];
+    serve(NEW);
+    fault.on = (op, p) => (op === "rename" && isSidecar(p) ? "EPERM" : undefined);
+    const r = await runFreeze(spec);
+    fault.on = undefined;
+    expect(r).toEqual({ exitCode: 1, message: `${spec}: cannot freeze the data: EPERM: injected` });
+    expect([text("data.frozen.csv"), text("data.frozen.json")]).toEqual(pair);
+    expect(readdirSync(dir)).toHaveLength(3);
+  });
+
+  it("leaves no CSV behind when there was none before", async () => {
+    serve(NEW);
+    const spec = jsonSpec();
+    mkdirSync(file("data.frozen.json")); // a real failure: a file cannot replace a folder
+    expect((await runFreeze(spec)).exitCode).toBe(1);
+    expect(readdirSync(dir).sort()).toEqual(["chart.yaml", "data.frozen.json"]);
+  });
+
+  it("says which file is stale when the CSV cannot be put back either", async () => {
+    serve(RECORDS);
+    const spec = jsonSpec();
+    await runFreeze(spec);
+    const sidecar = text("data.frozen.json");
+    serve(NEW);
+    let csvRenames = 0;
+    fault.on = (op, p) => (op === "rename" && (isSidecar(p) || ++csvRenames > 1) ? "EPERM" : undefined);
+    const r = await runFreeze(spec);
+    fault.on = undefined;
+    expect(r.exitCode).toBe(1);
+    expect(r.message).toBe(
+      `${spec}: cannot freeze the data: EPERM: injected; data.frozen.csv is new and could not be put back, so data.frozen.json is stale: freeze again`,
+    );
+    expect(text("data.frozen.csv")).toContain("2022-01-01");
+    expect(text("data.frozen.json")).toBe(sidecar);
+    expect(readdirSync(dir)).toHaveLength(3);
   });
 });
 
@@ -213,6 +279,10 @@ describe("tbl-chart freeze --check, and validate's warning", () => {
     await expectProblem("data.frozen.json is not valid JSON");
     rmSync(file("data.frozen.json"));
     await expectProblem("there is no data.frozen.json");
+    mkdirSync(file("data.frozen.json"));
+    await expectProblem("data.frozen.json cannot be read");
+    fault.on = (op, p) => (op === "read" && p.endsWith("data.frozen.csv") ? "EACCES" : undefined);
+    await expectProblem("data.frozen.csv cannot be read");
   });
 
   it("never draws from the copy", async () => {
@@ -252,6 +322,55 @@ describe("tbl-chart freeze --check, and validate's warning", () => {
       out.mockRestore();
       err.mockRestore();
     }
+  });
+});
+
+describe("names from Object.prototype are ordinary column names", () => {
+  const NAMES = ["constructor", "toString", "hasOwnProperty", "valueOf"];
+
+  it("a record without the field freezes as an empty cell", async () => {
+    for (const name of NAMES) {
+      serve([{ time: "2020", value: 1, [name]: "label" }, { time: "2021", value: 2 }]);
+      const r = await runFreeze(write(`{ url: "${base}/d.json", format: json }`));
+      expect(r.exitCode, r.message).toBe(0);
+      expect(text("data.frozen.csv")).toBe(`time,series,value,${name}\n2020,,1,label\n2021,,2,\n`);
+    }
+  });
+
+  it("the loader reads a mapped field only where the record has it, and the CSV download does the same", async () => {
+    for (const name of NAMES) {
+      serve([{ time: "2020", value: 1, [name]: "a" }, { time: "2021", value: 2 }]);
+      const map = { timeField: "time", seriesField: name, valueField: "value" };
+      const rows = await loadData({ url: base, format: "json", map });
+      expect(rows.map((r) => r.series)).toEqual(["a", ""]);
+      expect(rowsToCsv([{ time: "1", [name]: "x" }, { time: "2" }])).toBe(`time,${name}\n1,x\n2,\n`);
+    }
+  });
+});
+
+describe("text UTF-8 cannot hold", () => {
+  it("is refused, naming the row and field, and the existing copy stays", async () => {
+    serve(RECORDS);
+    const spec = jsonSpec();
+    await runFreeze(spec);
+    const csv = text("data.frozen.csv");
+    const rec = { yr: "2020-01-01", who: "a", amt: 1 };
+    for (const [records, where] of [
+      [[rec, { ...rec, yr: "2021-01-01", note: "x\ud800y" }], "row 3: note"],
+      [[{ ...rec, note: "\udc00" }], "row 2: note"],
+      [[{ ...rec, "n\ud800": "x" }], 'column "n\\ud800"'],
+    ] as const) {
+      serve(records);
+      expect(await runFreeze(spec)).toEqual({
+        exitCode: 1,
+        message: `${spec}: cannot freeze the data: ${where}: the text has half of a surrogate pair, which UTF-8 cannot hold`,
+      });
+      expect(text("data.frozen.csv")).toBe(csv);
+    }
+  });
+
+  it("does not catch a whole surrogate pair", () => {
+    expect(frozenCsv([{ time: "\u{1F600}" }])).toBe("time\n\u{1F600}\n");
   });
 });
 

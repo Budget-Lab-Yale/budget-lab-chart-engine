@@ -8,11 +8,12 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCsv } from "../data/load";
 import { csvColumns, quoteCsvField } from "../data/csv-browser";
+import { ownValue } from "../spec/own-key";
 import { validateSpec } from "../spec/validate";
 import { validateTableSpec } from "../spec/table-validate";
 import { isTableSpec } from "./table-detect";
@@ -53,30 +54,40 @@ const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).dig
  *  back different through the engine's loader. */
 const lf = (s: string): string => s.replace(/\r\n?/g, "\n");
 
+/** Whether UTF-8 holds `s` unchanged: half of a surrogate pair, which JSON can escape, becomes U+FFFD. */
+const survivesUtf8 = (s: string): boolean => Buffer.from(s, "utf8").toString("utf8") === s;
+const NOT_UTF8 = "the text has half of a surrogate pair, which UTF-8 cannot hold";
+
 /**
- * The rows as the text of `data.frozen.csv`: `time`, `series` and `value` first, where present, then
+ * The rows as the bytes of `data.frozen.csv`: `time`, `series` and `value` first, where present, then
  * the other columns in first-seen order.
  *
  * Unlike `rowsToCsv` (the reader's download), two things parseCsv would drop are written as `""`: a
  * blank column name, and the cells of a row that is blank throughout.
  *
- * Throws when the text does not read back to the same rows, such as a JSON field name with spaces at
- * its ends, which parseCsv trims. A cell the source record does not have is written, and compared, as
+ * Throws when the bytes do not read back to the same rows: a cell or column name UTF-8 cannot hold, or
+ * a JSON field name with spaces at its ends, which parseCsv trims. Rows are numbered as validation
+ * numbers them, the first being row 2. A cell the source record does not have is written, and compared, as
  * empty.
  */
-export function frozenCsv(rows: TidyRow[]): string {
+export function frozenCsv(rows: TidyRow[]): Buffer {
   const columns = csvColumns(rows);
-  const cells = rows.map((row) => columns.map((c) => lf(row[c] ?? "")));
+  const cells = rows.map((row) => columns.map((c) => lf(ownValue(row, c) ?? "")));
+  for (const c of columns) if (!survivesUtf8(c)) throw new Error(`column ${JSON.stringify(c)}: ${NOT_UTF8}`);
+  cells.forEach((r, i) => {
+    const bad = r.findIndex((c) => !survivesUtf8(c));
+    if (bad >= 0) throw new Error(`row ${i + 2}: ${columns[bad]}: ${NOT_UTF8}`);
+  });
   const header = columns.map((c) => (c === "" ? '""' : quoteCsvField(c))).join(",");
   const lines = cells.map((r) => (r.every((c) => c === "") ? r.map(() => '""') : r.map(quoteCsvField)).join(","));
-  const text = [header, ...lines].join("\n") + "\n";
+  const bytes = Buffer.from([header, ...lines].join("\n") + "\n", "utf8");
 
-  const back = parseCsv(text);
+  const back = parseCsv(bytes.toString("utf8"));
   const same =
     back.length === cells.length &&
-    back.every((row, i) => Object.keys(row).length === columns.length && columns.every((c, j) => row[c] === cells[i]![j]));
+    back.every((row, i) => Object.keys(row).length === columns.length && columns.every((c, j) => ownValue(row, c) === cells[i]![j]));
   if (!same) throw new Error("the rows do not read back from CSV unchanged (check the source's column names)");
-  return text;
+  return bytes;
 }
 
 /** This engine's version and commit. The commit is the checkout's, or for an engine npm installed from
@@ -103,24 +114,25 @@ async function engineId(): Promise<string> {
 /**
  * What is wrong with the frozen copy in `dir`, or null when there is nothing to freeze or the copy and
  * its sidecar agree with each other and with the spec's URL. Never fetches, so it cannot say whether the
- * remote data has changed since.
+ * remote data has changed since. Never throws: `validate` must not fail because of a file the web chart
+ * does not use.
  */
 export async function frozenCopyProblem(spec: unknown, dir: string): Promise<string | null> {
   const url = sourceUrl(spec);
   if (url === null) return null;
 
-  const read = async (name: string): Promise<Buffer | null> => {
+  /** The file's bytes, or what is wrong with it. */
+  const read = async (name: string): Promise<Buffer | string> => {
     try {
       return await readFile(join(dir, name));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw err;
+      return (err as NodeJS.ErrnoException).code === "ENOENT" ? `there is no ${name}` : `${name} cannot be read`;
     }
   };
   const csv = await read(FROZEN_CSV);
-  if (csv === null) return `there is no ${FROZEN_CSV}`;
+  if (typeof csv === "string") return csv;
   const sidecarText = await read(FROZEN_SIDECAR);
-  if (sidecarText === null) return `there is no ${FROZEN_SIDECAR}`;
+  if (typeof sidecarText === "string") return sidecarText;
 
   let sidecar: Partial<FrozenSidecar> | null;
   try {
@@ -141,18 +153,37 @@ export async function frozenCopyWarnings(spec: unknown, specPath: string): Promi
     : [`print needs a frozen copy of data.url, and ${problem}; run \`tbl-chart freeze ${basename(specPath)}\` (the web chart does not use it)`];
 }
 
-/** Write both files or neither: each goes to a temporary name first, so a failed write leaves an
- *  existing copy as it was. */
+/** Replace both files or neither. Both are written under temporary names first; if the sidecar then
+ *  cannot be replaced, the CSV that was there is put back (or the new one removed, if there was none). */
 async function writeCopy(dir: string, csv: Buffer, sidecar: FrozenSidecar): Promise<void> {
-  const files = [
-    { to: join(dir, FROZEN_CSV), bytes: csv },
-    { to: join(dir, FROZEN_SIDECAR), bytes: Buffer.from(JSON.stringify(sidecar, null, 2) + "\n", "utf8") },
-  ].map((f) => ({ ...f, tmp: `${f.to}.${process.pid}.tmp` }));
+  const csvPath = join(dir, FROZEN_CSV);
+  const sidecarPath = join(dir, FROZEN_SIDECAR);
+  const [newCsv, newSidecar, oldCsv] = [`${csvPath}.new`, `${sidecarPath}.new`, `${csvPath}.old`].map(
+    (p) => `${p}.${process.pid}.tmp`,
+  ) as [string, string, string];
   try {
-    for (const f of files) await writeFile(f.tmp, f.bytes);
-    for (const f of files) await rename(f.tmp, f.to);
+    await writeFile(newCsv, csv);
+    await writeFile(newSidecar, JSON.stringify(sidecar, null, 2) + "\n", "utf8");
+    const hadCsv = existsSync(csvPath);
+    if (hadCsv) await copyFile(csvPath, oldCsv);
+
+    await rename(newCsv, csvPath);
+    try {
+      await rename(newSidecar, sidecarPath);
+    } catch (err) {
+      try {
+        if (hadCsv) await rename(oldCsv, csvPath);
+        else await rm(csvPath);
+      } catch {
+        throw new Error(
+          `${(err as Error).message}; ${FROZEN_CSV} is new and could not be put back, so ${FROZEN_SIDECAR} is stale: freeze again`,
+        );
+      }
+      throw err;
+    }
   } finally {
-    for (const f of files) await rm(f.tmp, { force: true });
+    // A leftover temporary file is harmless, and must not hide the error above.
+    for (const p of [newCsv, newSidecar, oldCsv]) await rm(p, { force: true }).catch(() => {});
   }
 }
 
@@ -188,7 +219,7 @@ export async function freezeSpec(spec: unknown, absSpecPath: string, opts: { che
   if (loaded.rows.length === 0) return fail([`${url} has no rows`]);
 
   try {
-    const csv = Buffer.from(frozenCsv(loaded.rows), "utf8");
+    const csv = frozenCsv(loaded.rows);
     await writeCopy(dir, csv, {
       url,
       fetched_at: fetchedAt,
