@@ -46,7 +46,7 @@ import { binValues, histogramThresholds, normalizeBinned } from "./histogram-bin
 import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
-import { assemblePlot, calloutLabelPrinter, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
+import { assemblePlot, calloutLabelPrinter, layoutValueMarkers, withMarkerRoom, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { type SeriesHatch } from "./hatch";
@@ -1455,13 +1455,16 @@ function assemblePaneResult(
   // Histogram callouts set in columns beside their points (assemblePlot), by the group they are in.
   const fanOf = new Map<number, number>();
   const onItsSide = valueAxisIsX(spec);
-  if (
-    (((chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) && spec.xAxisType === "categorical") || chartType === "histogram") &&
-    resolvedPoints.length > 0 &&
-    opts.width != null &&
-    height != null &&
-    yDomain[1] !== yDomain[0]
-  ) {
+  // `room` is what stacked marker labels take above a horizontal chart's rows. Returns that chart's mark
+  // layer as probed, or null for a chart that lays no callouts out here.
+  const layOutBarCallouts = (room: MarkerRoom | undefined): MarkLayers | null => {
+    if (
+      !((((chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) && spec.xAxisType === "categorical") || chartType === "histogram") &&
+        resolvedPoints.length > 0) ||
+      opts.width == null ||
+      height == null ||
+      yDomain[1] === yDomain[0]
+    ) return null;
     // Built for a horizontal chart's rows and margins, and for a stack's net dots.
     const probe = onItsSide || chartType === "stacked"
       ? markBuilderFor(chartType)(dataInScope, spec, {
@@ -1479,7 +1482,8 @@ function assemblePaneResult(
           ...(opts.stackPaneOf ? { stackPaneOf: opts.stackPaneOf } : {}),
         })
       : null;
-    const rows = probe && onItsSide ? horizontalRows(probe, height, opts.heightFromModel, xOpts.marginBottom) : null;
+    const roomy = probe && onItsSide ? withMarkerRoom(probe, height, opts.heightFromModel, room) : null;
+    const rows = roomy && horizontalRows(roomy.layers, roomy.height, opts.heightFromModel, xOpts.marginBottom);
     const mLeft = opts.marginLeft ?? probe?.marginLeft ?? TBL_MARGIN_LEFT;
     const mRight = marginRight ?? TBL_MARGIN_RIGHT;
     const { axis: _axis, label: _label, ...bandOpts } = (xOpts.xPlotOpts ?? {}) as Record<string, unknown>;
@@ -1715,6 +1719,22 @@ function assemblePaneResult(
         if (!fanOf.has(i)) barSpotFor.set(i, { ...spots[k]!, wrapPx: wraps[k]! });
       });
     }
+    return onItsSide ? probe : null;
+  };
+  // The stack's room moves the rows the callouts are laid out on, and a value axis grown for the callouts
+  // moves the marker lines the stack is laid out on. So: with the room given, then again with the room the
+  // markers need on that axis, until it is enough. It only grows, through the few heights a stack can have.
+  let markerRoom = opts.markerRoom;
+  const [domainBefore, ticksBefore] = [yDomain, yTicks];
+  for (;;) {
+    const probed = layOutBarCallouts(markerRoom);
+    if (!probed) break;
+    const { room } = layoutValueMarkers({ spec, layers: probed, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom });
+    if ((room?.top ?? 0) === (markerRoom?.top ?? 0) && (room?.gap ?? 0) === (markerRoom?.gap ?? 0)) break;
+    markerRoom = room;
+    [yDomain, yTicks] = [domainBefore, ticksBefore];
+    barSpotFor.clear();
+    fanOf.clear();
   }
   for (const [i, spot] of barSpotFor) pointsForPlot[i] = { ...pointsForPlot[i]!, barSpot: spot };
   for (const [i, fan] of fanOf) pointsForPlot[i] = { ...pointsForPlot[i]!, fan };
@@ -1976,9 +1996,9 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted, markerRoom } = assemblePlot({
+  const { svg, seriesHatches, seriesPainted, markerRoom: drawnRoom } = assemblePlot({
     layers,
-    ...(opts.markerRoom ? { markerRoom: opts.markerRoom } : {}),
+    ...(markerRoom ? { markerRoom } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
     ...(spec.overlays?.length ? { drawnTexts } : {}),
     yDomain,
@@ -2025,7 +2045,7 @@ function assemblePaneResult(
       affixes: valueAffixes,
     }),
     dataInScope,
-    ...(markerRoom ? { markerRoom } : {}),
+    ...(drawnRoom ? { markerRoom: drawnRoom } : {}),
     ...(gapLabels?.aside ? { gapRowLines: { rows: gapLabels.aside.rows, headerRows: gapLabels.aside.headerRows } } : {}),
     ...(xExtent ? { xDataExtent: xExtent } : {}),
     ...(xExtent ? { xScaleDomain: numericAxisDomain((svg as any).scale?.("x")?.domain) ?? xExtent } : {}),

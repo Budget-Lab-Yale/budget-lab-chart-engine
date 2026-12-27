@@ -5,7 +5,9 @@ import { describe, it, expect } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { fallbackSpec } from "../src/engine/horizontal-panes";
 import { buildExportSvg } from "../src/embed/export-png";
+import { calloutBoxesOf } from "../src/engine/callout-boxes";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../src/engine/annotation-paint";
+import { CALLOUT_HALO_RIM } from "../src/engine/callout-placement";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 
@@ -283,6 +285,49 @@ describe("top labels that would overlap on a horizontal chart are stacked above 
     expect(H(svg)).toBeGreaterThan(H(plain));
     expect(rects(svg)).toEqual(rects(plain));
     expect(top(svg)).toBe(top(plain));
+  });
+
+  // Bar callouts are laid out against the rows, so they need the rows as the stack leaves them.
+  describe("bar callouts stand on the rows the stack leaves", () => {
+    const four = ["A", "B", "C", "D"];
+    const same = four.map((group) => ({ group, v: "30" })) as unknown as TidyRow[];
+    const EIGHT = Array.from({ length: 8 }, (_, i) => m(20 + 0.2 * i, `marker ${i}`));
+    const points = four.map((x, i) => ({ x, y: 30, label: `Callout ${i} first line\nsecond line\nthird line` }));
+    const noted = (extra: Record<string, unknown> = {}, markers: unknown[] = EIGHT): ChartSpec =>
+      bar([], { yAxisPolicy: { min: 0, max: 100 }, annotations: { xAxis: markers, points }, ...extra });
+    /** The callouts as drawn: all inside the svg, and none over another's text. */
+    const expectClear = (svg: SVGSVGElement): void => {
+      const bs = calloutBoxesOf(svg);
+      expect(bs).toHaveLength(4);
+      bs.forEach((a, i) => {
+        expect(a.y0).toBeGreaterThanOrEqual(0);
+        expect(a.y1).toBeLessThanOrEqual(H(svg));
+        for (const b of bs.slice(i + 1)) expect(Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 2 * CALLOUT_HALO_RIM && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 1).toBe(false);
+      });
+    };
+
+    it("in a height the host fixes, callouts moved together by the rows giving way still clear one another", () => {
+      const svg = draw(noted(), { heightFromModel: false }, same);
+      expect(H(svg)).toBe(200);
+      expect(top(svg)).toBeGreaterThan(90);
+      expectClear(svg);
+    });
+
+    it("on an axis free to grow for the callouts, in either kind of height", () => {
+      for (const heightFromModel of [true, false]) {
+        const svg = draw(noted({ yAxisPolicy: { min: 0 } }), { heightFromModel, height: 260 }, same);
+        expectClear(svg);
+        expectApart(svg, EIGHT.map((x) => x.label));
+      }
+    });
+
+    it("in panes and in the PNG export", () => {
+      const paned = ["P", "Q"].flatMap((pane) => same.map((r) => ({ ...r, pane }))) as unknown as TidyRow[];
+      const s = noted({ columns: { x: "group", value: "v", facet: "pane" }, small_multiples: { columns: 2 } });
+      const fig = renderFigure(s, paned, { width: 900, height: 200, document });
+      for (const p of fig.panes) expectClear(p.svg as SVGSVGElement);
+      for (const svg of plotOf(buildExportSvg(noted(), same, { frame: { width: 700, height: 420, fitRows: true } } as never))) expectClear(svg);
+    });
   });
 
   it("a framed export with fitRows stays on its frame", () => {

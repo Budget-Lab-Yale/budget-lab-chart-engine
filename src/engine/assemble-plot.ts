@@ -514,6 +514,109 @@ function annualRugInterval(iv: { from: string; to: string }, xOpts: XOpts, drawn
   return { from: ymd(lo), to: ymd(hi) };
 }
 
+/** The rows a horizontal chart's value-axis marker binds to: a block's own (InternalXMarker), else every
+ *  row. Undefined on a chart without row facets. */
+function valueMarkerRows(m: XAxisMarker, layers: MarkLayers): string[] | undefined {
+  if (layers.fyScaleOpts == null) return undefined;
+  const block = (m as InternalXMarker)._block;
+  return block != null ? (layers.sectionRows?.get(block) ?? []) : (layers.fyScaleOpts.domain as string[] | undefined);
+}
+
+/** A horizontal chart's value-axis marker labels against one value domain: how each is fitted, which are
+ *  stacked, and the room the stack takes above the rows, at least `markerRoom` (undefined for none).
+ *  assemblePlot draws from it; pane.ts asks it for the room, to lay bar callouts out on the rows as drawn. */
+export function layoutValueMarkers({
+  spec,
+  layers,
+  yDomain,
+  width,
+  marginLeft,
+  marginRight,
+  paneFacetValue,
+  markerRoom,
+}: Pick<AssembleOptions, "spec" | "layers" | "yDomain" | "width" | "marginLeft" | "marginRight" | "paneFacetValue" | "markerRoom">): {
+  fits: Map<number, MarkerLabelFit>;
+  stacked: Map<number, StackedLabel>;
+  room: MarkerRoom | undefined;
+} {
+  const fits = new Map<number, MarkerLabelFit>();
+  const groupX = annotationValueGrouping(spec, "x");
+  const markers = filterAnnotationsByFacet(resolveAnnotations(spec), paneFacetValue).xAxis;
+  const room = { top: markerRoom?.top ?? 0, gap: markerRoom?.gap ?? 0 };
+  let stacked = new Map<number, StackedLabel>();
+  if (width != null && markers.length > 0) {
+    const frameLeft = marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT;
+    const effMarginRight = marginRight ?? TBL_MARGIN_RIGHT;
+    const fyFaceted = layers.fyScaleOpts != null;
+    // The value scale is the one the plot draws (assemblePlot's `plotOpts.x`).
+    const valueScale = Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - effMarginRight] } }) as { apply: (v: number) => number };
+    const tops: StackLabel[] = [];
+    markers.forEach((m, i) => {
+      const vx = Number(m.x);
+      const px = Number.isFinite(vx) ? valueScale.apply(vx) : NaN;
+      if (!m.label || labelMovedToLegend(spec, m) || !Number.isFinite(px)) return;
+      const text = xMarkerLabel(m, groupX, annotationXValue(spec));
+      const side = m.labelSide ?? "right";
+      const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
+      const dx = m.labelDx ?? (anchor === "end" ? -4 : anchor === "middle" ? 0 : 4);
+      const fit = fitMarkerLabel(text, px, anchor, dx, width);
+      if (fit) fits.set(i, fit);
+      const rowsOf = valueMarkerRows(m, layers);
+      if ((m.labelPosition ?? "top") !== "top" || rowsOf?.length === 0) return;
+      tops.push({
+        marker: i,
+        home: rowsOf?.[0] ?? "",
+        px,
+        text,
+        anchor,
+        dx,
+        ...(fit ? { fit } : {}),
+        engineSide: m.labelSide == null && m.labelDx == null,
+        ...(m.labelDy != null ? { labelDy: m.labelDy } : {}),
+      });
+    });
+    const topTicks = spec.x_axis_ticks === "top" || spec.x_axis_ticks === "both";
+    const gapHomes = new Set(layers.sectionGaps?.before ?? []);
+    stacked = stackMarkerLabels(tops, {
+      left: frameLeft,
+      // A dumbbell's gap column has its header in the right margin.
+      svgWidth: effMarginRight > TBL_MARGIN_RIGHT ? width - effMarginRight + FRAME_LABEL_EDGE_PAD : width,
+      // Value ticks just above the rows: the stack stands over them.
+      base: (home) => (topTicks && !fyFaceted && !gapHomes.has(home) ? VALUE_TICK_ROW : 0),
+    });
+    for (const l of tops) {
+      const s = stacked.get(l.marker);
+      if (!s) continue;
+      const need = s.rise - HORIZONTAL_MARKER_TOP_DY + 1;
+      if (gapHomes.has(l.home)) room.gap = Math.max(room.gap, need - layers.sectionGaps!.px);
+      // Faceted rows have their top ticks at the svg's top (collapseFacetChromeY), over the stack.
+      else room.top = Math.max(room.top, need + (topTicks && fyFaceted ? VALUE_TICK_ROW + 2 : 0) - (layers.marginTop ?? TBL_MARGIN_TOP));
+    }
+  }
+  return { fits, stacked, room: room.top > 0 || room.gap > 0 ? room : undefined };
+}
+
+/** A horizontal chart's layers and height with `room` made above its rows: the top margin (and the section
+ *  gaps, for a block's own lines) grow, and so does a height the engine chose; in a host's height the rows
+ *  give way. Unchanged without room. */
+export function withMarkerRoom<H extends number | undefined>(
+  layers: MarkLayers,
+  height: H,
+  heightFromModel: boolean | undefined,
+  room: MarkerRoom | undefined,
+): { layers: MarkLayers; height: H } {
+  if (!room) return { layers, height };
+  const gaps = layers.sectionGaps;
+  return {
+    layers: {
+      ...layers,
+      marginTop: (layers.marginTop ?? TBL_MARGIN_TOP) + room.top,
+      ...(gaps ? { sectionGaps: { ...gaps, px: gaps.px + room.gap } } : {}),
+    },
+    height: (height != null && heightFromModel ? height + room.top + room.gap * (gaps?.before.length ?? 0) : height) as H,
+  };
+}
+
 export function assemblePlot({
   layers,
   yDomain,
@@ -621,74 +724,14 @@ export function assemblePlot({
   );
   const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX, annotationXValue(spec)) } : m));
   // A horizontal chart's value-axis marker labels, laid out here because stacked ones take room above
-  // the rows: the top margin (and the section gaps, for a block's own lines) grow, and so does a height
-  // the engine chose; in a host's height the rows give way. Everything below reads the grown layout.
-  // The value scale is the one the plot draws (`plotOpts.x`). Null without a width.
-  const fyDomain = fyFaceted ? (layers.fyScaleOpts?.domain as string[] | undefined) : undefined;
-  const valueScale = !horizontal || width == null || xAxisAnn.length === 0
-    ? null
-    : (Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - effMarginRight] } }) as { apply: (v: number) => number });
-  // The rows a marker's rule and label bind to: a block's own (InternalXMarker), else every row.
-  const markerRows = (m: XAxisMarker): string[] | undefined => {
-    const block = (m as InternalXMarker)._block;
-    return block != null && fyFaceted ? (layers.sectionRows?.get(block) ?? []) : fyDomain;
-  };
-  const valueLabelFit = new Map<number, MarkerLabelFit>();
-  let stacked = new Map<number, StackedLabel>();
-  if (valueScale) {
-    const tops: StackLabel[] = [];
-    xAxisAnn.forEach((m, i) => {
-      const vx = Number(m.x);
-      const px = Number.isFinite(vx) ? valueScale.apply(vx) : NaN;
-      if (!m.label || keyedInLegend(m) || !Number.isFinite(px)) return;
-      const side = m.labelSide ?? "right";
-      const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
-      const dx = m.labelDx ?? (anchor === "end" ? -4 : anchor === "middle" ? 0 : 4);
-      const fit = fitMarkerLabel(m.label, px, anchor, dx, width!);
-      if (fit) valueLabelFit.set(i, fit);
-      const rowsOf = markerRows(m);
-      if ((m.labelPosition ?? "top") !== "top" || rowsOf?.length === 0) return;
-      tops.push({
-        marker: i,
-        home: rowsOf?.[0] ?? "",
-        px,
-        text: m.label,
-        anchor,
-        dx,
-        ...(fit ? { fit } : {}),
-        engineSide: m.labelSide == null && m.labelDx == null,
-        ...(m.labelDy != null ? { labelDy: m.labelDy } : {}),
-      });
-    });
-    const topTicks = spec.x_axis_ticks === "top" || spec.x_axis_ticks === "both";
-    const gapHomes = new Set(layers.sectionGaps?.before ?? []);
-    stacked = stackMarkerLabels(tops, {
-      left: frameLeft,
-      // A dumbbell's gap column has its header in the right margin.
-      svgWidth: effMarginRight > TBL_MARGIN_RIGHT ? width! - effMarginRight + FRAME_LABEL_EDGE_PAD : width!,
-      // Value ticks just above the rows: the stack stands over them.
-      base: (home) => (topTicks && !fyFaceted && !gapHomes.has(home) ? VALUE_TICK_ROW : 0),
-    });
-    const room = { top: markerRoom?.top ?? 0, gap: markerRoom?.gap ?? 0 };
-    for (const l of tops) {
-      const s = stacked.get(l.marker);
-      if (!s) continue;
-      const need = s.rise - HORIZONTAL_MARKER_TOP_DY + 1;
-      if (gapHomes.has(l.home)) room.gap = Math.max(room.gap, need - layers.sectionGaps!.px);
-      // Faceted rows have their top ticks at the svg's top (collapseFacetChromeY), over the stack.
-      else room.top = Math.max(room.top, need + (topTicks && fyFaceted ? VALUE_TICK_ROW + 2 : 0) - (layers.marginTop ?? TBL_MARGIN_TOP));
-    }
-    markerRoom = room;
-  }
-  if (horizontal && markerRoom && (markerRoom.top > 0 || markerRoom.gap > 0)) {
-    const gaps = layers.sectionGaps;
-    if (height != null && heightFromModel) height += markerRoom.top + markerRoom.gap * (gaps?.before.length ?? 0);
-    layers = {
-      ...layers,
-      marginTop: (layers.marginTop ?? TBL_MARGIN_TOP) + markerRoom.top,
-      ...(gaps ? { sectionGaps: { ...gaps, px: gaps.px + markerRoom.gap } } : {}),
-    };
-  } else markerRoom = undefined;
+  // the rows. Everything below reads the grown layout.
+  const markerLayout = horizontal
+    ? layoutValueMarkers({ spec, layers, yDomain, width, marginLeft, marginRight, paneFacetValue, markerRoom })
+    : undefined;
+  const valueLabelFit = markerLayout?.fits ?? new Map<number, MarkerLabelFit>();
+  const stacked = markerLayout?.stacked ?? new Map<number, StackedLabel>();
+  markerRoom = markerLayout?.room;
+  ({ layers, height } = withMarkerRoom(layers, height, heightFromModel, markerRoom));
 
   const printed = calloutLabelPrinter(spec, yTicks, valueAffixes, hooks);
   const pointsAnn = (points ?? ann.points).map((p: ResolvedPointCallout) => {
@@ -1279,7 +1322,7 @@ export function assemblePlot({
       const topDy = HORIZONTAL_MARKER_TOP_DY - (stack ? stack.rise : fit && fit.text !== m.label ? (fit.lines - 1) * MARKER_LINE_H : 0);
       let fyOpts: { ruleClassName: string; labelFy: string | undefined } | undefined;
       if (fyFaceted) {
-        const rowsOf = markerRows(m);
+        const rowsOf = valueMarkerRows(m, layers);
         const pos = m.labelPosition ?? "top";
         const labelFy = rowsOf?.length
           ? pos === "bottom" ? rowsOf[rowsOf.length - 1] : pos === "middle" ? rowsOf[Math.floor(rowsOf.length / 2)] : rowsOf[0]
