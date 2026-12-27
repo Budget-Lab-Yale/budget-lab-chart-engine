@@ -172,6 +172,8 @@ Timelines, markers and state maps:
   offshore label or leader; otherwise it runs to the state itself.
 - **Hawaii on the outline map:** its abbreviation moves up to 4 px to stay 1 px clear of every
   island on outlines under about 717 px wide, and a callout on Hawaii ends on the Big Island.
+- **A state map callout's leader has a white casing under it,** so it stays visible where it
+  crosses a dark state or an outline.
 
 ### Upgrading
 - **Callouts** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found by
