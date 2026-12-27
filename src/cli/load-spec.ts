@@ -16,6 +16,13 @@ export type LoadedSpec =
   | { ok: true; kind: "table"; spec: TableSpec; rows: TidyRow[] }
   | { ok: false; errors: string[] };
 
+/** Why the data did not load. A local file that is not there is reported in the print port's words
+ *  (latex-templates tbltable.lua, lua/tblchart_data.lua), so a changed message changes there too. */
+function loadError(err: unknown): string {
+  const { code, path, message } = err as NodeJS.ErrnoException;
+  return code === "ENOENT" ? `cannot find the data file ${path}` : `data load failed: ${message}`;
+}
+
 /** Validate a parsed spec, load its data relative to `baseDir`, and validate the data. */
 export async function loadSpecAndRows(spec: unknown, baseDir: string): Promise<LoadedSpec> {
   if (isTableSpec(spec)) {
@@ -26,7 +33,7 @@ export async function loadSpecAndRows(spec: unknown, baseDir: string): Promise<L
     try {
       rows = await loadData(spec.data, { baseDir });
     } catch (err) {
-      return { ok: false, errors: [`data load failed: ${(err as Error).message}`] };
+      return { ok: false, errors: [loadError(err)] };
     }
 
     const dataResult = validateTableData(spec, rows);
@@ -42,7 +49,7 @@ export async function loadSpecAndRows(spec: unknown, baseDir: string): Promise<L
   try {
     rows = await loadData(typedSpec.data, { baseDir });
   } catch (err) {
-    return { ok: false, errors: [`data load failed: ${(err as Error).message}`] };
+    return { ok: false, errors: [loadError(err)] };
   }
 
   const dataResult = validateChartData(typedSpec, rows);

@@ -145,18 +145,41 @@ export function printWarnings(spec: ChartSpec): string[] {
   return ["print.title is ignored: one option of title_selectors prints, a single chart whose title has its token filled in"];
 }
 
-/** A table's schema errors in print's words, one per width, keyed by the error's path: the schema
- *  reports a bad width once per form it could have taken. */
-export function printWidthMessages(errors: readonly ErrorObject[], spec: unknown): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const { instancePath } of errors) {
-    if (!/^\/print\/(stub_width|column_widths\/.*)$/.test(instancePath)) continue;
-    const keys = pointerKeys(instancePath);
-    const width = keys.reduce<unknown>((node, k) => (node as Record<string, unknown>)[k], spec);
-    const points = typeof width === "number" && width > 1 && Number.isFinite(width) ? `; for points write ${width}pt` : "";
-    out.set(instancePath, `${keys.join(".")} must be a width in points (120pt) or a fraction of the text width (0.3)${points}`);
+/** Every null in `v`, named as print names it. */
+const nullPlaces = (v: unknown, where: string): string[] =>
+  v === null ? [where]
+    : Array.isArray(v) ? v.flatMap((x, i) => nullPlaces(x, `${where} entry ${i + 1}`))
+    : typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => nullPlaces(x, `${where}.${k}`))
+    : [];
+
+/** Whether a table's schema error is in its `print` block. */
+export const inPrintBlock = (e: ErrorObject): boolean => /^\/print(\/|$)/.test(e.instancePath);
+
+/** The faults the schema finds in a table's block, in print's words, each once: the schema reports a
+ *  bad width once per form it could have taken. */
+export function printTableMessages(errors: readonly ErrorObject[], spec: unknown): string[] {
+  const own = errors.filter(inPrintBlock);
+  if (!own.length) return [];
+  const out = nullPlaces((spec as { print: unknown }).print, "print").map((where) =>
+    `${where} is empty (null); no table field takes null: give it a value or remove it`);
+  for (const e of own) {
+    const keys = pointerKeys(e.instancePath);
+    const value = keys.reduce<unknown>((node, k) => (node as Record<string, unknown>)[k], spec);
+    if (value === null) continue;
+    if (e.keyword === "additionalProperties") {
+      out.push(`print: unknown key '${e.params.additionalProperty}' (print takes width, stub_width and column_widths)`);
+    } else if (keys.length === 1) {
+      out.push("print must be a mapping, e.g. { width: natural, stub_width: 0.3 }");
+    } else if (keys[1] === "width") {
+      out.push("print.width must be natural or full");
+    } else if (keys[1] === "column_widths" && keys.length === 2) {
+      out.push("print.column_widths must be a mapping of column keys to widths, e.g. { c1: 60pt }");
+    } else {
+      const points = typeof value === "number" && value > 1 && Number.isFinite(value) ? `; for points write ${value}pt` : "";
+      out.push(`${keys.join(".")} must be a width in points (120pt) or a fraction of the text width (0.3)${points}`);
+    }
   }
-  return out;
+  return [...new Set(out)];
 }
 
 /** A table's block against its columns, given as each one's value in the last `header` field, in

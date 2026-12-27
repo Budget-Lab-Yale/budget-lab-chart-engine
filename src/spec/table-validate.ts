@@ -5,7 +5,7 @@ import type { TableSpec } from "./table-types.js";
 import type { TidyRow } from "../data/index.js";
 import { validateRichText } from "../table/richtext.js";
 import { validateCellStyles } from "../table/cell-styles.js";
-import { printColumnErrors, printWidthMessages } from "./print-block.js";
+import { inPrintBlock, printColumnErrors, printTableMessages } from "./print-block.js";
 import { buildTableModel } from "../table/model.js";
 
 const labelOf = (e: string | { label: string }) => (typeof e === "string" ? e : e.label);
@@ -142,10 +142,12 @@ function perPaneFootnoteMaps(spec: unknown): Map<string, string> {
 export function validateTableSpec(spec: unknown) {
   const ok = structural(spec);
   if (!ok) {
-    const replaced = new Map([...perPaneFootnoteMaps(spec), ...printWidthMessages(structural.errors ?? [], spec)]);
+    const replaced = perPaneFootnoteMaps(spec);
+    const found = structural.errors ?? [];
     return { valid: false, errors: [
       ...replaced.values(),
-      ...(structural.errors ?? []).filter((e) => !replaced.has(e.instancePath)).map((e) =>
+      ...printTableMessages(found, spec),
+      ...found.filter((e) => !replaced.has(e.instancePath) && !inPrintBlock(e)).map((e) =>
         `${e.instancePath || "(root)"}: ${e.keyword === "additionalProperties"
           ? `unknown property "${(e.params as any).additionalProperty}"` : e.message}`),
     ] };
