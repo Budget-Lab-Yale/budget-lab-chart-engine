@@ -13,6 +13,7 @@ import { resolve, dirname } from "node:path";
 import type { TidyRow } from "./index.js";
 import { rowsToCsv } from "./csv-browser.js";
 import type { DataSource } from "../spec/types.js";
+import { ownValue } from "../spec/own-key";
 
 // ---------------------------------------------------------------------------
 // parseCsv
@@ -252,9 +253,9 @@ export async function loadData(
     let value: string;
 
     if (map !== undefined) {
-      time = coerceString(rec[map.timeField]);
-      series = coerceString(rec[map.seriesField]);
-      value = coerceString(rec[map.valueField]);
+      time = coerceString(ownValue(rec, map.timeField));
+      series = coerceString(ownValue(rec, map.seriesField));
+      value = coerceString(ownValue(rec, map.valueField));
     } else {
       time = coerceString(rec["time"]);
       series = coerceString(rec["series"]);

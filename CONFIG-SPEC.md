@@ -2041,18 +2041,24 @@ the URL as before. For a local file the command writes nothing and prints `nothi
 - `data.frozen.csv` holds the rows the chart gets, after `format` and `map` are applied, in the
   [CSV format](#csv-format): UTF-8, a header row, LF line ends. The columns are `time`, `series` and
   `value`, where present, then the rest in the order they first appear. A line break inside a cell is
-  kept, as LF. A field a JSON record lacks is an empty cell.
+  kept, as LF. A field a JSON record lacks is an empty cell. Rows a UTF-8 CSV cannot hold unchanged are
+  refused, not altered: text with half of a surrogate pair (the error names the row and field), or a
+  JSON field name with spaces at its ends.
 - `data.frozen.json` describes the copy: `url`; `fetched_at` (ISO 8601, UTC); `sha256`, of the CSV
   file's bytes; `rows`, the row count; and `engine`, its version and commit, as `1.23.0 (<commit>)`.
   The keys `file`, `source_sha256` and `frozen_at` are reserved for local sources the engine does not
   accept today.
 
-If the fetch fails, or the chart does not validate with the data, the command exits 1 and leaves an
-existing copy as it was. `tbl-chart validate` warns, and `tbl-chart freeze --check` exits 1, when a
-file is missing, when the CSV does not match `sha256`, or when `url` is not the spec's. Neither can
+If the fetch fails, the chart does not validate with the data, or either file cannot be replaced, the
+command exits 1 and leaves an existing copy as it was; should the old CSV then fail to go back, the
+error says which file is stale. `tbl-chart validate` warns, and `tbl-chart freeze --check` exits 1,
+when a file is missing or cannot be read, when the sidecar is not valid JSON, when the CSV does not
+match `sha256`, or when `url` is not the spec's. Neither command can
 tell that the data at the URL has changed, nor that `format` or `map` was edited since: freeze again
-after either. Git must not convert the CSV's line ends, or `sha256` stops matching: on Windows, set
-`data.frozen.csv -text` in `.gitattributes`.
+after either. The CSV must stay byte for byte as written, or `sha256` stops matching. A copy used in a
+document repo must be the real bytes: not in Git LFS, whose content Overleaf's GitHub sync does not
+fetch, and with `data.frozen.csv -text` set in `.gitattributes`, so that Git does not convert its line
+ends. The rule that puts `*.frozen.csv` in LFS is `budget-lab-charts`' own.
 
 ### Catalog
 

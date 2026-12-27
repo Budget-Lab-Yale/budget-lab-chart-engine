@@ -5,6 +5,7 @@
  * node:fs/promises and node:path imports.
  */
 import type { TidyRow } from "./index.js";
+import { ownValue } from "../spec/own-key";
 
 /** Quote a single CSV field if it contains a comma, double-quote, or line break. A bare `\r` counts:
  *  unquoted, parseCsv reads it as a line ending and splits the row in two. */
@@ -29,7 +30,7 @@ export function rowsToCsv(rows: TidyRow[]): string {
   const lines: string[] = [headers.map(quoteCsvField).join(",")];
 
   for (const row of rows) {
-    lines.push(headers.map((h) => quoteCsvField(row[h] ?? "")).join(","));
+    lines.push(headers.map((h) => quoteCsvField(ownValue(row, h) ?? "")).join(","));
   }
 
   return lines.join("\n") + "\n";
