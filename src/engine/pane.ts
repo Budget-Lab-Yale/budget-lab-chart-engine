@@ -714,7 +714,7 @@ function dumbbellGapLabels(
   spec: ChartSpec,
   seriesNames: string[],
   dataInScope: PreparedRow[],
-  opts?: Parameters<typeof gapLabelChart>[5],
+  opts: Parameters<typeof gapLabelChart>[5],
 ): GapLabelChart | null {
   return gapLabelChart(dataInScope, spec, seriesNames, encounterCategories(dataInScope, "_xc"), (r) => r._xc, opts);
 }
@@ -723,23 +723,23 @@ function dumbbellGapLabels(
  *  (figure.ts calloutRowPx): renderPane's own row prep, resolved points and value axis, stopped before
  *  anything is drawn. A tick-label hook is not run: it runs once, on the chart returned. */
 export function singleChartCallouts(spec: ChartSpec, rows: TidyRow[]): PrintedCallout[] {
+  return singleChartPrinted(spec, rows)?.callouts ?? [];
+}
+
+function singleChartPrinted(spec: ChartSpec, rows: TidyRow[]): PrintedLabels | null {
   spec = normalizeSpec(spec);
-  if (!spec.xAxisType || emptyPickerMessage(spec)) return [];
+  if (!spec.xAxisType || emptyPickerMessage(spec)) return null;
   const cols = resolveColumns(spec, rows);
   const adapter = makeXAdapter(spec.xAxisType, spec.xAxisPolicy, undefined, spec.tooltip_x_format, resolveXValueAffixes(spec));
   const data = prepareRows(spec, rows, cols, adapter);
-  return data.length ? assemblePaneResult(spec, {}, undefined, adapter, cols, data, undefined, true) : [];
+  return data.length ? assemblePaneResult(spec, {}, undefined, adapter, cols, data, undefined, true) : null;
 }
 
 /** The top margin (px) the header of a SINGLE horizontal dumbbell's gap column needs, or 0 without one,
- *  for the height model (figure.ts): renderPane's own row prep and series scope. Pure, no DOM. */
+ *  for the height model (figure.ts), from the labels renderPane would draw. Pure, no DOM. */
 export function singleChartGapHeaderPx(spec: ChartSpec, rows: TidyRow[]): number {
-  spec = normalizeSpec(spec);
-  if (spec.chartType !== "dumbbell" || !spec.gap_annotation || !spec.xAxisType) return 0;
-  const cols = resolveColumns(spec, rows);
-  const data = prepareRows(spec, rows, cols, makeXAdapter(spec.xAxisType, spec.xAxisPolicy, undefined, spec.tooltip_x_format));
-  const { seriesNames, dataInScope } = scopeToSeries(spec, data);
-  return gapAsideRoom(dumbbellGapLabels(spec, seriesNames, dataInScope)).top;
+  if (spec.chartType !== "dumbbell" || !spec.gap_annotation) return 0;
+  return gapAsideRoom(singleChartPrinted(spec, rows)?.gapLabels).top;
 }
 
 /** Series order. When series_order is set it acts as both filter and order. Mirrored by
@@ -904,10 +904,12 @@ export function shapeDomainOver(spec: ChartSpec, rows: TidyRow[]): string[] {
  *  data-fitted adapter) and the histogram path (which passes binned `_x0/_x1/_y` rows + a
  *  bin-edge-domain adapter). The y-extent block branches per chartType (histograms: `_y`, include 0). */
 type PrintedCallout = { point: PointCallout; label: string };
+type PrintedLabels = { callouts: PrintedCallout[]; gapLabels: GapLabelChart | null };
 type PaneArgs = [ChartSpec, RenderOptions, string | undefined, XAdapter, ResolvedColumns, PreparedRow[], MarkContext["monoBasis"]?];
 function assemblePaneResult(...args: PaneArgs): PaneResult;
-/** `labelsOnly`: the callouts it would draw, with the label each prints, and nothing drawn. */
-function assemblePaneResult(spec: ChartSpec, opts: RenderOptions, suffix: undefined, adapter: XAdapter, cols: ResolvedColumns, data: PreparedRow[], monoBasis: undefined, labelsOnly: true): PrintedCallout[];
+/** `labelsOnly`: the callouts it would draw, with the label each prints, and a dumbbell's gap labels;
+ *  nothing drawn. */
+function assemblePaneResult(spec: ChartSpec, opts: RenderOptions, suffix: undefined, adapter: XAdapter, cols: ResolvedColumns, data: PreparedRow[], monoBasis: undefined, labelsOnly: true): PrintedLabels;
 function assemblePaneResult(
   spec: ChartSpec,
   opts: RenderOptions,
@@ -917,7 +919,7 @@ function assemblePaneResult(
   data: PreparedRow[],
   monoBasis?: MarkContext["monoBasis"],
   labelsOnly?: boolean,
-): PaneResult | PrintedCallout[] {
+): PaneResult | PrintedLabels {
   const { seriesNames, dataInScope } = inSharedSeriesOrder(scopeToSeries(spec, data), opts.sharedSeries);
   // Groups resolved over the figure's list too: a member this pane lacks must still give up its
   // palette position, or the pane's colours would shift against the figure legend's.
@@ -938,20 +940,6 @@ function assemblePaneResult(
   // does not move between options. Undefined (every other chart) leaves the caller's margin as it was.
   const baseMarginRight =
     endLabelsMarginRight(spec, opts.paletteSeries ?? seriesNames, opts.marginRight ?? TBL_MARGIN_RIGHT) ?? opts.marginRight;
-  // A dumbbell's gap labels: with three or more series they take a column of the right margin, or
-  // lines of the top one.
-  const gapLabels =
-    spec.chartType === "dumbbell"
-      ? dumbbellGapLabels(spec, seriesNames, dataInScope, {
-          seriesCount: opts.chartSeriesCount ?? seriesNames.length,
-          plot: { width: opts.width ?? 720, marginLeft: opts.marginLeft ?? TBL_MARGIN_LEFT, marginRight: baseMarginRight ?? TBL_MARGIN_RIGHT },
-          ...(opts.gapRowLines ? { lines: opts.gapRowLines } : {}),
-        })
-      : null;
-  const gapRoom = gapAsideRoom(gapLabels);
-  const marginRight = gapRoom.right ? (baseMarginRight ?? TBL_MARGIN_RIGHT) + gapRoom.right : baseMarginRight;
-  /** A vertical chart's top margin. */
-  const marginTop = opts.gapRowLines ? gapRowTop(opts.gapRowLines) : Math.max(TBL_MARGIN_TOP, gapRoom.top);
 
   // Y-axis: fold CI band bounds into the computed range when present, plus any horizontal
   // reference-line (yAxisPolicy.markers) values so a marker at/beyond the data extent gets a
@@ -1285,6 +1273,23 @@ function assemblePaneResult(
   const yDomainCollapsed = openedDomain ? yDomain : undefined;
   if (openedDomain) ({ domain: yDomain, ticks: yTicks } = computeYAxis(yForAxis, { domain: openedDomain, tickCount }));
 
+  // A dumbbell's gap labels: with three or more series they take a column of the right margin, or
+  // lines of the top one. Built once the value axis is final, which no margin moves: a pair the axis
+  // cuts has no label, and the room kept is for the labels that are left.
+  const gapLabels =
+    spec.chartType === "dumbbell"
+      ? dumbbellGapLabels(spec, seriesNames, dataInScope, {
+          axis: yDomain,
+          seriesCount: opts.chartSeriesCount ?? seriesNames.length,
+          plot: { width: opts.width ?? 720, marginLeft: opts.marginLeft ?? TBL_MARGIN_LEFT, marginRight: baseMarginRight ?? TBL_MARGIN_RIGHT },
+          ...(opts.gapRowLines ? { lines: opts.gapRowLines } : {}),
+        })
+      : null;
+  const gapRoom = gapAsideRoom(gapLabels);
+  const marginRight = gapRoom.right ? (baseMarginRight ?? TBL_MARGIN_RIGHT) + gapRoom.right : baseMarginRight;
+  /** A vertical chart's top margin. */
+  const marginTop = opts.gapRowLines ? gapRowTop(opts.gapRowLines) : Math.max(TBL_MARGIN_TOP, gapRoom.top);
+
   // Categorical x-axis: when horizontal labels would collide at this width, wrap multi-word
   // labels to two lines, or (if even wrapped labels overlap) rotate to 45°. Uses the DATA width
   // (outer width minus the ACTUAL margins) so the decision is identical across a shared figure's
@@ -1383,7 +1388,8 @@ function assemblePaneResult(
 
   if (labelsOnly) {
     const printed = calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), undefined);
-    return pointsForPlot.filter((p) => Number.isFinite(p.y as number)).map((point) => ({ point, label: printed(point) }));
+    const callouts = pointsForPlot.filter((p) => Number.isFinite(p.y as number)).map((point) => ({ point, label: printed(point) }));
+    return { callouts, gapLabels };
   }
 
   // Callouts on a vertical bar or stacked chart (O31/D3): each is laid out against its bar here,

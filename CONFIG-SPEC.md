@@ -342,9 +342,10 @@ a filtering title selector as well, it fits the rows of the active selection, no
 with a value axis (all but `timeline`, `treemap` and `statemap`, which reject `yAxisPolicy`) clips its marks to the plot frame: the geometry runs to its true crossing with the axis edge and
 stops there. Nothing is dropped or clamped, so the shape resumes at the correct x when a series
 re-enters the range — do *not* pre-clip the source data (that either fakes a plateau or reads as
-missing data, and the chart's CSV download would ship the altered values). Value labels, gap
-annotations and reference lines are deliberately **not** clipped: a half-cut label reads worse than
-one sitting past the axis.
+missing data, and the chart's CSV download would ship the altered values). Value labels
+and reference lines are deliberately **not** clipped: a half-cut label reads worse than
+one sitting past the axis. A dumbbell's gap label is not cut either, but is left out unless both its
+dots are on the axis (see [Dumbbell options](#dumbbell-options), **Gap labels on a clipped axis**).
 
 Note that `min`/`max` are **nice'd outward** to land on clean tick boundaries, so the rendered
 ceiling can sit above the number you wrote (`max: 15` with 5 ticks renders a 20 ceiling) — clipping
@@ -1256,7 +1257,8 @@ edge, one label on each row, and the plot gives up the column's width; a long he
 vertical dumbbell they are a row over the plot, each above its own column, with the header above them
 at the left; labels too wide for their columns take a second or third line, and
 overlap past that. Two equal values print
-their zero (`Δ0.0`), and a category missing either value prints nothing. In small multiples the count
+their zero (`Δ0.0`), and a category missing either value prints nothing, nor does one whose pair the
+value axis cuts (below). In small multiples the count
 is the figure's series, each pane has its own header, and the panes' plots stay aligned.
 
 **Gap label placement: two series.** Two equal values get no label. On a horizontal dumbbell the label sits on its row's own line: on the stem,
@@ -1267,6 +1269,13 @@ puts the label above the row. On a vertical dumbbell the label sits right of the
 gap's midpoint; where that would cover another column's dots, stem or label, or leave the plot, it
 goes left of the stem, else above the column's top dot, else below its bottom one, and stays on the
 right when none of those is free.
+
+**Gap labels on a clipped axis.** Where `yAxisPolicy.min` or `max` leaves dots off the value axis, a
+category gets a gap label only when both dots it measures are on the axis; a dot exactly at an end of
+the axis is on it. With either one off, the row or column has no label (a blank in the three-series
+column, not a zero), since the gap it would state is not the gap drawn. With three or more series, a
+chart left with no label at all has no header and keeps no room for one (in small multiples a pane
+keeps the room the others need, so the plots stay aligned).
 
 **Hover & coordinated cursor.** Hovering anywhere in a category's band (a row for horizontal, a
 column for vertical) highlights that band and shows a tooltip listing each series' value. In a
