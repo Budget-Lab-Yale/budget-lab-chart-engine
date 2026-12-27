@@ -8,7 +8,7 @@ import type { TidyRow } from "./index.js";
 
 /** Quote a single CSV field if it contains a comma, double-quote, or line break. A bare `\r` counts:
  *  unquoted, parseCsv reads it as a line ending and splits the row in two. */
-function quoteCsvField(value: string): string {
+export function quoteCsvField(value: string): string {
   if (value.includes(",") || value.includes('"') || value.includes("\n") || value.includes("\r")) {
     return '"' + value.replace(/"/g, '""') + '"';
   }
@@ -44,7 +44,7 @@ export function csvHeaderLine(rows: TidyRow[]): string {
 
 /** rowsToCsv's column order: `time`, `series`, `value` first (if present), then the rest in
  *  first-seen order. */
-function csvColumns(rows: TidyRow[]): string[] {
+export function csvColumns(rows: TidyRow[]): string[] {
   // Build stable column order.
   const PRIORITY = ["time", "series", "value"] as const;
   const seenExtra = new Set<string>();

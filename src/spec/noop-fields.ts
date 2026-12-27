@@ -151,3 +151,11 @@ export function noopFieldWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   }
   return out;
 }
+
+/** The warning for `data.map` beside `format: csv`: the loader renames fields for JSON only. */
+export function dataMapWarnings(spec: ChartSpec): string[] {
+  const data = spec.data;
+  return typeof data === "object" && "url" in data && data.format === "csv" && data.map !== undefined
+    ? ['data.map is ignored when data.format is "csv"']
+    : [];
+}

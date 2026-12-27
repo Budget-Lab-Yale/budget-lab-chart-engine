@@ -2029,7 +2029,30 @@ dumbbells).
 |---|---|
 | `data: data.csv` | String — sugar for `{ file: "data.csv" }`. The common case. |
 | `data: { file: "..." }` | Explicit local file, relative to the chart folder. |
-| `data: { url: "...", format: "csv"\|"json", map?: {...} }` | Remote source. For JSON, `map` renames source fields onto the tidy shape: `{ timeField, seriesField, valueField }`. |
+| `data: { url: "...", format: "csv"\|"json", map?: {...} }` | Remote source. For JSON, `map` renames source fields onto the tidy shape: `{ timeField, seriesField, valueField }`. For CSV, `map` is ignored, and `tbl-chart validate` warns. |
+
+A local file is always read as CSV, and `{ file }` takes no `format` or `map`.
+
+**Frozen copy for print.** The LaTeX print port cannot fetch a URL, so it reads a copy beside
+`chart.yaml`. `tbl-chart freeze <chart.yaml>` fetches the source, validates the chart with it, and
+writes two files to commit with the chart. The engine never draws from them: the web chart loads from
+the URL as before. For a local file the command writes nothing and prints `nothing to freeze`.
+
+- `data.frozen.csv` holds the rows the chart gets, after `format` and `map` are applied, in the
+  [CSV format](#csv-format): UTF-8, a header row, LF line ends. The columns are `time`, `series` and
+  `value`, where present, then the rest in the order they first appear. A line break inside a cell is
+  kept, as LF. A field a JSON record lacks is an empty cell.
+- `data.frozen.json` describes the copy: `url`; `fetched_at` (ISO 8601, UTC); `sha256`, of the CSV
+  file's bytes; `rows`, the row count; and `engine`, its version and commit, as `1.23.0 (<commit>)`.
+  The keys `file`, `source_sha256` and `frozen_at` are reserved for local sources the engine does not
+  accept today.
+
+If the fetch fails, or the chart does not validate with the data, the command exits 1 and leaves an
+existing copy as it was. `tbl-chart validate` warns, and `tbl-chart freeze --check` exits 1, when a
+file is missing, when the CSV does not match `sha256`, or when `url` is not the spec's. Neither can
+tell that the data at the URL has changed, nor that `format` or `map` was edited since: freeze again
+after either. Git must not convert the CSV's line ends, or `sha256` stops matching: on Windows, set
+`data.frozen.csv -text` in `.gitattributes`.
 
 ### Catalog
 

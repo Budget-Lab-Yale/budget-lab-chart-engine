@@ -11,7 +11,9 @@ import type * as http from "node:http";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { loadSpecAndRows } from "./load-spec";
-import { noopFieldWarnings } from "../spec/noop-fields";
+import { freezeSpec, frozenCopyWarnings } from "./freeze";
+import type { FreezeResult } from "./freeze";
+import { dataMapWarnings, noopFieldWarnings } from "../spec/noop-fields";
 import { printWarnings } from "../spec/print-block";
 import { buildStandaloneHtml } from "../embed/bundle-standalone";
 import type { SharedAssetsInput } from "../embed/bundle-standalone";
@@ -51,6 +53,10 @@ function usageText(): string {
     "                                   --host 0.0.0.0 to let other machines reach it)",
     "  snapshot <spec.yaml> [--baseline <path>] [--update]",
     "                                   compare or update a PNG baseline snapshot",
+    "  freeze   <chart.yaml> [--check]  for a chart whose data is a url: write the rows it loads to",
+    "                                   data.frozen.csv, with data.frozen.json, for the print port.",
+    "                                   --check writes and fetches nothing, and exits 1 if the copy",
+    "                                   is missing or does not match its sidecar or the spec's url",
     "",
     "Options:",
     "  -h, --help   show this help",
@@ -168,7 +174,13 @@ export async function runValidate(specPath: string): Promise<ValidateResult> {
         // A lone yAxisPolicy min above, or max below, every value in a pane's data. A statement
         // about the data, not the drawing.
         : loneBoundWarnings(typedSpec, rows);
-  const warnings = [...drawingWarnings, ...noopFieldWarnings(typedSpec, rows), ...printWarnings(typedSpec)];
+  const warnings = [
+    ...drawingWarnings,
+    ...noopFieldWarnings(typedSpec, rows),
+    ...dataMapWarnings(typedSpec),
+    ...printWarnings(typedSpec),
+    ...(await frozenCopyWarnings(typedSpec, absSpecPath)),
+  ];
   return {
     exitCode: 0,
     message: [
@@ -176,6 +188,17 @@ export async function runValidate(specPath: string): Promise<ValidateResult> {
       ...warnings.map((w) => `${absSpecPath}: warning: ${w}`),
     ].join("\n"),
   };
+}
+
+// ---------------------------------------------------------------------------
+// runFreeze
+// ---------------------------------------------------------------------------
+
+/** Run `tbl-chart freeze <specPath> [--check]` (see ./freeze). */
+export async function runFreeze(specPath: string, opts: { check?: boolean } = {}): Promise<FreezeResult> {
+  const absSpecPath = resolve(specPath);
+  const spec = parseYamlSpec(await readTextFile(absSpecPath), absSpecPath);
+  return freezeSpec(spec, absSpecPath, opts);
 }
 
 // ---------------------------------------------------------------------------
@@ -559,6 +582,24 @@ export async function main(argv: string[]): Promise<number> {
     } else {
       console.error(result.message);
     }
+    return result.exitCode;
+  }
+
+  if (cmd === "freeze") {
+    const { positionals, values } = parseArgs({
+      args: argv.slice(3),
+      options: { check: { type: "boolean" } },
+      allowPositionals: true,
+    });
+    const specPath = positionals[0];
+    if (!specPath) {
+      console.error("tbl-chart freeze: missing <chart.yaml> argument\n");
+      console.error(usageText());
+      return 1;
+    }
+    const result = await runFreeze(specPath, { check: values.check });
+    if (result.exitCode === 0) console.log(result.message);
+    else console.error(result.message);
     return result.exitCode;
   }
 
