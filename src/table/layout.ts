@@ -177,12 +177,12 @@ function gluedMeasure(measure: LineMeasure, markW: number): LineMeasure {
 }
 
 /** A line of text as it is drawn (`collapseSpace`). A line with math is kept as written: its white space
- *  collapses when its runs are measured and drawn. */
-const drawnLine = (s: string): string => (hasMath(s) ? s : collapseSpace(s));
+ *  collapses when its runs are measured and drawn. `followed`: a marker comes right after it. */
+const drawnLine = (s: string, followed = false): string => (hasMath(s) ? s : collapseSpace(s, { trail: followed }));
 
 /** A string's lines when only its hard breaks split it. `followed`: a marker comes after the last. */
 function brokenLines(s: string, followed: boolean): string[] {
-  return splitBreaks(followed ? s + MARK : s).map((seg) => drawnLine(seg).replace(MARK, ""));
+  return splitBreaks(s).map((seg, i, segs) => drawnLine(seg, followed && i === segs.length - 1));
 }
 
 /** A label's width with a `markW` px marker after its last line (each `\\` segment measured alone). */

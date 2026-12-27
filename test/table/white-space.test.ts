@@ -72,6 +72,23 @@ describe("a table with stray white space is its clean twin", () => {
   });
 });
 
+describe("a broken label's own characters", () => {
+  // U+E000 also stands for a marker inside the layout while a label wraps.
+  it.each([false, true])("a private-use character is exported from a header, row label and cell (markers: %s)", (marked) => {
+    const spec = {
+      title: "T", data: "d.csv", stub: ["r"], header: ["c"], value: "v", footnote_column: "fn",
+      column_labels: { c: "A\uE000\\\\B  " }, header_labels: { c: "A\uE000\\\\B  " }, row_labels: { r: "C\uE000\\\\D  " },
+      format: { default: { decimals: 0, suffix: "\uE000\\\\E  " } },
+      ...(marked ? { header_footnotes: { c: "1" }, row_footnotes: { r: "2" } } : {}),
+    } as unknown as TableSpec;
+    const svg = buildTableExportSvg(spec, [{ r: "r", c: "c", v: "5", fn: marked ? "3" : "" }] as unknown as TidyRow[]);
+    const lines = Array.from(svg.querySelectorAll("tspan:not(.tbl-table-fn-marker)"), (t) => t.textContent);
+    // The space before a marker is drawn; the one at a line's end is not.
+    const end = marked ? " " : "";
+    expect(lines).toEqual(["A\uE000", `B${end}`, "C\uE000", `D${end}`, "5\uE000", `E${end}`]);
+  });
+});
+
 describe("collapseSpace and richWidth", () => {
   const w = (s: string, followed?: boolean): number => richWidth(s, 10, 400, (t) => t.length, followed);
   it("collapse space, tab, line feed and carriage return, and leave every other space", () => {
