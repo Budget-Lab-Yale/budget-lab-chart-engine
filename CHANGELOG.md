@@ -194,6 +194,11 @@ Timelines, markers and state maps:
   island on outlines under about 717 px wide, and a callout on Hawaii ends on the Big Island.
 - **A state map callout's leader has a white casing under it,** so it stays visible where it
   crosses a dark state or an outline.
+- **A table sizes its columns from the text it draws.** Text was drawn with each run of spaces,
+  tabs and line breaks as one space, and none beside a line break, but measured as written, so
+  stray spaces widened a column by room nobody saw. Columns, wrapping and the PNG's text positions
+  now use the drawn text. In the PNG a space before a line break no longer shifts a centred or
+  right-aligned line.
 
 ### Upgrading
 - **Callouts** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found by
@@ -228,6 +233,16 @@ Timelines, markers and state maps:
   Mar and May); and `statemap-outline` with its PNG export (three callouts placed by the new rule:
   the map is larger, South Carolina's leader shortens from 116 px to 32 px, DC's from 47 px to
   16 px, and Alabama's is slanted).
+- **Table white space** (all 22 published tables at 16ff2fc, at 728 px, 430 px and as the PNG).
+  17 are byte-identical. Five have a space beside a line break:
+  - `baseline-summary`: at 728 px the first number column is 3.8 px narrower and the others 0.5 to
+    1.4 px wider; at 430 px and in the PNG the table is 2.9 px narrower.
+  - `november-vs-february-baseline`: the label column and the table are 3.2 px narrower.
+  - `income-above-top-thresholds` and `budget-outlook`: in the PNG only, two and one header lines
+    move 1.4 px right.
+  - `headline-results`: nothing moves; the PNG's SVG text loses spaces that were not drawn.
+  One golden was re-recorded, `export/table-group-label-break`: its text loses the two undrawn
+  spaces beside the break and no coordinate changes.
 
 ## [1.23.0] - 2026-12-15
 
