@@ -109,6 +109,8 @@ describe.skipIf(!HAS_BROWSER)("a horizontal pane's title breaks in the PNG where
     ["not at an exclamation mark", `${A}!${B}`, 1],
     ["after an exclamation mark before an accented letter", `${A}!\u00e9${B}`, 2],
     ["after an exclamation mark before a bracket", `${A}!(${B})`, 2],
+    ["after a percent sign before a bracket", `${A}%(${B})`, 2],
+    ["not before a word joiner", `${A}-\u2060${B}`, 1],
     ["never inside a word", `${A}${B}`, 1],
   ])("%s", async (_name, title, n) => {
     const { live, png } = await draw(titled(title));
@@ -116,8 +118,8 @@ describe.skipIf(!HAS_BROWSER)("a horizontal pane's title breaks in the PNG where
     expect(png.lines).toEqual(read(live.lines));
   });
 
-  it("except between some symbols, which only the live card breaks", async () => {
-    const { live, png } = await draw(titled(`${A}%(${B})`));
+  it("except between some signs outside ASCII, which only the live card breaks", async () => {
+    const { live, png } = await draw(titled(`${A}%\u20ac${B}`));
     expect(live.lines).toHaveLength(2);
     expect(png.lines).toHaveLength(1);
   });
@@ -148,6 +150,59 @@ describe.skipIf(!HAS_BROWSER)("a horizontal pane's title breaks in the PNG where
   ])("%s", async (_name, title) => {
     const { live, png } = await draw(titled(title));
     expect(read(png.lines)).toEqual(read(live.lines));
+  });
+});
+
+describe.skipIf(!HAS_BROWSER)("every wrapped text of the PNG breaks where the live card can break it", () => {
+  const PAIR = "Quxal\u00a0alpha";
+  const TEXT = Array(10).fill(PAIR).join("-");
+  const LINE = { chartType: "line", title: "t", xAxisType: "numeric", data: "d.csv", columns: { x: "x", series: "s", value: "v" } };
+  it.each<[string, string, Record<string, unknown>]>([
+    ["title", ".figure-title", { title: TEXT }],
+    ["subtitle", ".figure-subtitle", { subtitle: TEXT }],
+    ["note", ".figure-note", { note: TEXT }],
+    ["source", ".figure-source", { source: TEXT }],
+    ["linked source", ".figure-source", { source: `[${TEXT}](https://x.org)` }],
+    ["x-axis title", ".figure-x-axis-title", { x_axis_title: TEXT }],
+    ["y-axis title", ".figure-y-axis-title", { y_axis_title: TEXT }],
+    ["legend label", ".tbl-legend-item", { series_labels: { A: TEXT } }],
+    ["legend label in the right column", ".tbl-legend-item", { series_labels: { A: TEXT }, legendPosition: "right" }],
+    ["vertical pane title", ".figure-pane-title", { columns: { x: "x", facet: "s", value: "v" }, small_multiples: { columns: 2, pane_titles: { A: TEXT } } }],
+  ])("%s", async (_name, sel, extra) => {
+    const got = await page.evaluate(([spec, sel]) => {
+      const E = (window as any).BudgetLabExport;
+      const rows = ["A", "B"].flatMap((s) => [1, 2, 3].map((x) => ({ x: String(x), s, v: String(x) })));
+      const host = document.getElementById("chart")!;
+      host.style.width = "560px";
+      host.replaceChildren();
+      const un = E.mountChart(host, { spec: structuredClone(spec), rows });
+      // The live lines, from each character's top.
+      const live: string[] = [];
+      const walk = document.createTreeWalker(host.querySelector(sel)!, NodeFilter.SHOW_TEXT);
+      const r = document.createRange();
+      let top: number | null = null;
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        const s = n.textContent!;
+        if (!s.includes("Quxal")) continue;
+        for (let i = 0; i < s.length; i++) {
+          r.setStart(n, i); r.setEnd(n, i + 1);
+          const y = r.getBoundingClientRect().top;
+          if (top === null || y > top + 3) { live.push(""); top = y; }
+          live[live.length - 1] += s[i]!;
+        }
+      }
+      un();
+      host.style.width = "";
+      const svg = E.buildExportSvg(spec, rows, { frame: { width: 640, height: 700 } }) as SVGElement;
+      const png = [...svg.querySelectorAll("text")].map((t) => t.textContent!).filter((t) => /Quxal|alpha/.test(t));
+      return { live, png };
+    }, [{ ...LINE, ...extra }, sel] as const);
+    for (const lines of [got.live, got.png]) {
+      expect(lines.length).toBeGreaterThan(1);
+      // Whole pairs on every line: broken after a hyphen, never at the no-break space.
+      expect(lines.join("").replace(/^Source: /, "")).toBe(TEXT);
+      for (const l of lines) expect(l.replace(/^Source: /, "")).toMatch(/^(Quxal\u00a0alpha-?)+$/);
+    }
   });
 });
 

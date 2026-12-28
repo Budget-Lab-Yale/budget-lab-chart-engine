@@ -4,7 +4,7 @@
 import type { ChartSpec } from "../spec/types.js";
 import type { RenderHooks } from "../spec/hooks.js";
 import { applyViewState, defaultViewState, type ViewState } from "../spec/view-state.js";
-import { filterRowsBySelections, resolveSelections, resolveTitleText } from "../spec/title.js";
+import { filterRowsBySelections, resolveSelections, resolveTitleText, titleLabelSpans } from "../spec/title.js";
 import type { TidyRow } from "../data/index.js";
 import { renderChart, renderFigure } from "../engine/index.js";
 import { normalizeSpec } from "../engine/util.js";
@@ -30,7 +30,6 @@ import {
   legendInRightColumn,
   orderForRightLegend,
 } from "../engine/legend-layout.js";
-import { timelineTextWidth } from "../engine/timeline-text.js";
 import {
   W,
   H,
@@ -83,39 +82,13 @@ function drawLines(
 // Small-multiples figure layout tokens. Per-pane chart height comes from figurePaneHeight
 // (engine/figure.ts) — the single source of truth shared with the live figure mount.
 const PANE_TITLE_H = 18; // per-pane title band height, for a title on one line
+const PANE_TITLE_FONT_PX = 11;
 const PANE_TITLE_LINE_H = 16; // a wrapped pane title's line pitch (live: 11px at line-height 1.5)
 // Horizontal panes' titles: section-header type (HPANE_TITLE_FONT_PX, 13px bold), live at line-height
 // 1.5 (19.5px) with the pane title's 2px bottom margin, the same rounding as the 11px tokens above.
 const HPANE_TITLE_H = 21; // title band height, for a title on one line
 const HPANE_TITLE_LINE_H = 19; // a wrapped title's line pitch
 const HPANE_TITLE_BASELINE = 14; // first line's baseline below the top of its title block
-/** Width in px of a pane title (Figtree 700 at `size` px, as live and export draw it: 11px, or 13px
- *  on horizontal panes), from the committed Figtree advance table rather than canvas `measureText`:
- *  whether a title wraps decides the grid's geometry, so it must not depend on the measuring backend
- *  (without a canvas, `measureText` guesses 8px a character and wrapped titles the browser fits on
- *  one line). */
-const paneTitleWidth = (text: string, size: number): number => timelineTextWidth(text, size, 700);
-
-/** `title` broken at word boundaries into lines no wider than `maxWidth` by paneTitleWidth at 11px (a
- *  single word wider than that keeps its own line, as the live title does); a title that fits is
- *  returned whole, exactly as written. Vertical figures' pane titles. */
-function wrapPaneTitle(title: string, maxWidth: number): string[] {
-  if (paneTitleWidth(title, 11) <= maxWidth) return [title];
-  const lines: string[] = [];
-  let line = "";
-  for (const word of title.split(/\s+/).filter(Boolean)) {
-    const trial = line ? `${line} ${word}` : word;
-    if (line && paneTitleWidth(trial, 11) > maxWidth) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = trial;
-    }
-  }
-  if (line) lines.push(line);
-  return lines.length ? lines : [title];
-}
-
 const WRAP_LINE_H = 16; // a wrapped legend label's line pitch (the right-hand column's)
 const COL_GAP = 20; // horizontal gap between per-pane grid cells
 const ROW_GAP = 18; // vertical gap between per-pane grid rows
@@ -274,8 +247,8 @@ function drawLegend(
 }
 
 /**
- * wrapText, plus a hard break for a single token wider than the column. `wrapText` only breaks
- * BEFORE a word, so a label that is one long token — an identifier, a URL — came back as one
+ * wrapText, plus a hard break for a piece wider than the column. `wrapText` does not split a piece
+ * with no break in it, so a label that is one long token — an identifier, a URL — came back as one
  * over-wide line and ran past the column and the frame edge.
  */
 function wrapToColumn(text: string, font: string, maxWidth: number): string[] {
@@ -640,6 +613,7 @@ export function buildExportSvg(
   const drawnRows = filterRowsBySelections(spec, rows, finalInput.selections ?? {});
   // Title-selector tokens → the active (or default) option labels, as plain SVG text.
   const title = spec.title ? resolveTitleText(spec, finalInput.selections) : "";
+  const titleHeld = spec.title ? titleLabelSpans(spec, finalInput.selections) : [];
   const subtitle = spec.subtitle ?? "";
   const note = spec.note ?? "";
   const source = spec.source ?? "";
@@ -657,8 +631,8 @@ export function buildExportSvg(
   // A caller-given frame narrow enough that a title word cannot fit beside the logo (a 320px frame
   // leaves a 66px column) puts the logo on a row of its own, as the portrait frame always does.
   // The slide frames (640 and 1280 wide) keep the side-by-side layout for any ordinary title.
-  const logoRow = portrait || (frame != null && !titleFitsBesideLogo(title, frameW));
-  let cursor = composeTopChrome(document, root, { title, subtitle, width: frameW, logoRow, topPad: frame?.logoTop });
+  const logoRow = portrait || (frame != null && !titleFitsBesideLogo(title, frameW, titleHeld));
+  let cursor = composeTopChrome(document, root, { title, titleHeld, subtitle, width: frameW, logoRow, topPad: frame?.logoTop });
 
   // Legend POSITION, from the same decision the live card makes (engine/legend-layout.ts). The
   // export never consulted it, so a stacked chart with five or more series — or a diverging one —
@@ -896,8 +870,7 @@ export function buildExportSvg(
         ...finalPassOpts(finalInput, hooks),
       });
     // Each title starts at its pane's plot edge (`titleDx`, live's padding-left) and wraps to the rest
-    // of its cell where live's breaks (engine/title-lines.ts; a vertical figure's 11px titles keep
-    // wrapPaneTitle's breaks, so their published exports do not move). The title band is as tall as the
+    // of its cell where live's breaks (engine/title-lines.ts). The title band is as tall as the
     // tallest title, and each title sits at its bottom, directly above its pane, as live's
     // bottom-aligned cells put it: every plot starts at one height. Blank titles alone take no band.
     // The columns do not depend on the pane height or the hooks.
@@ -975,12 +948,12 @@ export function buildExportSvg(
           // `pane_widths` is split across (perPaneColumnWidths). Without pane_widths renderFigure
           // reads only `width`, so equal per-pane figures are unchanged.
           renderFigure(spec, rows, { width: equalPaneW, gridWidth: FIW, gridGap: COL_GAP, height: paneChartH, heightFromModel: true, columns: cols, ...finalPassOpts(finalInput, hooks) });
-    // Pane titles wrap at word boundaries to their column, as the live grid's title block does; a
+    // Pane titles wrap to their column where the live grid's title block breaks them; a
     // title that fits is drawn exactly as written. A grid row's title band is as tall as its
     // tallest title, so the panes of a row stay level. The column widths are the rendered figure's,
     // which do not depend on the pane height or on the hooks.
     const titleLinesOf = (f: FigureRenderResult): string[][] =>
-      f.panes.map((pane, i) => wrapPaneTitle(pane.title, f.columnWidths?.[i % cols] ?? equalPaneW));
+      f.panes.map((pane, i) => titleLines(pane.title, f.columnWidths?.[i % cols] ?? equalPaneW, PANE_TITLE_FONT_PX));
     const fillFor = (bands: number[]): { fillAvail: number; fillH: number; fills: boolean; paneChartH: number } => {
       const fillAvail = FH - chartTop - bottomH - bands.reduce((s, h) => s + h, 0) - (gridRows - 1) * ROW_GAP;
       const fillH = Math.floor(fillAvail / gridRows);
@@ -996,12 +969,12 @@ export function buildExportSvg(
     const layoutHooks = fillPanes && hasHooks ? undefined : opts.hooks;
     const oneLineFill = fillFor(Array.from({ length: gridRows }, () => PANE_TITLE_H));
     let fig = renderAt(oneLineFill.paneChartH, layoutHooks);
-    const titleLines = titleLinesOf(fig);
+    const paneLines = titleLinesOf(fig);
     // A row of blank titles takes no band, as live (grid-body.ts levelBlankTitles).
     const titleBands = Array.from({ length: gridRows }, (_, r) => {
       if (fig.panes.slice(r * cols, (r + 1) * cols).every((p) => isBlankTitle(p.title))) return 0;
       let n = 1;
-      for (let c = 0; c < cols; c++) n = Math.max(n, titleLines[r * cols + c]?.length ?? 1);
+      for (let c = 0; c < cols; c++) n = Math.max(n, paneLines[r * cols + c]?.length ?? 1);
       return PANE_TITLE_H + (n - 1) * PANE_TITLE_LINE_H;
     });
     const { fillAvail, fillH, fills, paneChartH } = fillFor(titleBands);
@@ -1052,7 +1025,7 @@ export function buildExportSvg(
       const w = colWidth(col);
       const y = rowY[row]!;
       const h = paneH(i);
-      drawLines(root, titleLines[i]!, x, y + 12, PANE_TITLE_LINE_H, { size: 11, weight: W_SEMI, fill: HEADING });
+      drawLines(root, paneLines[i]!, x, y + 12, PANE_TITLE_LINE_H, { size: PANE_TITLE_FONT_PX, weight: W_SEMI, fill: HEADING });
       if (pane.svg) {
         const ps = pane.svg;
         ps.setAttribute("x", String(x));
@@ -1113,6 +1086,7 @@ function buildStatemapExportSvg(
   frame: ExportFrame | undefined,
 ): SVGSVGElement {
   const title = spec.title ? resolveTitleText(spec, selections) : "";
+  const titleHeld = spec.title ? titleLabelSpans(spec, selections) : [];
   const note = spec.note ?? "";
   const source = spec.source ?? "";
   const drawnRows = filterRowsBySelections(spec, rows, selections ?? {});
@@ -1139,8 +1113,8 @@ function buildStatemapExportSvg(
   }
   const innerW = frameW - MARGIN * 2;
   const { root, bgRect } = createExportRoot(document, frameW, H);
-  const logoRow = (frame != null || frameW < FW) && !titleFitsBesideLogo(title, frameW);
-  let cursor = composeTopChrome(document, root, { title, subtitle: spec.subtitle ?? "", width: frameW, logoRow, topPad: frame?.logoTop });
+  const logoRow = (frame != null || frameW < FW) && !titleFitsBesideLogo(title, frameW, titleHeld);
+  let cursor = composeTopChrome(document, root, { title, titleHeld, subtitle: spec.subtitle ?? "", width: frameW, logoRow, topPad: frame?.logoTop });
 
   // Its first row's baseline where a chart's top legend puts its first (drawLegend), and the map
   // the same distance below its last row as a chart's plot sits below its legend.

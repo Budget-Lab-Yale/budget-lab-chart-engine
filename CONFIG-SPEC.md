@@ -1395,9 +1395,10 @@ portrait image: its labels wrap as they would in a 560px chart, and the image is
 timeline, 360–640px wide (a 280–560px chart plus margins), with the timeline centred in it; a label
 that would be cut there widens the image, up to 640px, before it wraps. The
 logo takes a row of its own at the top right, and the title starts below it. The title, subtitle,
-note and source wrap at their spaces to the frame's width less its margins, so a single word wider
-than that (a long URL, say) is not broken and runs past it. An `x_axis_title` is centred and wraps to
-the same width, a word wider than it split. The legend always sits above the chart, whatever
+note and source wrap to the frame's width less its margins, breaking where a [pane
+title](#horizontal-panes) does, so a stretch with no such break that is wider than that (a long file
+name, say) is not broken and runs past it. An `x_axis_title` is centred and wraps to
+the same width, a stretch wider than it split. The legend always sits above the chart, whatever
 `legendPosition` says, its rows and any over-long label wrapped to fit — except a row whose markup a
 `legendKey` hook changes, which is drawn as returned, unwrapped.
 
@@ -1989,11 +1990,11 @@ The PNG export draws them as the live mount does at full width:
   wrapped where the live title wraps: at spaces (not at a no-break space), and inside a word after a
   hyphen, an en dash, a question mark or an ellipsis and on either side of an em dash. A hyphen before
   a digit is a minus sign, with no break after it, unless an unaccented letter or a digit comes before
-  it. A slash or an exclamation mark is a break only before an accented or other non-English letter,
-  and an exclamation mark also before an opening bracket. The live title can also break where these
-  rules do not reach (at a soft hyphen, between Chinese characters, or between some symbols, such as
-  a percent sign and an opening bracket), so such a title can wrap differently in the PNG. Every pane's plot starts at the same height however
-  many lines the titles wrap to. When every title is blank the panes take no room for them.
+  it. A slash or an exclamation mark is a break only before a letter such as an accented, Greek or Cyrillic one.
+  Most marks, a percent sign among them, are a break before an opening bracket. The live title can
+  also break where these rules do not reach (at a soft hyphen, between Chinese characters, or between
+  some signs, such as a percent sign and a euro sign), so such a title can wrap differently in the
+  PNG. Every pane's plot starts at the same height however many lines the titles wrap to. When every title is blank the panes take no room for them.
 - **Height.** Each pane is drawn at the rows' height (with `min_plot_height`), so the image grows
   with the rows. A `frame` with `fitRows` compresses the panes' rows to fit the frame, as on a single
   horizontal chart, down to a floor that leaves room for each row's marks in every pane (a net dot
