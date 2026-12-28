@@ -54,6 +54,22 @@ describe("line breaks against Chromium's measured words", () => {
   });
 });
 
+describe("spaces the word list does not hold, as Chromium broke them", () => {
+  it("U+1680 breaks as the fixed-width spaces do", () => {
+    for (const next of ["b", "2", "(", ")", ",", "-", "\u2014", "\u00a0", "\u2060"]) {
+      expect(breaksOf(`a\u1680${next}z`)).toBe(breaksOf(`a\u2009${next}z`));
+    }
+    expect(breaksOf("a\u1680bz")).toBe("2");
+  });
+  it("a line or paragraph separator always ends its line, except before U+3000", () => {
+    for (const c of ["\u2028", "\u2029"]) {
+      for (const next of ["b", ")", ",", "'", "\u2060", "\u200b"]) expect(breaksOf(`a${c}${next}`)).toBe("2");
+      expect(breaksOf(`a-${c}b`)).toBe("3");
+      expect(breaksOf(`a${c}\u3000`)).toBe("");
+    }
+  });
+});
+
 // jsdom has no canvas: measureText counts 8px a character.
 const FONT = "500 11px sans-serif";
 const px = (chars: number): number => chars * 8;

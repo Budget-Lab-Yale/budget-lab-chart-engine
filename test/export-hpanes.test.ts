@@ -455,7 +455,7 @@ describe("CONFIG-SPEC Horizontal panes: export titles break where the live title
     ]);
   });
 
-  it("a vertical figure's export keeps its whitespace-only title wrap: the same hyphenated title stays one line", () => {
+  it("a vertical figure's export breaks the same title after a hyphen too, in a band one line taller", () => {
     const LONG = "Post-substitution-after-importers-shift-purchases-toward-untariffed-sources";
     const spec = {
       chartType: "line", title: "T", xAxisType: "numeric", data: "d.csv",
@@ -468,10 +468,10 @@ describe("CONFIG-SPEC Horizontal panes: export titles break where the live title
     // Precondition: wider than its column at the vertical titles' 11px.
     expect(timelineTextWidth(LONG, 11, 700)).toBeGreaterThan(num(panes[1]!, "width"));
     const parts = rootTexts(root).filter((t) => (t.textContent ?? "").length > 1 && LONG.includes(t.textContent!));
-    expect(parts.map((t) => t.textContent)).toEqual([LONG]);
+    expect(parts.map((t) => t.textContent)).toEqual(["Post-substitution-after-importers-shift-purchases-", "toward-untariffed-sources"]);
     expect(parts[0]!.getAttribute("font-size")).toBe("11");
-    // Its band is the one-line band: the panes sit as they do with a short title.
+    // The panes sit one title line (16px) lower than with a short title.
     const plain = buildExportSvg({ ...spec, small_multiples: { ...spec.small_multiples!, pane_titles: { a: "Alpha", b: "Beta", c: "Gamma" } } } as ChartSpec, rows);
-    expect(panesOf(plain).map((p) => num(p, "y"))).toEqual(panes.map((p) => num(p, "y")));
+    expect(panesOf(plain).map((p) => num(p, "y") + 16)).toEqual(panes.map((p) => num(p, "y")));
   });
 });

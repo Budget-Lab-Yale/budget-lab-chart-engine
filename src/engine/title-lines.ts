@@ -15,7 +15,7 @@ const SPACES = /[ \t\n\r]+/;
 
 const NOBREAK = /[\u00a0\u202f\u2007\u2011]/;
 const JOINER = /[\u2060\ufeff\u200d]/;
-const FIXED = /[\u2000-\u2006\u2008-\u200a\u205f\u3000]/;
+const FIXED = /[\u1680\u2000-\u2006\u2008-\u200a\u205f\u3000]/;
 const QUOTES = "\"'\\u2018\\u2019\\u201c\\u201d\\u00ab\\u00bb\\u2039\\u203a";
 const OPENING_OR_QUOTE = new RegExp(`[(\\[{${QUOTES}]`);
 const BRACKET = /[([{<]/;
@@ -27,6 +27,8 @@ const LETTER = /[A-Za-z]/;
 const OTHER_LETTER = /[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u1fff]/;
 const HEBREW = /[\u05d0-\u05ea\u05ef-\u05f2]/;
 const DIGIT = /[0-9]/;
+/** The line and paragraph separators, which a pasted text can hold. */
+const SEPARATOR = /[\u2028\u2029]/;
 const ZWSP = "\u200b";
 const EM_DASH = "\u2014";
 
@@ -36,7 +38,8 @@ function mayBreak(word: string, i: number): boolean {
   const c = word[i]!;
   const next = word[i + 1]!;
   const prev = word[i - 1];
-  if (next === ZWSP) return false;
+  if (SEPARATOR.test(c)) return next !== "\u3000";
+  if (SEPARATOR.test(next) || next === ZWSP) return false;
   if (c === ZWSP) return true;
   if (FIXED.test(next)) return false;
   if (JOINER.test(c) || JOINER.test(next) || next === "\u200c") return false;
