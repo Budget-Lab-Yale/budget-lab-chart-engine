@@ -1,4 +1,4 @@
-// A data file that is not there is reported in the print port's words, which name the file; any
+// A data file that is not there, or is a folder, is reported in the print port's words, which name the file; any
 // other failure to load keeps its cause.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -35,8 +35,12 @@ describe.each(Object.entries(SPECS))("%s", (_name, spec) => {
     expect(await validate("no-folder/gone.csv")).toBe(`cannot find the data file ${join(dir, "no-folder", "gone.csv")}`);
   });
 
+  it("a folder is reported as a missing file is", async () => {
+    expect(await validate("folder.csv")).toBe(`cannot find the data file ${join(dir, "folder.csv")}`);
+    expect(await validate("folder.csv/")).toBe(`cannot find the data file ${join(dir, "folder.csv")}`);
+  });
+
   it("a file that is there and cannot be read is not called missing", async () => {
-    expect(await validate("folder.csv")).toMatch(/^data load failed: /);
     expect(await validate("torn.csv")).toMatch(/^data load failed: .*no closing quote/);
   });
 });

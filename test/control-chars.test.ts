@@ -23,9 +23,9 @@ const TABLE: Obj = { title: "T", data: "d.csv", stub: ["g", "row"], header: ["h"
 
 describe("which characters", () => {
   const titled = (c: string): string[] => validateSpec({ ...LINE, title: `a${c}b` }).errors;
-  it("U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F and U+007F are refused, and nothing else is", () => {
+  it("U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F and U+007F to U+009F are refused, and nothing else is", () => {
     for (let cp = 0; cp <= 0xffff; cp++) {
-      const refused = cp <= 8 || cp === 0xb || cp === 0xc || (cp >= 0xe && cp <= 0x1f) || cp === 0x7f;
+      const refused = cp <= 8 || cp === 0xb || cp === 0xc || (cp >= 0xe && cp <= 0x1f) || (cp >= 0x7f && cp <= 0x9f);
       // Every code point below U+0300, then a sample: the check is one character class.
       if (cp > 0x300 && cp % 97) continue;
       expect(titled(String.fromCharCode(cp)).length, cp.toString(16)).toBe(refused ? 1 : 0);
@@ -35,6 +35,17 @@ describe("which characters", () => {
   it("the message names the field, the text and each code point", () => {
     expect(titled("\u0001\u007f\u0001")).toEqual([
       String.raw`title: "a\u0001\u007f\u0001b" has a control character (U+0001, U+007F), which the web cannot print`,
+    ]);
+    expect(titled("\u0080\u0085\u009f")).toEqual([
+      String.raw`title: "a\u0080\u0085\u009fb" has a control character (U+0080, U+0085, U+009F), which the web cannot print`,
+    ]);
+    const c1 = [{ time: "1", value: "1", series: "A\u0092s" }];
+    expect(validateChart(LINE, c1 as unknown as TidyRow[]).errors).toEqual([
+      String.raw`row 2: series: "A\u0092s" has a control character (U+0092), which the web cannot print`,
+    ]);
+    const cell = [{ g: "g", row: "r", h: "h", col: "c", v: "x\u0085" }];
+    expect(validateTableData(TABLE as unknown as TableSpec, cell as unknown as TidyRow[]).errors).toEqual([
+      String.raw`row 2: v: "x\u0085" has a control character (U+0085), which the web cannot print`,
     ]);
     const rows = [{ time: "1", value: "1", series: "A" }, { time: "2", value: "2", series: "B\f" }, { time: "3", value: "2", series: "B\f" }];
     expect(validateChart(LINE, rows as unknown as TidyRow[]).errors).toEqual([

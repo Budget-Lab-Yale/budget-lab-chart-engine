@@ -6,8 +6,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { buildTableExportSvg } from "../../src/embed/export-table-png";
 import { buildTableModel } from "../../src/table/model";
-import { layoutTable, layoutOptionsFromSpec } from "../../src/table/layout";
-import { collapseSpace, richWidth } from "../../src/table/richtext";
+import { footnoteListLines, keyListLines, layoutTable, layoutOptionsFromSpec, wrapRichLines } from "../../src/table/layout";
+import { collapseSpace, richWidth, splitRichWords } from "../../src/table/richtext";
 import { validateTableData, validateTableSpec } from "../../src/spec/table-validate";
 import type { TableSpec } from "../../src/spec/table-types";
 import type { TidyRow } from "../../src/data/index";
@@ -86,6 +86,55 @@ describe("a broken label's own characters", () => {
     // The space before a marker is drawn; the one at a line's end is not.
     const end = marked ? " " : "";
     expect(lines).toEqual(["A\uE000", `B${end}`, "C\uE000", `D${end}`, "5\uE000", `E${end}`]);
+  });
+});
+
+describe("Unicode spaces where a line wraps", () => {
+  const len = (s: string): number => collapseSpace(s).length;
+  const BREAKING = [..."\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2008\u2009\u200a\u2028\u2029\u205f"];
+  it("a breaking space ends its line, as written", () => {
+    for (const c of BREAKING) {
+      expect(wrapRichLines(`aaa${c}bbb${c}ccc`, 8, len), c.charCodeAt(0).toString(16)).toEqual([`aaa${c}bbb${c}`, "ccc"]);
+      // It counts in its line's width.
+      expect(wrapRichLines(`aaa bbb${c}ccc`, 7, len)).toEqual(["aaa", `bbb${c}ccc`]);
+      expect(wrapRichLines(`aaa${c} bbb`, 5, len)).toEqual([`aaa${c}`, "bbb"]);
+    }
+    expect(wrapRichLines("aaa \t\n bbb", 5, len)).toEqual(["aaa", "bbb"]);
+  });
+  it("U+3000 hangs: at a wrapped line's end it takes no room and is not drawn", () => {
+    expect(wrapRichLines("aaa\u3000bbb\u3000ccc", 7, len)).toEqual(["aaa\u3000bbb", "ccc"]);
+  });
+  it("no line breaks at a no-break space or a word joiner", () => {
+    for (const c of ["\u00a0", "\u2007", "\u202f", "\u2060", "\ufeff"]) {
+      expect(wrapRichLines(`aaa${c}bbb ccc`, 4, len), c.charCodeAt(0).toString(16)).toEqual([`aaa${c}bbb`, "ccc"]);
+    }
+    for (const c of ["\u2060", "\ufeff"]) expect(wrapRichLines(`aaa\u2009${c}bbb`, 4, len)).toEqual([`aaa\u2009${c}bbb`]);
+  });
+  it("text with math that holds spaces", () => {
+    expect(splitRichWords("a\u2009b \\(\\text{c d\\u2003e\\u202ff}\\) g".replace("\\u2003", "\u2003").replace("\\u202f", "\u202f")))
+      .toEqual(["a\u2009", "b ", "c ", "d\u2003", "e\u202ff ", "g"]);
+  });
+  it("a no-break or thin space beside a break stays in the footnotes, notes key and pane subtitles", () => {
+    const text = " \u00a0one \u2009\\\\ \u00a0two\u00a0 ";
+    const wrap = { maxWidth: 99, measure: len, space: 1, markerWidth: () => 1 };
+    for (const w of [undefined, wrap]) {
+      expect(footnoteListLines([{ marker: "a", text }], w).map((l) => l.text)).toEqual([" \u00a0one \u2009", "\u00a0two\u00a0"]);
+    }
+    expect(keyListLines([{ mark: "*", text }], len, 99).lines.map((l) => l.text)).toEqual(["\u00a0one \u2009", "\u00a0two\u00a0"]);
+    expect(wrapRichLines(text, 99, len)).toEqual(["\u00a0one \u2009", "\u00a0two\u00a0"]);
+  });
+  it("and in a wrapped corner", () => {
+    const spec = { title: "T", data: "d", stub: ["r"], header: ["c"], value: "v", stub_header: "Corner label\\\\\u00a0two", stub_width: 60 } as unknown as TableSpec;
+    const l = layoutTable(buildTableModel(spec, [{ r: "r", c: "c", v: "1" }] as unknown as TidyRow[]), { measureText: measure, ...layoutOptionsFromSpec(spec) });
+    expect(l.cornerLines?.slice(-1)).toEqual(["\u00a0two"]);
+  });
+  it("a wrapping stub is as wide as its widest unbreakable run", () => {
+    const width = (label: string): number => {
+      const spec = { title: "T", data: "d", stub: ["r"], header: ["c"], value: "v", stub_wrap: true, row_labels: { r: label } } as unknown as TableSpec;
+      return layoutTable(buildTableModel(spec, [{ r: "r", c: "c", v: "1" }] as unknown as TidyRow[]), { measureText: measure, ...layoutOptionsFromSpec(spec) }).stubWidth;
+    };
+    expect(width("aaaa\u202fbbbb cc")).toBe(width("aaaaxbbbb cc"));
+    expect(width("aaaa bbbb cc")).toBeLessThan(width("aaaaxbbbb cc"));
   });
 });
 

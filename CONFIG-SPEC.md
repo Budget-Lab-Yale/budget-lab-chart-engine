@@ -3167,7 +3167,7 @@ callout label uses `{x}`.
 ### Control characters
 
 A control character is a validation error in any string or key of the spec, and in any cell of a data column
-the spec reads: U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, and U+007F. Tab, line feed and
+the spec reads: U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, and U+007F to U+009F. Tab, line feed and
 carriage return are accepted. The error names the field, or the data row and column, and the character.
 
 The rule does not depend on what is drawn. It covers every row, including one that `series_order`,

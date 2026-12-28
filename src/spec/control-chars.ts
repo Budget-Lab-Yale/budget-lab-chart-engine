@@ -1,6 +1,6 @@
-// Control characters: U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F and U+007F. A browser draws a
-// box, a gap or a stray glyph for one, and all but U+007F make the PNG download fail (XML does not
-// allow them, so the export's SVG does not load). The print port refuses them too. Tab, line feed and
+// Control characters: U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F and U+007F to U+009F. A
+// browser draws a box, a gap or a stray glyph for one, and those below U+0020 make the PNG download fail
+// (XML does not allow them, so the export's SVG does not load). The print port refuses them too. Tab, line feed and
 // carriage return are white space, and stay.
 //
 // One in a figure's text is always a mistake, so these checks do not ask what the render prints: they
@@ -14,10 +14,11 @@ import { resolveColumns } from "./columns";
 import { statemapColumns } from "./statemap";
 import { timelineColumns } from "./timeline";
 
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 
 /** `text` in quotes with its control characters written out. */
-const shown = (text: string): string => JSON.stringify(text).replace(/\u007f/g, "\\u007f");
+const shown = (text: string): string =>
+  JSON.stringify(text).replace(/[\u007f-\u009f]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`);
 /** A key or column name in the place a message names: quoted when it holds one itself or is empty. */
 const step = (key: string): string => (key === "" || key.match(CONTROL) ? shown(key) : key);
 

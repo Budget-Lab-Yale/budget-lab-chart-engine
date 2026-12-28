@@ -11,7 +11,7 @@ import { isBoldStyle } from "./model";
 import type { TableSpec, ColumnAlign, KeyEntry } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
-import { richWidth, collapseSpace, hasBreak, hasMath, splitBreaks, splitRichWords, splitRichAtoms } from "./richtext";
+import { richWidth, collapseSpace, hasBreak, hasMath, splitBreaks, splitWords, splitRichWords, splitRichAtoms, lineEnd } from "./richtext";
 import { KEY_GAP, keyColumnWidth, keyListHeight } from "./notes-key";
 
 export interface LayoutOptions {
@@ -180,6 +180,9 @@ function gluedMeasure(measure: LineMeasure, markW: number): LineMeasure {
  *  collapses when its runs are measured and drawn. `followed`: a marker comes right after it. */
 const drawnLine = (s: string, followed = false): string => (hasMath(s) ? s : collapseSpace(s, { trail: followed }));
 
+/** `s` without the collapsible white space at its ends. Other Unicode spaces are drawn, so they stay. */
+const trimSpace = (s: string): string => s.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+
 /** A string's lines when only its hard breaks split it. `followed`: a marker comes after the last. */
 function brokenLines(s: string, followed: boolean): string[] {
   return splitBreaks(s).map((seg, i, segs) => drawnLine(seg, followed && i === segs.length - 1));
@@ -221,8 +224,8 @@ function wrapCorner(
   const lines = marker
     ? wrapWithMarker(label, markW, avail, UNLIMITED_LINES, measure)
     : wrapToLines(label, avail, UNLIMITED_LINES, measure);
-  // Trimmed: a `\\` segment keeps the spaces around the break, which would indent its line.
-  const trimmed = lines.map((l) => l.trim());
+  // Trimmed: a line with math keeps the spaces around a `\\`, which would indent it.
+  const trimmed = lines.map(trimSpace);
   const broken = trimmed.flatMap((ln, i) => breakLongWord(ln, avail, i === trimmed.length - 1 ? markW : 0, measure));
   return broken.length > breakLineCount(label) ? broken : undefined;
 }
@@ -264,8 +267,8 @@ function clampWithEllipsis(lines: string[], maxLines: number, maxWidth: number, 
   if (!fits(cut)) {
     if (hasMath(cut)) {
       const words = splitRichWords(cut);
-      while (words.length > 1 && !fits(words.join(" "))) words.pop();
-      cut = words.join(" ");
+      while (words.length > 1 && !fits(lineEnd(words.join("")))) words.pop();
+      cut = lineEnd(words.join(""));
     } else {
       const chars = Array.from(cut);
       while (chars.length > 1 && !fits(chars.join("").trimEnd())) chars.pop();
@@ -293,7 +296,7 @@ export function footnoteListLines(
     const lines = splitBreaks(fn.text).flatMap((seg, i) => wrap
       ? wrapSegment(seg, wrap.maxWidth, UNLIMITED_LINES, wrap.measure, i === 0 ? wrap.markerWidth(fn.marker) + wrap.space : 0)
       : [drawnLine(seg)]);
-    const drawn = hasBreak(fn.text) ? lines.map((l) => l.trim()) : lines;
+    const drawn = hasBreak(fn.text) ? lines.map(trimSpace) : lines;
     return drawn.map((text, i): FootnoteLine => (i === 0 ? { marker: fn.marker, text: text && ` ${text}` } : { text }));
   });
 }
@@ -311,7 +314,7 @@ export function keyListLines(entries: KeyEntry[], measure: (s: string) => number
   const columnWidth = keyColumnWidth(entries, measure);
   const room = maxWidth == null ? undefined : Math.max(1, maxWidth - columnWidth - KEY_GAP);
   const lines = entries.flatMap((entry) => {
-    const segs = splitBreaks(entry.text).map((s) => (hasBreak(entry.text) ? drawnLine(s).trim() : drawnLine(s)));
+    const segs = splitBreaks(entry.text).map((s) => (hasBreak(entry.text) ? trimSpace(drawnLine(s)) : drawnLine(s)));
     const drawn = room == null ? segs : segs.flatMap((s) => wrapSegment(s, room, UNLIMITED_LINES, measure));
     return drawn.map((text, i): KeyLine => (i === 0 ? { entry, text } : { text }));
   });
@@ -321,7 +324,7 @@ export function keyListLines(entries: KeyEntry[], measure: (s: string) => number
 /** A rich string as drawn lines: split at hard breaks (`\\`), each segment trimmed and word-wrapped
  *  to `maxWidth` px (via `measure`), with no line limit. */
 export function wrapRichLines(s: string, maxWidth: number, measure: (s: string) => number): string[] {
-  return splitBreaks(s).flatMap((seg) => wrapSegment(seg.trim(), maxWidth, UNLIMITED_LINES, measure));
+  return splitBreaks(s).flatMap((seg) => wrapSegment(trimSpace(seg), maxWidth, UNLIMITED_LINES, measure));
 }
 
 /** Split on hard breaks (`\\`) first — each segment is an independent line that soft-wraps within
@@ -346,19 +349,19 @@ function wrapSegment(s: string, maxWidth: number, maxLines: number, measure: (s:
   let consumed = 0; // words already pushed onto `lines`
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
-    const next = cur ? `${cur} ${w}` : w;
+    const next = cur + w;
     const indented = lines.length === 0 && firstIndent > 0;
     // A word too wide for any line still goes on one, alone, unless an indent leaves it a wider line below.
-    if (measure(next) <= (indented ? maxWidth - firstIndent : maxWidth) || (cur === "" && !indented)) {
+    if (measure(lineEnd(next)) <= (indented ? maxWidth - firstIndent : maxWidth) || (cur === "" && !indented)) {
       cur = next;
     } else {
-      lines.push(cur);
+      lines.push(lineEnd(cur));
       consumed = i;
       cur = w;
       if (lines.length === maxLines - 1) break;
     }
   }
-  const rest = words.slice(consumed).join(" ");
+  const rest = words.slice(consumed).join("").replace(/ $/, "");
   if (rest) lines.push(rest);
   return lines.length ? lines.slice(0, maxLines) : [drawnLine(s)];
 }
@@ -590,7 +593,7 @@ export function layoutTable(model: TableModel, opts: LayoutOptions): TableLayout
       const markW = rowMark ? measureText(rowMark, BODY_MARKER_SIZE, heavyRowWeight(b.row) ?? bodyWeight) : 0;
       const segs = splitBreaks(b.row.label);
       for (const [si, seg] of segs.entries()) {
-        const words = seg.split(/\s+/).filter(Boolean);
+        const words = splitWords(seg);
         for (const [wi, w] of words.entries()) {
           const glued = si === segs.length - 1 && wi === words.length - 1 ? markW : 0;
           widestWord = Math.max(widestWord, richWidth(w, bodyFontPx, heavyRowWeight(b.row) ?? bodyWeight, measureText) + glued + b.row.level * INDENT_STEP);
