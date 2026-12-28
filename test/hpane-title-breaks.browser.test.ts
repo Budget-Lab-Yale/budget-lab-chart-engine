@@ -79,25 +79,47 @@ const titled = (P: string, Q = "After") => ({ small_multiples: { pane_titles: { 
 const read = (lines: string[]): string[] => lines.map((l) => l.replace(/^[ \t\n]+|[ \t\n]+$/g, ""));
 
 describe.skipIf(!HAS_BROWSER)("a horizontal pane's title breaks in the PNG where the live card breaks it", () => {
+  // Two halves that each fit the title's room and together do not: the title is on two lines only if the
+  // browser breaks between them.
+  const A = "Householdswithchildrenunder";
+  const B = "eighteenandeveryoneelse";
   const FILL = "Households with children under the age of eighteen";
   it.each([
-    ["at spaces", `${FILL} and everyone else who lives with them all year`],
-    ["not at a no-break space", `${FILL}\u00a0years\u00a0and\u00a0over`],
-    ["not at a narrow no-break space", `${FILL}\u202fyears\u202fand\u202fover`],
-    ["after an em dash", `${FILL} years\u2014including fosterers`],
-    ["before an em dash with no room for it", `${FILL} yearssss\u2014including fosterers`],
-    ["after an en dash", `${FILL} for 2025\u20132035 and on`],
-    ["after a hyphen", `${FILL} pre-substitution`],
-    ["after a hyphen between a word and a number", `Rate-${"1234567890".repeat(4)}`],
-    ["not after a minus sign", `${FILL} or more -5.25`],
-    ["after a hyphen that opens a word", `-Substitutionaftershiftingpurchasestowarduntariffedgoods`],
-    ["after two hyphens", `${FILL} years--including fosterers`],
-    ["after a question mark", `${FILL} years?Including fosterers`],
-    ["after an ellipsis", `${FILL} years\u2026including fosterers`],
-    ["at a zero-width space", `${FILL} years\u200bincluding fosterers`],
-    ["not at a slash", `${FILL} years/grandparents`],
-    ["not before a closing bracket", `${FILL} (or pre-) and others`],
-    ["never inside a word", "Supercalifragilisticexpialidociousandthenlongerstillandlonger"],
+    ["at a space", `${A} ${B}`, 2],
+    ["not at a no-break space", `${A}\u00a0${B}`, 1],
+    ["not at a narrow no-break space", `${A}\u202f${B}`, 1],
+    ["after a hyphen", `${A}-${B}`, 2],
+    ["after an en dash", `${A}\u2013${B}`, 2],
+    ["after an em dash", `${A}\u2014${B}`, 2],
+    ["after a question mark", `${A}?${B}`, 2],
+    ["after an ellipsis", `${A}\u2026${B}`, 2],
+    ["at a zero-width space", `${A}\u200b${B}`, 2],
+    ["after two hyphens", `${A}--${B}`, 2],
+    ["not at a slash", `${A}/${B}`, 1],
+    ["not before a closing bracket", `${A}${B}-)`, 1],
+    ["not after a minus sign", `(-${"1234567890".repeat(5)})`, 1],
+    ["after a hyphen between a word and a number", `Rate-${"1234567890".repeat(4)}`, 2],
+    ["after a hyphen that opens a word", `-${A}${B}`, 2],
+    ["never inside a word", `${A}${B}`, 1],
+  ])("%s", async (_name, title, n) => {
+    const { live, png } = await draw(titled(title));
+    expect(live.lines).toHaveLength(n);
+    expect(png.lines).toEqual(read(live.lines));
+  });
+
+  it("before an em dash its line has no room for", async () => {
+    let before = 0;
+    for (let k = 0; k < 40; k++) {
+      const { live, png } = await draw(titled(`${A}${"i".repeat(k + 26)}\u2014${B}`));
+      expect(png.lines).toEqual(read(live.lines));
+      if (live.lines[1]!.startsWith("\u2014")) before++;
+    }
+    expect(before).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["words", `${FILL} and everyone else who lives with them all year`],
+    ["mixed breaks", `${FILL}\u00a0years \u2014 pre-substitution, 2025\u20132035 (or later?) and\u00a0after`],
   ])("%s", async (_name, title) => {
     const { live, png } = await draw(titled(title));
     expect(read(png.lines)).toEqual(read(live.lines));
