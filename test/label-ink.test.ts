@@ -130,6 +130,26 @@ describe("a value label over other colours", () => {
       expect(heldToTheRule(where, chart, ["#101F5B", "#0072B2"]), where).toBeGreaterThan(0);
     }
   });
+  it("a chart given no width or height takes the inks of the size it is drawn at", () => {
+    const sectioned = SEGMENTS({
+      orientation: "horizontal", columns: { x: "c", value: "v", series: "s", section: "g" }, series_order: ["A", "B"], series_colors: { A: "blue", B: "blue-light" },
+      yAxisPolicy: undefined, value_suffix: " percent of all",
+    });
+    const sectionRows = rowsOf("g,c,v,s", ["One,2030,86,A", "One,2030,9,B", "Two,2055,70,A", "Two,2055,51,B"]);
+    for (const [name, s, r] of [["net", NET("blue"), NET_ROWS], ["level", LEVELS(), LEVEL_ROWS], ["sectioned", sectioned, sectionRows]] as const) {
+      const bare = renderChart(s, r, { document });
+      const [width, height] = ["width", "height"].map((a) => Number(bare.svg.getAttribute(a)));
+      expect(width, name).toBe(640);
+      const inks = labelsOf(chartOf(bare.svg)).map((l) => l.ink);
+      expect(inks, name).toContain(BLACK);
+      expect(bare.labelWarnings, name).toHaveLength(1);
+      for (const opts of [{ width, height }, { width }, { height }]) {
+        const sized = renderChart(s, r, { document, ...opts, ...("height" in opts ? { heightFromModel: true } : {}) });
+        expect(labelsOf(chartOf(sized.svg)).map((l) => l.ink), `${name} ${JSON.stringify(opts)}`).toEqual(inks);
+        expect(sized.labelWarnings, name).toEqual(bare.labelWarnings);
+      }
+    }
+  });
   it("a level in a colour the card itself does not take is in the heading colour", () => {
     for (const [where, chart] of drawn(LEVELS({ value_suffix: "", waterfall: { colors: { total: "navy", increase: "amber" } } }), LEVEL_ROWS)) {
       expect(labelsOf(chart).map((l) => l.ink), where).toEqual(["#101F5B", NAVY, "#101F5B", NAVY, "#101F5B", "#101F5B", "#101F5B"]);
