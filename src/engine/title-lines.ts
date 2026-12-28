@@ -13,6 +13,11 @@ const SPACES = /[ \t\n\r\f]+/;
 const BREAK_AFTER = /[-\u2010\u2012-\u2014?\u2026\u200b\u2000-\u2006\u2008-\u200a\u3000]/;
 /** No line starts with these: closing marks, quotes, hyphens and no-break spaces. */
 const NO_BREAK_BEFORE = /[!"'),./:;?\]|}\u201c\u201d\u2018\u2019\u2010-\u2013\u2026\u00a0\u202f\u2007\u2060\ufeff]/;
+/** The letters outside ASCII that a line may start with after a slash or an exclamation mark. Before an
+ *  ASCII letter neither one breaks, and a slash keeps a Hebrew letter with it. */
+const OTHER_LETTER = /[^\x00-\x7f]/;
+const LETTER = /\p{L}/u;
+const HEBREW = /\p{Script=Hebrew}/u;
 const NO_BREAK_SPACE = /[\u00a0\u202f\u2007]/;
 
 /** Whether a line may break between `word[i]` and `word[i + 1]`, inside a word. */
@@ -23,8 +28,14 @@ function breaksAfter(word: string, i: number): boolean {
   if (c === "\u200b") return true;
   // An em dash opens a line as well as closing one, but two stay together.
   if (next === "\u2014") return c !== "\u2014" && !/[("'\u201c\u2018\u2019\u201d[{]/.test(c) && !NO_BREAK_SPACE.test(c);
+  if (c === "/" || c === "!") {
+    if (c === "!" && /[([{<]/.test(next)) return true;
+    return OTHER_LETTER.test(next) && LETTER.test(next) && !(c === "/" && HEBREW.test(next));
+  }
+  // A hyphen-minus, alone of these, breaks before a straight quote.
+  if (c === "-" && /["']/.test(next)) return true;
   if (!BREAK_AFTER.test(c) || NO_BREAK_BEFORE.test(next)) return false;
-  // A hyphen-minus before a digit is a minus sign unless it follows a letter or a digit.
+  // A hyphen-minus before a digit is a minus sign unless it follows an ASCII letter or digit.
   if (c === "-") return next !== "$" && !(/[0-9]/.test(next) && !/[A-Za-z0-9]/.test(prev ?? ""));
   if (next === "-") return c === "?";
   // A hyphen or dash that opens a word stays with the letter after it.

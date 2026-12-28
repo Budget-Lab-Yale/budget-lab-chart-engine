@@ -100,11 +100,26 @@ describe.skipIf(!HAS_BROWSER)("a horizontal pane's title breaks in the PNG where
     ["not after a minus sign", `(-${"1234567890".repeat(5)})`, 1],
     ["after a hyphen between a word and a number", `Rate-${"1234567890".repeat(4)}`, 2],
     ["after a hyphen that opens a word", `-${A}${B}`, 2],
+    ["not after a hyphen between an accented letter and a number", `Caf\u00e9-${"1234567890".repeat(4)}`, 1],
+    ["after a hyphen before a straight double quote", `${A}-"${B}"`, 2],
+    ["after a hyphen before a straight single quote", `${A}-'${B}'`, 2],
+    ["not after a hyphen before a curly quote", `${A}-\u201d${B}`, 1],
+    ["after a slash before an accented letter", `${A}/\u00e9${B}`, 2],
+    ["not after a slash before a Hebrew letter", `${A}/\u05d0${B}`, 1],
+    ["not at an exclamation mark", `${A}!${B}`, 1],
+    ["after an exclamation mark before an accented letter", `${A}!\u00e9${B}`, 2],
+    ["after an exclamation mark before a bracket", `${A}!(${B})`, 2],
     ["never inside a word", `${A}${B}`, 1],
   ])("%s", async (_name, title, n) => {
     const { live, png } = await draw(titled(title));
     expect(live.lines).toHaveLength(n);
     expect(png.lines).toEqual(read(live.lines));
+  });
+
+  it("except between some symbols, which only the live card breaks", async () => {
+    const { live, png } = await draw(titled(`${A}%(${B})`));
+    expect(live.lines).toHaveLength(2);
+    expect(png.lines).toHaveLength(1);
   });
 
   it("before an em dash its line has no room for", async () => {
@@ -115,6 +130,16 @@ describe.skipIf(!HAS_BROWSER)("a horizontal pane's title breaks in the PNG where
       if (live.lines[1]!.startsWith("\u2014")) before++;
     }
     expect(before).toBeGreaterThan(0);
+  });
+
+  it("between two hyphens when only the first fits", async () => {
+    let second = 0;
+    for (let k = 0; k < 40; k++) {
+      const { live, png } = await draw(titled(`${A}${"i".repeat(k + 26)}--${B}`));
+      expect(png.lines).toEqual(read(live.lines));
+      if (live.lines[1]!.startsWith("-")) second++;
+    }
+    expect(second).toBeGreaterThan(0);
   });
 
   it.each([
