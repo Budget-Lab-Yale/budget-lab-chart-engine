@@ -211,7 +211,8 @@ export function buildStackedMarks(
   // the visible centre (6px at the schema max, on a 10px font). The pass that moves the rect owns
   // that correction — see applySegmentGap. The fit threshold does NOT travel: it is a judgement
   // about the segment's share of the data, and applying it again to a rect the gap has narrowed
-  // reads as a different, much harsher rule (that note lives on applySegmentGap too).
+  // reads as a different, much harsher rule (that note lives on applySegmentGap too). Whether the label's
+  // text fits the rect as drawn is another test, made on the final geometry (label-ink.ts).
   const segmentGap = spec.barStack?.segmentGap ?? 0;
   const segmentGapLayer =
     segmentGap > 0
@@ -510,6 +511,8 @@ export function buildStackedMarks(
       valueLabels.push({
         kind: "segment", cat: d._xc, value: d.mid, text: d.text, size: SEGMENT_LABEL_PX, bold: SEMIBOLD, anchor: "middle", dx: 0,
         baseline: firstBaseline(d.text, SEGMENT_LABEL_PX, { dy: 0 }), ink: d.ink, setInk: (ink) => { d.ink = ink; },
+        // The mark reads this array when it is drawn.
+        drop: () => { segLabels.rows.splice(segLabels.rows.indexOf(d), 1); },
         ...(centre == null || Math.abs(centre - d.whole) > 1e-9 * Math.max(1, Math.abs(centre)) ? { outOfOrder: true } : {}),
       });
     }

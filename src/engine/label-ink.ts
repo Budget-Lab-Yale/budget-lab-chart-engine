@@ -25,6 +25,10 @@ export interface ValueLabel {
   /** The ink it has unless another reads better. */
   ink: string;
   setInk: (ink: string) => void;
+  /** A darker shade of `ink`, tried where `ink` does not read and before any other. */
+  shade?: string;
+  /** Leaves the label out. A label that has this has to fit the segment it stands on. */
+  drop?: () => void;
   /** A segment label that is not on its own series' segment: the category's rows are out of series order. */
   outOfOrder?: boolean;
 }
@@ -101,9 +105,13 @@ function hexOf(color: string): string {
   return c && c.opacity >= 1 ? `#${hex(c.r)}${hex(c.g)}${hex(c.b)}`.toUpperCase() : color;
 }
 
-/** Give each label the ink that reads best on every colour under it, and report those on which none reads.
- *  A label's own ink stays where it reads on them all, or no other does better. */
-export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: LabelGeometry, pane?: string): { changed: boolean; notes: ValueLabelNote[] } {
+/** The px a label may stick out of its segment and still fit it, for the widths being estimates. */
+const FIT_SLACK_PX = 0.5;
+
+/** Leave out each segment label that does not fit its segment, give the others the ink that reads best on every
+ *  colour under it, and report those on which none reads. A label's own ink stays where it reads on them all, or no
+ *  other does better. */
+export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: LabelGeometry, pane?: string): { changed: boolean; dropped: boolean; notes: ValueLabelNote[] } {
   const ends = clip ? [geo.along(clip[0]), geo.along(clip[1])].sort((a, b) => a - b) : null;
   const cut = (v: number): number => (ends ? Math.min(Math.max(v, ends[0]!), ends[1]!) : v);
   type Drawn = { from: number; to: number; wasTo: number; bar: ValueBar };
@@ -121,32 +129,44 @@ export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: Lab
       }
     }
   }
-  const painted = drawn.flatMap(({ from, to, bar }): PaintedBox[] => {
+  const boxOf = ({ from, to, bar }: Drawn): PaintedBox | null => {
     const at = geo.across(bar.cat);
     const [v0, v1] = [cut(from), cut(to)];
-    if (!at || !(v1 > v0)) return [];
-    return [{ ...(geo.horizontal ? { x0: v0, x1: v1, y0: at[0], y1: at[1] } : { x0: at[0], x1: at[1], y0: v0, y1: v1 }), fills: bar.fills }];
-  });
+    if (!at || !(v1 > v0)) return null;
+    return { ...(geo.horizontal ? { x0: v0, x1: v1, y0: at[0], y1: at[1] } : { x0: at[0], x1: at[1], y0: v0, y1: v1 }), fills: bar.fills };
+  };
+  const painted = drawn.flatMap((d) => boxOf(d) ?? []);
   let changed = false;
+  let dropped = false;
   const notes: ValueLabelNote[] = [];
   for (const l of labels) {
     const at = geo.across(l.cat);
     let v = geo.along(l.value);
     if (!at || !Number.isFinite(v)) continue;
-    // The gap moves a segment's label to the middle of what is left of the segment.
-    if (geo.gap && l.kind === "segment") {
-      const on = byCat.get(l.cat)?.find((d) => v > d.from && v < d.wasTo);
-      if (on) v += (cut(on.to) - cut(on.wasTo)) / 2;
-    }
+    // The segment it stands on, whose middle the gap moves it to.
+    const on = l.kind === "segment" ? byCat.get(l.cat)?.find((d) => v > d.from && v < d.wasTo) : undefined;
+    if (on && geo.gap) v += (cut(on.to) - cut(on.wasTo)) / 2;
     const mid = (at[0] + at[1]) / 2;
     const boxes = glyphBoxes(l, geo.horizontal ? v : mid, geo.horizontal ? mid : v);
     if (!boxes.length) continue;
+    if (l.drop) {
+      const seg = on && boxOf(on);
+      const fits = seg && boxes.every((b) =>
+        b.x0 >= seg.x0 - FIT_SLACK_PX && b.x1 <= seg.x1 + FIT_SLACK_PX && b.y0 >= seg.y0 - FIT_SLACK_PX && b.y1 <= seg.y1 + FIT_SLACK_PX);
+      if (!fits) {
+        l.drop();
+        dropped = true;
+        continue;
+      }
+    }
     const under = new Set(boxes.flatMap((b) => fillsUnder(b, painted) ?? [CARD]).map(hexOf));
     const fills = [...under].filter((c) => c !== CARD).concat(under.has(CARD) ? [CARD] : []);
     const own = scoreOver(l.ink, fills);
     if (own === null || own >= READS_AT) continue;
-    const best = inkOver(fills);
-    const { ink, score } = best.score > own ? best : { ink: l.ink, score: own };
+    const shaded = l.shade ? (scoreOver(l.shade, fills) ?? 0) : 0;
+    const first = shaded > own ? { ink: l.shade!, score: shaded } : { ink: l.ink, score: own };
+    const best = first.score >= READS_AT ? first : inkOver(fills);
+    const { ink, score } = best.score > first.score ? best : first;
     if (ink !== l.ink) {
       l.setInk(ink);
       changed = true;
@@ -155,7 +175,7 @@ export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: Lab
       notes.push({ kind: l.kind, text: l.text, category: categoryText(l.cat), ...(pane != null ? { pane } : {}), fills, ink, score, outOfOrder: l.outOfOrder === true });
     }
   }
-  return { changed, notes };
+  return { changed, dropped, notes };
 }
 
 const KINDS: ReadonlyArray<{ kind: ValueLabelKind; one: string; off: string }> = [

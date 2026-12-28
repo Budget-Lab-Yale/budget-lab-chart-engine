@@ -12,7 +12,10 @@ import { READS_AT, inkOver, scoreOver } from "../src/engine/callout-ink";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { horizontalBarChartHeight } from "../src/engine/figure";
 import { renderChart, renderFigure } from "../src/engine/index";
-import { inkValueLabels, type ValueLabel } from "../src/engine/label-ink";
+import { inkValueLabels, valueLabelWarnings, type ValueBar, type ValueLabel, type ValueLabelNote } from "../src/engine/label-ink";
+import { labelColor } from "../src/engine/palette";
+import { d3 } from "../src/engine/vendor";
+import { tokens } from "../src/theme/tokens";
 import { createWarnOnce } from "../src/engine/live/warn-once";
 import { mountChart } from "../src/engine/render-live";
 import type { TidyRow } from "../src/data/index";
@@ -106,18 +109,39 @@ describe("a value label over other colours", () => {
     const s = NET("blue", { orientation: "horizontal", value_suffix: "\n1\n2\n3\n4\n5\n6" });
     for (const [where, chart] of drawn(s, NET_ROWS)) expect(heldToTheRule(where, chart, [NAVY!]), where).toBe(0);
   });
-  it("segment labels: over the card above a thin segment, and nowhere else", () => {
-    const [, live] = drawn(SEGMENTS(), SEGMENT_ROWS)[0]!;
-    expect(labelsOf(live).map((l) => [l.text.split("\n")[0], l.ink])).toEqual([["3.4", BLACK], ["18.0", WHITE], ["16.0", WHITE]]);
+  it("a segment label that does not fit its segment is left out, and the chart says one was", () => {
+    // Four lines, 37px, in a segment 27px high. The image's plot is taller, and holds them.
+    expect(labelsOf(drawn(SEGMENTS(), SEGMENT_ROWS)[2]![1]).map((l) => l.text.split("\n")[0])).toEqual(["3.4", "18.0", "16.0"]);
+    for (const [where, chart] of drawn(SEGMENTS(), SEGMENT_ROWS).slice(0, 2)) {
+      expect(labelsOf(chart).map((l) => [l.text.split("\n")[0], l.ink]), where).toEqual([["18.0", WHITE], ["16.0", WHITE]]);
+    }
+    const bare = renderChart(SEGMENTS(), SEGMENT_ROWS, { document, width: 728, height: 400 });
+    expect([bare.labelWarnings, bare.segmentLabelsDropped]).toEqual([[], true]);
+    // One line fits it.
+    const short = renderChart(SEGMENTS({ value_suffix: "" }), SEGMENT_ROWS, { document, width: 728, height: 400 });
+    expect([labelsOf(chartOf(short.svg)).length, short.segmentLabelsDropped]).toEqual([3, false]);
   });
-  it("horizontal segment labels, with a gap, on a pinned axis and on a hatched segment", () => {
+  it("across the bar too: a label wider than a vertical bar is left out", () => {
+    const s = SEGMENTS({ value_suffix: " billion dollars", series_order: ["Low"], valueLabels: { show: true } });
+    const many = rowsOf("c,v,s", Array.from({ length: 12 }, (_, i) => `${2015 + i},30,Low`));
+    const [[, wide], , [, png]] = drawn(s, many) as [[string, Element], [string, Element], [string, Element]];
+    expect([labelsOf(wide).length, labelsOf(png).length]).toEqual([0, 0]);
+    expect(labelsOf(drawn(s, many.slice(0, 3))[0]![1])).toHaveLength(3);
+  });
+  it("horizontal segment labels that stay lie in their segments, with a gap, on a pinned axis and on a hatched segment", () => {
     const rows = rowsOf("c,v,s", ["2030,86,A", "2030,9,B", "2055,70,A", "2055,51,B"]);
-    for (const extra of [{}, { barStack: { netDisplay: "none", segmentGap: 2 } }, { yAxisPolicy: { min: 4, max: 93 } }, { series_patterns: { A: "diagonal" } }]) {
+    for (const extra of [{}, { barStack: { netDisplay: "none", segmentGap: 6 } }, { yAxisPolicy: { min: 4, max: 93 } }, { series_patterns: { A: "diagonal" } }]) {
       const s = SEGMENTS({ orientation: "horizontal", series_order: ["A", "B"], series_colors: { A: "blue", B: "blue-light" }, yAxisPolicy: undefined, value_suffix: "%", valueLabels: { show: true, decimals: 3 }, ...extra });
       const charts = drawn(s, rows);
-      const small = charts.map(([, c]) => labelsOf(c).find((l) => l.text === "9.000%")?.ink);
-      expect(small, JSON.stringify(extra)).toContain(BLACK);
-      if (!("series_patterns" in extra)) for (const [where, chart] of charts) heldToTheRule(`${JSON.stringify(extra)} ${where}`, chart, [NAVY!, WHITE!]);
+      // 37px of label: the small segment is 35px or so on a phone.
+      const has = charts.map(([, c]) => labelsOf(c).some((l) => l.text === "9.000%"));
+      expect(has[1], JSON.stringify(extra)).toBe(false);
+      for (const [where, chart] of charts) {
+        const segments = barRects(chart);
+        for (const { box, text } of labelsOf(chart)) {
+          expect(segments.some((b) => box.x0 >= b.x0 - 1.5 && box.x1 <= b.x1 + 1.5), `${JSON.stringify(extra)} ${where} ${text}`).toBe(true);
+        }
+      }
     }
   });
   it("levels: their bar's colour where it reads, black over a taller step beside them", () => {
@@ -131,12 +155,7 @@ describe("a value label over other colours", () => {
     }
   });
   it("a chart given no width or height takes the inks of the size it is drawn at", () => {
-    const sectioned = SEGMENTS({
-      orientation: "horizontal", columns: { x: "c", value: "v", series: "s", section: "g" }, series_order: ["A", "B"], series_colors: { A: "blue", B: "blue-light" },
-      yAxisPolicy: undefined, value_suffix: " percent of all",
-    });
-    const sectionRows = rowsOf("g,c,v,s", ["One,2030,86,A", "One,2030,9,B", "Two,2055,70,A", "Two,2055,51,B"]);
-    for (const [name, s, r] of [["net", NET("blue"), NET_ROWS], ["level", LEVELS(), LEVEL_ROWS], ["sectioned", sectioned, sectionRows]] as const) {
+    for (const [name, s, r] of [["net", NET("blue"), NET_ROWS], ["level", LEVELS(), LEVEL_ROWS]] as const) {
       const bare = renderChart(s, r, { document });
       const [width, height] = ["width", "height"].map((a) => Number(bare.svg.getAttribute(a)));
       expect(width, name).toBe(640);
@@ -150,10 +169,47 @@ describe("a value label over other colours", () => {
       }
     }
   });
-  it("a level in a colour the card itself does not take is in the heading colour", () => {
+  it("a level in a colour the card itself does not take is in a darker shade of it", () => {
     for (const [where, chart] of drawn(LEVELS({ value_suffix: "", waterfall: { colors: { total: "navy", increase: "amber" } } }), LEVEL_ROWS)) {
-      expect(labelsOf(chart).map((l) => l.ink), where).toEqual(["#101F5B", NAVY, "#101F5B", NAVY, "#101F5B", "#101F5B", "#101F5B"]);
+      expect(labelsOf(chart).map((l) => l.ink), where).toEqual(["#101F5B", "#985E00", "#101F5B", "#985E00", "#101F5B", "#101F5B", "#101F5B"]);
     }
+  });
+});
+
+describe("the darker shade of a level's colour", () => {
+  it("is print's label_color: these are its own test's values", () => {
+    for (const [from, to] of [
+      ["#0072B2", "#0072B2"], ["#B8302C", "#B8302C"], ["#101F5B", "#101F5B"], ["#BBBBBB", "#666666"], ["#FFFFFF", "#666666"],
+      ["#2A8B3A", "#127B2C"], ["#E69F00", "#985E00"], ["#CC79A7", "#9F507D"], [tokens.brand.sky, "#0070AF"],
+    ] as const) expect(labelColor(from), from).toBe(to);
+  });
+  it("off the palette, the same hue just dark enough", () => {
+    const contrast = (hex: string): number => {
+      const { r, g, b } = d3.rgb(hex);
+      const [x, y, z] = [r, g, b].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+      return 1.05 / (0.2126 * x + 0.7152 * y + 0.0722 * z + 0.05);
+    };
+    for (const from of ["#FFFF00", "#00FFFF", "#FF00FF", "#87CEEB", "#ABCDEF", "#FF8800", "#C0FFEE"]) {
+      const to = labelColor(from);
+      const [a, b] = [d3.lch(from), d3.lch(to)];
+      const turn = Math.abs(a.h - b.h);
+      expect(contrast(to), `${from} ${to}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(to), `${from} ${to}`).toBeLessThan(4.75);
+      expect(b.l, from).toBeLessThan(a.l);
+      expect(Math.min(turn, 360 - turn), from).toBeLessThan(2);
+    }
+  });
+  it("gives way, as the step's colour does, to an ink that reads better on every colour under the label", () => {
+    // An amber step's level, on the card and then half over a second amber step.
+    const inkOf = (bars: ValueBar[]): string => {
+      let ink = "#E69F00";
+      const label: ValueLabel = { kind: "level", cat: "a", value: 0, dx: 0, baseline: 4, text: "100", size: 10, bold: 1, anchor: "middle", ink, shade: labelColor(ink), setInk: (i) => { ink = i; } };
+      inkValueLabels({ labels: [label], bars }, { horizontal: true, across: () => [0, 20], along: (v) => v });
+      return ink;
+    };
+    expect(inkOf([])).toBe("#985E00");
+    expect(inkOf([{ cat: "a", lo: 0, hi: 50, fills: ["#E69F00"] }])).toBe(NAVY);
+    expect(inkOf([{ cat: "a", lo: -50, hi: 50, fills: ["#101F5B"] }])).toBe("#E69F00");
   });
 });
 
@@ -214,31 +270,27 @@ describe("the warning where no ink reads", () => {
     expect(calloutInkWarnings(LEVELS({ value_suffix: "" }), LEVEL_ROWS)).toEqual([]);
     expect(calloutInkWarnings(LEVELS({ valueLabels: { show: false } }), LEVEL_ROWS)).toEqual([]);
   });
-  it("a segment label of several lines names them, and the breaks as the thing to remove", () => {
-    expect(renderChart(SEGMENTS(), SEGMENT_ROWS, { document, width: 728, height: 400 }).labelWarnings).toEqual([
-      `1 segment label lies over colours ${NONE}: "3.4\\nbn\\nUSD\\na year" of category "Thin" (its 4 lines over #101F5B, #FFFFFF; drawn in #000000, which reaches 13). ` +
-      "To fix it, take the line breaks out of the value prefix and suffix, shorten the value prefix or suffix, or turn valueLabels.show off",
-    ]);
-  });
-  it("a horizontal chart is not told to draw fewer categories", () => {
-    const s = SEGMENTS({ orientation: "horizontal", series_order: ["A", "B"], series_colors: { A: "blue", B: "blue-light" }, yAxisPolicy: undefined, value_suffix: " percent" });
-    const r = rowsOf("c,v,s", ["2030,86,A", "2030,9,B", "2055,70,A", "2055,51,B"]);
-    expect(renderChart(s, r, { document, width: 430, height: horizontalBarChartHeight(s, r) }).labelWarnings).toEqual([
-      expect.stringMatching(/"9 percent" of category "2030" .*To fix it, show fewer decimals \(valueLabels\.decimals\), shorten the value prefix or suffix, or turn valueLabels\.show off$/),
-    ]);
-  });
-  it("a category whose rows are out of series order says so, and to order them", () => {
-    // "Odd" is drawn High first, and its Low label stands on the seam between the two.
+  it("a segment label left out for not fitting is not named", () => {
+    for (const s of [SEGMENTS(), SEGMENTS({ value_suffix: " percent of everything" })]) expect(calloutInkWarnings(s, SEGMENT_ROWS)).toEqual([]);
+    // "Odd" is drawn High first, and its Low label stands on the seam between the two, inside neither.
     const r = rowsOf("c,v,s", ["Tall,20,Low", "Tall,10,High", "Odd,10,High", "Odd,20,Low"]);
     const s = SEGMENTS({ series_colors: { Low: "blue", High: "blue-light" }, yAxisPolicy: undefined, value_suffix: "" });
-    expect(calloutInkWarnings(s, r)).toEqual([
-      `1 segment label lies over colours ${NONE}: "20" of category "Odd" (over #0072B2, #58A3E7; drawn in #FFFFFF, which reaches 41; ` +
-      "the category's rows are out of series order). To fix it, order the category's rows by series " +
-      "(or set barStack.stackOrder to the rows' order), or turn valueLabels.show off",
+    expect(calloutInkWarnings(s, r)).toEqual([]);
+    expect(labelsOf(drawn(s, r)[2]![1]).map((l) => l.text)).not.toEqual(["20", "10", "10", "20"]);
+  });
+  it("segment labels are named as print names them: their lines, their order, and no fewer categories on rows", () => {
+    const note: ValueLabelNote = { kind: "segment", text: "3.4", category: "Thin", fills: ["#101F5B", "#E69F00"], ink: "#FFFFFF", score: 35.4, outOfOrder: false };
+    const lie = (n: string, fix: string): string => `1 segment label lies over colours ${NONE}: ${n} To fix it, ${fix}`;
+    const over = "over #101F5B, #E69F00; drawn in #FFFFFF, which reaches 35";
+    expect(valueLabelWarnings([{ ...note, text: "3.4\nbn" }], false)).toEqual([
+      lie(`"3.4\\nbn" of category "Thin" (its 2 lines ${over}).`, "take the line breaks out of the value prefix and suffix, shorten the value prefix or suffix, or turn valueLabels.show off"),
     ]);
-    // Either fix it names removes the warning.
-    expect(calloutInkWarnings(s, [r[0]!, r[1]!, r[3]!, r[2]!])).toEqual([]);
-    expect(calloutInkWarnings(SEGMENTS({ ...s, barStack: { netDisplay: "none", stackOrder: ["High", "Low"] } } as unknown as Record<string, unknown>), r)).toEqual([]);
+    expect(valueLabelWarnings([note], true)).toEqual([
+      lie(`"3.4" of category "Thin" (${over}).`, "show fewer decimals (valueLabels.decimals), shorten the value prefix or suffix, or turn valueLabels.show off"),
+    ]);
+    expect(valueLabelWarnings([{ ...note, outOfOrder: true }], false)).toEqual([
+      lie(`"3.4" of category "Thin" (${over}; the category's rows are out of series order).`, "order the category's rows by series (or set barStack.stackOrder to the rows' order), or turn valueLabels.show off"),
+    ]);
   });
   it("names the pane, in shared and per-pane panes, live and in validate", () => {
     const r = ["One", "Two"].flatMap((g) => LEVEL_ROWS.map((x) => ({ ...x, g }))) as unknown as TidyRow[];

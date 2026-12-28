@@ -100,7 +100,7 @@ export function renderChart(
   // and its value axis from every selection.
   const filtered = selectorFilterOptions(spec, rows, opts);
   if (filtered) ({ rows, opts } = filtered);
-  const pane = renderPane(spec, rows, opts);
+  const pane = withTickRoom(spec, opts, (o) => renderPane(spec, rows, o), (p) => [p.tickMargin]);
   const { svg, seriesNames, colors, valueAffixes, dataInScope, layers } = pane;
 
   const seriesLabels = spec.series_labels ?? {};
@@ -157,6 +157,7 @@ export function renderChart(
 export { renderFigure } from "./figure";
 import { selectorFilterOptions } from "./figure";
 import { valueLabelWarnings } from "./label-ink";
+import { withTickRoom } from "./tick-room";
 export type { FigureRenderResult, FigurePane } from "./figure";
 // Timeline and treemap renderers draw their own SVG; both take buildColorMap from color-map.ts.
 import { renderTimeline } from "./marks/timeline";

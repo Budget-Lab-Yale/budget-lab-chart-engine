@@ -290,6 +290,7 @@ export function createChartBody(
       built = renderChart(spec, rows, {
         width: target,
         height,
+        tickPlates: true,
         ...(heightFromModel ? { heightFromModel: true } : {}),
         hooks: opts.hooks,
         ...(timelineOrientation ? { timelineOrientation } : {}),
@@ -597,6 +598,7 @@ export function createChartBody(
       const prelim = renderChart(spec, rows, {
         width: initialCardWidth,
         height,
+        tickPlates: true,
         ...(heightFromModel ? { heightFromModel: true } : {}),
         hooks: prelimHooks,
         ...(prelimAccent ? { accentColor: prelimAccent } : {}),

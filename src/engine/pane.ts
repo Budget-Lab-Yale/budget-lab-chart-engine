@@ -41,7 +41,7 @@ import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
 import { dumbbellDotRadius } from "./marks/dumbbell";
 import { makeValueFormatter } from "./marks/stacked";
 import { resolveNetMode } from "../spec/bar-stack";
-import { bandLabelMode, measuredLabelWidth, valueTickExtraPx, wrapToWidth } from "./axes";
+import { UNSIZED_WIDTH, bandLabelMode, measuredLabelWidth, valueTickExtraPx, wrapToWidth } from "./axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { BandLabelMode, PxBox } from "./axes";
 import { makeXAdapter, numericAxisDomain, drawnDateDomain, type SidewaysLeader } from "./x-adapter";
@@ -63,6 +63,7 @@ import {
   overlayTooltipLines,
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
+import { firstBarOnBands, marginForTicks } from "./tick-room";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
@@ -127,6 +128,10 @@ export interface RenderOptions {
    *  keeps TBL_MARGIN_LEFT; the label-less columns pass a small margin so they don't reserve the
    *  ~44px label gutter. Absent → TBL_MARGIN_LEFT (single-chart + per-pane byte-identical). */
   marginLeft?: number;
+  /** The live card draws the value ticks on plates over the plot, a few px wider than their text. */
+  tickPlates?: boolean;
+  /** Set by tick-room.ts withTickRoom on the layouts it asks for, which ask for no other. */
+  measuresTicks?: boolean;
   /** Small multiples (figure orchestrator only): the TOTAL inner width the row of panes spans.
    *  renderFigure uses it (with `gridGap`) to compute the per-column OUTER widths: in shared mode
    *  always (sharedColumnWidths), in per-pane mode only with a non-"equal" `pane_widths`
@@ -334,6 +339,8 @@ export interface PaneResult {
   seriesHatches: Map<string, SeriesHatch>;
   /** Its value labels no ink reads under (label-ink.ts). */
   labelNotes: ValueLabelNote[];
+  /** The left margin that would keep this pane's bars clear of its value ticks; unset where they are (tick-room.ts). */
+  tickMargin?: number;
   /** Series → the flat colour its FILLED marks were painted. Same purpose as `seriesHatches`: the
    *  render is the only thing that knows what a per-mark override produced. */
   seriesPainted: Map<string, string>;
@@ -2240,7 +2247,7 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted, labelNotes, markerRoom: drawnRoom } = assemblePlot({
+  const { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, markerRoom: drawnRoom } = assemblePlot({
     layers,
     ...(markerRoom ? { markerRoom } : {}),
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
@@ -2268,8 +2275,29 @@ function assemblePaneResult(
     ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
   });
 
+  if (segmentLabelsDropped) layers.segmentLabelsDropped = true;
+
+  // Bars start at their band, a histogram's at its first bin.
+  let tickMargin: number | null = null;
+  if (!opts.hideYAxisLabels && !valueAxisIsX(spec) && (chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram")) {
+    const right = (opts.width || UNSIZED_WIDTH) - (marginRight ?? TBL_MARGIN_RIGHT);
+    const margin = opts.marginLeft ?? TBL_MARGIN_LEFT;
+    const bins = dataInScope.flatMap((r) => (Number.isFinite(Number(r._x0)) ? [Number(r._x0)] : []));
+    const firstBar =
+      chartType !== "histogram"
+        ? firstBarOnBands(layers, (xOpts.xPlotOpts ?? {}) as Record<string, unknown>, right)
+        : bins.length && xAxisDomain && xAxisDomain[1] > xAxisDomain[0]
+          ? (left: number) => left + ((Math.min(...bins) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (right - left)
+          : null;
+    if (firstBar) {
+      const ticks = yTicks.map(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)));
+      tickMargin = marginForTicks(ticks, firstBar, margin, right - margin, opts.tickPlates === true);
+    }
+  }
+
   return {
     svg,
+    ...(tickMargin != null ? { tickMargin } : {}),
     seriesNames,
     paletteSeries: opts.paletteSeries ?? seriesNames,
     colors,

@@ -11,7 +11,7 @@
 // visible only in the inter-bar gap (matching the house waterfall style) — no pixel math needed.
 import { Plot } from "../vendor";
 import { TBL, TBL_VALUE_LABEL } from "../theme";
-import { resolveColor } from "../palette";
+import { labelColor, resolveColor } from "../palette";
 import { ownValue } from "../../spec/own-key";
 import { CAT_LABEL_CLASS } from "../axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./category-band";
@@ -181,7 +181,7 @@ export function buildWaterfallMarks(
         levels.push({ cat: r._xc, value: r.level, side, toward: rising ? "larger" : "smaller", w: Math.max(...r.text.split("\n").map((l) => boldWidth(l, labelSize))), ...verticalInk(r.text, labelSize, offset) });
         valueLabels.push({
           kind: "level", cat: r._xc, value: r.level, text: r.text, size: labelSize, bold: BOLD, anchor: "middle", dx: 0,
-          baseline: firstBaseline(r.text, labelSize, offset), ink: r.fill, setInk: (ink) => { r.fill = ink; },
+          baseline: firstBaseline(r.text, labelSize, offset), ink: r.fill, shade: labelColor(r.fill), setInk: (ink) => { r.fill = ink; },
         });
       }
       overlay.push(
