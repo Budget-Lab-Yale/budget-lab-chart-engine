@@ -17,7 +17,11 @@ export function attachYAxisOverlay(canvasScroll: HTMLElement, svg: SVGSVGElement
   overlay.className = "figure-y-axis-overlay";
   const pairs = textEls.map((textEl) => {
     const span = doc.createElement("span");
-    span.textContent = textEl.textContent;
+    const lines = textEl.querySelectorAll("tspan");
+    if (lines.length) {
+      span.textContent = Array.from(lines, (l) => l.textContent).join("\n");
+      span.style.whiteSpace = "pre";
+    } else span.textContent = textEl.textContent;
     overlay.appendChild(span);
     return { textEl, span };
   });

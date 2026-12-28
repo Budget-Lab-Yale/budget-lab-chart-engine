@@ -39,6 +39,8 @@ export interface CalloutItem {
   /** The label was placed by its author (`dx`, `dy`, or a `position` that is not moved): it may cover
    *  what it covers, and only what it does to other callouts counts. */
   pinned: boolean;
+  /** Bars this label alone keeps clear of where that takes it no further than COST_OVER_AVOIDED px. */
+  avoid?: PxBox[];
 }
 
 /** What the chart draws that a label must not cover. */
@@ -59,7 +61,7 @@ export const CALLOUT_HALO_RIM = 1.5;
 /** Px kept between a label's halo and a data line's centre. */
 const LINE_AIR = 1.5;
 /** Px kept across between two labels' halos, so neighbours on one row do not read as one. */
-const LABEL_AIR_X = 3;
+export const LABEL_AIR_X = 3;
 /** Px kept between a leader and another label's halo. */
 const LEADER_AIR = 1;
 /** Px between a label's box and the start of its leader. */
@@ -80,6 +82,7 @@ const COST_SECOND_SIDE = 2;
 const COST_ACROSS = 20;
 const COST_LEADER_OVER_LINE = 10;
 const COST_LEADER_OVER_DOT = 40;
+const COST_OVER_AVOIDED = 40;
 const COST_LEADERS_CROSS = 40;
 
 /**
@@ -324,6 +327,10 @@ export function placeCallouts(items: CalloutItem[], obstacles: CalloutObstacles)
         if (boxesMeet(inflate(box, LABEL_AIR_X, 0), b)) own[0]++;
         if (shaft && segMeetsBox(shaft, inflate(b, LEADER_AIR, LEADER_AIR))) own[2]++;
       }
+      for (const b of c.avoid ?? []) {
+        if (boxesMeet(box, b)) own[4] += COST_OVER_AVOIDED;
+        if (shaft && segMeetsBox(shaft, b)) own[4] += COST_LEADER_OVER_LINE;
+      }
       for (const b of obstacles.bars) {
         if (boxesMeet(box, b)) own[3]++;
         if (shaft && segMeetsBox(shaft, b)) own[4] += COST_LEADER_OVER_LINE;
@@ -428,6 +435,21 @@ export function placeCallouts(items: CalloutItem[], obstacles: CalloutObstacles)
   }
   return at;
 }
+
+/** The spots past a waterfall's level (marks/outer-label.ts), the nearest at `dy`, then further out by SPOT_STEP
+ *  over PAST_LEVEL_MAX px, for a taller bar or another label beside it. None has a leader, which would run through the level. */
+export function pastLevelSpots(c: Omit<CalloutItem, "spots">, dy: number, side: "above" | "below", frame: PxBox): CalloutSpot[] {
+  const out: CalloutSpot[] = [];
+  for (let d = 0; d <= PAST_LEVEL_MAX; d += SPOT_STEP) {
+    const spot: CalloutSpot = { dx: 0, dy: side === "above" ? dy - d : dy + d, anchor: "middle", leader: false, soft: d };
+    const b = boxAt(c as CalloutItem, spot);
+    if (b.y0 < frame.y0 - 1e-6 || b.y1 > frame.y1 + 1e-6 || b.x1 - b.x0 > frame.x1 - frame.x0) break;
+    spot.dx = b.x0 < frame.x0 ? frame.x0 - b.x0 : b.x1 > frame.x1 ? frame.x1 - b.x1 : 0;
+    out.push(spot);
+  }
+  return out;
+}
+const PAST_LEVEL_MAX = 40;
 
 /** How a callout's spots are listed (calloutSpots). */
 export interface SpotOpts {

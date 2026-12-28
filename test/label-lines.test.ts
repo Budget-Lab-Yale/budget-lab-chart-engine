@@ -5,9 +5,10 @@ import { describe, expect, it } from "vitest";
 import { renderChart, renderFigure, renderPane } from "../src/engine/index";
 import { horizontalBarChartHeight } from "../src/engine/figure";
 import { buildExportSvg } from "../src/embed/export-png";
+import { mountChart } from "../src/engine/render-live";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
-import { textBox, type Box } from "./helpers/callout-geometry";
+import { leaders, textBox, type Box } from "./helpers/callout-geometry";
 import { translateOf } from "./helpers/geometry";
 
 const rowsOf = (keys: string, lines: string[]): TidyRow[] =>
@@ -87,7 +88,8 @@ describe("net totals of several lines", () => {
     const at = (height: number) => renderPane(s, STACK, { width: 728, height, document });
     for (const h of [140, 180, 240]) {
       const svg = at(h).svg as SVGSVGElement;
-      for (const l of totals(svg)) expect(l.y0, String(h)).toBeGreaterThanOrEqual(frame(svg).top);
+      // In the shortest a total takes the most it may of the axis, and the ticks' room in the margin holds the rest.
+      for (const l of totals(svg)) expect(l.y0, String(h)).toBeGreaterThanOrEqual(h === 140 ? 0 : frame(svg).top);
       clearOf(totals(svg), bars(svg));
     }
     expect(at(180).yDomain[1]).toBeGreaterThan(at(600).yDomain[1]);
@@ -356,4 +358,155 @@ describe("horizontal panes with wrapped section headers and value ticks of sever
       });
     });
   }
+});
+
+/** The chart live at the two widths of a wide and a phone card, and in the PNG export. */
+const atWidths = (s: ChartSpec, r: TidyRow[]): Array<[string, SVGSVGElement]> => {
+  const height = s.orientation === "horizontal" ? horizontalBarChartHeight(s, r) : 400;
+  return [
+    ...[728, 430].map((width): [string, SVGSVGElement] => [String(width), renderChart(s, r, { width, height, heightFromModel: true, document }).svg as SVGSVGElement]),
+    ["png", plotsIn(buildExportSvg(s, r))[0]!],
+  ];
+};
+const widthOf = (svg: Element): number => Number(svg.getAttribute("width"));
+
+describe("a net total beside a horizontal stack stays inside the image", () => {
+  const tall = rowsOf("c,v,s", ["a,10,A", "a,12,B", "b,30,A", "b,19,B"]);
+  for (const [name, value_suffix] of [["one line", " billion dollars"], ["two lines", "\nbillion dollars"]] as const) {
+    for (const [axis, yAxisPolicy] of [["pinned", { max: 50 }], ["free", undefined]] as const) {
+      it(`${name}, ${axis} axis`, () => {
+        for (const [medium, svg] of atWidths(spec("stacked", { ...HORIZONTAL, value_suffix, ...(yAxisPolicy ? { yAxisPolicy } : {}) }), tall)) {
+          const labels = totals(svg);
+          expect(labels, medium).toHaveLength(2);
+          for (const l of labels) expect(l.x1, medium).toBeLessThanOrEqual(widthOf(svg));
+          clearOf(labels, bars(svg));
+          if (axis === "free") expect(Number(svg.dataset.marginRight), medium).toBe(16);
+        }
+      });
+    }
+  }
+  it("the pinned end stays where it is, and the margin is the usual one where every total fits", () => {
+    const pane = (max: number) => renderPane(spec("stacked", { ...HORIZONTAL, value_suffix: " billion dollars", yAxisPolicy: { max } }), tall, { width: 728, height: 120, document });
+    expect(pane(50).yDomain).toEqual([0, 50]);
+    expect(Number((pane(50).svg as SVGSVGElement).dataset.marginRight)).toBeGreaterThan(60);
+    expect((pane(100).svg as SVGSVGElement).dataset.marginRight).toBe(plotsIn(renderChart(spec("stacked", HORIZONTAL), STACK, { width: 728, height: 120, document }).svg!)[0]!.dataset.marginRight);
+  });
+  it("a total too wide for half the plot leaves the plot that half", () => {
+    const s = spec("stacked", { ...HORIZONTAL, value_suffix: ` ${"very ".repeat(30)}long`, yAxisPolicy: { max: 50 } });
+    const f = frame(renderChart(s, tall, { width: 430, height: 120, document }).svg as SVGSVGElement);
+    expect(f.right - f.left).toBeGreaterThan((430 - f.left) * 0.45);
+  });
+});
+
+const yTicksOf = (svg: Element) => texts(svg, (g) => g.classList.contains("tbl-y-tick-label"));
+const STEPS = rowsOf("c,v,k", ["Start,5,total", "Up,3,", "Down,-2,", "Fall,-9,", "Back,2,", "End,-1,total"]);
+const waterfall = (extra: Record<string, unknown>): ChartSpec => spec("waterfall", { columns: { x: "c", value: "v", kind: "k" }, valueLabels: { show: true }, ...extra });
+
+describe("value ticks of several lines on a vertical chart", () => {
+  const LINE = rowsOf("c,v,s", ["1,10,A", "2,30,A", "3,40,A"]);
+  const charts: Array<[string, (value_suffix: string) => ChartSpec, TidyRow[]]> = [
+    ["line", (value_suffix) => spec("line", { xAxisType: "numeric", value_suffix }), LINE],
+    ["grouped bar", (value_suffix) => spec("bar", { value_suffix }), STACK],
+    ["stack", (value_suffix) => spec("stacked", { value_suffix, barStack: { netDisplay: "none" } }), STACK],
+    ["pinned stack", (value_suffix) => spec("stacked", { value_suffix, yAxisPolicy: { max: 50 } }), STACK],
+    ["waterfall", (value_suffix) => waterfall({ value_suffix }), STEPS],
+  ];
+  for (const [name, make, r] of charts) {
+    it(`${name}: the last line where one line stands, the highest tick inside the image`, () => {
+      const one = atWidths(make(""), r);
+      atWidths(make("\nbillion\ndollars"), r).forEach(([medium, svg], i) => {
+        const [tall, plain] = [yTicksOf(svg), yTicksOf(one[i]![1])];
+        const top = (b: Box[]): Box => b.reduce((a, x) => (x.y0 < a.y0 ? x : a));
+        expect(tall.every((t) => t.text.split("|").length === 3), medium).toBe(true);
+        // The highest tick is at the plot's top on each.
+        expect(frame(svg).top - top(tall).y1, medium).toBeCloseTo(frame(one[i]![1]).top - top(plain).y1, 6);
+        expect(top(tall).y0, medium).toBeGreaterThanOrEqual(0);
+        expect(frame(svg).top, medium).toBe(18 + (name === "pinned stack" ? 24 : 21));
+      });
+    });
+  }
+  it("five lines keep off the levels and the bars", () => {
+    for (const [medium, svg] of atWidths(waterfall({ value_suffix: "\nbillion\ndollars\na\nyear" }), STEPS)) {
+      expect(yTicksOf(svg).length, medium).toBeGreaterThan(2);
+      clearOf(yTicksOf(svg), [...totals(svg), ...bars(svg)]);
+    }
+  });
+  it("the live card's pinned ticks keep their lines", () => {
+    for (const [value_suffix, text, space] of [["\nbillion\ndollars", "10\nbillion\ndollars", "pre"], [" billion", "10 billion", ""]] as const) {
+      const host = document.createElement("div");
+      mountChart(host, { spec: waterfall({ value_suffix }), rows: STEPS });
+      const spans = [...host.querySelectorAll<HTMLElement>(".figure-y-axis-overlay span")];
+      const top = spans.find((x) => x.textContent === text);
+      expect(top, text).toBeDefined();
+      expect(top!.style.whiteSpace).toBe(space);
+    }
+  });
+  it("a dumbbell's gap labels stand over them", () => {
+    const r = rowsOf("c,v,s", ["a", "b"].flatMap((c) => [`${c},10,A`, `${c},20,B`, `${c},33,C`]));
+    const make = (value_suffix: string) => atWidths(spec("dumbbell", { orientation: "vertical", value_suffix, gap_annotation: { series_a: "A", series_b: "C" } }), r);
+    const one = make("");
+    for (const [i, [medium, svg]] of make("\nbillion\ndollars").entries()) {
+      const gapsOf = (root: Element) => texts(root, () => true).filter((t) => t.text.startsWith("Gap") || t.text.startsWith("Δ"));
+      const gaps = gapsOf(svg);
+      // As far over the highest tick as over a one-line one.
+      expect(frame(svg).top - gaps[0]!.y0, medium).toBeCloseTo(frame(one[i]![1]).top - gapsOf(one[i]![1])[0]!.y0 + 21, 6);
+      expect(gaps, medium).toHaveLength(3);
+      clearOf(gaps, yTicksOf(svg));
+      for (const g of gaps) expect(g.y0, medium).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
+
+describe("callouts on a waterfall that prints its levels", () => {
+  const points = (...of: Array<[string, number, string]>) => ({ annotations: { points: of.map(([x, y, label]) => ({ x, y, label })) } });
+  const find = (svg: Element, text: string) => texts(svg, () => true).find((t) => t.text === text)!;
+  for (const [lines, value_suffix] of [[1, ""], [2, "\nbillion"], [3, "\nbillion\ndollars"], [5, "\nbillion\ndollars\na\nyear"]] as const) {
+    it(`levels of ${lines} lines: none is covered, and the callout goes past its own`, () => {
+      for (const [medium, svg] of atWidths(waterfall({ value_suffix, ...points(["Up", 8, "Over the peak"], ["Fall", -3, "Under the low"]) }), STEPS)) {
+        const [over, under] = [find(svg, "Over the peak"), find(svg, "Under the low")];
+        clearOf([over, under], totals(svg));
+        const level = totals(svg).find((t) => t.text.split("|")[0] === "8")!;
+        expect(level.y0 - over.y1, medium).toBeGreaterThan(4);
+        expect(level.y0 - over.y1, medium).toBeLessThan(8);
+        expect(over.y0, medium).toBeGreaterThanOrEqual(frame(svg).top);
+        expect(under.y1, medium).toBeLessThanOrEqual(frame(svg).bottom);
+        if (lines >= 3) expect(under.y0).toBeGreaterThan(totals(svg).find((t) => t.text.split("|")[0] === "-3")!.y1);
+      }
+    });
+  }
+  it("a pinned end stays, and the callout still covers no level", () => {
+    const s = waterfall({ yAxisPolicy: { min: -4, max: 8 }, ...points(["Up", 8, "Over the peak"]) });
+    for (const [, svg] of atWidths(s, STEPS)) clearOf([find(svg, "Over the peak")], totals(svg));
+    expect(renderPane(s, STEPS, { width: 728, height: 400, document }).yDomain).toEqual([-4, 8]);
+  });
+  it("one past its level has no leader, even with `connector: true`", () => {
+    const count = (extra: Record<string, unknown>) => {
+      const s = waterfall({ annotations: { points: [{ x: "Up", y: 8, label: "Peak", connector: true, ...extra }] } });
+      return leaders(renderChart(s, STEPS, { width: 728, height: 400, document }).svg!).length;
+    };
+    expect(count({})).toBe(0);
+    // By hand it has one, so the count does see them.
+    expect(count({ dx: 60, dy: 0 })).toBe(1);
+  });
+  it("one away from its step's end still covers no level", () => {
+    for (const [medium, svg] of atWidths(waterfall(points(["Up", 7.6, "Near the peak"])), STEPS)) {
+      expect(find(svg, "Near the peak"), medium).toBeDefined();
+      clearOf([find(svg, "Near the peak")], totals(svg));
+    }
+  });
+  it("one beside a taller bar goes over that bar", () => {
+    const r = rowsOf("c,v,k", ["Start,5,total", "Up,3,", "Jump,2,", "Down,-4,", "End,,total"]);
+    const label = "A long callout over the peak of the second step";
+    const svg = renderChart(waterfall(points(["Up", 8, label])), r, { width: 728, height: 400, document }).svg!;
+    clearOf([find(svg, label)], [...bars(svg), ...totals(svg)]);
+  });
+  it("one that covers no level stays where it was", () => {
+    const at = (show: boolean) => find(renderChart(waterfall({ valueLabels: { show }, ...points(["Fall", 2, "Middle"]) }), STEPS, { width: 728, height: 400, document }).svg!, "Middle");
+    expect(at(true)).toEqual(at(false));
+  });
+  it("one placed by hand stays", () => {
+    const s = (show: boolean) => waterfall({ valueLabels: { show }, annotations: { points: [{ x: "Up", y: 8, label: "Hand", dy: 10 }] } });
+    const at = (show: boolean) => find(renderChart(s(show), STEPS, { width: 728, height: 400, document }).svg!, "Hand");
+    expect(at(true)).toEqual(at(false));
+  });
 });

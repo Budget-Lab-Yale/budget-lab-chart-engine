@@ -390,7 +390,7 @@ export function buildStackedMarks(
     const reversed = ctx.yDomain ? isReversedDomain(ctx.yDomain) : false;
     const side = reversed ? "below" : "above";
     const offset = verticalOffset(side, texts, size);
-    if (lines > 1) {
+    if (lines > 1 || horizontal) {
       outerLabels = totals.map((d) => ({
         value: d.posTop,
         toward: "larger",
