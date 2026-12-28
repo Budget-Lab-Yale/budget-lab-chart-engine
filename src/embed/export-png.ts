@@ -10,6 +10,7 @@ import { renderChart, renderFigure } from "../engine/index.js";
 import { normalizeSpec } from "../engine/util.js";
 import { horizontalPanes } from "../spec/facet-groups.js";
 import { HPANE_GAP, HPANE_TITLE_FONT_PX } from "../engine/horizontal-panes.js";
+import { isBlankTitle, titleLines } from "../engine/title-lines.js";
 import type { FigureRenderResult, LegendItem } from "../engine/index.js";
 import { horizontalBarChartHeight, figurePaneHeight, growsWithRows, mayStackMarkers } from "../engine/figure.js";
 import { gapLabelsLifted } from "../engine/marks/dumbbell.js";
@@ -115,55 +116,6 @@ function wrapPaneTitle(title: string, maxWidth: number): string[] {
   return lines.length ? lines : [title];
 }
 
-/** Characters a line may break AFTER inside a word, as a browser breaks them (UAX #14): the
- *  hyphen-minus, U+2010 HYPHEN and the en dash. */
-const BREAK_AFTER = new Set(["-", "‐", "–"]);
-
-/** `word` split into the pieces a browser may break it into: after a BREAK_AFTER character that has
- *  text on both sides, the character kept at the end of its piece. Not before another such character
- *  (no break between "--"), and not between a hyphen-minus and a digit ("x-1" stays whole, as a minus
- *  sign). A leading hyphen never breaks. */
-function hyphenPieces(word: string): string[] {
-  const pieces: string[] = [];
-  let start = 0;
-  for (let i = 1; i < word.length - 1; i++) {
-    const c = word[i]!;
-    const next = word[i + 1]!;
-    if (!BREAK_AFTER.has(c) || BREAK_AFTER.has(next) || (c === "-" && /[0-9]/.test(next))) continue;
-    pieces.push(word.slice(start, i + 1));
-    start = i + 1;
-  }
-  pieces.push(word.slice(start));
-  return pieces;
-}
-
-/** A horizontal pane's title broken into lines no wider than `maxWidth` (paneTitleWidth at 13px), where
- *  the live `.figure-pane-title--hpane` title breaks: it inherits `white-space: normal` with the default
- *  `overflow-wrap` and `word-break`, so the browser breaks at spaces and after a hyphen inside a word
- *  (hyphenPieces), keeping the hyphen on the earlier line, and lets a piece with no break in it run past
- *  the line rather than split it. Greedy, as the browser fills a line. A title that fits is returned
- *  whole, exactly as written. Horizontal panes only: a vertical figure's 11px titles keep
- *  wrapPaneTitle's whitespace-only breaks, so their published exports do not move. */
-function wrapHpaneTitle(title: string, maxWidth: number): string[] {
-  const width = (s: string): number => paneTitleWidth(s, HPANE_TITLE_FONT_PX);
-  if (width(title) <= maxWidth) return [title];
-  const lines: string[] = [];
-  let line = "";
-  for (const word of title.split(/\s+/).filter(Boolean)) {
-    hyphenPieces(word).forEach((piece, k) => {
-      // The first piece of a word follows a space; a later one continues the word.
-      const trial = line ? `${line}${k === 0 ? " " : ""}${piece}` : piece;
-      if (line && width(trial) > maxWidth) {
-        lines.push(line);
-        line = piece;
-      } else {
-        line = trial;
-      }
-    });
-  }
-  if (line) lines.push(line);
-  return lines.length ? lines : [title];
-}
 const WRAP_LINE_H = 16; // a wrapped legend label's line pitch (the right-hand column's)
 const COL_GAP = 20; // horizontal gap between per-pane grid cells
 const ROW_GAP = 18; // vertical gap between per-pane grid rows
@@ -944,15 +896,18 @@ export function buildExportSvg(
         ...finalPassOpts(finalInput, hooks),
       });
     // Each title starts at its pane's plot edge (`titleDx`, live's padding-left) and wraps to the rest
-    // of its cell where live's breaks (wrapHpaneTitle). The title band is as tall as the tallest title, and each title sits at its bottom,
-    // directly above its pane, as live's bottom-aligned cells put it: every plot starts at one height.
+    // of its cell where live's breaks (engine/title-lines.ts; a vertical figure's 11px titles keep
+    // wrapPaneTitle's breaks, so their published exports do not move). The title band is as tall as the
+    // tallest title, and each title sits at its bottom, directly above its pane, as live's
+    // bottom-aligned cells put it: every plot starts at one height. Blank titles alone take no band.
     // The columns do not depend on the pane height or the hooks.
     const titleLayout = (f: FigureRenderResult): { lines: string[][]; band: number } => {
       const lines = f.panes.map((p, i) =>
-        wrapHpaneTitle(p.title, (f.columnWidths?.[i] ?? 0) - (p.titleDx ?? 0)),
+        titleLines(p.title, (f.columnWidths?.[i] ?? 0) - (p.titleDx ?? 0), HPANE_TITLE_FONT_PX),
       );
       const n = Math.max(1, ...lines.map((l) => l.length));
-      return { lines, band: HPANE_TITLE_H + (n - 1) * HPANE_TITLE_LINE_H };
+      const band = f.panes.every((p) => isBlankTitle(p.title)) ? 0 : HPANE_TITLE_H + (n - 1) * HPANE_TITLE_LINE_H;
+      return { lines, band };
     };
     // `fitRows`: the panes' rows are fitted to the room the frame leaves below the title band, as a
     // single row-sized chart's are (horizontalBarChartHeight's `maxHeight`), the floor covering every

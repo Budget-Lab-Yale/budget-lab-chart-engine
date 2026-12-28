@@ -1881,7 +1881,9 @@ The panes sit side by side in one row, in `pane_order`:
   no headers. Every pane groups the same rows into the same sections, in `section_order`, else in
   the order the leftmost pane's rows reach them, and opens the same gap before each section (33px,
   or the smaller one a `renderFigure` height too small for the rows gives), so a section's rows sit at
-  the same height in every pane, beside their header. A label that repeats across sections in any
+  the same height in every pane, beside their header. A header longer than the label column runs on
+  over the first plots, in the gap; one wider than the whole figure wraps to its width, and every pane
+  opens room for the extra lines. A label that repeats across sections in any
   pane's rows is one row per section in every pane.
 - **One value axis.** Every pane draws its own value-axis ticks on one shared range, the union of
   the ranges the panes would take alone.
@@ -1949,9 +1951,8 @@ Otherwise (`columns.series` another column, or none), that chart draws each pane
   [section](#section-axis-horizontal-charts) is. Its rows come in the panes' row order, each holding
   the series as the panes draw them (side by side, or one stack on a `stacked` chart), in the colours
   the panes draw them in. The legend lists the series in the panes' legend order.
-- On a `stacked` chart, the shades, the legend and the net dots follow the signs of the values as
-  each pane decides them over its own rows: a `barStack.mono` stack shades each block as its pane
-  does, the legend takes the first pane drawn's order, shades and net-dot "Total" row, and under
+- On a `stacked` chart, a `barStack.mono` stack gives each series the shade it has in every pane, the
+  legend is the panes' own, with its net-dot "Total" row when any pane drawn draws net dots, and under
   `netDisplay: auto` only the blocks of a pane that holds a negative value draw net dots. The hover
   mode and the value-pill default follow the signs over the whole chart: when any pane drawn holds a
   negative value, every block hovers as a diverging stack does (absent `barStack.hover`, the card,
@@ -1985,10 +1986,11 @@ The PNG export draws them as the live mount does at full width:
 - **One row.** The panes sit side by side, 20px apart, across the frame's width, whatever that
   width.
 - **Pane titles.** The same titles, in the same type, starting at each plot's left edge, and
-  wrapped at spaces and after a hyphen inside a word. The live title can also break where these
-  rules do not reach (at other punctuation the browser breaks after), so a title close to its
-  pane's width can wrap differently in the PNG. Every pane's plot
-  starts at the same height however many lines the titles wrap to.
+  wrapped where the live title wraps: at spaces (not at a no-break space), and inside a word after a
+  hyphen, an en dash, a question mark or an ellipsis and on either side of an em dash. The live title
+  can also break where these rules do not reach (at a soft hyphen, or between Chinese characters), so
+  such a title can wrap differently in the PNG. Every pane's plot starts at the same height however
+  many lines the titles wrap to. When every title is blank the panes take no room for them.
 - **Height.** Each pane is drawn at the rows' height (with `min_plot_height`), so the image grows
   with the rows. A `frame` with `fitRows` compresses the panes' rows to fit the frame, as on a single
   horizontal chart, down to a floor that leaves room for each row's marks in every pane (a net dot

@@ -183,11 +183,15 @@ export interface RenderOptions {
    *  takes its colour from `paletteSeries`; the pane's own shape list still decides what it draws.
    *  Absent (single chart) → the pane's own list, unchanged. */
   paletteShapes?: string[];
-  /** A mono stack (`barStack.mono.base`) under a filtering title selector: the rows its shades are
-   *  ranked over, every row (of the pane), as `paletteSeries` positions colours, so a series keeps
-   *  its shade under every option. Absent → this pane's own rows (with every section, when
-   *  section_order leaves one out), unchanged. Ignored by every other chart. */
+  /** A mono stack (`barStack.mono.base`): the rows its shades are ranked over, when they are not just
+   *  the ones drawn. Small multiples pass every drawn pane's rows, so a series has one shade in all of
+   *  them and in the legend; a filtering title selector passes the rows of every option, so it keeps
+   *  that shade under each. Absent → this chart's own rows (with every section, when section_order
+   *  leaves one out). Ignored by every other chart. */
   monoBasisRows?: TidyRow[];
+  /** The series order `monoBasisRows` are ranked in (horizontal panes: the figure's). Absent → the
+   *  order the rows reach them, or `series_order`. */
+  monoBasisSeries?: string[];
   /** Small multiples: how many DISTINCT series the figure draws (rows in its drawn panes, through
    *  series_order). A pane's own list can undercount it. Read by the stacked builder's net dot
    *  (spec/bar-stack.ts drawsNetDots). Absent (single chart) → the pane's own distinct count. */
@@ -231,6 +235,9 @@ export interface RenderOptions {
    *  leftmost pane's label column carries for the row. Threaded into MarkContext.hideCategoryLabels.
    *  Absent → labels drawn. */
   hideCategoryLabels?: boolean;
+  /** Horizontal panes: the figure's width (px), which a section header wraps to. Every pane is given it,
+   *  so each opens the same room above its rows for the extra lines. Absent → headers stay on one line. */
+  sectionHeaderWidth?: number;
   /** Horizontal panes: the left gutter (px) this pane's plot starts at, the figure's shared label column
    *  in the leftmost pane (horizontal-panes.ts horizontalPanesGutter) and the label-less margin in the
    *  others. Threaded into MarkContext.categoryGutter. Absent → the builder sizes its own. */
@@ -254,8 +261,8 @@ export interface RenderOptions {
    *  same in every pane. Absent → the pane's own series. */
   sharedSeries?: string[];
   /** The horizontal-panes "blocks" fallback (horizontal-panes.ts FallbackChart.paneOf): a block (the
-   *  `columns.section` value) -> the pane it stands for, so a stack's mono shades, legend order and
-   *  net dots are each pane's, made over its own rows as the panes make them. Engine-internal: set
+   *  `columns.section` value) -> the pane it stands for, so a stack's legend order and net dots are
+   *  its panes', made over each pane's own rows as the panes make them. Engine-internal: set
    *  by the live narrow fallback only. Absent → over the whole chart. */
   stackPaneOf?: (section: string) => string;
 }
@@ -415,12 +422,15 @@ export function renderPane(
     monoStack && opts.monoBasisRows
       ? prepareRows({ ...spec, section_order: undefined }, opts.monoBasisRows, cols, adapter, opts.sharedSectionKeyed)
       : allSections;
-  const monoBasis = monoStack && monoRows ? inSharedSeriesOrder(scopeToSeries(spec, monoRows), opts.sharedSeries) : undefined;
+  // Horizontal panes coloured by their facet each list only their own series, so the figure's order is
+  // passed beside its rows.
+  const monoSeries = opts.monoBasisRows ? opts.monoBasisSeries : opts.sharedSeries;
+  const monoBasis = monoStack && monoRows ? inSharedSeriesOrder(scopeToSeries(spec, monoRows), monoSeries) : undefined;
   // In the row order the full render sums them (assemblePaneResult sorts its rows the same way): a
   // series' sign is a float sum, so a different order can flip a near-cancelling one and swap shades.
   if (monoBasis) {
     sortByCategoryOrder(spec, monoBasis.dataInScope);
-    if (opts.sharedRowOrder) sortToSharedRows(monoBasis.dataInScope, opts.sharedRowOrder, opts.sharedSeries);
+    if (opts.sharedRowOrder) sortToSharedRows(monoBasis.dataInScope, opts.sharedRowOrder, monoSeries);
   }
   return assemblePaneResult(spec, paneOpts, classNameSuffix, adapter, cols, data, monoBasis);
 }
@@ -1514,6 +1524,7 @@ function assemblePaneResult(
           ...(opts.pane ? { pane: true } : {}),
           ...(opts.chartSeriesCount != null ? { chartSeriesCount: opts.chartSeriesCount } : {}),
           ...(opts.hideCategoryLabels ? { hideCategoryLabels: true } : {}),
+          ...(opts.sectionHeaderWidth != null ? { sectionHeaderWidth: opts.sectionHeaderWidth } : {}),
           ...(opts.categoryGutter != null ? { categoryGutter: opts.categoryGutter } : {}),
           ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
           ...(opts.sharedSectionOf ? { sharedSectionOf: opts.sharedSectionOf } : {}),
@@ -1955,6 +1966,7 @@ function assemblePaneResult(
     ...(opts.paneFacetValue != null ? { facet: opts.paneFacetValue } : {}),
     // Horizontal panes: the figure's label column, row order and series (see RenderOptions).
     ...(opts.hideCategoryLabels ? { hideCategoryLabels: true } : {}),
+    ...(opts.sectionHeaderWidth != null ? { sectionHeaderWidth: opts.sectionHeaderWidth } : {}),
     ...(opts.categoryGutter != null ? { categoryGutter: opts.categoryGutter } : {}),
     ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
     ...(opts.sharedSectionOf ? { sharedSectionOf: opts.sharedSectionOf } : {}),
