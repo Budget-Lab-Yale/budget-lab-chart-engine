@@ -2,7 +2,7 @@
 // (waterfall.ts). One of several lines keeps the line nearest the bar where a one-line label stands, and the
 // rest grow away from the bar.
 import { measuredLabelWidth } from "../axes";
-import { CAP_EM, DESCENDER_EM } from "../callout-placement";
+import { BAR_CALLOUT_GAP, CAP_EM, DESCENDER_EM } from "../callout-placement";
 import { TBL_VALUE_LABEL } from "../theme";
 
 /** Where Plot puts the one baseline of a label centred on its anchor, in em below it. */
@@ -44,12 +44,60 @@ export function centredBelowOffset(texts: string[], size: number): { dy: number 
   return { dy: TBL_VALUE_LABEL.gapBelow + (Math.max(0, mostLines(texts) - CENTRED_LINES_BELOW) * size) / 2 };
 }
 
-/** How far (px) past the bar's end a label's farthest ink stands, `dy` as the functions above give it. */
-export function verticalReach(side: "above" | "below", text: string, size: number, off: { dy: number; lineAnchor?: "top" | "bottom" }): number {
+type VerticalOffset = { dy: number; lineAnchor?: "top" | "bottom" };
+
+/** Where a label's ink stands above and below its bar's end (px, down positive), `off` as the functions above
+ *  give it: its first line's cap height to its last line's descender. */
+export function verticalInk(text: string, size: number, off: VerticalOffset): { top: number; bottom: number } {
   const more = (lineCount(text) - 1) * size;
   const last = off.lineAnchor === "top" ? CAP_EM * size + more : off.lineAnchor === "bottom" ? 0 : MIDDLE_EM * size + more / 2;
-  return side === "above" ? -(off.dy + last - more - CAP_EM * size) : off.dy + last + DESCENDER_EM * size;
+  return { top: off.dy + last - more - CAP_EM * size, bottom: off.dy + last + DESCENDER_EM * size };
 }
 
+/** How far (px) past the bar's end a label's farthest ink stands. */
+export function verticalReach(side: "above" | "below", text: string, size: number, off: VerticalOffset): number {
+  const ink = verticalInk(text, size, off);
+  return side === "above" ? -ink.top : ink.bottom;
+}
+
+/** A waterfall's printed level, for the callouts that keep clear of it: its step's category and end, the side of
+ *  that end it stands on, and its ink's width and extent from the end (px, down positive). */
+export interface LevelLabel {
+  cat: string;
+  value: number;
+  side: "above" | "below";
+  toward: "larger" | "smaller";
+  w: number;
+  top: number;
+  bottom: number;
+}
+
+/** Px between a level's box, as callouts keep clear of it, and its ink above and below. */
+export const LEVEL_AIR = 1.5;
+/** How far (px) a callout's point may stand from its step's end and still be the end's. */
+export const AT_LEVEL_PX = 3;
+
+/** A callout's `dy` past the level at its bar's end: the gap a callout keeps from a bar beyond the level's far
+ *  ink, on its side. `up` and `down` are how far the callout's glyphs reach from its `dy`. */
+export const pastLevelDy = (l: LevelLabel, up: number, down: number): number =>
+  l.side === "above" ? l.top - BAR_CALLOUT_GAP - down : l.bottom + BAR_CALLOUT_GAP + up;
+
 /** The same beside a horizontal bar. */
-export const sidewaysReach = (text: string, size: number): number => TBL_VALUE_LABEL.gap + measuredLabelWidth(text, size) * BOLD;
+export const sidewaysReach = (text: string, size: number): number => TBL_VALUE_LABEL.gap + boldWidth(text, size);
+export const boldWidth = (text: string, size: number): number => measuredLabelWidth(text, size) * BOLD;
+
+/** The right margin that keeps every net total beside a horizontal stack inside the image: `margin` where they fit
+ *  it, else the least that holds them, the plot keeping at least half its width. A total whose stack runs past the
+ *  axis' end is left out: it stands past that end whatever the margin. */
+export function marginForTotals(labels: OuterLabel[], domain: [number, number], width: number, left: number, margin: number): number {
+  const [lo, hi] = domain;
+  const plot = width - left - margin;
+  if (!(hi > lo) || !(plot > 0)) return margin;
+  let need = margin;
+  for (const { value, reach } of labels) {
+    const share = (value - lo) / (hi - lo);
+    if (share <= 0 || share > 1 || left + share * plot + reach <= width) continue;
+    need = Math.max(need, width - left - (width - left - reach) / share);
+  }
+  return need > margin ? Math.min(Math.ceil(need), Math.floor(margin + plot / 2)) : margin;
+}

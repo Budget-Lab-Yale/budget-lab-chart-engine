@@ -27,12 +27,13 @@ import {
   areaStackKey,
   domainBounds,
   makeTickFormatter,
+  isReversedDomain,
   roomForOuterLabels,
 } from "./scales";
-import { barCalloutBlock } from "./annotation-paint";
+import { barCalloutBlock, calloutDrawnBox } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
 import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
-import { handPlacedOnBars } from "./callout-hand";
+import { defaultDy, handPlacedOnBars } from "./callout-hand";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, boxesMeet, pxOf, LEADER_DODGE_MAX, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot, type HandObstacle } from "./callout-placement";
 import { d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
@@ -40,7 +41,7 @@ import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
 import { dumbbellDotRadius } from "./marks/dumbbell";
 import { makeValueFormatter } from "./marks/stacked";
 import { resolveNetMode } from "../spec/bar-stack";
-import { bandLabelMode, measuredLabelWidth, wrapToWidth } from "./axes";
+import { bandLabelMode, measuredLabelWidth, valueTickExtraPx, wrapToWidth } from "./axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { BandLabelMode, PxBox } from "./axes";
 import { makeXAdapter, numericAxisDomain, drawnDateDomain, type SidewaysLeader } from "./x-adapter";
@@ -63,7 +64,7 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { horizontalRows } from "./horizontal-rows";
-import { joinLines, lineCount } from "./marks/outer-label";
+import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
 import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots, type DrawnText } from "./marks/overlay";
@@ -1320,7 +1321,7 @@ function assemblePaneResult(
   // A dumbbell's gap labels: with three or more series they take a column of the right margin, or
   // lines of the top one. Built once the value axis is final, which no margin moves: a pair the axis
   // cuts has no label, and the room kept is for the labels that are left.
-  const gapLabels =
+  const gapsOfRows =
     spec.chartType === "dumbbell"
       ? dumbbellGapLabels(spec, seriesNames, dataInScope, {
           axis: yDomain,
@@ -1329,8 +1330,11 @@ function assemblePaneResult(
           ...(opts.gapRowLines ? { lines: opts.gapRowLines } : {}),
         })
       : null;
+  // The highest value tick stands at the plot's top: its lines past the first take the top margin too.
+  const tickRoom = valueAxisIsX(spec) ? 0 : valueTickExtraPx(spec);
+  const gapLabels = gapsOfRows && tickRoom ? { ...gapsOfRows, lift: tickRoom } : gapsOfRows;
   const gapRoom = gapAsideRoom(gapLabels);
-  const marginRight = gapRoom.right ? (baseMarginRight ?? TBL_MARGIN_RIGHT) + gapRoom.right : baseMarginRight;
+  let marginRight = gapRoom.right ? (baseMarginRight ?? TBL_MARGIN_RIGHT) + gapRoom.right : baseMarginRight;
   /** A vertical chart's top margin. */
   // Net totals and waterfall levels of several lines stand taller over their bars than the default margin
   // allows. An axis end the engine chose moves up for them (roomForOuterLabels, below); one the author pinned
@@ -1341,7 +1345,7 @@ function assemblePaneResult(
     (chartType !== "stacked" || resolveNetMode(spec, dataInScope.some((r) => (r._y ?? 0) < 0)) === "text")
       ? (affixLines(spec) - 1) * TBL_VALUE_LABEL.fontSize
       : 0;
-  const marginTop = (opts.gapRowLines ? gapRowTop(opts.gapRowLines) : Math.max(TBL_MARGIN_TOP, gapRoom.top)) + pinnedLabelRoom;
+  const marginTop = (opts.gapRowLines ? gapRowTop(opts.gapRowLines) : Math.max(TBL_MARGIN_TOP, gapRoom.top)) + Math.max(pinnedLabelRoom, tickRoom);
 
   // Categorical x-axis: when horizontal labels would collide at this width, wrap multi-word
   // labels to two lines, or (if even wrapped labels overlap) rotate to 45°. Uses the DATA width
@@ -1558,16 +1562,19 @@ function assemblePaneResult(
     });
   // A horizontal stack whose rows are too thin for its net totals' lines prints each on one line.
   let joinNetLines = false;
-  if (labelsPastBars && opts.width != null && height != null && (affixLines(spec) > 1 || opts.hooks?.valueLabel)) {
+  const severalLines = affixLines(spec) > 1 || opts.hooks?.valueLabel != null;
+  const levelCallouts = chartType === "waterfall" ? pointsForPlot.filter((p) => p.dx == null && p.dy == null && p.position == null && Number.isFinite(p.y as number)) : [];
+  if (labelsPastBars && opts.width != null && height != null && (severalLines || onItsSide || levelCallouts.length)) {
     let probe = buildLayers(opts.hooks);
-    if (probe.outerLabels && onItsSide) {
+    const stacked = (): OuterLabel[] => (probe.outerLabels ?? []).filter((l) => l.lines > 1);
+    if (stacked().length && onItsSide) {
       const { room } = layoutValueMarkers({ spec, layers: probe, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom: opts.markerRoom });
       const roomy = withMarkerRoom(probe, height, opts.heightFromModel, room);
       const rows = horizontalRows(roomy.layers, roomy.height, opts.heightFromModel, xOpts.marginBottom);
       const tops = (rows?.categories ?? []).flatMap((c) => rows!.row(c)?.[0] ?? []);
       // The px each row's total has: the rows' pitch, or the plot's height for a row on its own.
       const pitch = tops.length > 1 ? Math.min(...tops.slice(1).map((y, i) => y - tops[i]!)) : rows ? rows.bottom - rows.top : 0;
-      const lines = Math.max(...probe.outerLabels.map((l) => l.lines));
+      const lines = Math.max(...stacked().map((l) => l.lines));
       if (pitch < lines * TBL_VALUE_LABEL.fontSize) {
         joinNetLines = true;
         probe = buildLayers(opts.hooks);
@@ -1576,9 +1583,36 @@ function assemblePaneResult(
     const span = onItsSide
       ? opts.width - (opts.marginLeft ?? probe.marginLeft ?? TBL_MARGIN_LEFT) - (marginRight ?? TBL_MARGIN_RIGHT)
       : height - marginTop - xOpts.marginBottom;
-    if (probe.outerLabels && opts.yDomain == null) {
-      const roomy = roomForOuterLabels(yDomain, probe.outerLabels, span, { raise: policy.max == null, lower: policy.min == null }, tickCount);
+    const free = { raise: policy.max == null, lower: policy.min == null };
+    const runOn = (labels: OuterLabel[]): void => {
+      const roomy = opts.yDomain == null && labels.length ? roomForOuterLabels(yDomain, labels, span, free, tickCount) : null;
       if (roomy) ({ domain: yDomain, ticks: yTicks } = roomy);
+    };
+    // The room a callout that goes past its step's level needs (assemblePlot places it). Only its lines count, so
+    // `{value}` is read without the `tickLabel` hook, which would be called once more.
+    const printed = levelCallouts.length ? calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), undefined) : null;
+    const pastLevels = levelCallouts.flatMap((p): OuterLabel[] => {
+      const cat = xOpts.markerToX({ x: p.x! });
+      const level = probe.levels?.find((l) => l.cat === cat);
+      if (!level || (Math.abs((p.y as number) - level.value) / Math.abs(yDomain[1] - yDomain[0])) * span > AT_LEVEL_PX) return [];
+      const label = printed!(p);
+      const lines = (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, TBL.size.annotation) : label).split("\n");
+      const at = calloutDrawnBox(lines, 0, defaultDy(p), "middle", TBL.size.annotation);
+      if (at.y0 >= level.bottom + LEVEL_AIR || at.y1 <= level.top - LEVEL_AIR) return [];
+      const g = calloutDrawnBox(lines, 0, 0, "middle", TBL.size.annotation);
+      const dy = pastLevelDy(level, -g.y0 - CALLOUT_HALO_RIM, g.y1 - CALLOUT_HALO_RIM);
+      return [{ value: level.value, toward: level.toward, lines: lines.length, reach: level.side === "above" ? -(dy + g.y0) : dy + g.y1 }];
+    });
+    runOn([...stacked(), ...pastLevels]);
+    // A net total still cut at the image's edge: the axis runs on for it where it may, and the margin holds
+    // what is left, at an end the author pinned. For a pinned end alone: `onItsSide && policy.max != null`.
+    const keepTotalsInside = onItsSide;
+    if (keepTotalsInside && probe.outerLabels && !isReversedDomain(yDomain)) {
+      const left = opts.marginLeft ?? probe.marginLeft ?? TBL_MARGIN_LEFT;
+      const need = (): number => marginForTotals(probe.outerLabels!, yDomain, opts.width!, left, marginRight ?? TBL_MARGIN_RIGHT);
+      if (need() > (marginRight ?? TBL_MARGIN_RIGHT)) runOn(probe.outerLabels);
+      const margin = need();
+      if (margin > (marginRight ?? TBL_MARGIN_RIGHT)) marginRight = margin;
     }
   }
   // `room` is what stacked marker labels take above a horizontal chart's rows. Returns that chart's mark
@@ -2040,6 +2074,9 @@ function assemblePaneResult(
     ...(opts.hooks ? { hooks: opts.hooks } : {}),
   });
 
+  // A vertical chart's builders that size no top margin of their own take the ticks' room here.
+  if (tickRoom && layers.marginTop == null) layers.marginTop = marginTop;
+
   // How far the marker drawn at a row reaches on each side (its symbol, at the radius this chart or
   // pane draws it), so labels clear a triangle's or star's tips and not only a circle.
   const markerReachFor = (row: PreparedRow | undefined, series: string | undefined): MarkerReach | undefined => {
@@ -2152,6 +2189,10 @@ function assemblePaneResult(
     const spans = new Map<string, Array<[number, number]>>();
     if (chartType === "stacked" || chartType === "bar") for (const [x, e] of barExtents()) spans.set(x, [e]);
     if (chartType === "waterfall") for (const s of computeWaterfallSteps(dataInScope)) spans.set(s.cat, [[Math.min(s.base, s.top), Math.max(s.base, s.top)]]);
+    if (chartType === "waterfall" && layers.levels) {
+      marks.levels = layers.levels;
+      marks.steps = [...spans].flatMap(([x, [e]]) => (e![1] > e![0] ? [{ x, lo: e![0], hi: e![1] }] : []));
+    }
     if (chartType === "histogram") {
       marks.bins = dataInScope.flatMap((r) => (r._x0 != null && r._x1 != null && Number.isFinite(r._y as number) ? [{ x0: +r._x0, x1: +r._x1, lo: Math.min(0, r._y as number), hi: Math.max(0, r._y as number) }] : []));
     }

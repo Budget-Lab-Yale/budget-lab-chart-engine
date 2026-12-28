@@ -56,6 +56,7 @@ export function gridAndYLabels(
     marginRight = TBL_MARGIN_RIGHT,
     gridlineClassName,
     hideYLabels = false,
+    tall = false,
   }: {
     yTickFormat?: (d: number) => string;
     marginLeft?: number;
@@ -68,6 +69,8 @@ export function gridAndYLabels(
      *  area stays aligned) but DROP the y-tick label text marks. The left margin is kept by
      *  the caller, so panes stay the same width and aligned. Default false → labels emitted. */
     hideYLabels?: boolean;
+    /** The chart's prefix and suffix give its ticks several lines, for which pane.ts makes room (tickRoom). */
+    tall?: boolean;
   } = {},
 ): Mark[] {
   // Skip y=0 from the light gridlines — the zero baseline is painted darker on top,
@@ -88,13 +91,16 @@ export function gridAndYLabels(
   // Shared-mode non-leftmost panes pass hideYLabels → the label marks are skipped entirely
   // (gridlines above stay), so only the left column shows tick values.
   if (!hideYLabels) {
+    // Ticks of several lines keep the last one where a one-line tick stands, just over its gridline, and the
+    // rest go above it, into the top margin on the highest tick. Lines a `tickLabel` hook adds have no room there
+    // and stay centred; finding them here would call the hook once more a tick.
     marks.push(
       Plot.text(yTicks, {
         y: (d: number) => d,
         text: yTickFormat,
         frameAnchor: "left",
         dx: -marginLeft,
-        dy: -6,
+        ...(tall ? { lineAnchor: "bottom" as const, dy: -6 + 0.32 * TBL.size.axis } : { dy: -6 }),
         textAnchor: "start",
         fill: TBL.color.axis,
         fontSize: TBL.size.axis,
@@ -822,7 +828,7 @@ export function horizontalLeftGutter(
   return Math.round(Math.max(estimated, Math.min(max, measured + GUTTER_TEXT_PAD)) + indent);
 }
 
-/** What the lines past the first of a horizontal chart's value ticks add to their row (px, whole so the
+/** What the lines past the first of a chart's value ticks add to their row, or above a vertical chart's plot (px, whole so the
  *  frame stays on the pixel grid): 1em each. Every tick prints the chart's one prefix and suffix, so the
  *  height model and the builders both read it off the spec. */
 export function valueTickExtraPx(spec: Pick<ChartSpec, "value_prefix" | "value_suffix">): number {

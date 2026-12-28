@@ -11,6 +11,7 @@ import { isBoldStyle } from "./model";
 import type { TableSpec, ColumnAlign, KeyEntry } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
+import { endsSoft, HYPHEN, textPieces } from "../engine/title-lines";
 import { richWidth, collapseSpace, hasBreak, hasMath, splitBreaks, splitWords, splitRichWords, splitRichAtoms, lineEnd } from "./richtext";
 import { KEY_GAP, keyColumnWidth, keyListHeight } from "./notes-key";
 
@@ -294,7 +295,7 @@ export function footnoteListLines(
 ): FootnoteLine[] {
   return footnotes.flatMap((fn) => {
     const lines = splitBreaks(fn.text).flatMap((seg, i) => wrap
-      ? wrapSegment(seg, wrap.maxWidth, UNLIMITED_LINES, wrap.measure, i === 0 ? wrap.markerWidth(fn.marker) + wrap.space : 0)
+      ? wrapSegment(seg, wrap.maxWidth, UNLIMITED_LINES, wrap.measure, i === 0 ? wrap.markerWidth(fn.marker) + wrap.space : 0, noteWords)
       : [drawnLine(seg)]);
     const drawn = hasBreak(fn.text) ? lines.map(trimSpace) : lines;
     return drawn.map((text, i): FootnoteLine => (i === 0 ? { marker: fn.marker, text: text && ` ${text}` } : { text }));
@@ -315,7 +316,7 @@ export function keyListLines(entries: KeyEntry[], measure: (s: string) => number
   const room = maxWidth == null ? undefined : Math.max(1, maxWidth - columnWidth - KEY_GAP);
   const lines = entries.flatMap((entry) => {
     const segs = splitBreaks(entry.text).map((s) => (hasBreak(entry.text) ? trimSpace(drawnLine(s)) : drawnLine(s)));
-    const drawn = room == null ? segs : segs.flatMap((s) => wrapSegment(s, room, UNLIMITED_LINES, measure));
+    const drawn = room == null ? segs : segs.flatMap((s) => wrapSegment(s, room, UNLIMITED_LINES, measure, 0, noteWords));
     return drawn.map((text, i): KeyLine => (i === 0 ? { entry, text } : { text }));
   });
   return { columnWidth, lines };
@@ -324,7 +325,15 @@ export function keyListLines(entries: KeyEntry[], measure: (s: string) => number
 /** A rich string as drawn lines: split at hard breaks (`\\`), each segment trimmed and word-wrapped
  *  to `maxWidth` px (via `measure`), with no line limit. */
 export function wrapRichLines(s: string, maxWidth: number, measure: (s: string) => number): string[] {
-  return splitBreaks(s).flatMap((seg) => wrapSegment(trimSpace(seg), maxWidth, UNLIMITED_LINES, measure));
+  return splitBreaks(s).flatMap((seg) => wrapSegment(trimSpace(seg), maxWidth, UNLIMITED_LINES, measure, 0, noteWords));
+}
+
+/** Where text the PNG wraps and the live card leaves to the browser (footnotes, the notes key, a pane
+ *  subtitle) may break: where Chromium breaks it (engine/title-lines.ts), each piece with the space
+ *  after it. Text with math breaks only at its spaces, as a cell does. */
+function noteWords(s: string): string[] {
+  if (hasMath(s)) return splitRichWords(s);
+  return textPieces(s).map(({ start, end }, i, all) => s.slice(start, end) + (all[i + 1]?.space ? " " : ""));
 }
 
 /** Split on hard breaks (`\\`) first — each segment is an independent line that soft-wraps within
@@ -340,10 +349,17 @@ function wrapToLines(s: string, maxWidth: number, maxLines: number, measure: (s:
  * The final line absorbs any overflow rather than dropping words, so no text is lost. Returns a
  * single-element array when the text fits on one line. The lines are the text as drawn (`drawnLine`). The first line has `firstIndent` px less
  * room (taken by something drawn before it); a first word that does not fit beside that starts the
- * second line, leaving the first empty. */
-function wrapSegment(s: string, maxWidth: number, maxLines: number, measure: (s: string) => number, firstIndent = 0): string[] {
+ * second line, leaving the first empty. Split by `noteWords`, a line that ends at a soft hyphen shows a
+ * hyphen, as on the page. */
+function wrapSegment(
+  s: string, maxWidth: number, maxLines: number, measure: (s: string) => number, firstIndent = 0,
+  split: (s: string) => string[] = splitRichWords,
+): string[] {
   if (maxLines <= 1 || measure(s) + firstIndent <= maxWidth) return [drawnLine(s)];
-  const words = splitRichWords(s);
+  const words = split(s);
+  const isSoft = (i: number): boolean => split === noteWords && i < words.length - 1 && endsSoft(lineEnd(words[i]!));
+  /** The line that ends with word `i`. */
+  const lineTo = (i: number, line: string): string => lineEnd(line) + (isSoft(i) ? HYPHEN : "");
   const lines: string[] = [];
   let cur = "";
   let consumed = 0; // words already pushed onto `lines`
@@ -351,11 +367,15 @@ function wrapSegment(s: string, maxWidth: number, maxLines: number, measure: (s:
     const w = words[i]!;
     const next = cur + w;
     const indented = lines.length === 0 && firstIndent > 0;
+    const room = indented ? maxWidth - firstIndent : maxWidth;
+    let fits = measure(lineTo(i, next)) <= room;
+    // Past a soft hyphen the line may still take what follows where it does not take the hyphen.
+    for (let j = i, line = next; !fits && isSoft(j); ) fits = measure(lineTo(++j, line += words[j]!)) <= room;
     // A word too wide for any line still goes on one, alone, unless an indent leaves it a wider line below.
-    if (measure(lineEnd(next)) <= (indented ? maxWidth - firstIndent : maxWidth) || (cur === "" && !indented)) {
+    if (fits || (cur === "" && !indented)) {
       cur = next;
     } else {
-      lines.push(lineEnd(cur));
+      lines.push(cur === "" ? "" : lineTo(i - 1, cur));
       consumed = i;
       cur = w;
       if (lines.length === maxLines - 1) break;

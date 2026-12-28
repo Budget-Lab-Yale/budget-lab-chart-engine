@@ -152,6 +152,8 @@ export interface GapLabel { cat: string; a: number; b: number; mid: number; text
 
 /** What placing a chart's gap labels needs, in data values. */
 export interface GapLabelChart {
+  /** A vertical chart's: px the lines over the plot stand higher, for value ticks of several lines under them. */
+  lift?: number;
   horizontal: boolean;
   /** The labels drawn, in category order: one per category whose pair both exist, differ (unless they
    *  stand aside) and are on the axis. */
@@ -319,7 +321,7 @@ export const gapRowTop = (l: GapRowLines): number => TBL_MARGIN_TOP + (l.rows + 
 
 /** How far the header's last line ends above the plot's top edge. */
 export const gapHeaderLift = (chart: GapLabelChart): number =>
-  chart.horizontal ? HEADER_AIR : TBL_MARGIN_TOP + chart.aside!.rows * ASIDE_LINE_PX + HEADER_AIR;
+  chart.horizontal ? HEADER_AIR : TBL_MARGIN_TOP + (chart.lift ?? 0) + chart.aside!.rows * ASIDE_LINE_PX + HEADER_AIR;
 export const GAP_HEADER_LINE_HEIGHT = ASIDE_LINE_PX / GAP_LABEL_PX;
 
 /** A placed gap label, px: its centre (`x`, `y`), its glyph width `w` and one-em height `h` (the halo's
@@ -344,7 +346,7 @@ export function gapLabelBoxes(
       const w = width[i]!;
       return chart.horizontal
         ? { cat: l.cat, x: edge - ASIDE_EDGE_PAD - w / 2, y: at.centre(l.cat), w, h, onRow: true }
-        : { cat: l.cat, x: overColumn(at.centre(l.cat), w, edge), y: at.frame.y0 - TBL_MARGIN_TOP - (levels[i]! + 0.5) * ASIDE_LINE_PX, w, h, onRow: true };
+        : { cat: l.cat, x: overColumn(at.centre(l.cat), w, edge), y: at.frame.y0 - TBL_MARGIN_TOP - (chart.lift ?? 0) - (levels[i]! + 0.5) * ASIDE_LINE_PX, w, h, onRow: true };
     });
   }
   const dotsOf = new Map(columns.map((c) => [c.cat, c.values.map(at.value)]));

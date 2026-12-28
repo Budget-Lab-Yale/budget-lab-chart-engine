@@ -38,7 +38,12 @@ import {
   type CalloutAnchor,
   type CalloutItem,
   type CalloutSpot,
+  LABEL_AIR_X,
+  boxesMeet,
+  inflate,
+  pastLevelSpots,
 } from "./callout-placement";
+import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
@@ -311,6 +316,10 @@ export interface CalloutMarks {
   onFill?: (x: number | string, v: number, tol: number) => boolean;
   /** A dumbbell's gap labels, which callouts keep clear of as they do of one another. */
   gapLabels?: GapLabelChart;
+  /** A waterfall's printed levels, which callouts keep clear of too, and its steps' bars, which a callout that
+   *  moves for one also does. */
+  levels?: LevelLabel[];
+  steps?: Array<{ x: string; lo: number; hi: number }>;
 }
 
 /** The group class of a callout printed inside its bar, its index appended. */
@@ -1115,6 +1124,7 @@ export function assemblePlot({
       // Shared-mode small multiples, non-leftmost panes: keep gridlines, drop the y-tick
       // label text so only the left column shows values (left margin stays for alignment).
       ...(hideYAxisLabels ? { hideYLabels: true } : {}),
+      tall: valueTickExtraPx(spec) > 0,
     });
     marks.push(...gridMarks);
     // X-axis labels: a mark layer that re-homes the category band (grouped bars label the
@@ -1548,6 +1558,16 @@ export function assemblePlot({
       if (!bar || !at) continue;
       texts.push(barBlockBox(p, at));
     }
+    const levelsPx = (calloutMarks?.levels ?? []).flatMap((level) => {
+      const at = dataPx(level.cat, level.value);
+      return at ? [{ level, at, box: { x0: at[0] - level.w / 2, x1: at[0] + level.w / 2, y0: at[1] + level.top - LEVEL_AIR, y1: at[1] + level.bottom + LEVEL_AIR } }] : [];
+    });
+    texts.push(...levelsPx.map((l) => l.box));
+    const stepsPx = !levelsPx.length ? [] : (calloutMarks?.steps ?? []).flatMap((m): PxBox[] => {
+      const a = dataPx(m.x, m.lo);
+      const b = dataPx(m.x, m.hi);
+      return a && b ? [{ x0: a[0] - categoryBandPx / 2, x1: a[0] + categoryBandPx / 2, y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }] : [];
+    });
     const binsPx = (calloutMarks?.bins ?? []).flatMap((m): PxBox[] => {
       const a = dataPx(m.x0, m.lo);
       const b = dataPx(m.x1, m.hi);
@@ -1670,7 +1690,13 @@ export function assemblePlot({
       const free = moves
         ? calloutSpots({ ...base, pinned: false }, { home: !pinned && onLine && leader ? null : home, leader, sideways: horizontal, beside: pos != null, frame })
         : [home];
-      items.push({ ...base, pinned: !moves, spots: free.length ? free : [home] });
+      // A label whose first place covers a waterfall's level: past the level at its own step's end, as a stack's
+      // callout goes past the net total, or else the nearest place clear of the levels and the bars.
+      const first = moves && levelsPx.length ? inflate(calloutDrawnBox(lines, px + home.dx, py + home.dy, anchor, TBL.size.annotation), LABEL_AIR_X, 0) : null;
+      const covers = first != null && levelsPx.some((l) => boxesMeet(first, l.box));
+      const own = covers ? levelsPx.find((l) => l.level.cat === calloutX(p) && Math.abs(l.at[1] - py) <= AT_LEVEL_PX) : undefined;
+      if (own) free.splice(1, 0, ...pastLevelSpots({ ...base, pinned: false }, own.at[1] - py + pastLevelDy(own.level, base.up, base.down), own.level.side, frame));
+      items.push({ ...base, pinned: !moves, spots: free.length ? free : [home], ...(covers ? { avoid: stepsPx } : {}) });
       itemOf.push(i);
       // A marker at the point: the leader stops clear of it. None: it runs to the point itself (the
       // placement above still tests it only as far as `clear`, so leaders to one point do not count as

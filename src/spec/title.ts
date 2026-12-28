@@ -154,22 +154,37 @@ export function* filteringSelections(spec: TitleSpec): Generator<Record<string, 
  *  `resolveSelections(spec)` (i.e. the defaults). A spec without title_selectors returns
  *  `spec.title` untouched. */
 export function resolveTitleText(spec: TitleSpec, selections?: Record<string, string>): string {
+  return resolveTitleParts(spec, selections).map((p) => p.text).join("");
+}
+
+/** Where the selected options' labels stand in `resolveTitleText`'s string, as `[start, end)`. Live,
+ *  each is a button, which a line does not break inside while it fits on one. */
+export function titleLabelSpans(spec: TitleSpec, selections?: Record<string, string>): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let at = 0;
+  for (const { text, label } of resolveTitleParts(spec, selections)) {
+    if (label) out.push([at, at + text.length]);
+    at += text.length;
+  }
+  return out;
+}
+
+function resolveTitleParts(spec: TitleSpec, selections?: Record<string, string>): Array<{ text: string; label: boolean }> {
   const selectors = spec.title_selectors;
-  if (!selectors || !Object.keys(selectors).length) return spec.title;
+  if (!selectors || !Object.keys(selectors).length) return [{ text: spec.title, label: false }];
   const effective = selections ?? resolveSelections(spec);
   const segments = parseTitleTokens(spec.title, selectors);
   return segments
     .map((seg) => {
-      if (seg.kind === "text") return seg.text;
+      if (seg.kind === "text") return { text: seg.text, label: false };
       const selector = selectors[seg.key]!;
       const activeId = effective[seg.key];
       const opt =
         selector.options.find((o) => o.id === activeId) ??
         selector.options.find((o) => o.id === selector.default) ??
         selector.options[0];
-      return opt ? (opt.label ?? opt.id) : `{${seg.key}}`;
-    })
-    .join("");
+      return { text: opt ? (opt.label ?? opt.id) : `{${seg.key}}`, label: true };
+    });
 }
 
 /** Resolve the RAW color (a `ColorRef` — a token name or hex string, not yet run through

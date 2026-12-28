@@ -23,7 +23,7 @@ import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { categoryLegendTagging } from "../category-legend";
 import type { ChartSpec } from "../../spec/types";
-import { centredBelowOffset, lineCount, verticalOffset, verticalReach, type OuterLabel } from "./outer-label";
+import { boldWidth, centredBelowOffset, lineCount, verticalInk, verticalOffset, verticalReach, type LevelLabel, type OuterLabel } from "./outer-label";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
 /** Class on the hollow branch box's group; assemble-plot relabels that group (see the mark). */
@@ -139,6 +139,7 @@ export function buildWaterfallMarks(
   //     rising bar / below a falling one. Color-matched to the bar and drawn at ONE uniform
   //     size + weight for totals and deltas alike (pane-aware — smaller in small-multiples). ---
   const outerLabels: OuterLabel[] = [];
+  const levels: LevelLabel[] = [];
   if (spec.valueLabels?.show === true) {
     const axisFmt = valueAxisFormat(spec);
     const fmt = makeLevelFormatter(
@@ -173,6 +174,9 @@ export function buildWaterfallMarks(
       const offset = side === "above" ? verticalOffset(side, texts, labelSize) : centredBelowOffset(texts, labelSize);
       if (texts.some((t) => lineCount(t) > 1)) {
         for (const r of rows) outerLabels.push({ value: r.level, toward: rising ? "larger" : "smaller", lines: lineCount(r.text), reach: verticalReach(side, r.text, labelSize, offset) });
+      }
+      for (const r of rows) {
+        levels.push({ cat: r._xc, value: r.level, side, toward: rising ? "larger" : "smaller", w: Math.max(...r.text.split("\n").map((l) => boldWidth(l, labelSize))), ...verticalInk(r.text, labelSize, offset) });
       }
       overlay.push(
         Plot.text(rows, {
@@ -214,6 +218,7 @@ export function buildWaterfallMarks(
     dashedNames: new Set<string>(),
     ...(ctx.marginTop != null ? { marginTop: ctx.marginTop } : {}),
     ...(outerLabels.length ? { outerLabels } : {}),
+    ...(levels.length ? { levels } : {}),
     // Explicit band domain (declaration order, incl. skip slots) so a skipped step still reserves
     // its axis position; padding matches single-series bars.
     xScaleOpts: { domain: categories, paddingInner: VBAND_PADDING_INNER, paddingOuter: VBAND_PADDING_OUTER },

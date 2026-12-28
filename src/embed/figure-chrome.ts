@@ -9,6 +9,8 @@ import { TBL } from "../engine/theme.js";
 import { LOGO_DATA_URL, FIGTREE_FONT_FACE, LOGO_ASPECT } from "./assets.js";
 import { parseInlineLinks, isPlainText } from "../spec/rich-text.js";
 import type { TextRun } from "../spec/rich-text.js";
+import { breakLines, endsSoft, fillLines, HYPHEN, textPieces } from "../engine/title-lines.js";
+import type { HeldSpans } from "../engine/title-lines.js";
 
 /** A run as the EXPORT draws it: the parser's run plus the bold flag the "Source: " prefix needs.
  *  `bold` is presentation, so it stays out of the shared spec-side type. */
@@ -126,64 +128,81 @@ export function measureText(text: string, font: string): number {
  *   - **exactness.** The returned segments' text concatenates to the visible line, separators
  *     included, so the drawing step adds nothing of its own.
  *
- *  Whitespace collapses on the same `/\s+/` boundaries `wrapText` uses, so a link-free input wraps
- *  to the lines it always did. Callers still take the plain path for that case; this is the belt to
- *  its braces. */
+ *  Lines break where `wrapText` breaks them (engine/title-lines.ts), a link's ends included: a run
+ *  boundary neither adds a break nor removes one. Callers still take the plain path for link-free
+ *  text; this is the belt to its braces. */
 export function wrapRuns(runs: ChromeRun[], font: string, maxWidth: number): ChromeRun[][] {
-  const words: ChromeRun[][] = [];
-  let word: ChromeRun[] = [];
+  /** An unbreakable stretch, as its styled segments; `space`: white space stood before it. */
+  interface Unit { segs: Array<{ run: ChromeRun; text: string }>; space: boolean }
+  const visible = (us: Unit[]): string =>
+    us.map((u, i) => (i > 0 && u.space ? " " : "") + u.segs.map((sg) => sg.text).join("")).join("");
+
+  // The words, for text that fits on one line: that line is drawn exactly as it was before lines
+  // could break inside a word.
+  const words: Unit[] = [];
+  let word: Unit["segs"] = [];
+  const endWord = (): void => { if (word.length) { words.push({ segs: word, space: true }); word = []; } };
   for (const run of runs) {
     for (const part of run.text.split(/(\s+)/)) {
       if (!part) continue;
-      if (/^\s+$/.test(part)) {
-        if (word.length) { words.push(word); word = []; }
-      } else {
-        word.push({ ...run, text: part });
-      }
+      if (/^\s+$/.test(part)) endWord();
+      else word.push({ run, text: part });
     }
   }
-  if (word.length) words.push(word);
+  endWord();
 
-  const visible = (ws: ChromeRun[][]): string => ws.map((w) => w.map((sg) => sg.text).join("")).join(" ");
-  const lines: ChromeRun[][][] = [];
-  let line: ChromeRun[][] = [];
-  for (const w of words) {
-    const trial = [...line, w];
-    if (line.length && measureText(visible(trial), font) > maxWidth) {
-      lines.push(line);
-      line = [w];
-    } else {
-      line = trial;
-    }
+  let lines: Unit[][] = [words];
+  if (measureText(visible(words), font) > maxWidth) {
+    const text = runs.map((run) => run.text).join("");
+    const units = textPieces(text).map(({ start, end, space }): Unit => {
+      const segs: Unit["segs"] = [];
+      let at = 0;
+      for (const run of runs) {
+        const part = run.text.slice(Math.max(0, start - at), Math.max(0, end - at));
+        if (part) segs.push({ run, text: part });
+        at += run.text.length;
+      }
+      return { segs, space };
+    });
+    const soft = (k: number): boolean => k < units.length - 1 && endsSoft(units[k]!.segs.at(-1)!.text);
+    const line = (a: number, b: number): Unit[] => {
+      const us = units.slice(a, b + 1);
+      if (!soft(b)) return us;
+      const { segs, space } = us.pop()!;
+      const { run, text: end } = segs.at(-1)!;
+      return [...us, { segs: [...segs.slice(0, -1), { run, text: end + HYPHEN }], space }];
+    };
+    lines = fillLines(units.length, (a, b) => measureText(visible(line(a, b)), font) <= maxWidth, soft)
+      .map(([a, b]) => line(a, b));
   }
-  if (line.length) lines.push(line);
 
   // Flatten to segments, folding each separating space into the segment that follows it, so the
-  // drawer concatenates and never has to reason about where a space belongs.
-  return (lines.length ? lines : [[]]).map((ln) =>
-    ln.flatMap((w, i) =>
-      w.map((sg, j) => (i > 0 && j === 0 ? { ...sg, text: ` ${sg.text}` } : sg)),
-    ),
-  );
+  // drawer concatenates and never has to reason about where a space belongs. The pieces of one word
+  // and one run are drawn as one segment.
+  return (lines.length ? lines : [[]]).map((ln) => {
+    const out: ChromeRun[] = [];
+    let last: ChromeRun | undefined;
+    ln.forEach((u, i) => u.segs.forEach(({ run, text }, j) => {
+      const joins = i > 0 && j === 0;
+      if (joins && !u.space && last === run) out[out.length - 1]!.text += text;
+      else out.push({ ...run, text: joins && u.space ? ` ${text}` : text });
+      last = run;
+    }));
+    return out;
+  });
 }
 
-export function wrapText(text: string, font: string, maxWidth: number): string[] {
-  const words = String(text || "")
-    .split(/\s+/)
-    .filter(Boolean);
-  const lines: string[] = [];
-  let line = "";
-  for (const w of words) {
-    const trial = line ? `${line} ${w}` : w;
-    if (line && measureText(trial, font) > maxWidth) {
-      lines.push(line);
-      line = w;
-    } else {
-      line = trial;
-    }
-  }
-  if (line) lines.push(line);
-  return lines.length ? lines : [""];
+/** `text` in lines no wider than `maxWidth`, broken where the live card's own lines break
+ *  (engine/title-lines.ts). A piece with no break in it runs past the width. Text that fits is one
+ *  line, any white space in it (a no-break space included) drawn as one space. Inside a `held`
+ *  stretch only white space breaks. */
+export function wrapText(text: string, font: string, maxWidth: number, held?: HeldSpans): string[] {
+  const s = String(text || "");
+  const oneLine = s.split(/\s+/).filter(Boolean).join(" ");
+  const width = (l: string): number => measureText(l, font);
+  if (width(oneLine) <= maxWidth) return [oneLine];
+  const lines = breakLines(s, maxWidth, width, held);
+  return lines.length ? lines : [oneLine];
 }
 
 export function drawLines(
@@ -247,13 +266,12 @@ const TITLE_FONT = `${W_BOLD} 22px ${FONT}`;
 /**
  * Whether `title` fits in the column the side-by-side layout leaves it beside the logo
  * (`width − 2·MARGIN − LOGO_W − TITLE_LOGO_GAP`: 66px in a 320px frame, 386px at 640, 1026px at
- * 1280). The title wraps only between words, so a single word wider than that column runs under
- * the logo. A caller-given export frame takes the logo row (`composeTopChrome`'s `logoRow`) when
+ * 1280). A piece of the title with no break in it that is wider than that column runs under the logo. A caller-given export frame takes the logo row (`composeTopChrome`'s `logoRow`) when
  * this is false.
  */
-export function titleFitsBesideLogo(title: string, width: number): boolean {
+export function titleFitsBesideLogo(title: string, width: number, held?: HeldSpans): boolean {
   const col = width - MARGIN * 2 - LOGO_W - TITLE_LOGO_GAP;
-  return wrapText(title, TITLE_FONT, col).every((line) => measureText(line, TITLE_FONT) <= col);
+  return wrapText(title, TITLE_FONT, col, held).every((line) => measureText(line, TITLE_FONT) <= col);
 }
 
 /**
@@ -264,7 +282,12 @@ export function titleFitsBesideLogo(title: string, width: number): boolean {
 export function composeTopChrome(
   doc: Document,
   root: SVGElement,
-  opts: { title: string; subtitle?: string; width?: number; logoRow?: boolean; topPad?: number },
+  opts: {
+    title: string; subtitle?: string; width?: number; logoRow?: boolean; topPad?: number;
+    /** Where the title's selected option labels stand (spec/title.ts titleLabelSpans): only their white
+     *  space breaks a line. */
+    titleHeld?: HeldSpans;
+  },
 ): number {
   const width = opts.width ?? W;
   const innerW = width - MARGIN * 2;
@@ -278,7 +301,7 @@ export function composeTopChrome(
   const logoBaseline = (opts.topPad ?? MARGIN) + 22;
   const logoY = logoBaseline - LOGO_H * LOGO_BASELINE_FRAC;
   const titleFirstBaseline = opts.logoRow ? Math.ceil(logoY + LOGO_H) + 10 + 22 : logoBaseline;
-  const titleLines = wrapText(title, TITLE_FONT, opts.logoRow ? innerW : innerW - LOGO_W - TITLE_LOGO_GAP);
+  const titleLines = wrapText(title, TITLE_FONT, opts.logoRow ? innerW : innerW - LOGO_W - TITLE_LOGO_GAP, opts.titleHeld);
   let cursor = drawLines(doc, root, titleLines, MARGIN, titleFirstBaseline, 28, {
     size: 22,
     weight: W_BOLD,
