@@ -223,6 +223,24 @@ Timelines, markers and state maps:
   the figure wraps, and PNG pane titles break where the browser breaks them. When every pane
   title in a row is blank the PNG keeps no title band.
 
+- **PNG text breaks lines where the page does.** The title, subtitle, note, source, axis titles,
+  pane titles and subtitles, legend labels and a table's footnotes and notes key ended a line only
+  at a space in the PNG, and counted a no-break space as one. They now follow the browser: a line
+  may also end after a hyphen, a dash, `/`, `?` or a zero-width space, never at a no-break space,
+  and at a soft hyphen with a hyphen drawn. The rule is tested against 49,412 words measured in
+  Chromium; Chinese, Japanese and Korean text and emoji are not covered. Table cells, row labels
+  and headers keep the table's own wrapping. A long section header over horizontal panes uses the
+  same rule on the page.
+- **A net total beside a horizontal stack is not cut at the edge.** The value axis runs on, or
+  the right margin grows, until the widest total fits; a pinned `yAxisPolicy.max` is kept and the
+  margin grows instead.
+- **Value ticks of several lines on a vertical chart** stand on their gridline with the further
+  lines above, and the top margin makes room for them, so the top tick is no longer cut under the
+  title. The live card's own tick copy keeps the line breaks. Lines a `tickLabel` hook adds are
+  placed as before.
+- **Callouts on a waterfall keep clear of its level labels.** A callout the engine places that
+  would touch a level label moves past it; callouts with `dx`, `dy` or `position` stay.
+
 ### Upgrading
 - **Callouts** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found by
   reading the specs, then rendered by main and by this branch, live at 728 px and 430 px and as the
@@ -270,6 +288,24 @@ Timelines, markers and state maps:
   98 `chart.yaml` files at 16ff2fc render identically at 728 px, 430 px and as the PNG. No
   published spec has a line break in a value prefix or suffix, a one-hue stack in panes, or
   segment labels on a pinned axis. The Unicode-space fixes move none of the 22 published tables.
+- **PNG line breaks** (98 charts and 22 tables of `budget-lab-charts` at main 16ff2fc, before
+  against after). The page does not move. Eight downloaded images move one or more line ends and
+  keep their size: the subtitle of `tariff-model-update-july2026/price-waterfall` (`eta-` /
+  `adjusted`), and the notes of `scf-2025-tax-takeaways/estate-tax-exemption` (`CPI-` / `U-RS.`),
+  `emp-dispersion-graphs/lfp-quintiles-rf-contemporaneous` and
+  `unemployment-quintiles-rf-contemporaneous` (`non-` / `missing`),
+  `emp-dispersion-graphs/quintile-characteristics` (`four-` / `year`),
+  `deficit-management-scorecard/scorecard-scatter` (`debt-` / `to-GDP`),
+  `deficit-management-scorecard/deviation-distribution` (`2020b–` / `2022a)`) and
+  `blsmm-interest-rates-fiscal-outlook/rate-swap-fiscal-impact` (`calendar-` / `2029`). The golden
+  `export/right-legend-long-label.golden.svg` is re-recorded: its label broke inside a word
+  (`employer-sponsore` / `d`) and now breaks after the hyphen.
+- **Net totals on horizontal stacks.** Three published figures move, on the page at 430 px only
+  (728 px and the PNG are identical): `ecec-macro/full-workforce-gdp-universal` and
+  `ecec-macro/parents-and-children-contributions` (the total `0.54%` was cut at the edge) and
+  `revenue-potential-top-taxes/revenue-by-tax-deemed-realization` (`$1935` was cut). The value
+  axis runs further so the totals print whole; the bars are a little shorter and the ticks change.
+  No other published chart or table moves from the tick and waterfall-callout fixes.
 
 ## [1.23.0] - 2026-12-15
 
