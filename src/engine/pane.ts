@@ -63,7 +63,7 @@ import {
   overlayTooltipLines,
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
-import { firstBarOnBands, marginForTicks } from "./tick-room";
+import { firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
@@ -339,8 +339,8 @@ export interface PaneResult {
   seriesHatches: Map<string, SeriesHatch>;
   /** Its value labels no ink reads under (label-ink.ts). */
   labelNotes: ValueLabelNote[];
-  /** The left margin that would keep this pane's bars clear of its value ticks; unset where they are (tick-room.ts). */
-  tickMargin?: number;
+  /** The room its value ticks need beside its bars (tick-room.ts); unset where it draws none of either. */
+  tickRoom?: TickRoom;
   /** Series → the flat colour its FILLED marks were painted. Same purpose as `seriesHatches`: the
    *  render is the only thing that knows what a per-mark override produced. */
   seriesPainted: Map<string, string>;
@@ -2278,26 +2278,26 @@ function assemblePaneResult(
   if (segmentLabelsDropped) layers.segmentLabelsDropped = true;
 
   // Bars start at their band, a histogram's at its first bin.
-  let tickMargin: number | null = null;
+  let ownTickRoom: TickRoom | undefined;
   if (!opts.hideYAxisLabels && !valueAxisIsX(spec) && (chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram")) {
     const right = (opts.width || UNSIZED_WIDTH) - (marginRight ?? TBL_MARGIN_RIGHT);
     const margin = opts.marginLeft ?? TBL_MARGIN_LEFT;
     const bins = dataInScope.flatMap((r) => (Number.isFinite(Number(r._x0)) ? [Number(r._x0)] : []));
     const firstBar =
       chartType !== "histogram"
-        ? firstBarOnBands(layers, (xOpts.xPlotOpts ?? {}) as Record<string, unknown>, right)
+        ? firstBarOnBands(layers, (xOpts.xPlotOpts ?? {}) as Record<string, unknown>)
         : bins.length && xAxisDomain && xAxisDomain[1] > xAxisDomain[0]
-          ? (left: number) => left + ((Math.min(...bins) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (right - left)
+          ? (from: number, to: number) => from + ((Math.min(...bins) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (to - from)
           : null;
     if (firstBar) {
       const ticks = yTicks.map(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)));
-      tickMargin = marginForTicks(ticks, firstBar, margin, right - margin, opts.tickPlates === true);
+      ownTickRoom = tickRoomOf(ticks, firstBar, margin, right - margin, opts.tickPlates === true);
     }
   }
 
   return {
     svg,
-    ...(tickMargin != null ? { tickMargin } : {}),
+    ...(ownTickRoom ? { tickRoom: ownTickRoom } : {}),
     seriesNames,
     paletteSeries: opts.paletteSeries ?? seriesNames,
     colors,

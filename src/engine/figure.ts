@@ -51,7 +51,7 @@ import type { ValueLabelNote } from "./label-ink";
 import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
-import { withTickRoom } from "./tick-room";
+import { withTickRoom, type TickRoom } from "./tick-room";
 import type { SeriesHatch } from "./hatch";
 import type { OverlayTooltipLine } from "./overlays";
 
@@ -541,8 +541,8 @@ export interface FigurePane {
   svg?: SVGSVGElement;
   /** Its value labels no ink reads under (label-ink.ts valueLabelWarnings); unset for none. */
   labelNotes?: ValueLabelNote[];
-  /** The left margin that would keep its bars clear of its value ticks (tick-room.ts); unset where they are. */
-  tickMargin?: number;
+  /** The room its value ticks need beside its bars (tick-room.ts); unset where it draws none of either. */
+  tickRoom?: TickRoom;
   /** Rows actually rendered in this pane (series-filtered), for the crosshair. */
   dataInScope?: PreparedRow[];
   /** This pane's series → resolved color map. */
@@ -939,8 +939,8 @@ export function renderFigure(
   if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
-  // The panes that draw value ticks leave the most room any of them needs, so their bars line up.
-  if (!opts.measuresTicks) return withTickRoom(spec, opts, (o) => renderFigure(spec, rows, { ...o, measuresTicks: true }), (f) => f.panes.map((p) => p.tickMargin));
+  // The panes that draw value ticks take one left margin, at which each one's bars are clear of its ticks.
+  if (!opts.measuresTicks) return withTickRoom(spec, opts, (o) => renderFigure(spec, rows, { ...o, measuresTicks: true }), (f) => f.panes.map((p) => p.tickRoom));
   const mode = sm.mode ?? "shared";
   const cols = resolveColumns(spec, rows);
   const facetField = cols.facet;
@@ -1323,7 +1323,7 @@ export function renderFigure(
         title: titleFor(value),
         svg: p.svg,
         ...(p.labelNotes.length ? { labelNotes: p.labelNotes } : {}),
-        ...(p.tickMargin != null ? { tickMargin: p.tickMargin } : {}),
+        ...(p.tickRoom ? { tickRoom: p.tickRoom } : {}),
         dataInScope: p.dataInScope,
         colors: p.colors,
         seriesOrder: p.seriesNames,
@@ -1353,7 +1353,17 @@ export function renderFigure(
     resultMode: FigureRenderResult["mode"],
     { panes, firstLayers, firstFormatValue, panePainted, paneFills, paneShapes }: ReturnType<typeof renderPanes>,
     columnWidths: number[] | undefined,
+    /** The columns' outer widths at another left margin, where they are not the same at every one. */
+    widthsAt?: (left: number) => number[],
   ): FigureRenderResult => {
+    if (widthsAt) {
+      panes.forEach(({ tickRoom: room }, i) => {
+        if (!room) return;
+        const plot = (left: number): number => (widthsAt(left)[i % columns] as number) - left;
+        const drawn = room.plotAt(room.margin) - plot(room.margin);
+        room.plotAt = (left) => plot(left) + drawn;
+      });
+    }
     const first = panes[0];
     const figureLayers = firstLayers ?? { underlay: [], overlay: [], tagging: [], dashedNames: new Set<string>() };
     const legendItems = buildLegendItems(
@@ -1402,9 +1412,8 @@ export function renderFigure(
     // Variable pane widths in per-pane mode: distribute the inner data width by the resolved
     // weights, but EVERY column keeps its own full y-label gutter (independent axes). Absent
     // (equal) ⇒ leave widths undefined so the live grid uses equal `1fr` columns as before.
-    const perPaneWidths = variableWidths
-      ? perPaneColumnWidths(availW, columns, gridGap, colWeights, opts.marginLeft).colWidths
-      : undefined;
+    const perPaneWidthsAt = (left: number | undefined): number[] => perPaneColumnWidths(availW, columns, gridGap, colWeights, left).colWidths;
+    const perPaneWidths = variableWidths ? perPaneWidthsAt(opts.marginLeft) : undefined;
     // Coordinate x-label rotation/wrap + bottom margin across panes so their baselines align — each
     // pane draws its own x-axis, so a pane with longer/rotated labels would otherwise sit lower.
     // Data width per column: the variable per-pane widths, else the single equal pane width.
@@ -1435,7 +1444,7 @@ export function renderFigure(
       ...(xTickWidth != null ? { xTickWidth } : {}),
       ...(xTickValues ? { xTickValues } : {}),
     }));
-    return figureResult("per-pane", rendered, perPaneWidths);
+    return figureResult("per-pane", rendered, perPaneWidths, perPaneWidths && perPaneWidthsAt);
   }
 
   // SHARED mode: the SAME per-pane composition as above (N independent mini-SVGs in the grid,
@@ -1541,5 +1550,5 @@ export function renderFigure(
     hideYAxisLabels: col > 0,
     marginLeft: colMarginLeft[col],
   }));
-  return figureResult("shared", rendered, colWidths);
+  return figureResult("shared", rendered, colWidths, (left) => sharedColumnWidths(availW, columns, gridGap, left, colWeights).colWidths);
 }

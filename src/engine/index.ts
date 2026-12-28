@@ -100,7 +100,7 @@ export function renderChart(
   // and its value axis from every selection.
   const filtered = selectorFilterOptions(spec, rows, opts);
   if (filtered) ({ rows, opts } = filtered);
-  const pane = withTickRoom(spec, opts, (o) => renderPane(spec, rows, o), (p) => [p.tickMargin]);
+  const pane = withTickRoom(spec, opts, (o) => renderPane(spec, rows, o), (p) => [p.tickRoom]);
   const { svg, seriesNames, colors, valueAffixes, dataInScope, layers } = pane;
 
   const seriesLabels = spec.series_labels ?? {};

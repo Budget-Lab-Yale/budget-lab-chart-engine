@@ -100,6 +100,44 @@ describe("value ticks wider than the left margin", () => {
     expect(kept.length).toBeGreaterThan(0);
     expect(notes).toEqual(kept);
   });
+  describe("panes of unequal width", () => {
+    const rows = ["One", "Two"].flatMap((g) => ONE.map((x) => ({ ...x, g }))) as unknown as TidyRow[];
+    const drawn = (value_suffix: string, mode: string, pane_widths: number[], data = rows) =>
+      renderFigure(spec("bar", { columns: { x: "c", value: "v", facet: "g" }, value_suffix, small_multiples: { mode, columns: 2, pane_widths } }), data, { document, gridWidth: 920, gridGap: 20, height: 320 }).panes.map((p) => p.svg!);
+    const plot = (svg: Element): number => { const d = chartOf(svg) as SVGSVGElement; return Number(d.getAttribute("width")) - Number(d.dataset.marginLeft) - Number(d.dataset.marginRight); };
+    const LONG = " billion inflation-adjusted dollars", LONGER = " billion inflation-adjusted dollars of federal revenue";
+    for (const widths of [[1, 4], [4, 1], [1, 1.5]]) {
+      it(`per-pane, ${widths.join(":")}: every pane's bars start past its ticks, or no margin moves`, () => {
+        const plain = drawn("", "per-pane", widths).map(plot);
+        for (const suffix of [" billion dollars", LONG, LONGER]) {
+          const panes = drawn(suffix, "per-pane", widths);
+          const margins = panes.map(marginOf);
+          expect(margins[1], suffix).toBe(margins[0]);
+          panes.forEach((p, i) => expect(plot(p) / plain[i]!, suffix).toBeGreaterThanOrEqual(0.5));
+          if (margins[0]! > 44) for (const p of panes) expect(edges(p).bar - edges(p).tick, suffix).toBeGreaterThanOrEqual(3.9);
+        }
+        expect(marginOf(drawn(" billion dollars", "per-pane", widths)[0]!)).toBeGreaterThan(44);
+      });
+    }
+    it("per-pane, 1:4: long ticks still get room, and longer ones than half a plot allows get none", () => {
+      expect(drawn(LONG, "per-pane", [1, 4]).map(marginOf).every((m) => m > 160)).toBe(true);
+      expect(drawn(LONGER, "per-pane", [1, 4]).map(marginOf)).toEqual([44, 44]);
+    });
+    it("shared, 1:4: a narrow first pane gives up only its share, so its ticks get the room", () => {
+      const panes = drawn(LONGER, "shared", [1, 4]);
+      const { tick, bar } = edges(panes[0]!);
+      expect(bar - tick).toBeGreaterThanOrEqual(3.9);
+      expect(bar - tick).toBeLessThan(9);
+      expect(plot(panes[0]!) / plot(drawn("", "shared", [1, 4])[0]!)).toBeGreaterThan(0.5);
+    });
+    it("a pane whose ticks cannot be given room keeps the others' margins too", () => {
+      const wild = rows.map((r) => ({ ...r, v: (r as unknown as { g: string }).g === "Two" ? String(Number((r as unknown as { v: string }).v) * 1e12) : (r as unknown as { v: string }).v })) as unknown as TidyRow[];
+      const s = spec("bar", { columns: { x: "c", value: "v", facet: "g" }, value_suffix: " billion inflation-adjusted", small_multiples: { mode: "per-pane", columns: 2 } });
+      const margins = (data: TidyRow[]) => renderFigure(s, data, { document, gridWidth: 480, gridGap: 20, width: 270, height: 320 }).panes.map((p) => marginOf(p.svg!));
+      expect(margins(rows)[0]).toBeGreaterThan(44);
+      expect(margins(wild)).toEqual([44, 44]);
+    });
+  });
   it("panes: the ones that draw ticks take the room any of them needs", () => {
     const rows = ["One", "Two", "Three", "Four"].flatMap((g) => ROWS.map((x) => ({ ...x, g }))) as unknown as TidyRow[];
     for (const mode of ["shared", "per-pane"]) {
