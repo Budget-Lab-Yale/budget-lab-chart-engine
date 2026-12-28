@@ -189,8 +189,8 @@ export interface RenderOptions {
    *  that shade under each. Absent → this chart's own rows (with every section, when section_order
    *  leaves one out). Ignored by every other chart. */
   monoBasisRows?: TidyRow[];
-  /** The series `monoBasisRows` are ranked over, in order (horizontal panes and their narrow fallback:
-   *  the figure's, under every selection; the fallback's own `series_order` lists only those drawn).
+  /** The series `monoBasisRows` are ranked over, in order (the narrow fallback of horizontal panes: the
+   *  figure's, under every selection; its own `series_order` lists only those drawn).
    *  Absent → `series_order`, or the order the rows reach them. */
   monoBasisSeries?: string[];
   /** Small multiples: how many DISTINCT series the figure draws (rows in its drawn panes, through
@@ -423,8 +423,8 @@ export function renderPane(
     monoStack && opts.monoBasisRows
       ? prepareRows({ ...spec, section_order: undefined }, opts.monoBasisRows, cols, adapter, opts.sharedSectionKeyed)
       : allSections;
-  // Horizontal panes coloured by their facet each list only their own series, so the figure's order is
-  // passed beside its rows.
+  // Not a horizontal pane's own list where the caller gives the rows: one coloured by its facet lists
+  // only its own series.
   const monoSeries = opts.monoBasisRows ? opts.monoBasisSeries : opts.sharedSeries;
   const monoScope = opts.monoBasisRows && opts.monoBasisSeries ? { ...spec, series_order: opts.monoBasisSeries } : spec;
   const monoBasis = monoStack && monoRows ? inSharedSeriesOrder(scopeToSeries(monoScope, monoRows), monoSeries) : undefined;

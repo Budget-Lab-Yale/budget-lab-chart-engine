@@ -43,10 +43,11 @@ const fills = (root: Element): Array<Record<string, string>> =>
     }
     return out;
   });
-const mounted = (spec: ChartSpec, rows: TidyRow[]): HTMLElement => {
+const mounted = (spec: ChartSpec, rows: TidyRow[]): HTMLElement => mountedAt(spec, rows, 900);
+const mountedAt = (spec: ChartSpec, rows: TidyRow[], width: number): HTMLElement => {
   const host = document.createElement("div");
   document.body.append(host);
-  mountChart(host, { spec, rows, width: 900 });
+  mountChart(host, { spec, rows, width });
   return host;
 };
 const legendOf = (host: Element): string[] => [...host.querySelectorAll<HTMLElement>(".tbl-legend-item")].map((e) => e.dataset.series ?? "");
@@ -124,6 +125,24 @@ describe("barStack.mono: a series has one shade in every pane, and in the legend
     const small = { small_multiples: { columns: 2, pane_order: ["P", "Q"] } };
     const without = oneShade(mono(small), rowsOf({ P: { A: 3, B: 2 }, Q: { A: 3, B: 2 } }));
     expect(oneShade(mono(small), rowsOf({ P: { A: 3, B: 2 }, Q: { A: 3, B: 2 }, R: { A: 3, B: -9 } }))).toEqual(without);
+  });
+
+  it("horizontal panes count the sections section_order leaves out, as a single chart does", () => {
+    // Over both sections B sums below zero, so it is the darkest; over G1 alone, A is. C is only in G2.
+    const rows = ["P", "Q"].flatMap((p) =>
+      [["x", "G1", "A", 2], ["x", "G1", "B", 1], ["y", "G2", "A", 2], ["y", "G2", "B", -4], ["y", "G2", "C", 1]].map(
+        ([c, g, s, v]) => ({ c, g, s, p, v: String(v) }),
+      ),
+    ) as unknown as TidyRow[];
+    const form = { orientation: "horizontal", small_multiples: {}, columns: { x: "c", facet: "p", series: "s", section: "g", value: "v" } };
+    const full = oneShade(mono(form), rows);
+    const kept = mono({ ...form, section_order: ["G1"] });
+    expect(oneShade(kept, rows)).toEqual({ A: full.A, B: full.B });
+    const single = mountedAt(kept, rows, 300);
+    expect(single.querySelectorAll(".figure-pane")).toHaveLength(0);
+    for (const f of fills(single)) expect(f).toEqual({ A: full.A, B: full.B });
+    const alone = { ...kept, columns: { x: "c", series: "s", section: "g", value: "v" }, small_multiples: undefined } as unknown as ChartSpec;
+    expect(fills(mountedAt(alone, rows.filter((r) => r.p === "P"), 900))[0]).toEqual({ A: full.A, B: full.B });
   });
 
   it("horizontal panes under a filtering selector: the shades hold under every option", () => {

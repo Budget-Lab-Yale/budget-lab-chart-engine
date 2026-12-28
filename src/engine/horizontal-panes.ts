@@ -170,9 +170,10 @@ export interface FallbackChart {
   /** `"blocks"`: every block value the rows hold (drawn or not) -> its pane, for
    *  RenderOptions.stackPaneOf. */
   paneOf?: (block: string) => string;
-  /** `"blocks"`: the figure's series under every selection, for RenderOptions.monoBasisSeries, so a mono
-   *  stack keeps the panes' shades where a selector leaves a series undrawn. */
-  monoBasisSeries?: string[];
+  /** `"blocks"` of a mono stack: the rows and series the figure ranks its shades over (figure.ts), for
+   *  RenderOptions.monoBasisRows and monoBasisSeries: every pane's rows under every selection, with the
+   *  sections `section_order` leaves out. `rows` and `series_order` lack some of these. */
+  monoBasis?: { monoBasisRows: TidyRow[]; monoBasisSeries: string[] };
 }
 
 /** The chart a narrow card draws in place of horizontal panes (`layout` from
@@ -417,7 +418,17 @@ function blocksFallback(spec: ChartSpec, rows: TidyRow[], selections: Record<str
   if (spec.overlays) out.overlays = inScope(spec.overlays);
   const paneOfBlock = new Map(paneRows.map((r) => [r[blockCol] as string, r[facet] as string] as const));
   const paneOf = (block: string): string => paneOfBlock.get(block) ?? block;
-  return { spec: out, rows: paneRows, paletteSeries: figureSeries, blocks, rowOrder: order.categories, paneOf, monoBasisSeries: sharedPaneSeries(spec, rows, "") };
+  let monoBasis: FallbackChart["monoBasis"];
+  if (spec.chartType === "stacked" && spec.barStack?.mono?.base != null) {
+    const basis = panes.flatMap((v) => rows.filter((r) => (r[facet] as string) === v));
+    const reached = new Set(basis.map((r) => (cols.series ? ((r[cols.series] as string | undefined) ?? "") : SINGLE_SERIES_KEY)));
+    monoBasis = {
+      // The block column holds each row's section here; only a series' sum is read off these rows.
+      monoBasisRows: section ? basis.map((r) => ({ ...r, [blockCol]: r[section] ?? "" }) as TidyRow) : basis,
+      monoBasisSeries: spec.series_order?.length ? spec.series_order.filter((s) => reached.has(s)) : [...reached],
+    };
+  }
+  return { spec: out, rows: paneRows, paletteSeries: figureSeries, blocks, rowOrder: order.categories, paneOf, ...(monoBasis ? { monoBasis } : {}) };
 }
 
 /** The row `setHover(category, { facet })` draws on the `"blocks"` fallback `fb`: `category` in the

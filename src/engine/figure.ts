@@ -1147,13 +1147,10 @@ export function renderFigure(
   // A mono stack's shades are ranked ONCE, over the rows of every pane the figure draws under any
   // selection, read pane by pane. A pane ranking its own rows shaded one series differently wherever a
   // series summed to the other sign in it, or was missing from it, and the legend matched one pane.
-  // Horizontal panes stack in the figure's series order, so they are ranked in it; a figure coloured by
-  // its facet has no such list (each pane holds one series), and takes the order the panes come in.
+  // The rows of sections section_order leaves out count, as on a single chart (pane.ts
+  // rowsWithEverySection), so they come from `inputRows`.
   const monoBasis: Partial<RenderOptions> = isMonoStack(spec)
-    ? {
-        monoBasisRows: allPaneValues.flatMap(allPaneRowsOf),
-        ...(hp && cols.series !== facetField ? { monoBasisSeries: sharedPaneSeries(spec, allRows, "") } : {}),
-      }
+    ? { monoBasisRows: allPaneValues.flatMap((v) => inputRows.filter((r) => (r[facetField] as string) === v)) }
     : {};
 
   // A pane's bin edges: the figure's in shared mode. Per-pane mode bins each pane on its own, so
