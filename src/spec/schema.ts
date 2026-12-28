@@ -545,6 +545,7 @@ const SMALL_MULTIPLES = {
           value_suffix: { type: "string" },
           value_format: VALUE_FORMAT,
           thousands_separator: { type: "boolean" },
+          axis_units: { type: "string", enum: ["thousand", "million", "billion", "trillion"] },
           axis_decimals: { type: "integer", minimum: 0, maximum: 10 },
           valueLabels: {
             type: "object",

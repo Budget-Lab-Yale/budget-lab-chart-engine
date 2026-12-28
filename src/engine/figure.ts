@@ -52,7 +52,7 @@ import type { ValueLabelNote } from "./label-ink";
 import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
-import { ownPaneMargins, withOwnTickRoom, withTickRoom, type TickRoom } from "./tick-room";
+import { withTickRoom, type TickRoom } from "./tick-room";
 import { hasPaneFormats, paneSpec } from "../spec/pane-formats";
 import type { SeriesHatch } from "./hatch";
 import type { OverlayTooltipLine } from "./overlays";
@@ -943,9 +943,6 @@ export function renderFigure(
   if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
-  if (!opts.measuresTicks && ownPaneMargins(spec) && !opts.hooks?.tickLabel) {
-    return withOwnTickRoom(spec, opts, (o) => renderFigure(spec, rows, o), (f) => f.panes.map((p) => [p.value, p.tickRoom]));
-  }
   // The panes that draw value ticks take one left margin, at which each one's bars are clear of its ticks.
   if (!opts.measuresTicks) return withTickRoom(spec, opts, (o) => renderFigure(spec, rows, { ...o, measuresTicks: true }), (f) => f.panes.map((p) => p.tickRoom));
   const mode = sm.mode ?? "shared";
@@ -1435,21 +1432,7 @@ export function renderFigure(
     const perPaneDataW = perPaneWidths
       ? perPaneWidths.map((w) => w - (opts.marginLeft ?? TBL_MARGIN_LEFT) - paneMarginRight)
       : Array.from({ length: columns }, () => (opts.width ?? availW) - (opts.marginLeft ?? TBL_MARGIN_LEFT) - paneMarginRight);
-    const paneMargins = opts.paneMargins;
-    if (paneMargins) {
-      paneValues.forEach((value, i) => {
-        const wider = (paneMargins.get(value) ?? TBL_MARGIN_LEFT) - TBL_MARGIN_LEFT;
-        const col = i % columns;
-        const width = (perPaneWidths?.[col] ?? opts.width ?? availW) - TBL_MARGIN_LEFT - paneMarginRight;
-        perPaneDataW[col] = Math.min(i < columns ? Infinity : (perPaneDataW[col] as number), width - wider);
-      });
-    }
-    // The labels' room to the left is each column's narrowest margin.
-    const perPaneLeft = perPaneDataW.map((_, col) =>
-      paneMargins
-        ? Math.min(...paneValues.flatMap((v, i) => (i % columns === col ? [paneMargins.get(v) ?? TBL_MARGIN_LEFT] : [])))
-        : opts.marginLeft ?? TBL_MARGIN_LEFT);
-    const { mode: ppXLabelMode, marginBottom: ppMarginBottom } = coordinateXLabels(perPaneDataW, perPaneLeft);
+    const { mode: ppXLabelMode, marginBottom: ppMarginBottom } = coordinateXLabels(perPaneDataW, perPaneDataW.map(() => opts.marginLeft ?? TBL_MARGIN_LEFT));
     // The panes share one x range (see sharesXRange), read off a probe render of each pane.
     const xProbes = sharesXRange(spec) ? allPaneValues.map(probePane) : [];
     const sharedX = figureSharedX(xProbes);
@@ -1458,7 +1441,7 @@ export function renderFigure(
     const xTickWidth = paneTickWidth(
       spec,
       Array.from({ length: columns }, (_, c) => perPaneWidths?.[c] ?? opts.width ?? availW),
-      paneMargins ? Math.max(...paneMargins.values()) : opts.marginLeft ?? TBL_MARGIN_LEFT,
+      opts.marginLeft ?? TBL_MARGIN_LEFT,
       opts,
     );
     // Each pane renders over its own rows only (own y-domain/units). Under a filtering selector its
@@ -1467,7 +1450,6 @@ export function renderFigure(
     const rendered = renderPanes((col, value) => ({
       ...(paneYDomains ? { yDomain: paneYDomains.get(value) ?? probePane(value).yDomain } : {}),
       ...(perPaneWidths ? { width: perPaneWidths[col] } : {}),
-      ...(paneMargins?.has(value) ? { marginLeft: paneMargins.get(value) } : {}),
       ...(ppXLabelMode ? { xLabelMode: ppXLabelMode } : {}),
       ...(ppMarginBottom != null ? { marginBottom: ppMarginBottom } : {}),
       ...(sharedX ? { sharedX } : {}),

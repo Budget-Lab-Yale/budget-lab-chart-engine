@@ -63,7 +63,7 @@ import {
   overlayTooltipLines,
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
-import { firstBarOnBands, ownPaneMargins, tickRoomOf, type TickRoom } from "./tick-room";
+import { firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
@@ -132,8 +132,6 @@ export interface RenderOptions {
   tickPlates?: boolean;
   /** Set by tick-room.ts withTickRoom on the layouts it asks for, which ask for no other. */
   measuresTicks?: boolean;
-  /** Each pane's own left margin, by facet value (tick-room.ts ownPaneMargins). */
-  paneMargins?: ReadonlyMap<string, number>;
   /** Under `pane_formats`, the spec of every pane drawn, whose affixes can take more lines than this one's: all
    *  leave the most top margin any needs, so their plots stay level. */
   paneSpecs?: readonly ChartSpec[];
@@ -2285,15 +2283,12 @@ function assemblePaneResult(
 
   // Bars start at their band, a histogram's at its first bin.
   let ownTickRoom: TickRoom | undefined;
-  if (!opts.hideYAxisLabels && !valueAxisIsX(spec) && (ownPaneMargins(spec) || chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram")) {
+  if (!opts.hideYAxisLabels && !valueAxisIsX(spec) && (chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram")) {
     const right = (opts.width || UNSIZED_WIDTH) - (marginRight ?? TBL_MARGIN_RIGHT);
     const margin = opts.marginLeft ?? TBL_MARGIN_LEFT;
     const bins = dataInScope.flatMap((r) => (Number.isFinite(Number(r._x0)) ? [Number(r._x0)] : []));
-    const barred = chartType === "bar" || chartType === "stacked" || chartType === "waterfall";
     const firstBar =
-      !barred && chartType !== "histogram"
-        ? (from: number) => from
-        : barred
+      chartType !== "histogram"
         ? firstBarOnBands(layers, (xOpts.xPlotOpts ?? {}) as Record<string, unknown>)
         : bins.length && xAxisDomain && xAxisDomain[1] > xAxisDomain[0]
           ? (from: number, to: number) => from + ((Math.min(...bins) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (to - from)

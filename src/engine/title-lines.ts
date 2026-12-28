@@ -164,13 +164,13 @@ export function breakLines(text: string, maxWidth: number, width: (s: string) =>
   return fillLines(pieces.length, (a, b) => width(line(a, b)) <= maxWidth, soft).map(([a, b]) => line(a, b));
 }
 
-/** `breakLines` for a heading in Figtree 700 at `size` px. Text that fits is returned whole, exactly as
+/** `breakLines` for a heading in Figtree at `size` px and `weight`. Text that fits is returned whole, exactly as
  *  written. Widths come from the committed Figtree advance table rather than canvas `measureText`:
  *  whether a pane title wraps decides the grid's geometry, so it must not depend on the measuring
  *  backend. */
-export function titleLines(text: string, maxWidth: number, size: number): string[] {
+export function titleLines(text: string, maxWidth: number, size: number, weight: 500 | 700 = 700): string[] {
   // The table gives a character it lacks a letter's width; these draw nothing.
-  const width = (s: string): number => timelineTextWidth(s.replace(/[\u200b\u200c\u2060\ufeff]/g, ""), size, 700);
+  const width = (s: string): number => timelineTextWidth(s.replace(/[\u200b\u200c\u2060\ufeff]/g, ""), size, weight);
   if (width(text) <= maxWidth) return [text];
   const lines = breakLines(text, maxWidth, width);
   return lines.length ? lines : [text];

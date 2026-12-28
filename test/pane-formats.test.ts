@@ -5,6 +5,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildExportSvg } from "../src/embed/export-png";
 import { renderFigure } from "../src/engine/index";
+import { rowsToCsv } from "../src/data/csv-browser";
+import { CHART_CSS } from "../src/embed/styles";
+import { TBL } from "../src/engine/theme";
 import { mountChart } from "../src/engine/render-live";
 import { noopFieldWarnings } from "../src/spec/noop-fields";
 import { validateChartData, validateSpec } from "../src/spec/validate";
@@ -93,6 +96,32 @@ describe("pane_formats: drawn values", () => {
     expect(has(b!, /^\d\.\d\d%$/)).toBe(true);
     expect(has(c!, /^~\d u$/)).toBe(true);
   });
+  it("axis_units: one pane's ticks, levels and {value} tokens in billions, the other's as they are", () => {
+    const raw = (rows: TidyRow[]): TidyRow[] => rows.map((r) => ((r as unknown as { m: string }).m === "Dollars" ? { ...r, v: String(Number((r as unknown as { v: string }).v) * 1e6) } : r) as TidyRow);
+    const sm = { pane_formats: { Dollars: { value_prefix: "$", axis_units: "billion", tooltip_units: "billion" }, Percent: { value_suffix: "%" } } };
+    const at = { points: [{ x: "2021", series: "A", label: "at {value}" }], yAxis: [{ y: 2.5e9, label: "Goal {value}", facet: "Dollars", legend: true }] };
+    const line = spec("line", { annotations: at }, sm);
+    for (const [where, [dollars, percent]] of both(line, raw(ROWS)) as Array<[string, [string[], string[]]]>) {
+      expect(has(dollars, /^\$\d(\.\d)?$/), where + dollars.join("|")).toBe(true);
+      expect(has(dollars, /000/), where).toBe(false);
+      expect(has(dollars, /at \$4(\.0)?$/), where).toBe(true);
+      expect(has(percent, /^\d(\.\d)?%$/), where + percent.join("|")).toBe(true);
+      expect(has(percent, /at 4(\.0)?%/), where).toBe(true);
+    }
+    expect(renderFigure(line, raw(ROWS), { document, width: 340, height: 320 }).legendItems!.map((l) => l.label)).toContain("Goal $2.5");
+    const falls = spec("waterfall", { columns: { x: "c", value: "v", facet: "m" }, valueLabels: { show: true } }, sm);
+    for (const [where, [dollars, percent]] of both(falls, raw(ONE)) as Array<[string, [string[], string[]]]>) {
+      expect(dollars, where).toEqual(expect.arrayContaining(["$7", "$12"]));
+      expect(percent, where).toEqual(expect.arrayContaining(["7%", "12%"]));
+    }
+  });
+  it("axis_units: a pane takes the figure's, or its own in its place", () => {
+    const rows = ONE.map((r) => ({ ...r, v: "2000000" })) as TidyRow[];
+    const s = spec("bar", { axis_units: "million" }, { pane_formats: { Percent: { axis_units: "thousand" } } });
+    const [a, b] = renderFigure(s, rows, { document, width: 340, height: 320 }).panes.map((p) => texts(p.svg!));
+    expect(a).toContain("2.0");
+    expect(b).toContain("2,000");
+  });
   it("a keyed reference line takes its own pane's format in the legend; one on every pane, the first's", () => {
     const s = spec("line", { annotations: { yAxis: [{ y: 2.5, label: "Goal {value}", facet: "Percent", legend: true }, { y: 3, label: "All {value}", legend: true }] } });
     const labels = renderFigure(s, ROWS, { document, width: 340, height: 320 }).legendItems!.map((l) => l.label);
@@ -141,6 +170,28 @@ describe("pane_formats: hovered values", () => {
     expect(texts(svgs[0]!).join("|")).toMatch(/\$4,000\.00/);
     expect(texts(svgs[1]!).join("|")).toMatch(/4\.00%/);
   });
+  it("axis_units leaves the hover values to tooltip_units", () => {
+    const rows = ONE.map((r) => ({ ...r, v: String(Number((r as unknown as { v: string }).v) * 1e6) })) as TidyRow[];
+    const { svgs } = mountHover(spec("bar", {}, { pane_formats: { Dollars: { value_prefix: "$", axis_units: "billion", tooltip_units: "billion" }, Percent: {} } }), rows, true);
+    hoverPlotAt(svgs[0]!, 0.5);
+    expect(texts(svgs[0]!).join("|")).toMatch(/\$4\.0 billion/);
+  });
+  it("the Data button's rows are the data as given: no pane's format or unit is in them", async () => {
+    const { container } = mountHover(spec("bar", {}, { pane_formats: { Dollars: { value_prefix: "$", axis_units: "thousand" }, Percent: { value_suffix: "%" } } }), ONE, true);
+    // The chart card has no table view: what it offers of the data is this download.
+    expect(container.querySelector("table")).toBeNull();
+    const blobs: Blob[] = [];
+    const orig = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    URL.createObjectURL = ((b: Blob) => { blobs.push(b); return "blob:x"; }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = () => {};
+    try {
+      container.querySelector<HTMLButtonElement>('.figure-download-btn[aria-label="Download data (CSV)"]')!.click();
+    } finally {
+      URL.createObjectURL = orig.create;
+      URL.revokeObjectURL = orig.revoke;
+    }
+    expect(await blobs[0]!.text()).toBe(rowsToCsv(ONE));
+  });
   it("at 430px, one pane to a row, each pane keeps its format", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -171,27 +222,13 @@ describe("the panes' left margins", () => {
     expect(b).toBe(a);
     expect(margins(spec("bar"))).toEqual([44, 44]);
   });
-  it("behind the private switch, each pane its own, and no other figure moves", () => {
-    (globalThis as Extra).__tblPaneMargins = "own";
-    try {
-      const [a, b] = margins(wide);
-      expect(a).toBeGreaterThan(44);
-      expect(b).toBeLessThan(30);
-      expect(margins(spec("bar", {}, { pane_formats: undefined }))).toEqual([44, 44]);
-      const lines = renderFigure(spec("line"), ROWS, { document, width: 340, height: 320 }).panes.map((p) => Number(p.svg!.dataset.marginLeft));
-      expect(lines[0]).toBeLessThanOrEqual(44);
-      expect(lines[1]).toBeLessThan(lines[0]!);
-    } finally {
-      delete (globalThis as Extra).__tblPaneMargins;
-    }
-  });
 });
 
 describe("pane_formats and pane_subtitles: validation", () => {
   const errors = (s: ChartSpec, rows = ROWS): string[] => { const v = validateSpec(s); return v.valid ? validateChartData(s, rows).errors : v.errors; };
   it("accepts every field, and no other key", () => {
-    expect(errors(spec("bar", {}, { pane_subtitles: { Dollars: "2025 dollars" }, pane_formats: { Dollars: { value_prefix: "$", value_suffix: "", value_format: { decimals: 1 }, thousands_separator: true, axis_decimals: 1, valueLabels: { decimals: 1 }, tooltip_decimals: 1, tooltip_units: "auto" } } }))).toEqual([]);
-    for (const bad of [{ axis_units: "billion" }, { valueLabels: { show: true } }, { decimals: 1 }]) expect(errors(spec("bar", {}, { pane_formats: { Dollars: bad } })).length).toBeGreaterThan(0);
+    expect(errors(spec("bar", {}, { pane_subtitles: { Dollars: "2025 dollars" }, pane_formats: { Dollars: { value_prefix: "$", value_suffix: "", value_format: { decimals: 1 }, thousands_separator: true, axis_units: "billion", axis_decimals: 1, valueLabels: { decimals: 1 }, tooltip_decimals: 1, tooltip_units: "auto" } } }))).toEqual([]);
+    for (const bad of [{ axis_units: "billions" }, { data_units: "billion" }, { valueLabels: { show: true } }, { decimals: 1 }]) expect(errors(spec("bar", {}, { pane_formats: { Dollars: bad } })).length).toBeGreaterThan(0);
   });
   it("needs a value axis for each pane", () => {
     const words = [
@@ -225,7 +262,7 @@ describe("pane_formats and pane_subtitles: validation", () => {
 });
 
 describe("pane_subtitles", () => {
-  const SUB = "Economic value in 2025 dollars, before any behavioral response of the parents, by income group";
+  const SUB = "Economic value in 2025 dollars, before any behavioral response of the parents or of the providers, by income group";
   const s = (sm: Extra): ChartSpec => spec("bar", {}, sm);
   const paneYs = (root: Element): number[] => [...root.querySelectorAll(":scope > svg")].slice(-2).map((p) => Number(p.getAttribute("y")));
   it("PNG: under its own title, wrapped to the pane, every pane of the row a band lower", () => {
@@ -237,6 +274,24 @@ describe("pane_subtitles", () => {
     expect(lines.length).toBeGreaterThan(1);
     expect(lines.map((e) => e.textContent).join(" ")).toBe(SUB);
     expect(paneYs(long!)).toEqual(paneYs(plain!).map((y) => y + 18 + 16 * (lines.length - 1)));
+  });
+  it("PNG: beside a longer title, a blank title takes its height, and the line starts under it, as live", () => {
+    const titles = { Dollars: SUB, Percent: "" };
+    const root = buildExportSvg(s({ pane_titles: titles, pane_subtitles: { Dollars: "2025 dollars", Percent: "of income" } }), ONE);
+    const at = (t: string): number => Number([...root.querySelectorAll(":scope > text")].find((e) => e.textContent === t)!.getAttribute("y"));
+    expect(at("of income")).toBe(at("2025 dollars"));
+    const alone = buildExportSvg(s({ pane_titles: titles, pane_subtitles: { Percent: "of income" } }), ONE);
+    expect(paneYs(alone)).toEqual(paneYs(root));
+    const row = buildExportSvg(s({ pane_titles: { Dollars: "", Percent: " " }, pane_subtitles: { Percent: "of income" } }), ONE);
+    expect(paneYs(row)).toEqual(paneYs(buildExportSvg(s({}), ONE)));
+  });
+  it("set lighter than the title, in the PNG as on the page", () => {
+    const line = [...buildExportSvg(s({ pane_subtitles: { Dollars: "2025 dollars" } }), ONE).querySelectorAll(":scope > text")].find((e) => e.textContent === "2025 dollars")!;
+    const css = CHART_CSS.match(/\.figure-pane-subtitle \{[^}]*\}/)![0];
+    expect(css).toContain("font-size: 10.5px");
+    expect(css).toContain("font-weight: var(--tw-body)");
+    expect(css).toContain("color: var(--tbl-text-muted)");
+    expect([line.getAttribute("font-size"), line.getAttribute("font-weight"), line.getAttribute("fill")]).toEqual(["10.5", "500", TBL.color.muted]);
   });
   it("live: in the pane that has one, under the title; blank text draws nothing", () => {
     mountHover(s({ pane_subtitles: { Dollars: "2025 dollars", Percent: " " } }), ONE, true);

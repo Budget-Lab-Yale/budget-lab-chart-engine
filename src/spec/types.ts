@@ -612,6 +612,7 @@ export interface PaneFormat {
   value_format?: ValueFormat;
   thousands_separator?: boolean;
   axis_decimals?: number;
+  axis_units?: ValueUnit;
   valueLabels?: { decimals?: number };
   tooltip_decimals?: number;
   tooltip_units?: TooltipUnit;

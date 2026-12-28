@@ -19,7 +19,7 @@ import { treemapHeight } from "../engine/marks/treemap.js";
 import { drawStatemap, statemapExtent, NO_DATA_LABEL } from "../engine/marks/statemap.js";
 import { scaleLegendSvg } from "../engine/scale-legend.js";
 import { resolveAccentColor } from "../engine/palette.js";
-import { SHAPE_LEGEND_COLOR } from "../engine/theme.js";
+import { SHAPE_LEGEND_COLOR, TBL } from "../engine/theme.js";
 import type { SeriesHatch } from "../engine/hatch.js";
 import { ICON_BOX, iconFromLegendItem, legendRowMarkupSvg, iconSvgGroup, iconWidth } from "../engine/icon.js";
 import type { IconSpec } from "../engine/icon.js";
@@ -84,6 +84,7 @@ function drawLines(
 // (engine/figure.ts) — the single source of truth shared with the live figure mount.
 const PANE_TITLE_H = 18; // per-pane title band height, for a title on one line
 const PANE_TITLE_FONT_PX = 11;
+const PANE_SUBTITLE_FONT_PX = TBL.size.axis; // `pane_subtitles`, on the titles' line pitch (live: 10.5px at 1.5)
 const PANE_TITLE_LINE_H = 16; // a wrapped pane title's line pitch (live: 11px at line-height 1.5)
 // Horizontal panes' titles: section-header type (HPANE_TITLE_FONT_PX, 13px bold), live at line-height
 // 1.5 (19.5px) with the pane title's 2px bottom margin, the same rounding as the 11px tokens above.
@@ -956,11 +957,7 @@ export function buildExportSvg(
     // title that fits is drawn exactly as written. A grid row's title band is as tall as its
     // tallest title, so the panes of a row stay level. The column widths are the rendered figure's,
     // which do not depend on the pane height or on the hooks.
-    const titleLinesOf = (f: FigureRenderResult, of: (pane: FigureRenderResult["panes"][number]) => string | undefined): string[][] =>
-      f.panes.map((pane, i) => {
-        const text = of(pane);
-        return text == null ? [] : titleLines(text, f.columnWidths?.[i % cols] ?? equalPaneW, PANE_TITLE_FONT_PX);
-      });
+    const paneTextW = (f: FigureRenderResult, i: number): number => f.columnWidths?.[i % cols] ?? equalPaneW;
     const fillFor = (bands: number[]): { fillAvail: number; fillH: number; fills: boolean; paneChartH: number } => {
       const fillAvail = FH - chartTop - bottomH - bands.reduce((s, h) => s + h, 0) - (gridRows - 1) * ROW_GAP;
       const fillH = Math.floor(fillAvail / gridRows);
@@ -976,15 +973,17 @@ export function buildExportSvg(
     const layoutHooks = fillPanes && hasHooks ? undefined : opts.hooks;
     const oneLineFill = fillFor(Array.from({ length: gridRows }, () => PANE_TITLE_H));
     let fig = renderAt(oneLineFill.paneChartH, layoutHooks);
-    const paneLines = titleLinesOf(fig, (p) => p.title);
-    // `pane_subtitles`: each under its own pane's title, set and wrapped as the title is.
-    const subLines = titleLinesOf(fig, (p) => p.subtitle);
+    const paneLines = fig.panes.map((p, i) => titleLines(p.title, paneTextW(fig, i), PANE_TITLE_FONT_PX));
+    // `pane_subtitles`: each under its own pane's title, wrapped as the title is.
+    const subLines = fig.panes.map((p, i) => (p.subtitle == null ? [] : titleLines(p.subtitle, paneTextW(fig, i), PANE_SUBTITLE_FONT_PX, W_BODY)));
     const linesH = (n: number): number => (n ? PANE_TITLE_H + (n - 1) * PANE_TITLE_LINE_H : 0);
     const titleH = (i: number): number => {
-      const row = Math.floor(i / cols);
-      return fig.panes.slice(row * cols, (row + 1) * cols).every((p) => isBlankTitle(p.title)) ? 0 : linesH(paneLines[i]?.length || 1);
+      if (!isBlankTitle(fig.panes[i]!.title)) return linesH(paneLines[i]!.length);
+      // As live (grid-body.ts levelBlankTitles): a blank title is as tall as its row's tallest, and a row of them
+      // takes no band.
+      const from = i - (i % cols);
+      return Math.max(0, ...fig.panes.slice(from, from + cols).map((p, c) => (isBlankTitle(p.title) ? 0 : linesH(paneLines[from + c]!.length))));
     };
-    // A row of blank titles takes no band, as live (grid-body.ts levelBlankTitles).
     const titleBands = Array.from({ length: gridRows }, (_, r) => {
       const row = fig.panes.slice(r * cols, (r + 1) * cols);
       return Math.max(0, ...row.map((_, c) => titleH(r * cols + c) + linesH(subLines[r * cols + c]!.length)));
@@ -1038,7 +1037,7 @@ export function buildExportSvg(
       const y = rowY[row]!;
       const h = paneH(i);
       drawLines(root, paneLines[i]!, x, y + 12, PANE_TITLE_LINE_H, { size: PANE_TITLE_FONT_PX, weight: W_SEMI, fill: HEADING });
-      drawLines(root, subLines[i]!, x, y + titleH(i) + 12, PANE_TITLE_LINE_H, { size: PANE_TITLE_FONT_PX, weight: W_SEMI, fill: MUTED });
+      drawLines(root, subLines[i]!, x, y + titleH(i) + 12, PANE_TITLE_LINE_H, { size: PANE_SUBTITLE_FONT_PX, weight: W_BODY, fill: MUTED });
       if (pane.svg) {
         const ps = pane.svg;
         ps.setAttribute("x", String(x));

@@ -17,6 +17,7 @@
 // tabs, sidebar, current-update cards, outer shell/header, responsive breakpoints.
 
 import { TOKENS_CSS } from "../theme/tokens";
+import { TBL } from "../engine/theme";
 import { ICON_BOX } from "../engine/icon";
 import { CROSSHAIR_HIT_CLASSES } from "../engine/hover-classes";
 import { CELL_FILLS, CELL_SIGN_ON_FILL, CELL_UNDERLINE } from "../table/cell-styles";
@@ -600,11 +601,11 @@ body {
   color: var(--tbl-text-heading);
   margin: 0 0 2px 0;
 }
-/* A pane's line under its title (small_multiples.pane_subtitles): the title's size, in the figure subtitle's
-   weight and colour. */
+/* A pane's line under its title (small_multiples.pane_subtitles): the tick labels' size, in the note's weight
+   and colour. */
 .figure-pane-subtitle {
-  font-size: 11px;
-  font-weight: var(--tw-semi);
+  font-size: ${TBL.size.axis}px;
+  font-weight: var(--tw-body);
   color: var(--tbl-text-muted);
   margin: 0 0 2px 0;
 }
