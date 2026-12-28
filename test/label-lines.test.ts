@@ -118,6 +118,22 @@ describe("net totals of several lines", () => {
     clearOfEachOther(totals(svg));
   });
 
+  it("a row on its own keeps its lines at the engine's height, and prints one where the plot is too short", () => {
+    const one = rowsOf("c,v,s,g", ["a,10,A,G", "a,12,B,G"]);
+    const s = spec("stacked", { ...HORIZONTAL, value_suffix: "\nM\nM\nM" });
+    for (const sectioned of [s, { ...s, columns: { ...s.columns, section: "g" } } as ChartSpec]) {
+      for (const [medium, svg] of drawn(sectioned, one)) {
+        expect(totals(svg).map((l) => l.text), medium).toEqual(["22|M|M|M"]);
+        clearOf(totals(svg), [...bars(svg), ...ticks(svg)]);
+      }
+      for (const height of [70, 90, 110]) {
+        const svg = renderChart(sectioned, one, { width: 728, height, document }).svg as SVGSVGElement;
+        expect(totals(svg).map((l) => l.text), String(height)).toEqual(["22 M M M"]);
+        clearOf(totals(svg), [...bars(svg), ...ticks(svg)]);
+      }
+    }
+  });
+
   it("a hook's line breaks are placed the same way", () => {
     const hooks = { valueLabel: ({ rendered }: { rendered: string }) => `${rendered}\nx\ny` };
     const svg = renderChart(spec("stacked", {}), STACK, { width: 728, height: 400, document, hooks: hooks as never }).svg as SVGSVGElement;
@@ -212,6 +228,17 @@ describe("a segment label where a pinned axis cuts the segment", () => {
     for (const [medium, svg] of drawn(wide, rowsOf("c,v,s", ["a,47,A", "a,40,B"]))) {
       expect(segmentLabels(svg).map((l) => l.text), medium).toEqual(["47 million dollars"]);
     }
+  });
+
+  it("a horizontal part is measured on the plot between the margins it is drawn with", () => {
+    const at = (marginRight: number) => renderChart(s(HORIZONTAL), rowsOf("c,v,s", ["a,46,A", "a,40,B"]), { width: 728, height: 180, marginRight, document });
+    const svg = at(500).svg as SVGSVGElement;
+    const part = visible(bars(svg)[1]!, svg);
+    expect(part.x1 - part.x0).toBeLessThan(25);
+    expect(segmentLabels(svg).map((l) => l.text)).toEqual(["46"]);
+    expect(at(500).segmentLabelsDropped).toBe(true);
+    expect(segmentLabels(at(20).svg).map((l) => l.text)).toEqual(["46", "40"]);
+    expect(at(20).segmentLabelsDropped).toBeFalsy();
   });
 
   it("stays centred on the part drawn under a segment gap", () => {

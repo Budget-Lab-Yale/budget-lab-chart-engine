@@ -21,7 +21,7 @@
 // we pass NO order/reverse option and rely on data being supplied in declaration order.
 import { Plot } from "../vendor";
 import { markerInk } from "../marker-ink";
-import { TBL, TBL_MARGIN_LEFT, TBL_VALUE_LABEL } from "../theme";
+import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_VALUE_LABEL } from "../theme";
 import { CAP_EM, DESCENDER_EM } from "../callout-placement";
 import { domainBounds, groupThousands, isReversedDomain } from "../scales";
 import { valueLabelDecimals } from "../value-decimals";
@@ -478,12 +478,13 @@ export function buildStackedMarks(
       horizontal,
       plotHeight: ctx.plotHeight ?? 0,
       plotWidth: ctx.plotWidth ?? 0,
-      // `plotWidth` allows for the default left margin; a cut segment is measured on the plot as drawn.
+      // `plotWidth` allows for the default side margins; a cut segment is measured on the plot as drawn.
       ...(ctx.clipMarks && ctx.yDomain
         ? {
             axis: domainBounds(ctx.yDomain),
             axisPx: horizontal
-              ? (ctx.plotWidth ?? 0) + TBL_MARGIN_LEFT - (ctx.marginLeft ?? bandGutter(categories, catFont, sectioned, ctx.categoryGutter))
+              ? (ctx.plotWidth ?? 0) + TBL_MARGIN_LEFT + TBL_MARGIN_RIGHT
+                - (ctx.marginLeft ?? bandGutter(categories, catFont, sectioned, ctx.categoryGutter)) - (ctx.marginRight ?? TBL_MARGIN_RIGHT)
               : (ctx.plotHeight ?? 0),
           }
         : {}),

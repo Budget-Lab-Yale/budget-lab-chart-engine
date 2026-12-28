@@ -1552,7 +1552,8 @@ function assemblePaneResult(
       const roomy = withMarkerRoom(probe, height, opts.heightFromModel, room);
       const rows = horizontalRows(roomy.layers, roomy.height, opts.heightFromModel, xOpts.marginBottom);
       const tops = (rows?.categories ?? []).flatMap((c) => rows!.row(c)?.[0] ?? []);
-      const pitch = Math.min(...tops.slice(1).map((y, i) => y - tops[i]!));
+      // The px each row's total has: the rows' pitch, or the plot's height for a row on its own.
+      const pitch = tops.length > 1 ? Math.min(...tops.slice(1).map((y, i) => y - tops[i]!)) : rows ? rows.bottom - rows.top : 0;
       const lines = Math.max(...probe.outerLabels.map((l) => l.lines));
       if (pitch < lines * TBL_VALUE_LABEL.fontSize) {
         joinNetLines = true;
@@ -1997,6 +1998,7 @@ function assemblePaneResult(
     ...(marginTop !== TBL_MARGIN_TOP ? { marginTop } : {}),
     ...(joinNetLines ? { joinNetLines } : {}),
     ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
+    ...(marginRight != null ? { marginRight } : {}),
     // The figure's series list (set only by renderFigure): per-series marker symbols index it.
     ...(opts.paletteSeries ? { paletteSeries: opts.paletteSeries } : {}),
     ...(opts.paletteShapes ? { paletteShapes: opts.paletteShapes } : {}),

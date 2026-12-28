@@ -113,6 +113,8 @@ export interface MarkContext {
   joinNetLines?: boolean;
   /** The plot's left margin where the caller sets it (a shared pane's); absent: TBL_MARGIN_LEFT. */
   marginLeft?: number;
+  /** The plot's right margin where it is not TBL_MARGIN_RIGHT. */
+  marginRight?: number;
   /** Categorical x-axis label layout ("wrap" → two lines, "rotate" → 45°), decided in renderChart
    *  from width + labels to avoid collision. Grouped bars use it for their `fx` group labels. */
   xLabelMode?: BandLabelMode;
