@@ -5,6 +5,8 @@ import { Plot, d3 } from "./vendor";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT } from "./theme";
 import { categoryText } from "../spec/section-key";
 import { INDENT_STEP } from "../table/layout";
+import { resolveValueAffixes } from "./util";
+import type { ChartSpec } from "../spec/types";
 
 type Mark = unknown;
 
@@ -820,6 +822,16 @@ export function horizontalLeftGutter(
   return Math.round(Math.max(estimated, Math.min(max, measured + GUTTER_TEXT_PAD)) + indent);
 }
 
+/** What the lines past the first of a horizontal chart's value ticks add to their row (px, whole so the
+ *  frame stays on the pixel grid): 1em each. Every tick prints the chart's one prefix and suffix, so the
+ *  height model and the builders both read it off the spec. */
+export function valueTickExtraPx(spec: Pick<ChartSpec, "value_prefix" | "value_suffix">): number {
+  const { prefix, suffix } = resolveValueAffixes(spec as ChartSpec);
+  return tickLinesPx(`${prefix}${suffix}`);
+}
+/** The same for one tick's text. */
+export const tickLinesPx = (text: string): number => Math.ceil((text.split("\n").length - 1) * TBL.size.axis);
+
 const HVALUE_TICK_PX = 18; // one value-tick row (top)
 /** Clear space between a section header's line and the rows around it (sectionGapPx/sectionHeaderLift). */
 export const SECTION_HEADER_GAP = 10;
@@ -830,10 +842,11 @@ const HMARGIN_BOTTOM_BARE = 8;
  *  LEFT, so the bottom only fits the value-tick row — never the vertical chart's category-label
  *  margin, which is sized for rotated labels and leaves an empty band under the axis. The top fits
  *  the optional top tick row and, when sectioned, the first section header: `topHeaderLift` (set
- *  only when a first-section header is drawn) floors the margin so that header is never clipped. */
+ *  only when a first-section header is drawn) floors the margin so that header is never clipped.
+ *  `tickExtra` (valueTickExtraPx) is added wherever a tick row stands. */
 export function horizontalValueAxisMargins(
   xAxisTicks: "bottom" | "top" | "both" | undefined,
-  { sectioned = false, topHeaderLift }: { sectioned?: boolean; topHeaderLift?: number } = {},
+  { sectioned = false, topHeaderLift, tickExtra = 0 }: { sectioned?: boolean; topHeaderLift?: number; tickExtra?: number } = {},
 ): { marginTop: number; marginBottom: number } {
   const mode = xAxisTicks ?? "bottom";
   const topTicks = mode === "top" || mode === "both";
@@ -841,8 +854,8 @@ export function horizontalValueAxisMargins(
     marginTop: Math.max(
       (topTicks ? HVALUE_TICK_PX : 0) + SECTION_HEADER_GAP + (sectioned ? 12 : 8),
       topHeaderLift != null ? topHeaderLift + SECTION_HEADER_GAP : 0,
-    ),
-    marginBottom: mode !== "top" ? HMARGIN_BOTTOM_TICKS : HMARGIN_BOTTOM_BARE,
+    ) + (topTicks ? tickExtra : 0),
+    marginBottom: mode !== "top" ? HMARGIN_BOTTOM_TICKS + tickExtra : HMARGIN_BOTTOM_BARE,
   };
 }
 

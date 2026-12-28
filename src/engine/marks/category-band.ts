@@ -44,12 +44,14 @@ export const HDUMBBELL_MARGIN_BOTTOM = 22;
  *  (figure.ts). `margins` is the top plus bottom margin; `inner` and `outer` the band's padding
  *  fractions. Over n rows drawn in rowsPx, Plot's band step is rowsPx / max(1, n − inner + 2·outer),
  *  rounded down to whole px when that wastes at most 30px in all (its autoScaleRound). `minTop` is the
- *  least top margin a dumbbell's gap-column header needs (pane.ts singleChartGapHeaderPx). */
+ *  least top margin a dumbbell's gap-column header needs (pane.ts singleChartGapHeaderPx), `tickExtra` what
+ *  value ticks of several lines add (axes.ts valueTickExtraPx). */
 export function rowBandGeometry(
   chartType: ChartSpec["chartType"],
   xAxisTicks: ChartSpec["x_axis_ticks"],
   sectioned: boolean,
   minTop = 0,
+  tickExtra = 0,
 ): { margins: number; inner: number; outer: number } {
   const rows = { inner: HBAND_PADDING_INNER, outer: HBAND_PADDING_OUTER };
   if (sectioned) {
@@ -57,13 +59,14 @@ export function rowBandGeometry(
     const m = horizontalValueAxisMargins(chartType === "dumbbell" ? undefined : xAxisTicks, {
       sectioned: true,
       topHeaderLift: sectionHeaderLift(FACETED_CAT_LABEL_PX),
+      tickExtra,
     });
     return { margins: Math.max(m.marginTop, minTop) + m.marginBottom, ...rows };
   }
   if (chartType === "dumbbell") {
-    return { margins: Math.max(TBL_MARGIN_TOP, minTop) + HDUMBBELL_MARGIN_BOTTOM, inner: HDUMBBELL_BAND_PADDING, outer: HDUMBBELL_BAND_PADDING };
+    return { margins: Math.max(TBL_MARGIN_TOP, minTop) + HDUMBBELL_MARGIN_BOTTOM + tickExtra, inner: HDUMBBELL_BAND_PADDING, outer: HDUMBBELL_BAND_PADDING };
   }
-  const m = horizontalValueAxisMargins(xAxisTicks);
+  const m = horizontalValueAxisMargins(xAxisTicks, { tickExtra });
   return {
     margins: m.marginTop + m.marginBottom,
     ...(chartType === "stacked" ? { inner: HSTACK_BAND_PADDING, outer: HSTACK_BAND_PADDING } : rows),
@@ -195,7 +198,7 @@ export function sectionHeaderRoom(labels: string[], width: number | undefined, c
  *  `headerWidth` wraps the headers to that width and opens the room their extra lines take. */
 export function fyCategoryBandLayer(
   band: CategoryBand,
-  opts: { gutter: number; catFont: number; xAxisTicks: ChartSpec["x_axis_ticks"]; hideLabels?: boolean; headerWidth?: number },
+  opts: { gutter: number; catFont: number; xAxisTicks: ChartSpec["x_axis_ticks"]; tickExtra: number; hideLabels?: boolean; headerWidth?: number },
 ): Pick<MarkLayers, "fyScaleOpts" | "xAxisMarks" | "marginLeft" | "marginTop" | "marginBottom" | "sectionGaps" | "sectionRows"> {
   const { gutter, catFont } = opts;
   const lift = sectionHeaderLift(catFont);
@@ -203,6 +206,7 @@ export function fyCategoryBandLayer(
   const room = sectionHeaderRoom(headers.map((h) => h.label), opts.headerWidth, catFont);
   const margins = horizontalValueAxisMargins(opts.xAxisTicks, {
     sectioned: band.sectioned,
+    tickExtra: opts.tickExtra,
     ...(band.topSectionHeader ? { topHeaderLift: lift } : {}),
   });
   // The last line stands where a one-line header does, the others above it.

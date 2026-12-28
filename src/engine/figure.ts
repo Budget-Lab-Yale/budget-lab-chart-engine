@@ -24,7 +24,7 @@ import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
-import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
+import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { RenderOptions, PaneResult } from "./pane";
 import type { MarkerRoom } from "./assemble-plot";
 import { resolveAnnotations } from "../spec/annotations";
@@ -47,7 +47,7 @@ import { dumbbellCalloutRowPx } from "./callout-crowd";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
 import { rowBandGeometry, sectionHeaderRoom, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
-import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT } from "./axes";
+import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
 import type { SeriesHatch } from "./hatch";
@@ -192,7 +192,14 @@ function rowMarksPx(spec: ChartSpec, rows: TidyRow[], gapLabelsLifted = false): 
     return Math.ceil(above + below + FIT_ROW_CLEAR_PX);
   }
   if (singleChartDrawsNetDots(spec, rows)) return Math.ceil(NET_DOT_ROW_PX + FIT_ROW_CLEAR_PX);
-  return 0;
+  return netTotalRowPx(spec, [rows]);
+}
+
+/** The row pitch (px) a horizontal stack's net totals of several lines need, so that a block centred on its row
+ *  reaches neither a neighbouring row's bar nor its total, or 0: a line's height each, plus FIT_ROW_CLEAR_PX. */
+function netTotalRowPx(spec: ChartSpec, rowSets: TidyRow[][]): number {
+  const lines = Math.max(1, ...rowSets.map((rows) => singleChartNetTotalLines(spec, rows)));
+  return lines > 1 ? lines * TBL_VALUE_LABEL.fontSize + FIT_ROW_CLEAR_PX : 0;
 }
 
 /** The row pitch (px) a horizontal dumbbell needs for the callouts the engine places on it (none with their
@@ -346,9 +353,11 @@ function rowSizedHeight(
   const nSectionBreaks = Math.max(0, nSections - 1);
   // A dumbbell's gap-column header taller than the top margin adds the difference, not squeezed rows.
   const minTop = Math.max(0, ...rowSets.map((rows) => singleChartGapHeaderPx(spec, rows)));
-  const band = rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0, minTop);
-  const gapHeaderPx = band.margins - rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0).margins;
-  const rowPx = calloutRowPx(spec, rowSets.flat(), nCats);
+  const tickExtra = valueTickExtraPx(spec);
+  const band = rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0, minTop, tickExtra);
+  // What a gap-column header and value ticks of several lines add to the margins.
+  const extraMarginPx = band.margins - rowBandGeometry(spec.chartType, spec.x_axis_ticks, nSections > 0).margins;
+  const rowPx = Math.max(calloutRowPx(spec, rowSets.flat(), nCats), netTotalRowPx(spec, rowSets));
   const estimate = horizontalBarHeight({
     rowPx,
     nCategories: nCats,
@@ -356,7 +365,7 @@ function rowSizedHeight(
     grouped,
     nSectionBreaks,
     maxLabelLines,
-    extraTopPx: (nSections > 0 ? SECTION_HEADER_TOP_PX : 0) + gapHeaderPx,
+    extraTopPx: (nSections > 0 ? SECTION_HEADER_TOP_PX : 0) + extraMarginPx,
   });
   const barsPerCat = grouped ? nSeries : 1;
   const gapsPx = nSectionBreaks * sectionGapPx();

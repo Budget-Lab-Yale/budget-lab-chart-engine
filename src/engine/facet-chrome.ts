@@ -54,6 +54,8 @@ export interface CollapseFacetChromeOptions {
 }
 
 export interface CollapseFacetChromeYOptions {
+  /** What top value ticks of several lines add over a one-line row (px): they grow up from its place. */
+  topTickExtra?: number;
   /** Outer SVG height in px (the bottom plot edge is height - marginBottom). */
   height: number;
   /** Top margin in px (the top plot edge). */
@@ -338,7 +340,7 @@ export function stretchLinesToSpan(group: SVGGElement, top: number, bottom: numb
  */
 export function collapseFacetChromeY(
   svg: SVGSVGElement,
-  { height, marginTop, marginBottom, sectionGaps: gaps = [], lineSpans }: CollapseFacetChromeYOptions,
+  { height, marginTop, marginBottom, sectionGaps: gaps = [], lineSpans, topTickExtra = 0 }: CollapseFacetChromeYOptions,
 ): void {
   const collapseDuplicateGroups = (className: string): SVGGElement[] => {
     const groups = Array.from(svg.querySelectorAll<SVGGElement>(`g.${className}`));
@@ -391,7 +393,7 @@ export function collapseFacetChromeY(
   //     y1; we re-translate so the ticks land at TOP_TICK_PLACE.
   const topLabelGroups = Array.from(svg.querySelectorAll<SVGGElement>(`g.${X_TICK_LABEL_TOP_CLASS}`));
   if (topLabelGroups.length) {
-    const TOP_TICK_PLACE = 12; // facet-top target; the ticks' own dy (−8) lands the text ~4px down
+    const TOP_TICK_PLACE = 12 + topTickExtra; // facet-top target; the ticks' own dy (−8) lands the text ~4px down
     const kept = topLabelGroups[0] as SVGGElement;
     for (let i = 1; i < topLabelGroups.length; i++) topLabelGroups[i]?.remove();
     const ty = readTranslateY(kept);

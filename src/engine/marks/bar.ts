@@ -23,6 +23,7 @@ import {
   tblBandXAxis,
   tblBandYAxis,
   horizontalValueAxisMargins,
+  valueTickExtraPx,
   FACETED_CAT_LABEL_PX,
   CAT_LABEL_CLASS,
 } from "../axes";
@@ -88,7 +89,7 @@ export function buildBarMarks(
 
   // Horizontal value-axis margins for the unsectioned single-series path (the fy paths take theirs
   // from fyCategoryBandLayer, which adds the section-header floor).
-  const { marginTop: hMarginTop, marginBottom: hMarginBottom } = horizontalValueAxisMargins(spec.x_axis_ticks);
+  const { marginTop: hMarginTop, marginBottom: hMarginBottom } = horizontalValueAxisMargins(spec.x_axis_ticks, { tickExtra: valueTickExtraPx(spec) });
 
   // Highlight/dim: literal fill accessor (not the color scale) so non-highlighted series
   // collapse to annotationDim regardless of their palette slot. Used sparingly per spec.
@@ -126,7 +127,7 @@ export function buildBarMarks(
   // on one path while its sibling kept a hand-copied variant is exactly the shape that produced
   // the original phantom-facet defect (D1). `gutter` is the caller's resolved left-gutter width.
   const fyBandOpts = (gutter: number) =>
-    ({ gutter, catFont, xAxisTicks: spec.x_axis_ticks, ...(ctx.hideCategoryLabels ? { hideLabels: true } : {}), headerWidth: ctx.sectionHeaderWidth });
+    ({ gutter, catFont, xAxisTicks: spec.x_axis_ticks, tickExtra: valueTickExtraPx(spec), ...(ctx.hideCategoryLabels ? { hideLabels: true } : {}), headerWidth: ctx.sectionHeaderWidth });
 
   const overlay: unknown[] = [];
 

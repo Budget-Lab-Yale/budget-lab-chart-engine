@@ -38,6 +38,7 @@ import {
   HDUMBBELL_BAND_PADDING,
   HDUMBBELL_MARGIN_BOTTOM,
 } from "./category-band";
+import { valueTickExtraPx } from "../axes";
 import { rowEmissionOrder } from "./emission-order";
 import type { ChartSpec } from "../../spec/types";
 import { dotsAt } from "./drawn-dots";
@@ -284,7 +285,7 @@ export function buildDumbbellMarks(
         tagging: [dotTagging, catLabelTagging],
         dashedNames: new Set<string>(),
         yScaleOpts: { type: "band", domain: [SINGLE_SLOT], padding: 0, axis: null },
-        ...withHeaderRoom(fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: undefined })),
+        ...withHeaderRoom(fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: undefined, tickExtra: valueTickExtraPx(spec) })),
         seriesColors,
       };
     }
@@ -301,7 +302,7 @@ export function buildDumbbellMarks(
       marginLeft: gutter,
       // One value-tick row. Left to the categorical x adapter, this was the VERTICAL category-label
       // margin, which grows to fit wrapped or rotated labels the horizontal chart never draws there.
-      marginBottom: HDUMBBELL_MARGIN_BOTTOM,
+      marginBottom: HDUMBBELL_MARGIN_BOTTOM + valueTickExtraPx(spec),
       ...withHeaderRoom({}),
       seriesColors,
     };

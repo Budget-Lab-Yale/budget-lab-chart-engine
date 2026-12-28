@@ -6,7 +6,7 @@
 import { Plot } from "./vendor";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
 import { gapLabelBoxes, type GapLabelChart } from "./marks/dumbbell-gap";
-import { tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, type PxBox } from "./axes";
+import { tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, tickLinesPx, valueTickExtraPx, type PxBox } from "./axes";
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
@@ -175,6 +175,8 @@ function applySegmentGap(
   gap: number,
   horizontal: boolean,
   labels?: { selector: string },
+  /** The plot's px ends along the value axis: a rect past one is drawn only up to it. */
+  frame?: [number, number],
 ): void {
   // Band position groups the segments of one bar; the value axis orders them within it.
   const bandAttr = horizontal ? "y" : "x";
@@ -226,7 +228,16 @@ function applySegmentGap(
       el.setAttribute(extentAttr, String(shrunk));
       // The leading edge never moves, so the visible centre moves by exactly half the shrink,
       // toward it — the same two numbers written to the rect above.
-      for (const label of inside) shiftLabel(label.el, horizontal, (shrunk - extent) / 2);
+      // A segment the frame cuts shows only the part inside it, whose centre is the label's.
+      let shift = (shrunk - extent) / 2;
+      if (frame && inside.length) {
+        const at = absTranslate(el)[horizontal ? "x" : "y"] + Number(el.getAttribute(valueAttr) ?? "0");
+        if (at < frame[0] - 0.01 || at + extent > frame[1] + 0.01) {
+          const centre = (len: number): number => (Math.max(at, frame[0]) + Math.min(at + len, frame[1])) / 2;
+          shift = centre(shrunk) - centre(extent);
+        }
+      }
+      for (const label of inside) shiftLabel(label.el, horizontal, shift);
     }
   }
 }
@@ -543,7 +554,7 @@ export function layoutValueMarkers({
       // A dumbbell's gap column has its header in the right margin.
       svgWidth: effMarginRight > TBL_MARGIN_RIGHT ? width - effMarginRight + FRAME_LABEL_EDGE_PAD : width,
       // Value ticks just above the rows: the stack stands over them.
-      base: (home) => (topTicks && !fyFaceted && !gapHomes.has(home) ? VALUE_TICK_ROW : 0),
+      base: (home) => (topTicks && !fyFaceted && !gapHomes.has(home) ? VALUE_TICK_ROW + valueTickExtraPx(spec) : 0),
     });
     for (const l of tops) {
       const s = stacked.get(l.marker);
@@ -551,7 +562,7 @@ export function layoutValueMarkers({
       const need = s.rise - HORIZONTAL_MARKER_TOP_DY + 1;
       if (gapHomes.has(l.home)) room.gap = Math.max(room.gap, need - layers.sectionGaps!.px);
       // Faceted rows have their top ticks at the svg's top (collapseFacetChromeY), over the stack.
-      else room.top = Math.max(room.top, need + (topTicks && fyFaceted ? VALUE_TICK_ROW + 2 : 0) - (layers.marginTop ?? TBL_MARGIN_TOP));
+      else room.top = Math.max(room.top, need + (topTicks && fyFaceted ? VALUE_TICK_ROW + 2 + valueTickExtraPx(spec) : 0) - (layers.marginTop ?? TBL_MARGIN_TOP));
     }
   }
   return { fits, stacked, room: room.top > 0 || room.gap > 0 ? room : undefined };
@@ -686,6 +697,19 @@ export function assemblePlot({
     m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt, groupY) } : m,
   );
   const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX, annotationXValue(spec)) } : m));
+  // A horizontal chart's value ticks, printed once. The builders made room for the lines the chart's own prefix
+  // and suffix give them; in a height already chosen, the rows give way to any more a hook adds.
+  const tickTexts = horizontal ? yTicks.map(yTickFallbackFmt) : null;
+  const topTickExtra = tickTexts ? Math.max(0, ...tickTexts.map(tickLinesPx)) : 0;
+  const hookLinesPx = topTickExtra - valueTickExtraPx(spec);
+  if (hookLinesPx > 0) {
+    const mode = spec.x_axis_ticks ?? "bottom";
+    layers = {
+      ...layers,
+      ...(mode !== "bottom" ? { marginTop: (layers.marginTop ?? TBL_MARGIN_TOP) + hookLinesPx } : {}),
+      ...(mode !== "top" ? { marginBottom: (layers.marginBottom ?? xOpts.marginBottom) + hookLinesPx } : {}),
+    };
+  }
   // A horizontal chart's value-axis marker labels, laid out here because stacked ones take room above
   // the rows. Everything below reads the grown layout.
   const markerLayout = horizontal
@@ -1009,14 +1033,13 @@ export function assemblePlot({
     // direction here — same yTicks/valueAffixes as the vertical case, so ctx.axis reports the
     // semantic value axis ("y") rather than the screen direction, letting a tickLabel hook (e.g.
     // thousands separators) apply consistently regardless of orientation.
-    const xTickFmt = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
-      axis: "y",
-      ticks: yTicks,
-      affixes: valueAffixes,
-    });
+    const tickText = (_: number, i: number): string => tickTexts![i]!;
     const xTicksMode = spec.x_axis_ticks ?? "bottom";
     const showBottomTicks = xTicksMode !== "top";
     const showTopTicks = xTicksMode === "top" || xTicksMode === "both";
+    // Ticks of several lines grow away from the plot: the line nearest it stands where a one-line tick does.
+    const broken = tickTexts!.some((t) => t.includes("\n"));
+    const CAP = 0.71 * TBL.size.axis;
     marks.push(
       Plot.ruleX(
         yTicks.filter((t) => t !== 0),
@@ -1032,9 +1055,9 @@ export function assemblePlot({
       marks.push(
         Plot.text(yTicks, {
           x: (d: number) => d,
-          text: xTickFmt,
+          text: tickText,
           frameAnchor: "bottom",
-          dy: 12,
+          ...(broken ? { lineAnchor: "top", dy: 12 - CAP } : { dy: 12 }),
           textAnchor: "middle",
           fill: TBL.color.axis,
           fontSize: TBL.size.axis,
@@ -1048,9 +1071,9 @@ export function assemblePlot({
       marks.push(
         Plot.text(yTicks, {
           x: (d: number) => d,
-          text: xTickFmt,
+          text: tickText,
           frameAnchor: "top",
-          dy: -8,
+          ...(broken ? { lineAnchor: "bottom", dy: CAP - 8 } : { dy: -8 }),
           textAnchor: "middle",
           fill: TBL.color.axis,
           fontSize: TBL.size.axis,
@@ -2039,6 +2062,7 @@ export function assemblePlot({
       height: svgHeight,
       marginTop: plotOpts.marginTop as number,
       marginBottom: plotOpts.marginBottom as number,
+      topTickExtra,
       ...(sectionGapRanges.length ? { sectionGaps: sectionGapRanges } : {}),
       ...(blockLines.length
         ? { lineSpans: new Map(blockLines.map((b) => [b.className, blockRowSpan(svg, b.first, b.last)] as const)) }
@@ -2158,6 +2182,10 @@ export function assemblePlot({
     }
   }
 
+  const frameAlongValue = (): [number, number] =>
+    horizontal
+      ? [plotOpts.marginLeft as number, Number(svg.getAttribute("width")) - (plotOpts.marginRight as number)]
+      : [plotOpts.marginTop as number, Number(svg.getAttribute("height")) - (plotOpts.marginBottom as number)];
   if (layers.segmentGap && layers.segmentGapSelector) {
     applySegmentGap(
       svg,
@@ -2165,6 +2193,7 @@ export function assemblePlot({
       layers.segmentGap,
       layers.yScaleOpts != null,
       layers.segmentLabelSelector ? { selector: layers.segmentLabelSelector } : undefined,
+      frameAlongValue(),
     );
   }
 

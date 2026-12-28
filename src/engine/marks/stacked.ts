@@ -21,13 +21,16 @@
 // we pass NO order/reverse option and rely on data being supplied in declaration order.
 import { Plot } from "../vendor";
 import { markerInk } from "../marker-ink";
-import { TBL, TBL_VALUE_LABEL } from "../theme";
-import { groupThousands, isReversedDomain } from "../scales";
+import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_VALUE_LABEL } from "../theme";
+import { CAP_EM, DESCENDER_EM } from "../callout-placement";
+import { domainBounds, groupThousands, isReversedDomain } from "../scales";
 import { valueLabelDecimals } from "../value-decimals";
 import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import {
   tblBandYAxis,
   horizontalValueAxisMargins,
+  measuredLabelWidth,
+  valueTickExtraPx,
   FACETED_CAT_LABEL_PX,
   CAT_LABEL_CLASS,
 } from "../axes";
@@ -41,6 +44,7 @@ import { ownValue } from "../../spec/own-key";
 import { resolveNetMode, drawsNetDots, stackedSegmentLabelsShown } from "../../spec/bar-stack";
 import type { DrawnDot } from "./drawn-dots";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
+import { joinLines, lineCount, sidewaysReach, verticalOffset, verticalReach, type OuterLabel } from "./outer-label";
 import { TOTAL_SERIES_KEY } from "../series-keys";
 import { categoryBand, encounterCategories, fyCategoryBandLayer, bandGutter, HSTACK_BAND_PADDING, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./category-band";
 import { rowEmissionOrder } from "./emission-order";
@@ -76,6 +80,16 @@ export function netDotsDrawn(spec: ChartSpec, data: PreparedRow[], seriesCount: 
 // Below this pixel height a segment value-label can't fit cleanly — drop it
 // (bar-stacked.md §7, slide half-scale 25px threshold).
 const SEGMENT_LABEL_MIN_PX = 25;
+const SEGMENT_LABEL_PX = 10;
+/** Weight 600's width over measuredLabelWidth's 500. */
+const SEMIBOLD = 1.04;
+
+/** The part of a segment (data units, low to high) inside the axis' ends, empty when none is, or null when the
+ *  axis does not cut it. */
+function drawnPart([a, b]: [number, number], [lo, hi]: [number, number]): [number, number] | null {
+  const eps = (hi - lo) * 1e-9;
+  return a < lo - eps || b > hi + eps ? [Math.max(a, lo), Math.min(b, hi)] : null;
+}
 
 // Plot className on the in-segment value-label mark, so the post-render segmentGap pass can find
 // those <text> elements — and only those — to re-centre them on the segments it shrinks. Matching
@@ -344,20 +358,28 @@ export function buildStackedMarks(
     dotRows = netRows.filter((r) => negPanes.has(paneOfCat.get(r._xc) ?? ""));
   }
 
+  let outerLabels: OuterLabel[] | undefined;
   if (netMode === "text" && !pane) {
     // Text above the stack top (= positive sum, since no negatives in this branch). 14pt
     // 700 text_heading, baseline 6px above the top.
     // Shared callout style (matches the per-bar value labels — see theme.ts TBL_VALUE_LABEL).
-    const common = {
+    const totals = netRows.map((d) => ({
+      ...d,
       // The net callout's series identity is the Total pseudo-series (TOTAL_SERIES_KEY), matching
       // the legendExtras/net-dot tagging below — it names the aggregate row, not a real series.
-      text: (d: { _xc: string; net: number }) =>
-        applyValueLabelHook(netFmt(d.net), ctx.hooks, {
-          series: TOTAL_SERIES_KEY,
-          category: d._xc,
-          value: d.net,
-          facet: ctx.facet,
-        }),
+      text: applyValueLabelHook(netFmt(d.net), ctx.hooks, {
+        series: TOTAL_SERIES_KEY,
+        category: d._xc,
+        value: d.net,
+        facet: ctx.facet,
+      }),
+    }));
+    const lines = Math.max(1, ...totals.map((d) => lineCount(d.text)));
+    if (horizontal && ctx.joinNetLines) for (const d of totals) d.text = joinLines(d.text);
+    const texts = totals.map((d) => d.text);
+    const size = TBL_VALUE_LABEL.fontSize;
+    const common = {
+      text: "text",
       fill: TBL.color.heading,
       fontSize: TBL_VALUE_LABEL.fontSize,
       fontWeight: TBL_VALUE_LABEL.fontWeight,
@@ -366,21 +388,31 @@ export function buildStackedMarks(
     // that end is the stack's near side in pixels, so the offset (and the horizontal anchor) has to
     // point the other way or the total is painted over the stack it labels.
     const reversed = ctx.yDomain ? isReversedDomain(ctx.yDomain) : false;
+    const side = reversed ? "below" : "above";
+    const offset = verticalOffset(side, texts, size);
+    if (lines > 1) {
+      outerLabels = totals.map((d) => ({
+        value: d.posTop,
+        toward: "larger",
+        lines,
+        reach: horizontal ? sidewaysReach(d.text, size) : verticalReach(side, d.text, size, offset),
+      }));
+    }
     overlay.push(
       horizontal
-        ? Plot.text(netRows, {
+        ? Plot.text(totals, {
             ...common,
             ...rowChannels("_xc"),
             x: "posTop",
             textAnchor: reversed ? "end" : "start",
             dx: reversed ? -TBL_VALUE_LABEL.gap : TBL_VALUE_LABEL.gap,
           })
-        : Plot.text(netRows, {
+        : Plot.text(totals, {
             ...common,
             x: "_xc",
             y: "posTop",
             textAnchor: "middle",
-            dy: reversed ? TBL_VALUE_LABEL.gapBelow : -TBL_VALUE_LABEL.gap,
+            ...offset,
           }),
     );
   } else if (netDots) {
@@ -424,6 +456,16 @@ export function buildStackedMarks(
       horizontal,
       plotHeight: ctx.plotHeight ?? 0,
       plotWidth: ctx.plotWidth ?? 0,
+      // `plotWidth` allows for the default side margins; a cut segment is measured on the plot as drawn.
+      ...(ctx.clipMarks && ctx.yDomain
+        ? {
+            axis: domainBounds(ctx.yDomain),
+            axisPx: horizontal
+              ? (ctx.plotWidth ?? 0) + TBL_MARGIN_LEFT + TBL_MARGIN_RIGHT
+                - (ctx.marginLeft ?? bandGutter(categories, catFont, sectioned, ctx.categoryGutter)) - (ctx.marginRight ?? TBL_MARGIN_RIGHT)
+              : (ctx.plotHeight ?? 0),
+          }
+        : {}),
       inkOf,
       fmt: segFmt,
       hooks: ctx.hooks,
@@ -482,14 +524,14 @@ export function buildStackedMarks(
           // One inner slot per fy row, padding 0: the bar fills its row (the inter-row padding lives
           // on fy), as on a sectioned single-series bar.
           yScaleOpts: { type: "band", domain: [SINGLE_SLOT], padding: 0, axis: null },
-          ...fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: spec.x_axis_ticks, ...(hideLabels ? { hideLabels } : {}), headerWidth: ctx.sectionHeaderWidth }),
+          ...fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: spec.x_axis_ticks, tickExtra: valueTickExtraPx(spec), ...(hideLabels ? { hideLabels } : {}), headerWidth: ctx.sectionHeaderWidth }),
         }
       : {
           yScaleOpts: { type: "band", domain: categories, padding: HSTACK_BAND_PADDING, axis: null },
           xAxisMarks: hideLabels ? [] : tblBandYAxis(categories, gutter, catFont),
           marginLeft: gutter,
           // The value axis is at the bottom: a horizontal bar's margins, not the vertical category margin.
-          ...horizontalValueAxisMargins(spec.x_axis_ticks),
+          ...horizontalValueAxisMargins(spec.x_axis_ticks, { tickExtra: valueTickExtraPx(spec) }),
         };
     return {
       underlay: [],
@@ -503,6 +545,7 @@ export function buildStackedMarks(
         ...(hideLabels ? [] : [{ selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [] as string[], categoryOrder: band.drawnOrder }]),
       ],
       dashedNames: new Set<string>(),
+      ...(outerLabels ? { outerLabels } : {}),
       ...bandLayer,
       seriesColors,
       legendVisualOrder,
@@ -529,6 +572,8 @@ export function buildStackedMarks(
     // Single category band on `x`; refine outer pad like single-series bars. xScaleField
     // stays "x" → adapter's x labels are correct, no xAxisMarks override needed.
     xScaleOpts: { paddingInner: VBAND_PADDING_INNER, paddingOuter: VBAND_PADDING_OUTER },
+    ...(ctx.marginTop != null ? { marginTop: ctx.marginTop } : {}),
+    ...(outerLabels ? { outerLabels } : {}),
     seriesColors,
     legendVisualOrder,
     netMode,
@@ -541,7 +586,7 @@ export function buildStackedMarks(
 /** In-segment value labels, centered on each segment's midpoint. We compute the cumulative
  *  offsets ourselves (positive segments stack up from 0 in declaration order; negatives
  *  down from 0) so each label gets an explicit y (vertical) or x (horizontal) at the
- *  segment midpoint. For normalized stacks the offsets/values are share-of-total fractions
+ *  segment midpoint; a segment a pinned axis cuts has it at the middle of the part drawn. For normalized stacks the offsets/values are share-of-total fractions
  *  (×100 to match the 0–100 axis). A segment whose pixel height/width is below the 25px
  *  threshold is suppressed.
  *
@@ -562,6 +607,9 @@ function buildSegmentLabels(
     horizontal: boolean;
     plotHeight: number;
     plotWidth: number;
+    /** When marks are clipped to the plot: the value axis' [low, high] ends and its length in px. */
+    axis?: [number, number];
+    axisPx?: number;
     /** The text colour that reads on a row's segment. */
     inkOf: (d: PreparedRow) => string;
     fmt: (d: number) => string;
@@ -573,7 +621,7 @@ function buildSegmentLabels(
 ): { marks: unknown[]; dropped: boolean } {
   const {
     catField, rank, posSumByCat, normalize,
-    horizontal, plotHeight, plotWidth, inkOf, fmt, hooks, facet, rowChannels,
+    horizontal, plotHeight, plotWidth, axis, axisPx = 0, inkOf, fmt, hooks, facet, rowChannels,
   } = opts;
 
   // Per-category totals (sum of |value| on each side) for normalization shares.
@@ -643,17 +691,27 @@ function buildSegmentLabels(
       // re-derive it against a copy of this arithmetic -- the drift that would reintroduce the very
       // gap the pill default opened. Do not move the threshold itself: it predates 1.12.0 and every
       // published figure's labels are placed by it.
-      const segPx = valueAxisPx > 0 ? (segValue / valueSpan) * valueAxisPx : Infinity;
-      if (Number.isFinite(segPx) && segPx < SEGMENT_LABEL_MIN_PX) {
-        dropped = true;
-        continue;
+      const label = (): string => applyValueLabelHook(fmt(labelNum), hooks, { series: r.series, category: cat, value: labelNum, facet });
+      let text: string;
+      const drawn = axis ? drawnPart([mid - segValue / 2, mid + segValue / 2], axis) : null;
+      if (drawn && axis) {
+        // Cut by the end of a pinned axis: the label belongs to the part that is drawn, and has to fit it.
+        text = label();
+        const partPx = axisPx > 0 ? ((drawn[1] - drawn[0]) / (axis[1] - axis[0])) * axisPx : Infinity;
+        const need = horizontal ? measuredLabelWidth(text, SEGMENT_LABEL_PX) * SEMIBOLD : (lineCount(text) - 1 + CAP_EM + DESCENDER_EM) * SEGMENT_LABEL_PX;
+        if (!(drawn[1] > drawn[0]) || partPx < Math.max(SEGMENT_LABEL_MIN_PX, need)) {
+          dropped = true;
+          continue;
+        }
+        mid = (drawn[0] + drawn[1]) / 2;
+      } else {
+        const segPx = valueAxisPx > 0 ? (segValue / valueSpan) * valueAxisPx : Infinity;
+        if (Number.isFinite(segPx) && segPx < SEGMENT_LABEL_MIN_PX) {
+          dropped = true;
+          continue;
+        }
+        text = label();
       }
-      const text = applyValueLabelHook(fmt(labelNum), hooks, {
-        series: r.series,
-        category: cat,
-        value: labelNum,
-        facet,
-      });
       rows.push({ _xc: cat, mid, text, ink: inkOf(r) });
     }
   }
@@ -663,7 +721,7 @@ function buildSegmentLabels(
     className: SEGMENT_LABEL_CLASS,
     text: (d: LabelRow) => d.text,
     fill: (d: LabelRow) => d.ink,
-    fontSize: 10,
+    fontSize: SEGMENT_LABEL_PX,
     fontWeight: 600,
   };
   return {
