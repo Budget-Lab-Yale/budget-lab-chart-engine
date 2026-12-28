@@ -43,8 +43,9 @@ import type { ChartSpec } from "../../spec/types";
 import { ownValue } from "../../spec/own-key";
 import { resolveNetMode, drawsNetDots, stackedSegmentLabelsShown } from "../../spec/bar-stack";
 import type { DrawnDot } from "./drawn-dots";
+import type { ValueBar, ValueLabel, ValueLabelLayer } from "../label-ink";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
-import { joinLines, lineCount, sidewaysReach, verticalOffset, verticalReach, type OuterLabel } from "./outer-label";
+import { BOLD, firstBaseline, joinLines, lineCount, sidewaysReach, verticalOffset, verticalReach, type OuterLabel } from "./outer-label";
 import { TOTAL_SERIES_KEY } from "../series-keys";
 import { categoryBand, encounterCategories, fyCategoryBandLayer, bandGutter, HSTACK_BAND_PADDING, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./category-band";
 import { rowEmissionOrder } from "./emission-order";
@@ -210,7 +211,8 @@ export function buildStackedMarks(
   // the visible centre (6px at the schema max, on a 10px font). The pass that moves the rect owns
   // that correction — see applySegmentGap. The fit threshold does NOT travel: it is a judgement
   // about the segment's share of the data, and applying it again to a rect the gap has narrowed
-  // reads as a different, much harsher rule (that note lives on applySegmentGap too).
+  // reads as a different, much harsher rule (that note lives on applySegmentGap too). Whether the label's
+  // text fits the rect as drawn is another test, made on the final geometry (label-ink.ts).
   const segmentGap = spec.barStack?.segmentGap ?? 0;
   const segmentGapLayer =
     segmentGap > 0
@@ -359,12 +361,35 @@ export function buildStackedMarks(
   }
 
   let outerLabels: OuterLabel[] | undefined;
+  // The value labels, and the segments they may run onto as Plot stacks them: away from zero in row order.
+  const paintOf = (d: PreparedRow): string[] => {
+    const fill = rectFill.of(d);
+    const char = ownValue(spec.series_patterns ?? {}, d.series);
+    return isHatchChar(char) ? [fill, resolveHatch(char, fill).stroke] : [fill];
+  };
+  const valueLabels: ValueLabel[] = [];
+  let uniform: ValueLabelLayer["uniform"];
+  const segmentBars = (): Array<ValueBar & { row: PreparedRow }> => {
+    const reached = new Map<string, [number, number]>();
+    return stackData.flatMap((r, i) => {
+      const y = r._y;
+      const cat = (r as unknown as Record<string, unknown>)[catField] as string;
+      if (y == null || !Number.isFinite(y)) return [];
+      const at = reached.get(cat) ?? [0, 0];
+      reached.set(cat, at);
+      const side = y < 0 ? 0 : 1;
+      const from = at[side];
+      at[side] += y;
+      return [{ cat, lo: Math.min(from, at[side]), hi: Math.max(from, at[side]), fills: paintOf(r), row: data[i]! }];
+    });
+  };
   if (netMode === "text" && !pane) {
     // Text above the stack top (= positive sum, since no negatives in this branch). 14pt
     // 700 text_heading, baseline 6px above the top.
     // Shared callout style (matches the per-bar value labels — see theme.ts TBL_VALUE_LABEL).
     const totals = netRows.map((d) => ({
       ...d,
+      ink: TBL.color.heading as string,
       // The net callout's series identity is the Total pseudo-series (TOTAL_SERIES_KEY), matching
       // the legendExtras/net-dot tagging below — it names the aggregate row, not a real series.
       text: applyValueLabelHook(netFmt(d.net), ctx.hooks, {
@@ -398,7 +423,7 @@ export function buildStackedMarks(
         reach: horizontal ? sidewaysReach(d.text, size) : verticalReach(side, d.text, size, offset),
       }));
     }
-    overlay.push(
+    const netMark = (common: Record<string, unknown>): unknown =>
       horizontal
         ? Plot.text(totals, {
             ...common,
@@ -413,8 +438,18 @@ export function buildStackedMarks(
             y: "posTop",
             textAnchor: "middle",
             ...offset,
-          }),
-    );
+          });
+    const mark = netMark(common);
+    overlay.push(mark);
+    uniform = { mark, inked: () => netMark({ ...common, fill: (d: { ink: string }) => d.ink }) };
+    for (const d of totals) {
+      valueLabels.push({
+        kind: "net", cat: d._xc, value: d.posTop, text: d.text, size, bold: BOLD, ink: d.ink, setInk: (ink) => { d.ink = ink; },
+        ...(horizontal
+          ? { anchor: reversed ? "end" : "start", dx: reversed ? -TBL_VALUE_LABEL.gap : TBL_VALUE_LABEL.gap, baseline: firstBaseline(d.text, size, { dy: 0 }) }
+          : { anchor: "middle", dx: 0, baseline: firstBaseline(d.text, size, offset) }),
+      });
+    }
   } else if (netDots) {
     // Black-stroked WHITE dot at the true net y (KEPT in panes). The white is this marker's own ink,
     // not an assumption about the ground: the dot sits ON its stack and has to occlude it. It comes
@@ -443,11 +478,7 @@ export function buildStackedMarks(
   let segmentLabelsDropped = false;
   if (stackedSegmentLabelsShown(spec, netMode, pane)) {
     // Each label's ink is read off its own segment's paint: the fill, and the band of a hatched one.
-    const inkOf = (d: PreparedRow): string => {
-      const fill = rectFill.of(d);
-      const char = ownValue(spec.series_patterns ?? {}, d.series);
-      return inkOver(isHatchChar(char) ? [fill, resolveHatch(char, fill).stroke] : [fill]).ink;
-    };
+    const inkOf = (d: PreparedRow): string => inkOver(paintOf(d)).ink;
     const segLabels = buildSegmentLabels(data, categories, {
       catField,
       rank: stackRank,
@@ -474,7 +505,21 @@ export function buildStackedMarks(
     });
     overlay.push(...segLabels.marks);
     segmentLabelsDropped = segLabels.dropped;
+    const own = new Map(segmentBars().map((b) => [b.row, (b.lo + b.hi) / 2]));
+    for (const d of segLabels.rows) {
+      const centre = own.get(d.row);
+      valueLabels.push({
+        kind: "segment", cat: d._xc, value: d.mid, text: d.text, size: SEGMENT_LABEL_PX, bold: SEMIBOLD, anchor: "middle", dx: 0,
+        baseline: firstBaseline(d.text, SEGMENT_LABEL_PX, { dy: 0 }), ink: d.ink, setInk: (ink) => { d.ink = ink; },
+        // The mark reads this array when it is drawn.
+        drop: () => { segLabels.rows.splice(segLabels.rows.indexOf(d), 1); },
+        ...(centre == null || Math.abs(centre - d.whole) > 1e-9 * Math.max(1, Math.abs(centre)) ? { outOfOrder: true } : {}),
+      });
+    }
   }
+  const labelLayer: { valueLabels?: ValueLabelLayer } = valueLabels.length
+    ? { valueLabels: { labels: valueLabels, bars: segmentBars(), ...(ctx.clipMarks && ctx.yDomain ? { clip: domainBounds(ctx.yDomain) } : {}), ...(uniform ? { uniform } : {}) } }
+    : {};
 
   // --- Rect tagging order ---
   // Plot 0.6.16 stacked barY/barX emits one <rect> PER DATUM, in DATA-ROW order (the stack
@@ -546,6 +591,7 @@ export function buildStackedMarks(
       ],
       dashedNames: new Set<string>(),
       ...(outerLabels ? { outerLabels } : {}),
+    ...labelLayer,
       ...bandLayer,
       seriesColors,
       legendVisualOrder,
@@ -574,6 +620,7 @@ export function buildStackedMarks(
     xScaleOpts: { paddingInner: VBAND_PADDING_INNER, paddingOuter: VBAND_PADDING_OUTER },
     ...(ctx.marginTop != null ? { marginTop: ctx.marginTop } : {}),
     ...(outerLabels ? { outerLabels } : {}),
+    ...labelLayer,
     seriesColors,
     legendVisualOrder,
     netMode,
@@ -582,6 +629,9 @@ export function buildStackedMarks(
     ...(legendExtras ? { legendExtras } : {}),
   };
 }
+
+/** A segment label: `mid` where it stands, `whole` the middle of its segment as its labels are walked, `row` its data. */
+interface SegmentLabelRow { _xc: string; mid: number; whole: number; text: string; ink: string; row: PreparedRow }
 
 /** In-segment value labels, centered on each segment's midpoint. We compute the cumulative
  *  offsets ourselves (positive segments stack up from 0 in declaration order; negatives
@@ -618,7 +668,7 @@ function buildSegmentLabels(
     /** Horizontal: the channels that put a label on its category's row. */
     rowChannels: (field: string) => Record<string, unknown>;
   },
-): { marks: unknown[]; dropped: boolean } {
+): { marks: unknown[]; dropped: boolean; rows: SegmentLabelRow[] } {
   const {
     catField, rank, posSumByCat, normalize,
     horizontal, plotHeight, plotWidth, axis, axisPx = 0, inkOf, fmt, hooks, facet, rowChannels,
@@ -647,8 +697,7 @@ function buildSegmentLabels(
 
   // Compute label rows: for each category, walk positives up from 0 and negatives down,
   // in declaration order, tracking cumulative offsets.
-  type LabelRow = { _xc: string; mid: number; text: string; ink: string };
-  const rows: LabelRow[] = [];
+  const rows: SegmentLabelRow[] = [];
   // Did any segment that HAS a label-worthy value get its label refused below?
   let dropped = false;
   for (const cat of categories) {
@@ -693,6 +742,7 @@ function buildSegmentLabels(
       // published figure's labels are placed by it.
       const label = (): string => applyValueLabelHook(fmt(labelNum), hooks, { series: r.series, category: cat, value: labelNum, facet });
       let text: string;
+      const whole = mid;
       const drawn = axis ? drawnPart([mid - segValue / 2, mid + segValue / 2], axis) : null;
       if (drawn && axis) {
         // Cut by the end of a pinned axis: the label belongs to the part that is drawn, and has to fit it.
@@ -712,15 +762,15 @@ function buildSegmentLabels(
         }
         text = label();
       }
-      rows.push({ _xc: cat, mid, text, ink: inkOf(r) });
+      rows.push({ _xc: cat, mid, text, ink: inkOf(r), whole, row: r });
     }
   }
 
-  if (!rows.length) return { marks: [], dropped };
+  if (!rows.length) return { marks: [], dropped, rows };
   const common = {
     className: SEGMENT_LABEL_CLASS,
-    text: (d: LabelRow) => d.text,
-    fill: (d: LabelRow) => d.ink,
+    text: (d: SegmentLabelRow) => d.text,
+    fill: (d: SegmentLabelRow) => d.ink,
     fontSize: SEGMENT_LABEL_PX,
     fontWeight: 600,
   };
@@ -731,5 +781,6 @@ function buildSegmentLabels(
         : Plot.text(rows, { ...common, x: "_xc", y: "mid", textAnchor: "middle" }),
     ],
     dropped,
+    rows,
   };
 }

@@ -18,8 +18,12 @@ export interface TblPlotDefaultsOptions {
   marginBottom?: number;
 }
 
+/** The size of a chart given none: Plot's own default width, and ours for the height. */
+export const UNSIZED_WIDTH = 640;
+export const UNSIZED_HEIGHT = 320;
+
 export function tblPlotDefaults({
-  height = 320,
+  height = UNSIZED_HEIGHT,
   marginLeft = TBL_MARGIN_LEFT,
   marginRight = TBL_MARGIN_RIGHT,
   marginTop = 18,

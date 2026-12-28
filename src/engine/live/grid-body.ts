@@ -28,6 +28,8 @@ import {
 } from "./hover-options.js";
 import { isBlankTitle } from "../title-lines.js";
 import { cardFitHeight } from "./card-height.js";
+import { createWarnOnce } from "./warn-once.js";
+import { valueLabelWarnings } from "../label-ink.js";
 import type { CardShell } from "./card-shell.js";
 import type { MountOptions, SetHoverOptions } from "../render-live.js";
 
@@ -220,6 +222,7 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
   const heightFromModel = cardHeight == null;
   // As the single-chart body's: the one redraw a fit allows.
   let refitting = false;
+  const warnOnce = createWarnOnce();
   // The rows of panes the last successful draw laid out.
   let paneRows = 1;
   /** The pane height to redraw at for `cardHeight`, or null when none is needed (or possible). */
@@ -340,6 +343,7 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
     }
     grid.style.setProperty("--figure-cols", String(fig.columns));
     grid.replaceChildren();
+    warnOnce(valueLabelWarnings(fig.panes.flatMap((p) => p.labelNotes ?? []), hpanes));
     const titles: HTMLElement[] = [];
     for (const pane of fig.panes) {
       const cell = doc.createElement("div");

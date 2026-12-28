@@ -204,6 +204,12 @@ describe("print on a chart: size and value_labels by chart type", () => {
 
 describe("printWarnings", () => {
   const IGNORED = "print.title is ignored: one option of title_selectors prints, a single chart whose title has its token filled in";
+  const SEVERAL = { measure: ["change", "level"], region: ["west", "north"] };
+  const TWO_WARNING =
+    "print.selectors names several options of 2 title selectors, and print draws no panels in two directions: it shows one chart " +
+    'of the first option named for each, measure "change" (Change), region "west", and leaves out the other options named for ' +
+    'title_selectors.measure: "level" (Level); the other options named for title_selectors.region: "north". To print panels, name ' +
+    "several options of one selector and one of each other (print: { selectors: { measure: [<id>, ...], region: [<id>] } }).";
   it.each<[string, Obj, unknown, string[]]>([
     ["no block", SEL, undefined, []],
     ["a title over several options", SEL, { title: "Four regions" }, []],
@@ -212,7 +218,18 @@ describe("printWarnings", () => {
     ["no column", SEL_NO_COLUMN, { title: "Named" }, [IGNORED]],
     ["empty title_selectors", { ...LINE, title_selectors: {} }, { title: "Named" }, [IGNORED]],
     ["a state map with its option named", MAP, { title: "Rates", selectors: { year: ["2020"] } }, [IGNORED]],
-    ["two selectors vary", TWO, { title: "Named" }, []],
+    ["two selectors left out", TWO, { title: "Named" }, [IGNORED]],
+    ["one of two named", TWO, { title: "Named", selectors: { measure: ["level"] } }, []],
+    ["several options of one of two", TWO, { title: "Named", selectors: { region: ["north", "west"] } }, []],
+    ["one left out, with controls", { ...SEL, controls: [{}] }, { title: "Named" }, [IGNORED]],
+    ["several of two selectors", TWO, { selectors: SEVERAL }, [TWO_WARNING]],
+    ["several of two selectors, with a title", TWO, { title: "Named", selectors: SEVERAL }, [TWO_WARNING, IGNORED]],
+    ["several of two selectors, a categorical x", { ...TWO, xAxisType: "categorical" }, { selectors: SEVERAL }, [
+      TWO_WARNING.replace(/To print panels.*/, "Name one option of each (print: { selectors: { measure: [<id>], region: [<id>] } })."),
+    ]],
+    ["several of two selectors, a third left out", { ...TWO, title_selectors: { ...(TWO.title_selectors as Obj), age: { options: [{ id: "all" }, { id: "young" }] } } }, { selectors: SEVERAL }, [
+      TWO_WARNING.replace('"north".', '"north"; the other options of title_selectors.age: "young".'),
+    ]],
   ])("%s", (_name, base, print, expected) => {
     expect(printWarnings({ ...base, ...(print === undefined ? {} : { print }) } as unknown as ChartSpec)).toEqual(expected);
   });

@@ -247,6 +247,56 @@ export function shiftLightness(hex: string, delta: number): string {
   return d3.rgb(shifted).formatHex();
 }
 
+/** The least WCAG contrast of text in a mark's colour, on white. */
+const LABEL_CONTRAST = 4.5;
+
+/** WCAG 2 contrast of an opaque #RRGGBB on white. */
+function contrastOnWhite(hex: string): number {
+  const { r, g, b } = d3.rgb(hex);
+  const lin = (v: number): number => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  return 1.05 / (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) + 0.05);
+}
+
+/** The colour of text in the colour of a mark painted `color`, dark enough for a white card: the print port's
+ *  `label_color` (latex-templates lua/tblchart_color.lua), step for step, so the two agree. Change both.
+ *  Itself at 4.5:1 or more; a grey, the tick labels' grey; a palette colour of a hue with a ramp (the categorical
+ *  hues, their light tiers, the ramp tiers, the brand navy and sky), the lightest tier of that ramp at 4.5:1; any
+ *  other, the same hue with its CIELAB L lowered by 0.1 until it is, at the most of its chroma sRGB shows there.
+ *  A colour that is not opaque, or not one d3 reads, comes back as it is. */
+export function labelColor(color: string): string {
+  const c = parseCssColor(color);
+  if (!c || !(c.opacity >= 1)) return color;
+  const hex = d3.rgb(c.r, c.g, c.b).formatHex().toUpperCase();
+  if (contrastOnWhite(hex) >= LABEL_CONTRAST) return color;
+  const { r, g, b } = d3.rgb(hex);
+  if (r === g && g === b) return tokens.structural.text_axis;
+  const ramp = locateOnRamp(hex);
+  const tier = ramp?.tiers.find((t) => contrastOnWhite(t) >= LABEL_CONTRAST);
+  if (tier) return tier.toUpperCase();
+  const from = d3.lch(hex);
+  const chroma = from.c || 0;
+  const shows = (l: number, ch: number): boolean => {
+    const at = d3.lch(l, ch, from.h).rgb();
+    return [at.r, at.g, at.b].every((v) => v >= 0 && v <= 255);
+  };
+  for (let k = 1; k <= Math.floor(from.l * 10) + 1; k++) {
+    const l = Math.max(0, from.l - k * 0.1);
+    let ch = chroma;
+    if (!shows(l, ch)) {
+      let [lo, hi] = [0, chroma];
+      for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2;
+        if (shows(l, mid)) lo = mid;
+        else hi = mid;
+      }
+      ch = lo;
+    }
+    const out = d3.lch(l, ch, from.h).formatHex().toUpperCase();
+    if (contrastOnWhite(out) >= LABEL_CONTRAST) return out;
+  }
+  return "#000000";
+}
+
 // The 7 usable tiers, darkest-first (skip tier 50 per spec).
 const MONO_TIERS = ["700", "600", "500", "400", "300", "200", "100"] as const;
 

@@ -177,7 +177,7 @@ export async function runValidate(specPath: string): Promise<ValidateResult> {
         : loneBoundWarnings(typedSpec, rows);
   const warnings = [
     ...drawingWarnings,
-    // Callouts over bars in an ink that does not read there, at the export's width.
+    // Callouts and value labels over bars in an ink that does not read there, at the export's width.
     ...calloutInkWarnings(typedSpec, rows),
     ...noopFieldWarnings(typedSpec, rows),
     ...dataMapWarnings(typedSpec),

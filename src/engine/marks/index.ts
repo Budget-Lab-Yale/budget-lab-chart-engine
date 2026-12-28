@@ -4,6 +4,7 @@
 import type { GapLabelChart } from "./dumbbell-gap";
 import type { DrawnDot } from "./drawn-dots";
 import type { LevelLabel, OuterLabel } from "./outer-label";
+import type { ValueLabelLayer } from "../label-ink";
 import type { BandRun } from "./stack-order";
 import type { ChartSpec, ChartType } from "../../spec/types";
 import type { NetMode } from "../../spec/bar-stack";
@@ -285,6 +286,8 @@ export interface MarkLayers {
   /** Net totals or waterfall levels, when any has several lines, and every net total beside a horizontal stack:
    *  the value axis or the margin leaves room for them (pane.ts). */
   outerLabels?: OuterLabel[];
+  /** Its value labels and the bars they may run onto, for their ink (label-ink.ts). */
+  valueLabels?: ValueLabelLayer;
   /** A waterfall's printed levels, for callouts. */
   levels?: LevelLabel[];
   /** Optional: a BOTTOM margin (px) the layer wants applied. Horizontal bars set this small (the

@@ -1,4 +1,4 @@
-// `tbl-chart validate`'s warnings for callouts printed over bars in an ink that does not read there. The
+// `tbl-chart validate`'s warnings for callouts and value labels printed over bars in an ink that does not read there. The
 // chart is laid out as it would be drawn, and nothing is drawn, so no DOM is needed (pane.ts measureOnly).
 import { INNER_W } from "../embed/figure-chrome";
 import { LEGEND_COLUMN_WIDTH, LEGEND_GAP, legendInRightColumn } from "./legend-layout";
@@ -13,6 +13,7 @@ import { HPANE_GAP } from "./horizontal-panes";
 import { horizontalPanes } from "../spec/facet-groups";
 import { renderChart } from "./index";
 import { resolveAccentColor } from "./palette";
+import { valueLabelWarnings } from "./label-ink";
 import { normalizeSpec } from "./util";
 
 /** Px between the panes of the default PNG export's grid (embed/export-png.ts COL_GAP). */
@@ -21,12 +22,15 @@ const PANE_GAP = 20;
 /** The chart in its opening view, as wide as the default PNG export draws it and as tall as the page does. */
 export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   spec = normalizeSpec(spec);
-  if (spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "histogram") return [];
+  if (spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "histogram" && spec.chartType !== "waterfall") return [];
   ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
-  if (!resolveAnnotations(spec).points.length || emptyPickerMessage(spec)) return [];
+  // A stack prints its net totals unless told not to; a waterfall its levels only when told to.
+  const valueLabels = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);
+  if ((!valueLabels && !resolveAnnotations(spec).points.length) || emptyPickerMessage(spec)) return [];
   const selections = resolveSelections(spec);
   const accentColor = resolveAccentColor(spec, selections);
   const found: string[] = [];
+  let onLabels: string[];
   const opts = (note: (w: string) => void) => ({ measureOnly: note, heightFromModel: true, selections, ...(accentColor ? { accentColor } : {}) });
   if (spec.small_multiples) {
     const size = horizontalPanes(spec)
@@ -36,13 +40,14 @@ export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
     // A per-pane figure's panes are each given their width, which its number of columns decides.
     const equal = !horizontalPanes(spec) && spec.small_multiples.mode === "per-pane";
     const cols = equal ? figure(INNER_W).columns : 1;
-    figure(equal ? Math.floor((INNER_W - PANE_GAP * (cols - 1)) / cols) : undefined, (w) => found.push(w));
+    const { panes } = figure(equal ? Math.floor((INNER_W - PANE_GAP * (cols - 1)) / cols) : undefined, (w) => found.push(w));
+    onLabels = valueLabelWarnings(panes.flatMap((p) => p.labelNotes ?? []), horizontalPanes(spec));
   } else {
     const drawn = filterRowsBySelections(spec, rows, selections);
     const height = growsWithRows(spec) ? horizontalBarChartHeight(spec, drawn) : FIXED_CHART_HEIGHT;
     const legend = renderChart(spec, rows, { ...opts(() => {}), width: INNER_W, height }).legendItems ?? [];
     const width = legendInRightColumn(spec, legend, 0, drawn) ? INNER_W - LEGEND_COLUMN_WIDTH - LEGEND_GAP : INNER_W;
-    renderChart(spec, rows, { ...opts((w) => found.push(w)), width, height });
+    onLabels = renderChart(spec, rows, { ...opts((w) => found.push(w)), width, height }).labelWarnings ?? [];
   }
-  return [...new Set(found)];
+  return [...new Set(found), ...onLabels];
 }

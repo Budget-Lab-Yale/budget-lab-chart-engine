@@ -10,7 +10,7 @@ import { luminance } from "./treemap-labels";
 /** The lightness difference at which text reads: a 3:1 ratio of luminances, the least ISO 9241-3 and
  *  ANSI/HFES 100-1988 ask of ordinary text, taken against white: 100 * (1 - sqrt(1/3)) = 42.3. */
 export const READS_AT = 42;
-const CARD: string = tokens.structural.background;
+export const CARD: string = tokens.structural.background;
 const HEADING: string = tokens.structural.text_heading;
 const BLACK = "#000000";
 /** An overlap thinner than this (px) is the estimate's error, not a fill under the text. */
@@ -94,6 +94,13 @@ const named = (label: string, x: string, pane: string | undefined): string =>
 export const calloutInkWarning = (label: string, x: string, pane: string | undefined, fills: string[], { ink, score }: Scored): string =>
   `${named(label, x, pane)} lies over ${fills.join(", ")}: no text colour reaches a lightness difference of ${READS_AT} ` +
   `on ${fills.length === 2 ? "both" : "all of them"} (the best, ${ink}, reaches ${Math.floor(score)})`;
+
+/** The lowest lightness difference `color`, painted over each of `fills`, has from it. Null where a colour cannot
+ *  be read. */
+export function scoreOver(color: string, fills: string[]): number | null {
+  const each = fills.map((f) => [seenLightness(over(color, 1, f)), seenLightness(f)]);
+  return each.length && each.every(([a, b]) => a !== null && b !== null) ? Math.min(...each.map(([a, b]) => Math.abs(a! - b!))) : null;
+}
 
 /** Its warning for a callout whose author gave it a colour that falls short on one of `fills`, whether or
  *  not another would read there. Null where the colour reads on them all. Word for word in print too. */

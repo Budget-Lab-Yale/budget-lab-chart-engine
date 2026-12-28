@@ -6,7 +6,7 @@
 import { Plot } from "./vendor";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
 import { gapLabelBoxes, type GapLabelChart } from "./marks/dumbbell-gap";
-import { tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, tickLinesPx, valueTickExtraPx, type PxBox } from "./axes";
+import { UNSIZED_HEIGHT, UNSIZED_WIDTH, tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, tickLinesPx, valueTickExtraPx, type PxBox } from "./axes";
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
@@ -45,6 +45,7 @@ import {
 } from "./callout-placement";
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
+import { inkValueLabels, type ValueLabelNote } from "./label-ink";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
@@ -420,6 +421,10 @@ export interface AssembleResult {
    *  declares no `series_patterns`. A series is absent when nothing was painted for it, so a key
    *  built from this map cannot claim a texture the chart does not draw. */
   seriesHatches: Map<string, SeriesHatch>;
+  /** The value labels no ink reads under (label-ink.ts). */
+  labelNotes: ValueLabelNote[];
+  /** A segment label was left out for not fitting its segment (label-ink.ts), beyond those its builder left out. */
+  segmentLabelsDropped: boolean;
   /** Series → the flat colour its marks are actually painted, for FILLED marks. A series is absent
    *  when nothing filled was painted for it (every line chart), in which case the colour map is the
    *  right answer and the key falls back to it. */
@@ -750,20 +755,25 @@ export function assemblePlot({
   // A vertical chart's categorical x: a category's centre px on the scale the plot draws (Plot's band
   // or point scale from the same options and range, rounded as it is: drawn-band.ts), so a marker label can be fitted
   // before the render. Grouped bars draw their categories on `fx`. Null on any other axis.
-  let categoryBandPx = 0;
-  const categoryPx = ((): ((c: string) => number | null) | null => {
+  const categoriesAt = (width: number | undefined): { px: (c: string) => number | null; band: number } | null => {
     if (horizontal || width == null || spec.xAxisType !== "categorical") return null;
     const { axis: _axis, label: _label, ...opts } = (faceted
       ? (layers.fxScaleOpts ?? {})
       : { ...(xOpts.xPlotOpts ?? {}), ...(layers.xScaleOpts ?? {}) }) as Record<string, unknown>;
     if (!Array.isArray(opts.domain)) return null;
     const scale = drawnBand(opts, [effMarginLeft, width - effMarginRight]);
-    categoryBandPx = scale.bandwidth ?? 0;
-    return (c) => {
-      const v = scale.apply(c) ?? NaN;
-      return Number.isFinite(v) ? v + (scale.bandwidth ?? 0) / 2 : null;
+    const band = scale.bandwidth ?? 0;
+    return {
+      band,
+      px: (c) => {
+        const v = scale.apply(c) ?? NaN;
+        return Number.isFinite(v) ? v + band / 2 : null;
+      },
     };
-  })();
+  };
+  const drawnCategories = categoriesAt(width);
+  const categoryPx = drawnCategories?.px ?? null;
+  const categoryBandPx = drawnCategories?.band ?? 0;
   // Labels fitted to the svg (annotation-paint.ts): an xAxis label that wraps or would cross an svg
   // edge, by marker index, and a band label's inward dx, by band index. Empty for every label that
   // is short and inside, so those draw exactly as they always did.
@@ -1444,18 +1454,15 @@ export function assemblePlot({
   //     a label that would overhang only the empty right margin is not flipped, and the frame hold
   //     shifts it inside by the least distance instead. On the left it is the inner FRAME edge,
   //     because the left margin is the y-tick-label gutter.
-  const rows = horizontal && height != null ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom) : null;
-  const innerWForPx = width != null ? width - frameLeft - effMarginRight : null;
-  const innerHForPx = height == null ? null : horizontal ? (rows ? rows.bottom - rows.top : null) : height - vMarginTop - xOpts.marginBottom;
-  const frame =
-    innerWForPx != null && innerWForPx > 0 && innerHForPx != null && innerHForPx > 0
-      ? {
-          x0: frameLeft,
-          x1: frameLeft + innerWForPx,
-          y0: rows ? rows.top : vMarginTop,
-          y1: (rows ? rows.top : vMarginTop) + innerHForPx,
-        }
-      : null;
+  const frameAt = (width: number | undefined, height: number | undefined, heightFromModel: boolean | undefined) => {
+    const rows = horizontal && height != null ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom) : null;
+    const innerW = width != null ? width - frameLeft - effMarginRight : null;
+    const innerH = height == null ? null : horizontal ? (rows ? rows.bottom - rows.top : null) : height - vMarginTop - xOpts.marginBottom;
+    const top = rows ? rows.top : vMarginTop;
+    const frame = innerW != null && innerW > 0 && innerH != null && innerH > 0 ? { x0: frameLeft, x1: frameLeft + innerW, y0: top, y1: top + innerH } : null;
+    return { rows, frame, innerWForPx: innerW, innerHForPx: innerH };
+  };
+  const { rows, frame, innerWForPx, innerHForPx } = frameAt(width, height, heightFromModel);
   // A data coordinate in svg px: `x` a number, epoch ms or category (a horizontal chart's row key), `v`
   // the value. Null where the chart draws no such place or has no px geometry (grouped bars included).
   const dataPx = (x: number | string, v: number): [number, number] | null => {
@@ -1959,7 +1966,41 @@ export function assemblePlot({
     }
   }
 
-  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), ...(markerRoom ? { markerRoom } : {}) };
+  // The value labels' ink, on the final geometry and before Plot reads the marks.
+  // A chart given no width or height is drawn at the defaults, its section gaps added to the height.
+  let labelNotes: ValueLabelNote[] = [];
+  let segmentLabelsDropped = false;
+  const unsizedGaps = height == null ? drawnSectionGaps(layers, height, heightFromModel, xOpts.marginBottom) : undefined;
+  const at = !layers.valueLabels
+    ? null
+    : width && height != null
+      ? { rows, frame, categories: drawnCategories }
+      : {
+          ...frameAt(width || UNSIZED_WIDTH, height ?? UNSIZED_HEIGHT + (unsizedGaps ? unsizedGaps.before.length * unsizedGaps.px : 0), height == null || heightFromModel),
+          categories: categoriesAt(width || UNSIZED_WIDTH),
+        };
+  if (layers.valueLabels && at?.frame && yDomain[1] !== yDomain[0]) {
+    const { rows, frame, categories } = at;
+    const { uniform } = layers.valueLabels;
+    const { changed, dropped, notes } = inkValueLabels(layers.valueLabels, {
+      horizontal,
+      across: (cat) => {
+        if (horizontal) return rows?.row(cat) ?? null;
+        const x = categories?.px(cat);
+        return x == null ? null : [x - categories!.band / 2, x + categories!.band / 2];
+      },
+      along: (v) => {
+        const share = (v - yDomain[0]) / (yDomain[1] - yDomain[0]);
+        return horizontal ? frame.x0 + share * (frame.x1 - frame.x0) : frame.y1 - share * (frame.y1 - frame.y0);
+      },
+      ...(layers.segmentGap ? { gap: { px: layers.segmentGap, floor: SEGMENT_GAP_FLOOR } } : {}),
+    }, paneFacetValue);
+    labelNotes = notes;
+    segmentLabelsDropped = dropped;
+    if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();
+  }
+
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, ...(markerRoom ? { markerRoom } : {}) };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));
@@ -2247,5 +2288,5 @@ export function assemblePlot({
     parseX: (v: string) => xOpts.markerToX({ x: v }),
   });
 
-  return { svg, seriesHatches, seriesPainted, ...(markerRoom ? { markerRoom } : {}) };
+  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, ...(markerRoom ? { markerRoom } : {}) };
 }

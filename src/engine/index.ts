@@ -77,6 +77,8 @@ export interface RenderResult {
    *  at least one segment was too thin for its in-bar number. render-live feeds it to
    *  resolveValuePills so the pill default cannot leave those segments with no number at all. */
   segmentLabelsDropped?: boolean;
+  /** The value labels no ink reads under, in `tbl-chart validate`'s words, at the width drawn (label-ink.ts). */
+  labelWarnings?: string[];
   /** Timeline only: the orientation actually rendered. */
   timelineOrientation?: "horizontal" | "vertical";
   /** Treemap only: per-tile hover payload, in DOM order of `rect.tbl-treemap-tile`. */
@@ -98,7 +100,7 @@ export function renderChart(
   // and its value axis from every selection.
   const filtered = selectorFilterOptions(spec, rows, opts);
   if (filtered) ({ rows, opts } = filtered);
-  const pane = renderPane(spec, rows, opts);
+  const pane = withTickRoom(spec, opts, (o) => renderPane(spec, rows, o), (p) => [p.tickRoom]);
   const { svg, seriesNames, colors, valueAffixes, dataInScope, layers } = pane;
 
   const seriesLabels = spec.series_labels ?? {};
@@ -146,6 +148,7 @@ export function renderChart(
     legendVisualOrder: layers.legendVisualOrder,
     netMode: layers.netMode,
     segmentLabelsDropped: layers.segmentLabelsDropped,
+    labelWarnings: valueLabelWarnings(pane.labelNotes, layers.yScaleOpts != null),
   };
 }
 
@@ -153,6 +156,8 @@ export function renderChart(
 // pane pipeline and legend builders from pane.ts / legend-items.ts, not from this module.
 export { renderFigure } from "./figure";
 import { selectorFilterOptions } from "./figure";
+import { valueLabelWarnings } from "./label-ink";
+import { withTickRoom } from "./tick-room";
 export type { FigureRenderResult, FigurePane } from "./figure";
 // Timeline and treemap renderers draw their own SVG; both take buildColorMap from color-map.ts.
 import { renderTimeline } from "./marks/timeline";

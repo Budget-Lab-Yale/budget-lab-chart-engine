@@ -26,6 +26,7 @@ import { TL_GEOM } from "../timeline-layout.js";
 import { treemapHeight } from "../marks/treemap.js";
 import { TM_GEOM } from "../treemap-layout.js";
 import { normalizeSpec } from "../util.js";
+import { createWarnOnce } from "./warn-once.js";
 import { FIXED_CHART_HEIGHT, horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../figure.js";
 import { horizontalPanes } from "../../spec/facet-groups.js";
 import { renderLegend } from "../legend.js";
@@ -289,6 +290,7 @@ export function createChartBody(
       built = renderChart(spec, rows, {
         width: target,
         height,
+        tickPlates: true,
         ...(heightFromModel ? { heightFromModel: true } : {}),
         hooks: opts.hooks,
         ...(timelineOrientation ? { timelineOrientation } : {}),
@@ -363,6 +365,7 @@ export function createChartBody(
     // overflows into the scroll wrapper below the floor instead of being CSS-scaled down.
     canvas.replaceChildren(svg);
     life.setSvgs([svg]);
+    warnOnce(built.labelWarnings ?? []);
     shell.reporter.register(svg, { chartType: spec.chartType, ...(tooltipXParse ? { xParse: tooltipXParse } : {}) });
 
     if (spec.chartType === "timeline") {
@@ -582,6 +585,7 @@ export function createChartBody(
   // them).
   let prelimLegendItems: NonNullable<ReturnType<typeof renderChart>["legendItems"]> = [];
   let prelimShapeRows = 0;
+  const warnOnce = createWarnOnce();
   const probeLegend = (): void => {
     prelimLegendItems = [];
     prelimShapeRows = 0;
@@ -594,6 +598,7 @@ export function createChartBody(
       const prelim = renderChart(spec, rows, {
         width: initialCardWidth,
         height,
+        tickPlates: true,
         ...(heightFromModel ? { heightFromModel: true } : {}),
         hooks: prelimHooks,
         ...(prelimAccent ? { accentColor: prelimAccent } : {}),
