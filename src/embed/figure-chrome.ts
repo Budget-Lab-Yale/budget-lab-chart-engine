@@ -9,7 +9,7 @@ import { TBL } from "../engine/theme.js";
 import { LOGO_DATA_URL, FIGTREE_FONT_FACE, LOGO_ASPECT } from "./assets.js";
 import { parseInlineLinks, isPlainText } from "../spec/rich-text.js";
 import type { TextRun } from "../spec/rich-text.js";
-import { breakLines, textPieces } from "../engine/title-lines.js";
+import { breakLines, endsSoft, fillLines, HYPHEN, textPieces } from "../engine/title-lines.js";
 import type { HeldSpans } from "../engine/title-lines.js";
 
 /** A run as the EXPORT draws it: the parser's run plus the bold flag the "Source: " prefix needs.
@@ -153,25 +153,27 @@ export function wrapRuns(runs: ChromeRun[], font: string, maxWidth: number): Chr
 
   let lines: Unit[][] = [words];
   if (measureText(visible(words), font) > maxWidth) {
-    lines = [];
-    let line: Unit[] = [];
-    for (const { start, end, space } of textPieces(runs.map((run) => run.text).join(""))) {
+    const text = runs.map((run) => run.text).join("");
+    const units = textPieces(text).map(({ start, end, space }): Unit => {
       const segs: Unit["segs"] = [];
       let at = 0;
       for (const run of runs) {
-        const text = run.text.slice(Math.max(0, start - at), Math.max(0, end - at));
-        if (text) segs.push({ run, text });
+        const part = run.text.slice(Math.max(0, start - at), Math.max(0, end - at));
+        if (part) segs.push({ run, text: part });
         at += run.text.length;
       }
-      const unit = { segs, space };
-      if (line.length && measureText(visible([...line, unit]), font) > maxWidth) {
-        lines.push(line);
-        line = [unit];
-      } else {
-        line.push(unit);
-      }
-    }
-    if (line.length) lines.push(line);
+      return { segs, space };
+    });
+    const soft = (k: number): boolean => k < units.length - 1 && endsSoft(units[k]!.segs.at(-1)!.text);
+    const line = (a: number, b: number): Unit[] => {
+      const us = units.slice(a, b + 1);
+      if (!soft(b)) return us;
+      const { segs, space } = us.pop()!;
+      const { run, text: end } = segs.at(-1)!;
+      return [...us, { segs: [...segs.slice(0, -1), { run, text: end + HYPHEN }], space }];
+    };
+    lines = fillLines(units.length, (a, b) => measureText(visible(line(a, b)), font) <= maxWidth, soft)
+      .map(([a, b]) => line(a, b));
   }
 
   // Flatten to segments, folding each separating space into the segment that follows it, so the

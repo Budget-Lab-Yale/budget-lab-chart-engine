@@ -111,6 +111,10 @@ describe.skipIf(!HAS_BROWSER)("a horizontal pane's title breaks in the PNG where
     ["after an exclamation mark before a bracket", `${A}!(${B})`, 2],
     ["after a percent sign before a bracket", `${A}%(${B})`, 2],
     ["not before a word joiner", `${A}-\u2060${B}`, 1],
+    ["between a percent and a euro sign", `${A}%\u20ac${B}`, 2],
+    ["after a euro sign before an opening mark", `${A}\u20ac\u201e${B}`, 2],
+    ["after a slash before a symbol", `${A}/\u00a7${B}`, 2],
+    ["after a hyphen with U+200C after it", `${A}-\u200c${B}`, 2],
     ["never inside a word", `${A}${B}`, 1],
   ])("%s", async (_name, title, n) => {
     const { live, png } = await draw(titled(title));
@@ -118,10 +122,22 @@ describe.skipIf(!HAS_BROWSER)("a horizontal pane's title breaks in the PNG where
     expect(png.lines).toEqual(read(live.lines));
   });
 
-  it("except between some signs outside ASCII, which only the live card breaks", async () => {
-    const { live, png } = await draw(titled(`${A}%\u20ac${B}`));
+  it("except between Chinese characters, which only the live card breaks", async () => {
+    const { live, png } = await draw(titled(`${A}\u4e2d\u4e2d${B}`));
     expect(live.lines).toHaveLength(2);
     expect(png.lines).toHaveLength(1);
+  });
+
+  it("at a soft hyphen, with a hyphen drawn that must fit", async () => {
+    let earlier = 0;
+    for (let k = 0; k < 40; k++) {
+      const { live, png } = await draw(titled(`House\u00adholds${A}${"i".repeat(k + 20)}\u00ad${B}`));
+      expect(png.lines.length).toBeGreaterThan(1);
+      expect(png.lines).toEqual(read(live.lines).map((l) => l.replace(/\u00ad$/, "\u00ad-")));
+      if (live.lines[0] === "House\u00ad") earlier++;
+    }
+    expect(earlier).toBeGreaterThan(0);
+    expect(earlier).toBeLessThan(40);
   });
 
   it("before an em dash its line has no room for", async () => {

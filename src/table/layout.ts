@@ -11,7 +11,7 @@ import { isBoldStyle } from "./model";
 import type { TableSpec, ColumnAlign, KeyEntry } from "../spec/table-types";
 import { ownValue } from "../spec/own-key";
 import { TBL } from "../engine/theme";
-import { textPieces } from "../engine/title-lines";
+import { endsSoft, HYPHEN, textPieces } from "../engine/title-lines";
 import { richWidth, collapseSpace, hasBreak, hasMath, splitBreaks, splitWords, splitRichWords, splitRichAtoms, lineEnd } from "./richtext";
 import { KEY_GAP, keyColumnWidth, keyListHeight } from "./notes-key";
 
@@ -349,13 +349,17 @@ function wrapToLines(s: string, maxWidth: number, maxLines: number, measure: (s:
  * The final line absorbs any overflow rather than dropping words, so no text is lost. Returns a
  * single-element array when the text fits on one line. The lines are the text as drawn (`drawnLine`). The first line has `firstIndent` px less
  * room (taken by something drawn before it); a first word that does not fit beside that starts the
- * second line, leaving the first empty. */
+ * second line, leaving the first empty. Split by `noteWords`, a line that ends at a soft hyphen shows a
+ * hyphen, as on the page. */
 function wrapSegment(
   s: string, maxWidth: number, maxLines: number, measure: (s: string) => number, firstIndent = 0,
   split: (s: string) => string[] = splitRichWords,
 ): string[] {
   if (maxLines <= 1 || measure(s) + firstIndent <= maxWidth) return [drawnLine(s)];
   const words = split(s);
+  const isSoft = (i: number): boolean => split === noteWords && i < words.length - 1 && endsSoft(lineEnd(words[i]!));
+  /** The line that ends with word `i`. */
+  const lineTo = (i: number, line: string): string => lineEnd(line) + (isSoft(i) ? HYPHEN : "");
   const lines: string[] = [];
   let cur = "";
   let consumed = 0; // words already pushed onto `lines`
@@ -363,11 +367,15 @@ function wrapSegment(
     const w = words[i]!;
     const next = cur + w;
     const indented = lines.length === 0 && firstIndent > 0;
+    const room = indented ? maxWidth - firstIndent : maxWidth;
+    let fits = measure(lineTo(i, next)) <= room;
+    // Past a soft hyphen the line may still take what follows where it does not take the hyphen.
+    for (let j = i, line = next; !fits && isSoft(j); ) fits = measure(lineTo(++j, line += words[j]!)) <= room;
     // A word too wide for any line still goes on one, alone, unless an indent leaves it a wider line below.
-    if (measure(lineEnd(next)) <= (indented ? maxWidth - firstIndent : maxWidth) || (cur === "" && !indented)) {
+    if (fits || (cur === "" && !indented)) {
       cur = next;
     } else {
-      lines.push(lineEnd(cur));
+      lines.push(cur === "" ? "" : lineTo(i - 1, cur));
       consumed = i;
       cur = w;
       if (lines.length === maxLines - 1) break;

@@ -17,19 +17,16 @@ const breaksOf = (word: string): string => textPieces(word).slice(1).map((p) => 
 
 /** The characters the rule leaves out, first match first. */
 const LEFT_OUT: Array<[string, RegExp]> = [
-  ["soft hyphen", /\u00ad/],
-  ["zero-width non-joiner", /\u200c/],
   ["Chinese, Japanese, Korean", /[\u3002\u3042\u4e2d\uac00]/],
   ["emoji", /\u{1f600}/u],
-  ["sign or opening mark outside ASCII", /[\u00a2\u00a3\u00a5\u20ac\u00b0\u00b1\u2030\u2032\u2033\u2212\u00a1\u00bf\u201a\u201e]/],
-  ["symbol after a slash", /\/[^\x00-\x7f]/],
-  ["zero-width space beside U+3000 or a joiner", /\u200b[\u3000\u2060\ufeff\u200d]/],
+  // Chromium gives the space no line of its own there; nothing is drawn on it.
+  ["zero-width space that opens a text, before a joiner, U+200C or a soft hyphen", /^\u200b[\u2060\ufeff\u200d\u200c\u00ad]/],
 ];
 
 describe("line breaks against Chromium's measured words", () => {
   it("agrees on every word of the classes the rule covers", () => {
     const covered = LIST.filter(({ word }) => !LEFT_OUT.some(([, re]) => re.test(word)));
-    expect(covered.length).toBeGreaterThan(39_900);
+    expect(covered.length).toBeGreaterThan(48_000);
     expect(covered.filter(({ word, breaks }) => breaksOf(word) !== breaks)).toEqual([]);
   });
 
@@ -41,13 +38,9 @@ describe("line breaks against Chromium's measured words", () => {
       wrong[cls] = (wrong[cls] ?? 0) + 1;
     }
     expect(wrong).toEqual({
-      "soft hyphen": 1262,
-      "zero-width non-joiner": 417,
-      "Chinese, Japanese, Korean": 680,
-      "emoji": 175,
-      "sign or opening mark outside ASCII": 393,
-      "symbol after a slash": 34,
-      "zero-width space beside U+3000 or a joiner": 4,
+      "Chinese, Japanese, Korean": 695,
+      "emoji": 179,
+      "zero-width space that opens a text, before a joiner, U+200C or a soft hyphen": 7,
     });
   });
 });
@@ -88,6 +81,26 @@ describe("rules the word list holds few words of, as Chromium broke them", () =>
   });
 });
 
+describe("signs, symbols, soft hyphens and U+200C the word list does not hold, as Chromium broke them", () => {
+  it.each([
+    ["a sign holds to the number beside it, unless both characters are Latin-1", {
+      "1)\u20ac2": "", "a)\u20acz": "2", "12.)\u20ac2": "", "1))\u20ac2": "3", "1)\u00a32": "2", "1/\u22122": "", "1/\u00b02": "2",
+      "\u20ac(5": "", "\u20ac(.5": "", "\u20ac(b": "1", "\u00a3(5": "1", "%\u201e5": "", "%\u00bf5": "1", "\u20b9$5": "1", "5\u20ac": "", "\u20ac5": "",
+    }],
+    ["a mark breaks before a symbol or letter outside ASCII", {
+      "a/\u00a7z": "2", "a!\u00a7z": "2", "a}\u00e9z": "2", "a|\u00e9z": "2", "a|\u00a0z": "2", "a;\u00a7z": "", "a)\u00a7z": "", "a-\u00a7z": "2", "-\u00a7z": "", "\u2013&z": "",
+    }],
+    ["no line starts with a bar, except between two ASCII characters", { "a\u2013|z": "", "a\u00ad|z": "", "a-|z": "2" }],
+    ["an accent or U+200C goes with the character before it", {
+      "a!\u200cbz": "3", "a!\u0301bz": "3", "a-\u200cbz": "3", "-\u200cbz": "", "a-\u200c2z": "", "a\u200cbz": "", "1/\u200c2": "", "a/\u200c2": "3",
+      "1)\u200c\u00a32": "", "a\u05d0\u200c\u2010z": "", "a-\u0301z": "3", "a\u20ac\ufe0fz": "",
+    }],
+    ["a zero-width space breaks after itself but not before U+3000", { "a\u200b\u3000z": "3", "a\u200bbz": "2" }],
+  ])("%s", (_name, words) => {
+    for (const [word, breaks] of Object.entries(words)) expect([word, breaksOf(word)]).toEqual([word, breaks]);
+  });
+});
+
 // jsdom has no canvas: measureText counts 8px a character.
 const FONT = "500 11px sans-serif";
 const px = (chars: number): number => chars * 8;
@@ -110,6 +123,22 @@ describe("the chrome's wrapped text", () => {
       expect(wrapText(`aaaa${c}bbbb`, FONT, px(20))).toEqual(["aaaa bbbb"]);
       expect(wrapText(`aaaa${c}bbbb`, FONT, px(6))).toEqual([`aaaa${c}`, "bbbb"]);
     }
+  });
+
+  it("shows a hyphen where a line ends at a soft hyphen, and nowhere else", () => {
+    expect(wrapText("inter\u00adnational", FONT, px(9))).toEqual(["inter\u00ad-", "national"]);
+    expect(wrapText("inter\u00adnational", FONT, px(40))).toEqual(["inter\u00adnational"]);
+    expect(wrapText("a inter\u00ad national\u00ad", FONT, px(9))).toEqual(["a inter\u00ad-", "national\u00ad"]);
+    const linked = parseInlineLinks("[inter\u00adnational](https://x.org) law");
+    expect(wrapRuns(linked, FONT, px(9))[0]).toEqual([{ text: "inter\u00ad-", href: "https://x.org" }]);
+  });
+
+  it("the hyphen must fit, and the text after it may fit where the hyphen does not", () => {
+    const width = (s: string): number => s.replace(/\u00ad/g, "").length;
+    expect(breakLines("aa bbb\u00adccc", 6, width)).toEqual(["aa", "bbb\u00adccc"]);
+    expect(breakLines("aa bbb\u00adccc", 7, width)).toEqual(["aa bbb\u00ad-", "ccc"]);
+    const narrow = (s: string): number => [...s].reduce((w, c) => w + (c === "\u00ad" ? 0 : c === "i" ? 0.2 : 1), 0);
+    expect(breakLines("aa bbb\u00adi d", 6.5, narrow)).toEqual(["aa bbb\u00adi", "d"]);
   });
 
   it("breaks a linked text where it breaks the same text without links", () => {
@@ -150,6 +179,15 @@ describe("table text the PNG wraps and the page leaves to the browser", () => {
       .toEqual([{ marker: "1", text: " long-" }, { text: "term" }, { text: "rates" }]);
     const key = keyListLines([{ mark: "x", text: "aaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbbbb" }], measure, 80);
     expect(key.lines.map((l) => l.text)).toEqual(["aaaaaaaaaaaaaaaaaaaaaaaa-", "bbbbbbbbbbbbbbbbbbbbbbbb"]);
+  });
+  it("shows a hyphen where a line ends at a soft hyphen", () => {
+    const m = (s: string): number => s.replace(/\u00ad/g, "").length;
+    expect(wrapRichLines("inter\u00adnational", 9, m)).toEqual(["inter\u00ad-", "national"]);
+    expect(wrapRichLines("aa bbb\u00adccc", 6, m)).toEqual(["aa", "bbb\u00adccc"]);
+    expect(wrapRichLines("aa inter\u00ad national", 9, m)).toEqual(["aa inter\u00ad-", "national"]);
+    expect(wrapRichLines("inter\u00adnational", 40, m)).toEqual(["inter\u00adnational"]);
+    const notes = footnoteListLines([{ marker: "1", text: "inter\u00adnational" }], { maxWidth: 9, measure: m, space: 1, markerWidth: () => 1 });
+    expect(notes.map((l) => l.text)).toEqual([" inter\u00ad-", "national"]);
   });
   it("breaks text with math only at its spaces", () => {
     expect(wrapRichLines("long-term \\(x\\)", 6, () => 99)).toEqual(["long-term", "\\(x\\)"]);

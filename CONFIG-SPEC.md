@@ -1990,11 +1990,12 @@ The PNG export draws them as the live mount does at full width:
   wrapped where the live title wraps: at spaces (not at a no-break space), and inside a word after a
   hyphen, an en dash, a question mark or an ellipsis and on either side of an em dash. A hyphen before
   a digit is a minus sign, with no break after it, unless an unaccented letter or a digit comes before
-  it. A slash or an exclamation mark is a break only before a letter such as an accented, Greek or Cyrillic one.
-  Most marks, a percent sign among them, are a break before an opening bracket. The live title can
-  also break where these rules do not reach (at a soft hyphen, between Chinese characters, or between
-  some signs, such as a percent sign and a euro sign), so such a title can wrap differently in the
-  PNG. Every pane's plot starts at the same height however many lines the titles wrap to. When every title is blank the panes take no room for them.
+  it. A slash or an exclamation mark is a break only before a letter such as an accented, Greek or Cyrillic one,
+  or before a symbol such as `§` or `©`. A soft hyphen is a break, and shows a hyphen where a line ends at it.
+  Most marks, a percent sign among them, are a break before an opening bracket, and so are two signs in a
+  row when one is outside ASCII, such as a percent sign and a euro sign. The live title can also break where
+  these rules do not reach (between Chinese, Japanese or Korean characters, or beside an emoji), so such a
+  title can wrap differently in the PNG. Every pane's plot starts at the same height however many lines the titles wrap to. When every title is blank the panes take no room for them.
 - **Height.** Each pane is drawn at the rows' height (with `min_plot_height`), so the image grows
   with the rows. A `frame` with `fitRows` compresses the panes' rows to fit the frame, as on a single
   horizontal chart, down to a floor that leaves room for each row's marks in every pane (a net dot
