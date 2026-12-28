@@ -7,6 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
 ## [Unreleased]
 
 ### Added
+- **Per-pane units and number formats** (`small_multiples.pane_formats`, keyed by facet value):
+  each pane of a `mode: per-pane` figure can set `value_prefix`, `value_suffix`, its decimals,
+  `thousands_separator`, `tooltip_decimals`, `tooltip_units` and `axis_units`; what a pane leaves
+  out falls back to the figure's. It reaches the pane's ticks, value labels, net totals, callout
+  values, hover values and the PNG, so dollars and percent can sit side by side. On a shared value
+  scale, on horizontal panes, or with a key that names no drawn pane, it is a validation error.
+  The Data button's CSV stays the rows as given. Panes in a row keep one left margin.
+- **A unit line under a pane title** (`small_multiples.pane_subtitles`, keyed by facet value), on
+  the page and in the PNG; every pane of a row reserves its height.
 - **`dx` and `dy` on a state map callout** (`map.labels[]`, both forms): px, `dx` positive right and
   `dy` positive up, as on `annotations.points`, from -2000 to 2000. The callout is placed as if it
   had no offset and then moved; its leader follows, other callouts move only if they are in the
