@@ -166,6 +166,35 @@ export function niceDomain(domain: [number, number], tickCount: number): [number
   return d3.scaleLinear().domain(domain).nice(tickCount).domain() as [number, number];
 }
 
+/** A value axis with room inside the plot for labels past the bars' ends (marks/outer-label.ts), or null when it
+ *  has it already or neither end may move. Only a free end moves (`can`), and the low one only below zero:
+ *  raising the axis' foot off its zero baseline would lift every bar. A label takes at most half the axis. */
+export function roomForOuterLabels(
+  domain: [number, number],
+  labels: ReadonlyArray<{ value: number; toward: "larger" | "smaller"; reach: number }>,
+  spanPx: number,
+  can: { raise: boolean; lower: boolean },
+  tickCount: number,
+): { domain: [number, number]; ticks: number[] } | null {
+  if (!(domain[0] < domain[1]) || !(spanPx > 0)) return null;
+  let [lo, hi] = domain;
+  for (let k = 0; k < 6; k++) {
+    let [needLo, needHi] = [lo, hi];
+    for (const { value, toward, reach } of labels) {
+      const share = Math.min(reach / spanPx, 0.5);
+      if (toward === "larger" && can.raise) needHi = Math.max(needHi, (value - lo * share) / (1 - share));
+      if (toward === "smaller" && can.lower && lo < 0) needLo = Math.min(needLo, (value - hi * share) / (1 - share));
+    }
+    const eps = (hi - lo) * 1e-9;
+    if (needHi <= hi + eps && needLo >= lo - eps) break;
+    const step = d3.tickStep(needLo, needHi, tickCount);
+    if (needHi > hi + eps) hi = Math.ceil(needHi / step - 1e-9) * step;
+    if (needLo < lo - eps) lo = Math.floor(needLo / step + 1e-9) * step;
+  }
+  if (lo === domain[0] && hi === domain[1]) return null;
+  return { domain: [lo, hi], ticks: d3.scaleLinear().domain([lo, hi]).ticks(tickCount) };
+}
+
 /** Compute a "nice" y-domain + tick array up front so gridlines and labels can be
  * rendered as explicit marks with full positioning control. */
 export function computeYAxis(

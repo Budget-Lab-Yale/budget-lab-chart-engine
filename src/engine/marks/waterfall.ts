@@ -23,6 +23,7 @@ import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { categoryLegendTagging } from "../category-legend";
 import type { ChartSpec } from "../../spec/types";
+import { centredBelowOffset, lineCount, verticalOffset, verticalReach, type OuterLabel } from "./outer-label";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
 /** Class on the hollow branch box's group; assemble-plot relabels that group (see the mark). */
@@ -137,6 +138,7 @@ export function buildWaterfallMarks(
   // --- Always-on running-total labels (opt-in): the cumulative level AFTER each step, above a
   //     rising bar / below a falling one. Color-matched to the bar and drawn at ONE uniform
   //     size + weight for totals and deltas alike (pane-aware — smaller in small-multiples). ---
+  const outerLabels: OuterLabel[] = [];
   if (spec.valueLabels?.show === true) {
     const axisFmt = valueAxisFormat(spec);
     const fmt = makeLevelFormatter(
@@ -165,13 +167,20 @@ export function buildWaterfallMarks(
           }),
         }));
       if (!rows.length) return;
+      const texts = rows.map((r) => r.text);
+      // Above a bar the lines past the first grow away from it; below one, three lines clear it as they are.
+      const side = rising !== reversed ? "above" : "below";
+      const offset = side === "above" ? verticalOffset(side, texts, labelSize) : centredBelowOffset(texts, labelSize);
+      if (texts.some((t) => lineCount(t) > 1)) {
+        for (const r of rows) outerLabels.push({ value: r.level, toward: rising ? "larger" : "smaller", lines: lineCount(r.text), reach: verticalReach(side, r.text, labelSize, offset) });
+      }
       overlay.push(
         Plot.text(rows, {
           x: "_xc",
           y: "level",
           text: (d: { text: string }) => d.text,
           textAnchor: "middle",
-          dy: rising !== reversed ? -TBL_VALUE_LABEL.gap : TBL_VALUE_LABEL.gapBelow,
+          ...offset,
           fontSize: labelSize,
           fontWeight: TBL_VALUE_LABEL.fontWeight,
           fill: (d: { fill: string }) => d.fill,
@@ -203,6 +212,8 @@ export function buildWaterfallMarks(
       { selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [], categoryOrder: categories },
     ],
     dashedNames: new Set<string>(),
+    ...(ctx.marginTop != null ? { marginTop: ctx.marginTop } : {}),
+    ...(outerLabels.length ? { outerLabels } : {}),
     // Explicit band domain (declaration order, incl. skip slots) so a skipped step still reserves
     // its axis position; padding matches single-series bars.
     xScaleOpts: { domain: categories, paddingInner: VBAND_PADDING_INNER, paddingOuter: VBAND_PADDING_OUTER },

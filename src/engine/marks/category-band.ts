@@ -43,12 +43,14 @@ export const HDUMBBELL_MARGIN_BOTTOM = 22;
  *  (figure.ts). `margins` is the top plus bottom margin; `inner` and `outer` the band's padding
  *  fractions. Over n rows drawn in rowsPx, Plot's band step is rowsPx / max(1, n − inner + 2·outer),
  *  rounded down to whole px when that wastes at most 30px in all (its autoScaleRound). `minTop` is the
- *  least top margin a dumbbell's gap-column header needs (pane.ts singleChartGapHeaderPx). */
+ *  least top margin a dumbbell's gap-column header needs (pane.ts singleChartGapHeaderPx), `tickExtra` what
+ *  value ticks of several lines add (axes.ts valueTickExtraPx). */
 export function rowBandGeometry(
   chartType: ChartSpec["chartType"],
   xAxisTicks: ChartSpec["x_axis_ticks"],
   sectioned: boolean,
   minTop = 0,
+  tickExtra = 0,
 ): { margins: number; inner: number; outer: number } {
   const rows = { inner: HBAND_PADDING_INNER, outer: HBAND_PADDING_OUTER };
   if (sectioned) {
@@ -56,13 +58,14 @@ export function rowBandGeometry(
     const m = horizontalValueAxisMargins(chartType === "dumbbell" ? undefined : xAxisTicks, {
       sectioned: true,
       topHeaderLift: sectionHeaderLift(FACETED_CAT_LABEL_PX),
+      tickExtra,
     });
     return { margins: Math.max(m.marginTop, minTop) + m.marginBottom, ...rows };
   }
   if (chartType === "dumbbell") {
-    return { margins: Math.max(TBL_MARGIN_TOP, minTop) + HDUMBBELL_MARGIN_BOTTOM, inner: HDUMBBELL_BAND_PADDING, outer: HDUMBBELL_BAND_PADDING };
+    return { margins: Math.max(TBL_MARGIN_TOP, minTop) + HDUMBBELL_MARGIN_BOTTOM + tickExtra, inner: HDUMBBELL_BAND_PADDING, outer: HDUMBBELL_BAND_PADDING };
   }
-  const m = horizontalValueAxisMargins(xAxisTicks);
+  const m = horizontalValueAxisMargins(xAxisTicks, { tickExtra });
   return {
     margins: m.marginTop + m.marginBottom,
     ...(chartType === "stacked" ? { inner: HSTACK_BAND_PADDING, outer: HSTACK_BAND_PADDING } : rows),
@@ -179,7 +182,7 @@ export function bandGutter(categories: string[], catFont: number, sectioned: boo
  *  column) draws no labels or headers; the band, gaps and margins are unchanged, so its rows align. */
 export function fyCategoryBandLayer(
   band: CategoryBand,
-  opts: { gutter: number; catFont: number; xAxisTicks: ChartSpec["x_axis_ticks"]; hideLabels?: boolean },
+  opts: { gutter: number; catFont: number; xAxisTicks: ChartSpec["x_axis_ticks"]; tickExtra: number; hideLabels?: boolean },
 ): Pick<MarkLayers, "fyScaleOpts" | "xAxisMarks" | "marginLeft" | "marginTop" | "marginBottom" | "sectionGaps" | "sectionRows"> {
   const { gutter, catFont } = opts;
   const lift = sectionHeaderLift(catFont);
@@ -200,6 +203,7 @@ export function fyCategoryBandLayer(
     ...(band.sectionRows ? { sectionRows: band.sectionRows } : {}),
     ...horizontalValueAxisMargins(opts.xAxisTicks, {
       sectioned: band.sectioned,
+      tickExtra: opts.tickExtra,
       ...(band.topSectionHeader ? { topHeaderLift: lift } : {}),
     }),
   };

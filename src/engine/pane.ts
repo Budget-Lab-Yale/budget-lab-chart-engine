@@ -27,6 +27,7 @@ import {
   areaStackKey,
   domainBounds,
   makeTickFormatter,
+  roomForOuterLabels,
 } from "./scales";
 import { barCalloutBlock } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
@@ -62,6 +63,7 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { horizontalRows } from "./horizontal-rows";
+import { joinLines, lineCount } from "./marks/outer-label";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
 import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots, type DrawnText } from "./marks/overlay";
@@ -722,6 +724,24 @@ export function singleChartDrawsNetDots(spec: ChartSpec, rows: TidyRow[]): boole
   return netDotsDrawn(spec, dataInScope, seriesNames.length);
 }
 
+/** The lines each net total of a SINGLE horizontal stack prints, by the chart's prefix and suffix, or 1 where it
+ *  prints none (a pane, a net dot). The height model (figure.ts netTotalRowPx) reads it. Pure, no DOM. */
+export function singleChartNetTotalLines(spec: ChartSpec, rows: TidyRow[]): number {
+  spec = normalizeSpec(spec);
+  const lines = affixLines(spec);
+  if (lines === 1 || spec.chartType !== "stacked" || spec.orientation !== "horizontal" || !spec.xAxisType) return 1;
+  const cols = resolveColumns(spec, rows);
+  if (cols.facet) return 1;
+  const data = prepareRows(spec, rows, cols, makeXAdapter(spec.xAxisType, spec.xAxisPolicy, undefined, spec.tooltip_x_format));
+  return resolveNetMode(spec, scopeToSeries(spec, data).dataInScope.some((r) => (r._y ?? 0) < 0)) === "text" ? lines : 1;
+}
+
+/** The lines the chart's own prefix and suffix give each value it prints. */
+function affixLines(spec: ChartSpec): number {
+  const { prefix, suffix } = resolveValueAffixes(spec);
+  return lineCount(`${prefix}${suffix}`);
+}
+
 function dumbbellGapLabels(
   spec: ChartSpec,
   seriesNames: string[],
@@ -1300,7 +1320,16 @@ function assemblePaneResult(
   const gapRoom = gapAsideRoom(gapLabels);
   const marginRight = gapRoom.right ? (baseMarginRight ?? TBL_MARGIN_RIGHT) + gapRoom.right : baseMarginRight;
   /** A vertical chart's top margin. */
-  const marginTop = opts.gapRowLines ? gapRowTop(opts.gapRowLines) : Math.max(TBL_MARGIN_TOP, gapRoom.top);
+  // Net totals and waterfall levels of several lines stand taller over their bars than the default margin
+  // allows. An axis end the engine chose moves up for them (roomForOuterLabels, below); one the author pinned
+  // cannot, so the margin holds the further lines. The same in every pane, so their plots stay level.
+  const labelsPastBars = (chartType === "stacked" && !opts.pane) || (chartType === "waterfall" && spec.valueLabels?.show === true);
+  const pinnedLabelRoom =
+    labelsPastBars && !valueAxisIsX(spec) && policy.max != null &&
+    (chartType !== "stacked" || resolveNetMode(spec, dataInScope.some((r) => (r._y ?? 0) < 0)) === "text")
+      ? (affixLines(spec) - 1) * TBL_VALUE_LABEL.fontSize
+      : 0;
+  const marginTop = (opts.gapRowLines ? gapRowTop(opts.gapRowLines) : Math.max(TBL_MARGIN_TOP, gapRoom.top)) + pinnedLabelRoom;
 
   // Categorical x-axis: when horizontal labels would collide at this width, wrap multi-word
   // labels to two lines, or (if even wrapped labels overlap) rotate to 45°. Uses the DATA width
@@ -1494,6 +1523,50 @@ function assemblePaneResult(
   // What `measureOnly` is told of the laid-out callouts' ink: the last layout's, the one drawn.
   let inkWarnings: string[] = [];
   const onItsSide = valueAxisIsX(spec);
+  // The mark layer alone, for what it says of the chart: its rows and margins, its net dots and labels.
+  const buildLayers = (hooks?: RenderHooks): MarkLayers =>
+    markBuilderFor(chartType)(dataInScope, spec, {
+      xField: adapter.xField,
+      colors,
+      seriesNames,
+      yDomain,
+      ...(opts.pane ? { pane: true } : {}),
+      ...(opts.chartSeriesCount != null ? { chartSeriesCount: opts.chartSeriesCount } : {}),
+      ...(opts.hideCategoryLabels ? { hideCategoryLabels: true } : {}),
+      ...(opts.categoryGutter != null ? { categoryGutter: opts.categoryGutter } : {}),
+      ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
+      ...(opts.sharedSectionOf ? { sharedSectionOf: opts.sharedSectionOf } : {}),
+      ...(opts.sharedSeries ? { sharedSeries: opts.sharedSeries } : {}),
+      ...(opts.stackPaneOf ? { stackPaneOf: opts.stackPaneOf } : {}),
+      ...(monoBasis ? { monoBasis } : {}),
+      ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
+      ...(joinNetLines ? { joinNetLines } : {}),
+      ...(hooks ? { hooks } : {}),
+    });
+  // A horizontal stack whose rows are too thin for its net totals' lines prints each on one line.
+  let joinNetLines = false;
+  if (labelsPastBars && opts.width != null && height != null && (affixLines(spec) > 1 || opts.hooks?.valueLabel)) {
+    let probe = buildLayers(opts.hooks);
+    if (probe.outerLabels && onItsSide) {
+      const { room } = layoutValueMarkers({ spec, layers: probe, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom: opts.markerRoom });
+      const roomy = withMarkerRoom(probe, height, opts.heightFromModel, room);
+      const rows = horizontalRows(roomy.layers, roomy.height, opts.heightFromModel, xOpts.marginBottom);
+      const tops = (rows?.categories ?? []).flatMap((c) => rows!.row(c)?.[0] ?? []);
+      const pitch = Math.min(...tops.slice(1).map((y, i) => y - tops[i]!));
+      const lines = Math.max(...probe.outerLabels.map((l) => l.lines));
+      if (pitch < lines * TBL_VALUE_LABEL.fontSize) {
+        joinNetLines = true;
+        probe = buildLayers(opts.hooks);
+      }
+    }
+    const span = onItsSide
+      ? opts.width - (opts.marginLeft ?? probe.marginLeft ?? TBL_MARGIN_LEFT) - (marginRight ?? TBL_MARGIN_RIGHT)
+      : height - marginTop - xOpts.marginBottom;
+    if (probe.outerLabels && opts.yDomain == null) {
+      const roomy = roomForOuterLabels(yDomain, probe.outerLabels, span, { raise: policy.max == null, lower: policy.min == null }, tickCount);
+      if (roomy) ({ domain: yDomain, ticks: yTicks } = roomy);
+    }
+  }
   // `room` is what stacked marker labels take above a horizontal chart's rows. Returns that chart's mark
   // layer as probed, or null for a chart that lays no callouts out here.
   const layOutBarCallouts = (room: MarkerRoom | undefined): MarkLayers | null => {
@@ -1505,23 +1578,6 @@ function assemblePaneResult(
       yDomain[1] === yDomain[0]
     ) return null;
     inkWarnings = [];
-    const buildLayers = (): MarkLayers =>
-      markBuilderFor(chartType)(dataInScope, spec, {
-          xField: adapter.xField,
-          colors,
-          seriesNames,
-          yDomain,
-          ...(opts.pane ? { pane: true } : {}),
-          ...(opts.chartSeriesCount != null ? { chartSeriesCount: opts.chartSeriesCount } : {}),
-          ...(opts.hideCategoryLabels ? { hideCategoryLabels: true } : {}),
-          ...(opts.categoryGutter != null ? { categoryGutter: opts.categoryGutter } : {}),
-          ...(opts.sharedRowOrder ? { sharedRowOrder: opts.sharedRowOrder } : {}),
-          ...(opts.sharedSectionOf ? { sharedSectionOf: opts.sharedSectionOf } : {}),
-          ...(opts.sharedSeries ? { sharedSeries: opts.sharedSeries } : {}),
-          ...(opts.stackPaneOf ? { stackPaneOf: opts.stackPaneOf } : {}),
-          ...(monoBasis ? { monoBasis } : {}),
-          ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
-        });
     // Built for a horizontal chart's rows and margins, and for a stack's net dots.
     const probe = onItsSide || chartType === "stacked" ? buildLayers() : null;
     const roomy = probe && onItsSide ? withMarkerRoom(probe, height, opts.heightFromModel, room) : null;
@@ -1574,7 +1630,7 @@ function assemblePaneResult(
     const frameAt = (domain: [number, number]): BarFrame =>
       rows
         ? { left: rows.top, right: rows.bottom, top: mRight - opts.width!, bottom: -mLeft, domain }
-        : { left: mLeft, right: opts.width! - mRight, top: TBL_MARGIN_TOP, bottom: height - xOpts.marginBottom, domain };
+        : { left: mLeft, right: opts.width! - mRight, top: marginTop, bottom: height - xOpts.marginBottom, domain };
     // The bars, segments or bins as painted, across and along the value axis.
     let painted: PaintedBox[] | undefined;
     const paintedBars = (): PaintedBox[] => {
@@ -1623,6 +1679,9 @@ function assemblePaneResult(
         for (const r of dataInScope) if (r._xc != null && Number.isFinite(r._y as number)) netByCat.set(r._xc, (netByCat.get(r._xc) ?? 0) + (r._y as number));
         const netFmt = makeValueFormatter([...netByCat.values()], resolveValueAffixes(spec), true, spec.valueLabels?.decimals, spec.thousands_separator === true, valueAxisFormat(spec));
         const nfs = TBL_VALUE_LABEL.fontSize;
+        const printedNet = (net: number): string => (joinNetLines ? joinLines(netFmt(net)) : netFmt(net));
+        // The lines past the first run on from the stack, or down its row.
+        const more = (affixLines(spec) - 1) * nfs * (joinNetLines ? 0 : 1);
         // From the stack's end to the text's far edge: its cap height above, its descender below.
         // Beside a horizontal stack: its width past the gap, measured per label below.
         const pad = ascending ? TBL_VALUE_LABEL.gap + (0.71 - 0.32) * nfs : TBL_VALUE_LABEL.gapBelow + (0.32 + 0.21) * nfs;
@@ -1631,9 +1690,9 @@ function assemblePaneResult(
           if (!at) continue;
           const mid = (at[0] + at[1]) / 2;
           const top = ext.get(c)?.[1] ?? 0;
-          const w = measuredLabelWidth(netFmt(net), nfs) * 1.08;
-          const across = onItsSide ? (CAP_EM + DESCENDER_EM) * nfs : w;
-          const reach = onItsSide ? TBL_VALUE_LABEL.gap + w : pad;
+          const w = measuredLabelWidth(printedNet(net), nfs) * 1.08;
+          const across = onItsSide ? (CAP_EM + DESCENDER_EM) * nfs + more : w;
+          const reach = onItsSide ? TBL_VALUE_LABEL.gap + w : pad + more;
           const slot: BarSlot = { x0: mid - across / 2, x1: mid + across / 2, lo: top, hi: top, pad: reach, padDir: ascending ? -1 : 1 };
           bars.push(slot);
           const own = ownEnd.get(c);
@@ -1936,6 +1995,7 @@ function assemblePaneResult(
     ...(opts.chartSeriesCount != null ? { chartSeriesCount: opts.chartSeriesCount } : {}),
     ...(gapLabels ? { gapLabels } : {}),
     ...(marginTop !== TBL_MARGIN_TOP ? { marginTop } : {}),
+    ...(joinNetLines ? { joinNetLines } : {}),
     ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
     // The figure's series list (set only by renderFigure): per-series marker symbols index it.
     ...(opts.paletteSeries ? { paletteSeries: opts.paletteSeries } : {}),

@@ -3,6 +3,7 @@
 // the engine (data prep, axes, assemble, render) is chart-type agnostic.
 import type { GapLabelChart } from "./dumbbell-gap";
 import type { DrawnDot } from "./drawn-dots";
+import type { OuterLabel } from "./outer-label";
 import type { BandRun } from "./stack-order";
 import type { ChartSpec, ChartType } from "../../spec/types";
 import type { NetMode } from "../../spec/bar-stack";
@@ -105,8 +106,11 @@ export interface MarkContext {
   chartSeriesCount?: number;
   /** Dumbbell: the gap labels it draws (dumbbell-gap.ts gapLabelChart). Absent: none. */
   gapLabels?: GapLabelChart;
-  /** A vertical dumbbell's top margin when gap labels stand over the plot, here or in another pane. */
+  /** A vertical chart's top margin when it is not the default: a dumbbell's gap labels over the plot, here or in
+   *  another pane, or a stack's or waterfall's labels of several lines at a pinned end. */
   marginTop?: number;
+  /** A horizontal stack's rows are too thin for net totals of several lines (pane.ts): draw each on one line. */
+  joinNetLines?: boolean;
   /** The plot's left margin where the caller sets it (a shared pane's); absent: TBL_MARGIN_LEFT. */
   marginLeft?: number;
   /** Categorical x-axis label layout ("wrap" → two lines, "rotate" → 45°), decided in renderChart
@@ -274,6 +278,8 @@ export interface MarkLayers {
    *  make room for the first section's header (which sits in the top margin, above the first bar).
    *  Left undefined otherwise → assemblePlot keeps the default marginTop. */
   marginTop?: number;
+  /** Net totals or waterfall levels, when any has several lines: the value axis leaves room for them (pane.ts). */
+  outerLabels?: OuterLabel[];
   /** Optional: a BOTTOM margin (px) the layer wants applied. Horizontal bars set this small (the
    *  category axis is on the LEFT, so the inherited categorical-label bottom margin is wasted —
    *  only the value-tick row needs room). Left undefined otherwise → default marginBottom. */
