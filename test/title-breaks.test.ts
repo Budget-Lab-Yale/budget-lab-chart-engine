@@ -61,7 +61,7 @@ describe("spaces the word list does not hold, as Chromium broke them", () => {
     }
     expect(breaksOf("a\u1680bz")).toBe("2");
   });
-  it("a line or paragraph separator always ends its line, except before U+3000", () => {
+  it("a line may end after a line or paragraph separator, whatever follows but U+3000", () => {
     for (const c of ["\u2028", "\u2029"]) {
       for (const next of ["b", ")", ",", "'", "\u2060", "\u200b"]) expect(breaksOf(`a${c}${next}`)).toBe("2");
       expect(breaksOf(`a-${c}b`)).toBe("3");
@@ -85,6 +85,13 @@ describe("the chrome's wrapped text", () => {
   it("draws text that fits as one line, its white space as single spaces", () => {
     expect(wrapText(" a\u00a0b  long-term ", FONT, px(40))).toEqual(["a b long-term"]);
     expect(wrapText("", FONT, px(4))).toEqual([""]);
+  });
+
+  it("breaks at a line or paragraph separator only when the text does not fit", () => {
+    for (const c of ["\u2028", "\u2029"]) {
+      expect(wrapText(`aaaa${c}bbbb`, FONT, px(20))).toEqual(["aaaa bbbb"]);
+      expect(wrapText(`aaaa${c}bbbb`, FONT, px(6))).toEqual([`aaaa${c}`, "bbbb"]);
+    }
   });
 
   it("breaks a linked text where it breaks the same text without links", () => {

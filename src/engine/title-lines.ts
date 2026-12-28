@@ -27,7 +27,9 @@ const LETTER = /[A-Za-z]/;
 const OTHER_LETTER = /[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u1fff]/;
 const HEBREW = /[\u05d0-\u05ea\u05ef-\u05f2]/;
 const DIGIT = /[0-9]/;
-/** The line and paragraph separators, which a pasted text can hold. */
+/** The line and paragraph separators, which a pasted text can hold. A line may end after one but need
+ *  not: under `white-space: normal` Chromium draws text that fits on one line, the separator as wide
+ *  as a space. */
 const SEPARATOR = /[\u2028\u2029]/;
 const ZWSP = "\u200b";
 const EM_DASH = "\u2014";

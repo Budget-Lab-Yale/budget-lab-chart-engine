@@ -169,7 +169,7 @@ describe.skipIf(!HAS_BROWSER)("every wrapped text of the PNG breaks where the li
     ["legend label in the right column", ".tbl-legend-item", { series_labels: { A: TEXT }, legendPosition: "right" }],
     ["vertical pane title", ".figure-pane-title", { columns: { x: "x", facet: "s", value: "v" }, small_multiples: { columns: 2, pane_titles: { A: TEXT } } }],
   ])("%s", async (_name, sel, extra) => {
-    const got = await page.evaluate(([spec, sel]) => {
+    const got = await page.evaluate(([spec, sel, width]) => {
       const E = (window as any).BudgetLabExport;
       const rows = ["A", "B"].flatMap((s) => [1, 2, 3].map((x) => ({ x: String(x), s, v: String(x) })));
       const host = document.getElementById("chart")!;
@@ -192,16 +192,30 @@ describe.skipIf(!HAS_BROWSER)("every wrapped text of the PNG breaks where the li
         }
       }
       un();
-      host.style.width = "";
+      host.style.width = `${width}px`;
       const svg = E.buildExportSvg(spec, rows, { frame: { width: 640, height: 700 } }) as SVGElement;
       const png = [...svg.querySelectorAll("text")].map((t) => t.textContent!).filter((t) => /Quxal|alpha/.test(t));
       return { live, png };
-    }, [{ ...LINE, ...extra }, sel] as const);
+    }, [{ ...LINE, ...extra }, sel, WIDTH] as const);
     for (const lines of [got.live, got.png]) {
       expect(lines.length).toBeGreaterThan(1);
       // Whole pairs on every line: broken after a hyphen, never at the no-break space.
       expect(lines.join("").replace(/^Source: /, "")).toBe(TEXT);
       for (const l of lines) expect(l.replace(/^Source: /, "")).toMatch(/^(Quxal\u00a0alpha-?)+$/);
+    }
+  });
+});
+
+describe.skipIf(!HAS_BROWSER)("a line separator in a title", () => {
+  it("does not end a line that fits, and may end one that does not, live and in the PNG", async () => {
+    const long = "Householdswithchildrenunder";
+    for (const c of ["\u2028", "\u2029"]) {
+      const fits = await draw(titled(`Two${c}words`));
+      expect(fits.live.lines).toHaveLength(1);
+      expect(fits.png.lines).toHaveLength(1);
+      const wraps = await draw(titled(`${long}${c}eighteenandeveryoneelse`));
+      expect(wraps.live.lines).toEqual([`${long}${c}`, "eighteenandeveryoneelse"]);
+      expect(wraps.png.lines).toEqual(wraps.live.lines);
     }
   });
 });
