@@ -220,7 +220,8 @@ export async function loadData(
 
   if ("file" in resolved) {
     const filePath = resolve(opts?.baseDir ?? ".", resolved.file);
-    const text = await readFile(filePath, "utf8");
+    // Node's error for a folder (EISDIR) names no path; the caller's message does.
+    const text = await readFile(filePath, "utf8").catch((err: unknown) => { throw Object.assign(err as Error, { path: filePath }); });
     return parseCsvFrom(text, filePath);
   }
 

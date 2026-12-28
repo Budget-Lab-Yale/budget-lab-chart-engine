@@ -16,11 +16,12 @@ export type LoadedSpec =
   | { ok: true; kind: "table"; spec: TableSpec; rows: TidyRow[] }
   | { ok: false; errors: string[] };
 
-/** Why the data did not load. A local file that is not there is reported in the print port's words
- *  (latex-templates tbltable.lua, lua/tblchart_data.lua), so a changed message changes there too. */
+/** Why the data did not load. A local file that is not there, or a folder in its place, is reported in the
+ *  print port's words (latex-templates tbltable.lua, lua/tblchart_data.lua), so a changed message
+ *  changes there too. */
 function loadError(err: unknown): string {
   const { code, path, message } = err as NodeJS.ErrnoException;
-  return code === "ENOENT" ? `cannot find the data file ${path}` : `data load failed: ${message}`;
+  return code === "ENOENT" || code === "EISDIR" ? `cannot find the data file ${path}` : `data load failed: ${message}`;
 }
 
 /** Validate a parsed spec, load its data relative to `baseDir`, and validate the data. */
