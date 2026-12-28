@@ -1124,6 +1124,7 @@ export function assemblePlot({
       // Shared-mode small multiples, non-leftmost panes: keep gridlines, drop the y-tick
       // label text so only the left column shows values (left margin stays for alignment).
       ...(hideYAxisLabels ? { hideYLabels: true } : {}),
+      tall: valueTickExtraPx(spec) > 0,
     });
     marks.push(...gridMarks);
     // X-axis labels: a mark layer that re-homes the category band (grouped bars label the

@@ -56,6 +56,7 @@ export function gridAndYLabels(
     marginRight = TBL_MARGIN_RIGHT,
     gridlineClassName,
     hideYLabels = false,
+    tall = false,
   }: {
     yTickFormat?: (d: number) => string;
     marginLeft?: number;
@@ -68,6 +69,8 @@ export function gridAndYLabels(
      *  area stays aligned) but DROP the y-tick label text marks. The left margin is kept by
      *  the caller, so panes stay the same width and aligned. Default false → labels emitted. */
     hideYLabels?: boolean;
+    /** The chart's prefix and suffix give its ticks several lines, for which pane.ts makes room (tickRoom). */
+    tall?: boolean;
   } = {},
 ): Mark[] {
   // Skip y=0 from the light gridlines — the zero baseline is painted darker on top,
@@ -89,8 +92,8 @@ export function gridAndYLabels(
   // (gridlines above stay), so only the left column shows tick values.
   if (!hideYLabels) {
     // Ticks of several lines keep the last one where a one-line tick stands, just over its gridline, and the
-    // rest go above it, into the top margin on the highest tick (pane.ts tickRoom).
-    const tall = yTicks.some((t) => yTickFormat(t).includes("\n"));
+    // rest go above it, into the top margin on the highest tick. Lines a `tickLabel` hook adds have no room there
+    // and stay centred; finding them here would call the hook once more a tick.
     marks.push(
       Plot.text(yTicks, {
         y: (d: number) => d,

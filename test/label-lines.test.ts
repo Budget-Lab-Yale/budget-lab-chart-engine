@@ -425,6 +425,25 @@ describe("value ticks of several lines on a vertical chart", () => {
       });
     });
   }
+  it("lines a tickLabel hook adds stay centred on a one-line tick's place, and it is called once a tick", () => {
+    for (const [name, make, r] of charts) {
+      let calls = 0;
+      const at = (tickLabel: (v: number) => string | null) => [
+        renderChart(make(""), r, { width: 728, height: 400, document, hooks: { tickLabel } }).svg as SVGSVGElement,
+        plotsIn(buildExportSvg(make(""), r, { hooks: { tickLabel } }))[0]!,
+      ];
+      const middles = (svg: Element) => yTicksOf(svg).map((t) => (t.y0 + t.y1) / 2);
+      const plain = at(() => null);
+      const s = make("");
+      const live = renderChart(s, r, { width: 728, height: 400, document, hooks: { tickLabel: () => (calls++, null) } }).svg!;
+      expect(calls, name).toBe(yTicksOf(live).length);
+      at((v) => `${v}\nbillion`).forEach((svg, i) => {
+        expect(yTicksOf(svg).every((t) => t.text.includes("|")), name).toBe(true);
+        expect(frame(svg), name).toEqual(frame(plain[i]!));
+        middles(svg).forEach((m, k) => expect(m, name).toBeCloseTo(middles(plain[i]!)[k]!, 6));
+      });
+    }
+  });
   it("five lines keep off the levels and the bars", () => {
     for (const [medium, svg] of atWidths(waterfall({ value_suffix: "\nbillion\ndollars\na\nyear" }), STEPS)) {
       expect(yTicksOf(svg).length, medium).toBeGreaterThan(2);
@@ -478,6 +497,15 @@ describe("callouts on a waterfall that prints its levels", () => {
     const s = waterfall({ yAxisPolicy: { min: -4, max: 8 }, ...points(["Up", 8, "Over the peak"]) });
     for (const [, svg] of atWidths(s, STEPS)) clearOf([find(svg, "Over the peak")], totals(svg));
     expect(renderPane(s, STEPS, { width: 728, height: 400, document }).yDomain).toEqual([-4, 8]);
+  });
+  it("a tickLabel hook is not called again to measure one", () => {
+    const calls = (show: boolean) => {
+      let n = 0;
+      renderChart(waterfall({ valueLabels: { show }, yAxisPolicy: { min: -5, max: 10 }, ...points(["Up", 8, "At {value}"]) }), STEPS, { width: 728, height: 400, document, hooks: { tickLabel: () => (n++, null) } });
+      return n;
+    };
+    expect(calls(false)).toBeGreaterThan(0);
+    expect(calls(true)).toBe(calls(false));
   });
   it("one past its level has no leader, even with `connector: true`", () => {
     const count = (extra: Record<string, unknown>) => {

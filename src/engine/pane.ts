@@ -1588,8 +1588,9 @@ function assemblePaneResult(
       const roomy = opts.yDomain == null && labels.length ? roomForOuterLabels(yDomain, labels, span, free, tickCount) : null;
       if (roomy) ({ domain: yDomain, ticks: yTicks } = roomy);
     };
-    // The room a callout that goes past its step's level needs (assemblePlot places it).
-    const printed = levelCallouts.length ? calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), opts.hooks) : null;
+    // The room a callout that goes past its step's level needs (assemblePlot places it). Only its lines count, so
+    // `{value}` is read without the `tickLabel` hook, which would be called once more.
+    const printed = levelCallouts.length ? calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), undefined) : null;
     const pastLevels = levelCallouts.flatMap((p): OuterLabel[] => {
       const cat = xOpts.markerToX({ x: p.x! });
       const level = probe.levels?.find((l) => l.cat === cat);
