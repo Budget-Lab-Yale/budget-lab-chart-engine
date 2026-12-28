@@ -21,7 +21,6 @@ const LEFT_OUT: Array<[string, RegExp]> = [
   ["zero-width non-joiner", /\u200c/],
   ["Chinese, Japanese, Korean", /[\u3002\u3042\u4e2d\uac00]/],
   ["emoji", /\u{1f600}/u],
-  ["Hebrew", /\u05d0/],
   ["sign or opening mark outside ASCII", /[\u00a2\u00a3\u00a5\u20ac\u00b0\u00b1\u2030\u2032\u2033\u2212\u00a1\u00bf\u201a\u201e]/],
   ["symbol after a slash", /\/[^\x00-\x7f]/],
   ["zero-width space beside U+3000 or a joiner", /\u200b[\u3000\u2060\ufeff\u200d]/],
@@ -30,7 +29,7 @@ const LEFT_OUT: Array<[string, RegExp]> = [
 describe("line breaks against Chromium's measured words", () => {
   it("agrees on every word of the classes the rule covers", () => {
     const covered = LIST.filter(({ word }) => !LEFT_OUT.some(([, re]) => re.test(word)));
-    expect(covered.length).toBeGreaterThan(39_000);
+    expect(covered.length).toBeGreaterThan(39_900);
     expect(covered.filter(({ word, breaks }) => breaksOf(word) !== breaks)).toEqual([]);
   });
 
@@ -42,11 +41,10 @@ describe("line breaks against Chromium's measured words", () => {
       wrong[cls] = (wrong[cls] ?? 0) + 1;
     }
     expect(wrong).toEqual({
-      "soft hyphen": 1622,
+      "soft hyphen": 1262,
       "zero-width non-joiner": 417,
       "Chinese, Japanese, Korean": 680,
       "emoji": 175,
-      "Hebrew": 3,
       "sign or opening mark outside ASCII": 393,
       "symbol after a slash": 34,
       "zero-width space beside U+3000 or a joiner": 4,
@@ -67,6 +65,26 @@ describe("spaces the word list does not hold, as Chromium broke them", () => {
       expect(breaksOf(`a-${c}b`)).toBe("3");
       expect(breaksOf(`a${c}\u3000`)).toBe("");
     }
+  });
+});
+
+describe("rules the word list holds few words of, as Chromium broke them", () => {
+  it("no line ends before a soft hyphen, except after a zero-width space or a separator", () => {
+    for (const c of "-\u2010\u2012\u2013\u2014?\u2026/!)%\u2009") expect(breaksOf(`a${c}\u00ad`)).not.toContain("2");
+    for (const c of "\u200b\u2028\u2029") expect(breaksOf(`a${c}\u00ad`)).toBe("2");
+  });
+  it("a dash or hyphen opens a word after a separator, and not after U+1680", () => {
+    for (const dash of "-\u2010\u2012\u2013") {
+      for (const c of "\u2028\u2029") expect(breaksOf(`a${c}${dash}\u00e9`)).toBe("2");
+      expect(breaksOf(`a\u1680${dash}\u00e9`)).toBe("3");
+    }
+  });
+  it("a dash behind a Hebrew letter holds what follows unless that is Hebrew; a hyphen-minus does not", () => {
+    for (const next of ["b", "2", "(", "%", "\u00e9", "\u2014"]) {
+      for (const dash of "\u2010\u2012\u2013") expect(breaksOf(`a\u05d0${dash}${next}`)).not.toContain("3");
+    }
+    for (const dash of "-\u2010\u2012\u2013") expect(breaksOf(`a\u05d0${dash}\u05d1`)).toBe("3");
+    expect(breaksOf("a\u05d0-b")).toBe("3");
   });
 });
 

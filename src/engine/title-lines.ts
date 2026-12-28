@@ -31,6 +31,7 @@ const DIGIT = /[0-9]/;
  *  not: under `white-space: normal` Chromium draws text that fits on one line, the separator as wide
  *  as a space. */
 const SEPARATOR = /[\u2028\u2029]/;
+const SOFT_HYPHEN = "\u00ad";
 const ZWSP = "\u200b";
 const EM_DASH = "\u2014";
 
@@ -44,10 +45,12 @@ function mayBreak(word: string, i: number): boolean {
   if (SEPARATOR.test(next) || next === ZWSP) return false;
   if (c === ZWSP) return true;
   if (FIXED.test(next)) return false;
-  if (JOINER.test(c) || JOINER.test(next) || next === "\u200c") return false;
+  if (JOINER.test(c) || JOINER.test(next) || next === "\u200c" || next === SOFT_HYPHEN) return false;
   if (BEFORE_BRACKET.test(c) && BRACKET.test(next)) return true;
+  // Behind a Hebrew letter a dash holds all but another Hebrew letter; a hyphen-minus does not.
+  if (DASH.test(c) && prev !== undefined && HEBREW.test(prev)) return HEBREW.test(next);
   if (next === EM_DASH) return c !== EM_DASH && !OPENING_OR_QUOTE.test(c) && !NOBREAK.test(c);
-  const opensWord = prev === undefined || prev === ZWSP || NOBREAK.test(prev);
+  const opensWord = prev === undefined || prev === ZWSP || NOBREAK.test(prev) || SEPARATOR.test(prev);
   if (c === "-") {
     // Before a digit it is a minus sign unless it follows an ASCII letter or digit.
     if (DIGIT.test(next)) return prev !== undefined && (DIGIT.test(prev) || LETTER.test(prev));
@@ -55,7 +58,7 @@ function mayBreak(word: string, i: number): boolean {
     if (/[-"']/.test(next)) return true;
     return next !== "$" && !NOT_FIRST.test(next);
   }
-  if (DASH.test(c)) return !NOT_FIRST.test(next) && !(opensWord && (LETTER.test(next) || OTHER_LETTER.test(next) || next === "\u00ad"));
+  if (DASH.test(c)) return !NOT_FIRST.test(next) && !(opensWord && (LETTER.test(next) || OTHER_LETTER.test(next)));
   if (c === "?" && next === "-") return true;
   if (c === EM_DASH || c === "?" || c === "\u2026") return !NOT_FIRST.test(next) && !NOBREAK.test(next);
   if (FIXED.test(c)) return !NOT_FIRST.test(next);
