@@ -7,7 +7,8 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { buildTableExportSvg } from "../../src/embed/export-table-png";
 import { buildTableModel } from "../../src/table/model";
 import { footnoteListLines, keyListLines, layoutTable, layoutOptionsFromSpec, wrapRichLines } from "../../src/table/layout";
-import { collapseSpace, richWidth, splitRichWords } from "../../src/table/richtext";
+import { collapseSpace, lineEnd, richWidth, splitRichWords } from "../../src/table/richtext";
+import { renderTableSvg } from "../../src/table/render-svg";
 import { validateTableData, validateTableSpec } from "../../src/spec/table-validate";
 import type { TableSpec } from "../../src/spec/table-types";
 import type { TidyRow } from "../../src/data/index";
@@ -103,6 +104,24 @@ describe("Unicode spaces where a line wraps", () => {
   });
   it("U+3000 hangs: at a wrapped line's end it takes no room and is not drawn", () => {
     expect(wrapRichLines("aaa\u3000bbb\u3000ccc", 7, len)).toEqual(["aaa\u3000bbb", "ccc"]);
+  });
+  it("U+3000 hangs at the end of an italic run, a script or both too", () => {
+    const w = (s: string): number => richWidth(s, 10, 400, (t) => t.length);
+    const I = "\u3000";
+    expect(wrapRichLines(`\\(\\textit{aaa${I}bbb${I}ccc}\\)`, 7, w)).toEqual([`\\(\\textit{aaa${I}}\\)\\(\\textit{bbb}\\)`, "\\(\\textit{ccc}\\)"]);
+    expect(lineEnd(`a\\(\\textit{b${I}}\\)${I} `)).toBe("a\\(\\textit{b}\\)");
+    expect(lineEnd(`a${I}\\(\\textit{${I}}\\)`)).toBe("a");
+    expect(lineEnd(`a\\(^{\\text{b${I}}}\\) `)).toBe("a\\(^{\\text{b}}\\)");
+    expect(lineEnd("a\\(b\\ \\)")).toBe("a\\(b\\ \\)");
+  });
+  it("a right-aligned italic cell is exported without the hanging space", () => {
+    const spec = { title: "T", data: "d", stub: ["r"], header: ["c"], value: "v", column_wrap: true, column_align: "right", column_width: 86 } as unknown as TableSpec;
+    const model = buildTableModel(spec, [{ r: "r", c: "c", v: "\\(\\textit{aaa\u3000bbb\u3000ccc}\\)" }] as unknown as TidyRow[]);
+    const ten = (s: string): number => s.length * 10;
+    const svg = renderTableSvg(model, layoutTable(model, { measureText: ten, ...layoutOptionsFromSpec(spec) }), { document, spec, measure: ten });
+    const lines = Array.from(svg.querySelectorAll("text")).filter((t) => /aaa|bbb|ccc/.test(t.textContent!));
+    expect(lines.map((t) => t.textContent)).toEqual(["aaa\u3000bbb", "ccc"]);
+    expect(Number(lines[1]!.getAttribute("x")) - Number(lines[0]!.getAttribute("x"))).toBe(40);
   });
   it("no line breaks at a no-break space or a word joiner", () => {
     for (const c of ["\u00a0", "\u2007", "\u202f", "\u2060", "\ufeff"]) {

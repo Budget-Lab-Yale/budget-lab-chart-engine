@@ -197,9 +197,14 @@ export function splitWords(s: string): string[] {
 }
 
 /** A wrapped line without what the browser gives no room at its end: ordinary spaces, and U+3000,
- *  which hangs past the edge. Every other Unicode space stays and counts. */
+ *  which hangs past the edge, also at the end of an italic run or a script. Every other Unicode space
+ *  stays and counts. */
 export function lineEnd(s: string): string {
-  return s.replace(/[ \u3000]+$/, "");
+  const t = s.replace(/[ \u3000]+$/, "");
+  if (!hasMath(t)) return t;
+  // Inside a closing delimiter only U+3000 goes: an ordinary space there may be the `\ ` command.
+  const u = t.replace(/(?<!\\)\u3000+(?=\}*(?:\\\)|\\\]|\$\$)$)/, "").replace(/\\\(\\text(?:it)?\{\}\\\)$/, "");
+  return u === t ? t : lineEnd(u);
 }
 
 /** True when some math region (`\( … \)`, `\[ … \]`, `$$ … $$`) contains whitespace — the only case in
