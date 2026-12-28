@@ -17,13 +17,14 @@ import { CAT_LABEL_CLASS } from "../axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./category-band";
 import { applyValueAffixes, resolveValueAffixes, applyValueLabelHook } from "../util";
 import type { ValueAffixes } from "../../spec/types";
-import { computeWaterfallSteps, groupThousands, waterfallValueDecimals, isReversedDomain } from "../scales";
+import { computeWaterfallSteps, groupThousands, waterfallValueDecimals, domainBounds, isReversedDomain } from "../scales";
 import type { WaterfallStep } from "../scales";
 import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { categoryLegendTagging } from "../category-legend";
 import type { ChartSpec } from "../../spec/types";
-import { boldWidth, centredBelowOffset, lineCount, verticalInk, verticalOffset, verticalReach, type LevelLabel, type OuterLabel } from "./outer-label";
+import { BOLD, boldWidth, centredBelowOffset, firstBaseline, lineCount, verticalInk, verticalOffset, verticalReach, type LevelLabel, type OuterLabel } from "./outer-label";
+import type { ValueLabel } from "../label-ink";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
 /** Class on the hollow branch box's group; assemble-plot relabels that group (see the mark). */
@@ -140,6 +141,7 @@ export function buildWaterfallMarks(
   //     size + weight for totals and deltas alike (pane-aware — smaller in small-multiples). ---
   const outerLabels: OuterLabel[] = [];
   const levels: LevelLabel[] = [];
+  const valueLabels: ValueLabel[] = [];
   if (spec.valueLabels?.show === true) {
     const axisFmt = valueAxisFormat(spec);
     const fmt = makeLevelFormatter(
@@ -177,6 +179,10 @@ export function buildWaterfallMarks(
       }
       for (const r of rows) {
         levels.push({ cat: r._xc, value: r.level, side, toward: rising ? "larger" : "smaller", w: Math.max(...r.text.split("\n").map((l) => boldWidth(l, labelSize))), ...verticalInk(r.text, labelSize, offset) });
+        valueLabels.push({
+          kind: "level", cat: r._xc, value: r.level, text: r.text, size: labelSize, bold: BOLD, anchor: "middle", dx: 0,
+          baseline: firstBaseline(r.text, labelSize, offset), ink: r.fill, setInk: (ink) => { r.fill = ink; },
+        });
       }
       overlay.push(
         Plot.text(rows, {
@@ -219,6 +225,15 @@ export function buildWaterfallMarks(
     ...(ctx.marginTop != null ? { marginTop: ctx.marginTop } : {}),
     ...(outerLabels.length ? { outerLabels } : {}),
     ...(levels.length ? { levels } : {}),
+    ...(valueLabels.length
+      ? {
+          valueLabels: {
+            labels: valueLabels,
+            bars: barSteps.map((s) => ({ cat: s.cat, lo: Math.min(s.base, s.top), hi: Math.max(s.base, s.top), fills: [fillFor(s)] })),
+            ...(ctx.clipMarks && ctx.yDomain ? { clip: domainBounds(ctx.yDomain) } : {}),
+          },
+        }
+      : {}),
     // Explicit band domain (declaration order, incl. skip slots) so a skipped step still reserves
     // its axis position; padding matches single-series bars.
     xScaleOpts: { domain: categories, paddingInner: VBAND_PADDING_INNER, paddingOuter: VBAND_PADDING_OUTER },

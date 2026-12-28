@@ -45,6 +45,7 @@ import {
 } from "./callout-placement";
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
+import { inkValueLabels, type ValueLabelNote } from "./label-ink";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
@@ -420,6 +421,8 @@ export interface AssembleResult {
    *  declares no `series_patterns`. A series is absent when nothing was painted for it, so a key
    *  built from this map cannot claim a texture the chart does not draw. */
   seriesHatches: Map<string, SeriesHatch>;
+  /** The value labels no ink reads under (label-ink.ts). */
+  labelNotes: ValueLabelNote[];
   /** Series → the flat colour its marks are actually painted, for FILLED marks. A series is absent
    *  when nothing filled was painted for it (every line chart), in which case the colour map is the
    *  right answer and the key falls back to it. */
@@ -1959,7 +1962,28 @@ export function assemblePlot({
     }
   }
 
-  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), ...(markerRoom ? { markerRoom } : {}) };
+  // The value labels' ink, on the final geometry and before Plot reads the marks.
+  let labelNotes: ValueLabelNote[] = [];
+  if (layers.valueLabels && frame && yDomain[1] !== yDomain[0]) {
+    const { uniform } = layers.valueLabels;
+    const { changed, notes } = inkValueLabels(layers.valueLabels, {
+      horizontal,
+      across: (cat) => {
+        if (horizontal) return rows?.row(cat) ?? null;
+        const x = categoryPx?.(cat);
+        return x == null ? null : [x - categoryBandPx / 2, x + categoryBandPx / 2];
+      },
+      along: (v) => {
+        const share = (v - yDomain[0]) / (yDomain[1] - yDomain[0]);
+        return horizontal ? frame.x0 + share * (frame.x1 - frame.x0) : frame.y1 - share * (frame.y1 - frame.y0);
+      },
+      ...(layers.segmentGap ? { gap: { px: layers.segmentGap, floor: SEGMENT_GAP_FLOOR } } : {}),
+    }, paneFacetValue);
+    labelNotes = notes;
+    if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();
+  }
+
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, ...(markerRoom ? { markerRoom } : {}) };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));
@@ -2247,5 +2271,5 @@ export function assemblePlot({
     parseX: (v: string) => xOpts.markerToX({ x: v }),
   });
 
-  return { svg, seriesHatches, seriesPainted, ...(markerRoom ? { markerRoom } : {}) };
+  return { svg, seriesHatches, seriesPainted, labelNotes, ...(markerRoom ? { markerRoom } : {}) };
 }

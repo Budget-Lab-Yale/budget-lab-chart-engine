@@ -47,6 +47,7 @@ import { dumbbellCalloutRowPx } from "./callout-crowd";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
 import { rowBandGeometry, sectionHeaderRoom, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
+import type { ValueLabelNote } from "./label-ink";
 import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
@@ -537,6 +538,8 @@ export interface FigurePane {
   title: string;
   /** This pane's standalone SVG. */
   svg?: SVGSVGElement;
+  /** Its value labels no ink reads under (label-ink.ts valueLabelWarnings); unset for none. */
+  labelNotes?: ValueLabelNote[];
   /** Rows actually rendered in this pane (series-filtered), for the crosshair. */
   dataInScope?: PreparedRow[];
   /** This pane's series → resolved color map. */
@@ -1315,6 +1318,7 @@ export function renderFigure(
         value,
         title: titleFor(value),
         svg: p.svg,
+        ...(p.labelNotes.length ? { labelNotes: p.labelNotes } : {}),
         dataInScope: p.dataInScope,
         colors: p.colors,
         seriesOrder: p.seriesNames,

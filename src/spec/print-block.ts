@@ -11,7 +11,7 @@ import type { ChartSpec, ChartType, TitleSelector } from "./types";
 import type { TableSpec } from "./table-types";
 import { isHorizontalDumbbell } from "./dumbbell-orientation";
 import { ownValue } from "./own-key";
-import { parseTitleTokens } from "./title";
+import { parseTitleTokens, resolveSelections } from "./title";
 
 const quoted = (keys: string[]): string => keys.map((k) => JSON.stringify(k)).join(", ");
 const optionIds = (s: TitleSelector): string => quoted(s.options.map((o) => o.id));
@@ -138,11 +138,53 @@ export function printBlockErrors(spec: ChartSpec): string[] {
   return errors;
 }
 
-/** Print's non-fatal warning on a valid block that the spec alone decides. */
+/** What print draws of each title selector, in key order: those the block names several options of, those it leaves
+ *  out though they filter the rows, those it leaves out that filter none, and the one whose options print as panels,
+ *  if any. */
+function printedSelectors(spec: ChartSpec): { several: string[]; open: string[]; unfiltered: string[]; panels: string | null } {
+  const [several, open, unfiltered]: [string[], string[], string[]] = [[], [], []];
+  for (const [key, selector] of Object.entries(spec.title_selectors ?? {})) {
+    const listed = ownValue(spec.print?.selectors, key);
+    if (listed) {
+      if (listed.length > 1) several.push(key);
+    } else if (selector.options.length > 1) (selector.column == null ? unfiltered : open).push(key);
+  }
+  const alone = !several.length && open.length === 1 && !spec.controls?.length && spec.chartType !== "statemap";
+  return { several, open, unfiltered, panels: several.length === 1 ? several[0]! : alone ? open[0]! : null };
+}
+
+/** Several options named for two or more selectors: print draws panels in one direction alone, so it draws one chart. */
+function severalSelectorsWarning(spec: ChartSpec): string | null {
+  const { several, open, unfiltered } = printedSelectors(spec);
+  if (several.length < 2) return null;
+  const optionsOf = (key: string): TitleSelector["options"] => spec.title_selectors![key]!.options;
+  const shown = (key: string, keep: (id: string) => boolean): string =>
+    optionsOf(key).filter((o) => keep(o.id))
+      .map((o) => JSON.stringify(o.id) + (o.label != null && o.label !== o.id ? ` (${o.label.replace(/\s+/g, " ").trim()})` : "")).join(", ");
+  const listed = (key: string): string[] => spec.print!.selectors![key]!;
+  const onLoad = resolveSelections(spec);
+  const leftOut = [
+    ...several.map((k) => `the other options named for title_selectors.${k}: ${shown(k, (id) => listed(k).indexOf(id) > 0)}`),
+    ...[...open, ...unfiltered].map((k) => `the other options of title_selectors.${k}: ${shown(k, (id) => id !== onLoad[k])}`),
+  ];
+  const noPanels = spec.xAxisType === "categorical";
+  return `print.selectors names several options of ${several.length} title selectors, and print draws no panels in ` +
+    `${several.length === 2 ? "two" : "several"} directions: it shows one chart of the first option named for each, ` +
+    `${several.map((k) => `${k} ${shown(k, (id) => id === listed(k)[0])}`).join(", ")}, and leaves out ${leftOut.join("; ")}. ` +
+    `${noPanels ? "Name one option of each" : "To print panels, name several options of one selector and one of each other"} ` +
+    `(print: { selectors: { ${several.map((k, i) => `${k}: [<id>${noPanels || i > 0 ? "" : ", ..."}]`).join(", ")} } }).`;
+}
+
+/** Print's non-fatal warnings on a valid block that the spec alone decides. */
 export function printWarnings(spec: ChartSpec): string[] {
-  if (spec.print?.title == null) return [];
-  if (spec.chartType !== "statemap" && varyingSelectors(spec).length > 0) return [];
-  return ["print.title is ignored: one option of title_selectors prints, a single chart whose title has its token filled in"];
+  if (!spec.print) return [];
+  const several = severalSelectorsWarning(spec);
+  return [
+    ...(several ? [several] : []),
+    ...(spec.print.title != null && printedSelectors(spec).panels === null
+      ? ["print.title is ignored: one option of title_selectors prints, a single chart whose title has its token filled in"]
+      : []),
+  ];
 }
 
 /** The value a schema error is about. */

@@ -64,6 +64,7 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { horizontalRows } from "./horizontal-rows";
+import type { ValueLabelNote } from "./label-ink";
 import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
@@ -331,6 +332,8 @@ export interface PaneResult {
    *  source a key may take a hatch from — see `AssembleResult.seriesHatches` for why re-deriving
    *  one from the colour map was a divergence waiting to happen. */
   seriesHatches: Map<string, SeriesHatch>;
+  /** Its value labels no ink reads under (label-ink.ts). */
+  labelNotes: ValueLabelNote[];
   /** Series → the flat colour its FILLED marks were painted. Same purpose as `seriesHatches`: the
    *  render is the only thing that knows what a per-mark override produced. */
   seriesPainted: Map<string, string>;
@@ -2237,7 +2240,7 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted, markerRoom: drawnRoom } = assemblePlot({
+  const { svg, seriesHatches, seriesPainted, labelNotes, markerRoom: drawnRoom } = assemblePlot({
     layers,
     ...(markerRoom ? { markerRoom } : {}),
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
@@ -2293,6 +2296,7 @@ function assemblePaneResult(
     ...(xExtent ? { xDataExtent: xExtent } : {}),
     ...(xExtent ? { xScaleDomain: numericAxisDomain((svg as any).scale?.("x")?.domain) ?? xExtent } : {}),
     layers,
+    labelNotes,
     seriesHatches,
     seriesPainted,
     tooltipXParse: xOpts.tooltipXParse,

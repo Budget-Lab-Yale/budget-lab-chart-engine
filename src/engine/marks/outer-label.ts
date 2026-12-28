@@ -10,7 +10,7 @@ const MIDDLE_EM = 0.32;
 /** The most lines a waterfall's label below a bar may have centred on its anchor and still clear the bar. */
 const CENTRED_LINES_BELOW = 3;
 /** Bold text's width over measuredLabelWidth's medium weight. */
-const BOLD = 1.08;
+export const BOLD = 1.08;
 
 /** Labels of several lines, for the value axis to leave room for: each at its bar's end `value`, its text
  *  running toward larger or smaller values. `reach` is how far (px) the farthest ink stands past that end. */
@@ -53,6 +53,9 @@ export function verticalInk(text: string, size: number, off: VerticalOffset): { 
   const last = off.lineAnchor === "top" ? CAP_EM * size + more : off.lineAnchor === "bottom" ? 0 : MIDDLE_EM * size + more / 2;
   return { top: off.dy + last - more - CAP_EM * size, bottom: off.dy + last + DESCENDER_EM * size };
 }
+
+/** The first baseline of a label's text, as verticalInk's extents. */
+export const firstBaseline = (text: string, size: number, off: VerticalOffset): number => verticalInk(text, size, off).top + CAP_EM * size;
 
 /** How far (px) past the bar's end a label's farthest ink stands. */
 export function verticalReach(side: "above" | "below", text: string, size: number, off: VerticalOffset): number {
