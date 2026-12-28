@@ -997,7 +997,9 @@ export function buildExportSvg(
     const oneLineFill = fillFor(Array.from({ length: gridRows }, () => PANE_TITLE_H));
     let fig = renderAt(oneLineFill.paneChartH, layoutHooks);
     const titleLines = titleLinesOf(fig);
+    // A row of blank titles takes no band, as live (grid-body.ts levelBlankTitles).
     const titleBands = Array.from({ length: gridRows }, (_, r) => {
+      if (fig.panes.slice(r * cols, (r + 1) * cols).every((p) => isBlankTitle(p.title))) return 0;
       let n = 1;
       for (let c = 0; c < cols; c++) n = Math.max(n, titleLines[r * cols + c]?.length ?? 1);
       return PANE_TITLE_H + (n - 1) * PANE_TITLE_LINE_H;

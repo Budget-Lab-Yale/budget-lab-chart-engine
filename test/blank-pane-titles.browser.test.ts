@@ -95,6 +95,19 @@ describe.skipIf(!HAS_BROWSER)("a blank pane title", () => {
     expect(mixed.live[2]!).toBeLessThan(titled.live[2]! - 12);
   });
 
+  it("takes no room in the PNG either when every title of its row is blank", async () => {
+    for (const sm of [{ columns: 2 }, { columns: 2, mode: "per-pane" }]) {
+      const all = await tops(figure({ P: "", Q: " \t" }, {}, sm), rows(["P", "Q"]));
+      const real = await tops(figure({ P: "Before", Q: "After" }, {}, sm), rows(["P", "Q"]));
+      expect(real.png[0]! - all.png[0]!).toBe(18);
+      level(all.png);
+    }
+    const mixed = await tops(figure({ P: "Real", Q: "", R: "", S: "" }), rows(["P", "Q", "R", "S"]));
+    const titled = await tops(figure({ P: "Real", Q: "x", R: "y", S: "z" }), rows(["P", "Q", "R", "S"]));
+    expect(mixed.png.slice(0, 2)).toEqual(titled.png.slice(0, 2));
+    expect(titled.png[2]! - mixed.png[2]!).toBe(18);
+  });
+
   it("horizontal panes are level too", async () => {
     const { live, png } = await tops(figure({ P: "Real", Q: "" }, { orientation: "horizontal" }, {}), rows(["P", "Q"]));
     level(live);

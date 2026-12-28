@@ -135,5 +135,17 @@ describe("barStack.mono: a series has one shade in every pane, and in the legend
     const shades = (g: string): Record<string, string>[] => renderFigure(spec, rows, { selections: { g } }).panes.map((p) => fills({ querySelectorAll: () => [p.svg!] } as unknown as Element)[0]!);
     const all = shades("all")[0]!;
     for (const f of shades("b")) expect(f).toEqual({ B: all.B, C: all.C });
+
+    // The narrow card's one chart, the panes and the PNG agree under the option that drops A.
+    const at = (width: number): Record<string, string>[] => {
+      const host = document.createElement("div");
+      document.body.append(host);
+      mountChart(host, { spec, rows, width, selections: { g: "b" } });
+      expect(host.querySelectorAll(".figure-pane").length).toBe(width === 900 ? 2 : 0);
+      const legend = [...host.querySelectorAll<HTMLElement>(".tbl-legend-item")].map((e) => e.dataset.series);
+      expect(legend).toEqual(["B", "C"]);
+      return fills(host);
+    };
+    for (const f of [...at(900), ...at(300), ...fills(buildExportSvg(spec, rows, { selections: { g: "b" } }))]) expect(f).toEqual({ B: all.B, C: all.C });
   });
 });

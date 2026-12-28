@@ -189,8 +189,9 @@ export interface RenderOptions {
    *  that shade under each. Absent → this chart's own rows (with every section, when section_order
    *  leaves one out). Ignored by every other chart. */
   monoBasisRows?: TidyRow[];
-  /** The series order `monoBasisRows` are ranked in (horizontal panes: the figure's). Absent → the
-   *  order the rows reach them, or `series_order`. */
+  /** The series `monoBasisRows` are ranked over, in order (horizontal panes and their narrow fallback:
+   *  the figure's, under every selection; the fallback's own `series_order` lists only those drawn).
+   *  Absent → `series_order`, or the order the rows reach them. */
   monoBasisSeries?: string[];
   /** Small multiples: how many DISTINCT series the figure draws (rows in its drawn panes, through
    *  series_order). A pane's own list can undercount it. Read by the stacked builder's net dot
@@ -425,7 +426,8 @@ export function renderPane(
   // Horizontal panes coloured by their facet each list only their own series, so the figure's order is
   // passed beside its rows.
   const monoSeries = opts.monoBasisRows ? opts.monoBasisSeries : opts.sharedSeries;
-  const monoBasis = monoStack && monoRows ? inSharedSeriesOrder(scopeToSeries(spec, monoRows), monoSeries) : undefined;
+  const monoScope = opts.monoBasisRows && opts.monoBasisSeries ? { ...spec, series_order: opts.monoBasisSeries } : spec;
+  const monoBasis = monoStack && monoRows ? inSharedSeriesOrder(scopeToSeries(monoScope, monoRows), monoSeries) : undefined;
   // In the row order the full render sums them (assemblePaneResult sorts its rows the same way): a
   // series' sign is a float sum, so a different order can flip a near-cancelling one and swap shades.
   if (monoBasis) {

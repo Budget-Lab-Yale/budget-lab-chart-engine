@@ -170,6 +170,9 @@ export interface FallbackChart {
   /** `"blocks"`: every block value the rows hold (drawn or not) -> its pane, for
    *  RenderOptions.stackPaneOf. */
   paneOf?: (block: string) => string;
+  /** `"blocks"`: the figure's series under every selection, for RenderOptions.monoBasisSeries, so a mono
+   *  stack keeps the panes' shades where a selector leaves a series undrawn. */
+  monoBasisSeries?: string[];
 }
 
 /** The chart a narrow card draws in place of horizontal panes (`layout` from
@@ -414,7 +417,7 @@ function blocksFallback(spec: ChartSpec, rows: TidyRow[], selections: Record<str
   if (spec.overlays) out.overlays = inScope(spec.overlays);
   const paneOfBlock = new Map(paneRows.map((r) => [r[blockCol] as string, r[facet] as string] as const));
   const paneOf = (block: string): string => paneOfBlock.get(block) ?? block;
-  return { spec: out, rows: paneRows, paletteSeries: figureSeries, blocks, rowOrder: order.categories, paneOf };
+  return { spec: out, rows: paneRows, paletteSeries: figureSeries, blocks, rowOrder: order.categories, paneOf, monoBasisSeries: sharedPaneSeries(spec, rows, "") };
 }
 
 /** The row `setHover(category, { facet })` draws on the `"blocks"` fallback `fb`: `category` in the
