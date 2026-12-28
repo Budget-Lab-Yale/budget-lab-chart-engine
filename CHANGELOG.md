@@ -43,6 +43,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `cannot find the data file <path>`. A fault in a table's `print:` block is reported in the print
   port's words and order. `freeze --check` refuses a `data.frozen.json` that repeats a key.
 
+- **C1 control characters (U+0080 to U+009F) are refused,** in the same places and words as the
+  other control characters. No published spec has one.
+- **A data path that is a folder** is reported as `cannot find the data file <path>`.
+
 ### Fixed
 Defects found by the LaTeX print port. All are on by default, and none of the fixes adds a spec key.
 
@@ -199,6 +203,25 @@ Timelines, markers and state maps:
   stray spaces widened a column by room nobody saw. Columns, wrapping and the PNG's text positions
   now use the drawn text. In the PNG a space before a line break no longer shifts a centred or
   right-aligned line.
+- **Wrapped table lines and Unicode spaces.** A wrapped line never breaks at a no-break character
+  (U+00A0, U+202F, U+2060, U+FEFF, U+2007), and a thin or other Unicode space is kept as written
+  where a line wraps. An ideographic space at a wrapped line's end takes no room in the PNG, as
+  on the page. No-break spaces beside a `\\` stay in footnotes, the notes key, pane subtitles and
+  the corner in the PNG.
+- **Labels of several lines grow away from their bar.** A net total or a waterfall level label
+  with a line break in `value_prefix` or `value_suffix` ran onto its own bar from the third line;
+  the line nearest the bar now sits where a one-line label does, the rest grow away, and the axis
+  or margin makes room. On a horizontal chart whose rows are too thin for the lines, totals print
+  on one line.
+- **A segment label on a bar cut by a pinned value axis** is centred on the part that is drawn,
+  and left out when that part is empty, under 25 px or shorter than the label.
+- **Value ticks of several lines on a horizontal chart** grow out of the plot, below or above,
+  and the margin and height grow; they grew into the rows, under the bars.
+- **Panes.** The legend has its "Total" row when any drawn pane draws net dots. A one-hue stack
+  (`barStack.mono`) ranks its shades once over the whole figure, so a series has one shade in
+  every pane, the legend and the narrow fallback. On horizontal panes a section header wider than
+  the figure wraps, and PNG pane titles break where the browser breaks them. When every pane
+  title in a row is blank the PNG keeps no title band.
 
 ### Upgrading
 - **Callouts** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found by
@@ -243,6 +266,10 @@ Timelines, markers and state maps:
   - `headline-results`: nothing moves; the PNG's SVG text loses spaces that were not drawn.
   One golden was re-recorded, `export/table-group-label-break`: its text loses the two undrawn
   spaces beside the break and no coordinate changes.
+- **Panes, labels of several lines, cut segments and value ticks** move no published figure: all
+  98 `chart.yaml` files at 16ff2fc render identically at 728 px, 430 px and as the PNG. No
+  published spec has a line break in a value prefix or suffix, a one-hue stack in panes, or
+  segment labels on a pinned axis. The Unicode-space fixes move none of the 22 published tables.
 
 ## [1.23.0] - 2026-12-15
 
