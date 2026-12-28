@@ -43,6 +43,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   `cannot find the data file <path>`. A fault in a table's `print:` block is reported in the print
   port's words and order. `freeze --check` refuses a `data.frozen.json` that repeats a key.
 
+- **A segment label that does not fit its segment is left out.** A label on a stacked segment
+  was drawn whenever the segment was 25 px long, whatever the label's own size, so it could run
+  onto the neighbouring segments. It is now drawn only if every glyph lies inside its own segment
+  as painted. Hover pills show the value, as for any left-out label.
+- **Value labels over other bars take the best ink, and warn.** A net total or a waterfall level
+  label that lies over bars it does not read on (a lightness difference under 42) takes the ink
+  that reads best on everything under it. If none reaches 42, `tbl-chart validate` and the browser
+  console warn, naming each label, the colours under it and the fixes. A level label in a colour
+  too light for what is under it first takes a darker shade of its own colour.
+- **Print warnings.** `print.title` with title selectors warns that it is ignored unless exactly
+  one selector prints as panels; several options named for two selectors warn that one chart of
+  the first options is drawn.
+
 - **C1 control characters (U+0080 to U+009F) are refused,** in the same places and words as the
   other control characters. No published spec has one.
 - **A data path that is a folder** is reported as `cannot find the data file <path>`.
@@ -231,6 +244,10 @@ Timelines, markers and state maps:
   Chromium; Chinese, Japanese and Korean text and emoji are not covered. Table cells, row labels
   and headers keep the table's own wrapping. A long section header over horizontal panes uses the
   same rule on the page.
+- **Wide value ticks keep clear of the first bar.** On vertical bar, stacked, waterfall and
+  histogram charts the left margin grows until the first bar starts past the widest value tick, up
+  to half the plot's width; panes that draw ticks take one margin. Not with a `tickLabel` hook.
+- **`renderChart` without a width or height** applies label inks at the 640 x 320 it draws.
 - **A net total beside a horizontal stack is not cut at the edge.** The value axis runs on, or
   the right margin grows, until the widest total fits; a pinned `yAxisPolicy.max` is kept and the
   margin grows instead.
@@ -306,6 +323,12 @@ Timelines, markers and state maps:
   `revenue-potential-top-taxes/revenue-by-tax-deemed-realization` (`$1935` was cut). The value
   axis runs further so the totals print whole; the bars are a little shorter and the ticks change.
   No other published chart or table moves from the tick and waterfall-callout fixes.
+- **Segment labels that do not fit.** Two published figures each lose one segment label, on the
+  page at 430 px only (728 px and the PNG are identical): `0.06%` in
+  `ecec-macro/full-workforce-gdp-universal` and `0.009%` (2030) in
+  `ecec-macro/parental-contributions-universal`. Each was wider than its segment and ran onto its
+  neighbours. No published chart or table moves from the ink rule, the darker shade or the room
+  for value ticks (98 charts and 22 tables at 16ff2fc, at 728 px, 430 px and as the PNG).
 
 ## [1.23.0] - 2026-12-15
 
