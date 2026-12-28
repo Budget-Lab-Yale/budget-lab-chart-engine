@@ -41,7 +41,7 @@ const NUMBER_END = /[0-9][0-9,.:;/]*[)\]}]?$/;
  *  not: under `white-space: normal` Chromium draws text that fits on one line, the separator as wide
  *  as a space. */
 const SEPARATOR = /[\u2028\u2029]/;
-const SOFT_HYPHEN = "\u00ad";
+export const SOFT_HYPHEN = "\u00ad";
 const ZWSP = "\u200b";
 const EM_DASH = "\u2014";
 

@@ -10,7 +10,7 @@ import { renderChart, renderFigure } from "../engine/index.js";
 import { normalizeSpec } from "../engine/util.js";
 import { horizontalPanes } from "../spec/facet-groups.js";
 import { HPANE_GAP, HPANE_TITLE_FONT_PX } from "../engine/horizontal-panes.js";
-import { isBlankTitle, titleLines } from "../engine/title-lines.js";
+import { HYPHEN, isBlankTitle, SOFT_HYPHEN, titleLines } from "../engine/title-lines.js";
 import type { FigureRenderResult, LegendItem } from "../engine/index.js";
 import { horizontalBarChartHeight, figurePaneHeight, growsWithRows, mayStackMarkers } from "../engine/figure.js";
 import { gapLabelsLifted } from "../engine/marks/dumbbell.js";
@@ -249,10 +249,12 @@ function drawLegend(
 /**
  * wrapText, plus a hard break for a piece wider than the column. `wrapText` does not split a piece
  * with no break in it, so a label that is one long token — an identifier, a URL — came back as one
- * over-wide line and ran past the column and the frame edge.
+ * over-wide line and ran past the column and the frame edge. The hyphen a line shows at a soft hyphen
+ * is dropped where the split would leave it alone on a line.
  */
 function wrapToColumn(text: string, font: string, maxWidth: number): string[] {
   const out: string[] = [];
+  const shown = SOFT_HYPHEN + HYPHEN;
   for (const line of wrapText(text, font, maxWidth)) {
     if (measureText(line, font) <= maxWidth) {
       out.push(line);
@@ -267,7 +269,8 @@ function wrapToColumn(text: string, font: string, maxWidth: number): string[] {
         cur += ch;
       }
     }
-    if (cur) out.push(cur);
+    const alone = line.endsWith(shown) && !text.includes(shown) && cur.replace(SOFT_HYPHEN, "") === HYPHEN;
+    if (cur && !alone) out.push(cur);
   }
   return out.length ? out : [""];
 }

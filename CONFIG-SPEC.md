@@ -1884,7 +1884,8 @@ The panes sit side by side in one row, in `pane_order`:
   or the smaller one a `renderFigure` height too small for the rows gives), so a section's rows sit at
   the same height in every pane, beside their header. A header longer than the label column runs on
   over the first plots, in the gap; one wider than the whole figure wraps to its width, and every pane
-  opens room for the extra lines. A label that repeats across sections in any
+  opens room for the extra lines. On screen and in the PNG alike, it breaks where the PNG breaks a pane
+  title (see **Pane titles** below), and shows a hyphen where a line ends at a soft hyphen. A label that repeats across sections in any
   pane's rows is one row per section in every pane.
 - **One value axis.** Every pane draws its own value-axis ticks on one shared range, the union of
   the ranges the panes would take alone.

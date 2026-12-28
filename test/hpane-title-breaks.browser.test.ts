@@ -222,6 +222,48 @@ describe.skipIf(!HAS_BROWSER)("every wrapped text of the PNG breaks where the li
   });
 });
 
+describe.skipIf(!HAS_BROWSER)("a soft hyphen in a legend label or x-axis title too long for its room", () => {
+  it.each<[string, number, Record<string, unknown>, (s: string) => Record<string, unknown>]>([
+    ["legend label in the right column", 8, { legendPosition: "right" }, (s) => ({ series_labels: { A: s } })],
+    ["legend label on top", 80, {}, (s) => ({ series_labels: { A: s } })],
+    ["x-axis title", 90, {}, (s) => ({ x_axis_title: s })],
+  ])("%s: no hyphen stands alone, and the room is that of the lines drawn", async (_name, from, extra, put) => {
+    const base = { chartType: "line", title: "t", xAxisType: "numeric", data: "d.csv", columns: { x: "x", series: "s", value: "v" }, ...extra };
+    // Steps of a narrow letter, across the width of the room.
+    const word = (k: number): string => `Q${"a".repeat(from + Math.floor(k / 3))}${"i".repeat(k % 3)}`;
+    const cases = Array.from({ length: 120 }, (_, k) => {
+      const at = (hyphen: string) => ({ ...base, ...put(`${word(k)}${hyphen}aaaaa`) });
+      return [at("\u00ad"), at("\u200b")];
+    });
+    const got = await page.evaluate((cases) => {
+      const rows = ["A", "B"].flatMap((s) => [1, 2, 3].map((x) => ({ x: String(x), s, v: String(x) })));
+      return cases.map((pair) => pair.map((spec) => {
+        const svg = (window as any).BudgetLabExport.buildExportSvg(spec, rows, { frame: { width: 760, height: 700 } }) as SVGSVGElement;
+        const own = [...svg.children].filter((q) => q.tagName === "text");
+        const lines = own.map((t) => t.textContent!).filter((t) => /^[Qai\u00ad\u200b-]+$/.test(t));
+        const plot = [...svg.children].find((q) => q.tagName === "svg")!;
+        return { lines, plot: ["y", "height"].map((a) => plot.getAttribute(a)), b: own.find((t) => t.textContent === "B")?.getAttribute("y") };
+      }));
+    }, cases);
+    let hyphens = 0;
+    let dropped = 0;
+    got.forEach(([soft, zero], k) => {
+      expect(soft!.lines.join("").replace(/[\u00ad-]/g, "")).toBe(`${word(k)}aaaaa`);
+      for (const l of soft!.lines) expect(l).toMatch(/[ai]/);
+      // The same text with a zero-width space, which breaks there and draws nothing: as many lines, in as much
+      // room, unless the hyphen had to wrap with letters before it.
+      if (soft!.lines.length === zero!.lines.length) {
+        expect(soft!.plot).toEqual(zero!.plot);
+        expect(soft!.b).toBe(zero!.b);
+      }
+      if (soft!.lines.some((l) => l.endsWith("-"))) hyphens++;
+      else if (soft!.lines.some((l) => l.endsWith("\u00ad"))) dropped++;
+    });
+    expect(hyphens).toBeGreaterThan(0);
+    expect(dropped).toBeGreaterThan(0);
+  });
+});
+
 describe.skipIf(!HAS_BROWSER)("a line separator in a title", () => {
   it("does not end a line that fits, and may end one that does not, live and in the PNG", async () => {
     const long = "Householdswithchildrenunder";
@@ -252,6 +294,16 @@ describe.skipIf(!HAS_BROWSER)("horizontal panes whose titles are all blank", () 
 
 describe.skipIf(!HAS_BROWSER)("a section header wider than horizontal panes", () => {
   const LONG = "Goods whose prices move with the tariff on the country that sells them, whether they are bought for the household or by a firm that passes the cost on to its customers in the same year";
+  it("shows a hyphen where a line ends at a soft hyphen, live and in the PNG", async () => {
+    const label = `Q${"a".repeat(70)}\u00ad${"b".repeat(70)}`;
+    const got = await draw({ columns: { x: "c", facet: "p", value: "v", section: "g" }, section_labels: { G1: label } });
+    for (const side of [got.live, got.png]) {
+      const all = side.texts.map((t) => t.text).join("\n");
+      expect(all).toContain(`Q${"a".repeat(70)}\u00ad-`);
+      expect(all).not.toContain(`\u00ad${"b".repeat(70)}`);
+      expect(all).toContain("b".repeat(70));
+    }
+  });
   it("wraps inside the figure and clear of the row under it, live and in the PNG", async () => {
     const got = await draw({ columns: { x: "c", facet: "p", value: "v", section: "g" }, section_labels: { G1: LONG, G2: LONG } });
     for (const side of [got.live, got.png]) {
