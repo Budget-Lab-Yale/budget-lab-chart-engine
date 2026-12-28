@@ -185,9 +185,27 @@ export function splitRichAtoms(s: string): string[] {
   return atoms;
 }
 
-/** Whitespace a wrapped line may break at: any whitespace EXCEPT the no-break space (U+00A0), which
- *  the browser never breaks at either — so the layout's wrap points match the live table's. */
-const WORD_SEP = /[^\S\u00a0]+/;
+/** Where a wrapped line may break, as Chromium breaks it: after a run of collapsible white space, and
+ *  after a run of the other Unicode spaces unless a word joiner (U+2060, U+FEFF) follows. Never at a
+ *  no-break space (U+00A0, U+2007, U+202F) or a joiner, which count as part of the word. */
+const BREAK_AFTER = /(?<=[ \t\n\r])(?![ \t\n\r])|(?<=[\u1680\u2000-\u2006\u2008-\u200a\u205f\u3000])(?![ \t\n\r\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u2060\u3000\ufeff])|(?<=[\u2028\u2029])(?![ \t\n\r])/;
+
+/** Text cut where a line may break. Each piece keeps the space it breaks after: a run of collapsible
+ *  white space as one ordinary space, any other as written. */
+export function splitWords(s: string): string[] {
+  return s.split(BREAK_AFTER).map((w) => w.replace(COLLAPSIBLE, " ")).filter((w, i) => w !== "" && (i > 0 || w !== " "));
+}
+
+/** A wrapped line without what the browser gives no room at its end: ordinary spaces, and U+3000,
+ *  which hangs past the edge, also at the end of an italic run or a script. Every other Unicode space
+ *  stays and counts. */
+export function lineEnd(s: string): string {
+  const t = s.replace(/[ \u3000]+$/, "");
+  if (!hasMath(t)) return t;
+  // Inside a closing delimiter only U+3000 goes: an ordinary space there may be the `\ ` command.
+  const u = t.replace(/(?<!\\)\u3000+(?=\}*(?:\\\)|\\\]|\$\$)$)/, "").replace(/\\\(\\text(?:it)?\{\}\\\)$/, "");
+  return u === t ? t : lineEnd(u);
+}
 
 /** True when some math region (`\( … \)`, `\[ … \]`, `$$ … $$`) contains whitespace — the only case in
  *  which splitting the raw source at spaces would cut a delimiter pair in half. */
@@ -217,27 +235,31 @@ function scriptBody(text: string, italic: boolean): string {
 }
 
 /**
- * The words a break-free rich segment may wrap between, each a self-contained rich string (joining
- * them with " " gives a line the renderers draw correctly).
+ * The words a break-free rich segment may wrap between, each a self-contained rich string with the
+ * space after it (as `splitWords`). Joined, they give a line the renderers draw correctly.
  *
  * Text whose math has no inner whitespace splits on the raw source, exactly as before. Otherwise a
  * raw split would leave `\(\textit{a` on one line and `b}\)` on the next — the export then drew the
  * delimiter fragments literally — so the words are built from the parsed runs instead.
  */
 export function splitRichWords(s: string): string[] {
-  if (!mathHasSpace(s)) return s.split(WORD_SEP).filter(Boolean);
+  if (!mathHasSpace(s)) return splitWords(s);
   const words: string[] = [];
   let cur = "";
   const flush = () => { if (cur) { words.push(cur); cur = ""; } };
   for (const run of parseRich(s)) {
     if (run.kind === "text") {
-      for (const part of run.text.split(/([^\S\u00a0]+)/)) {
-        if (!part) continue;
-        if (/^[^\S\u00a0]+$/.test(part)) {
+      for (const piece of run.text.split(BREAK_AFTER)) {
+        const part = piece.replace(/[ \t\n\r]+$/, "");
+        // Plain text holding `$` or `\` goes inside \text{} so it cannot open a delimiter.
+        if (part) cur += run.italic ? `\\(\\textit{${part}}\\)` : /[$\\]/.test(part) ? `\\(\\text{${part}}\\)` : part;
+        if (part !== piece) {
+          // A collapsible space goes after the word it follows, outside any math, and none starts a line.
+          if (cur) cur += " ";
+          else if (words.length && !words[words.length - 1]!.endsWith(" ")) words[words.length - 1] += " ";
           flush();
-        } else {
-          // Plain text holding `$` or `\` goes inside \text{} so it cannot open a delimiter.
-          cur += run.italic ? `\\(\\textit{${part}}\\)` : /[$\\]/.test(part) ? `\\(\\text{${part}}\\)` : part;
+        } else if (/[\u1680\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]$/.test(part)) {
+          flush();
         }
       }
     } else if (run.kind === "super" || run.kind === "sub") {
@@ -250,17 +272,17 @@ export function splitRichWords(s: string): string[] {
   // Re-serializing can reintroduce syntax the parse consumed (an escaped `\$\$` becomes a `$$`
   // delimiter; a brace inside italic text unbalances `\textit{…}`). Use the words only if they draw
   // exactly what the source draws; otherwise keep the raw split, as before this existed.
-  if (runSignature(words.join(" ")) !== runSignature(s)) return s.split(WORD_SEP).filter(Boolean);
+  if (runSignature(words.join("")) !== runSignature(s)) return splitWords(s);
   return words;
 }
 
-/** What a rich string draws, as a comparable string: each glyph with its style, breakable
- *  whitespace collapsed to one space (wrapping never preserves it). */
+/** What a rich string draws, as a comparable string: each glyph with its style, collapsible
+ *  white space as one space. */
 function runSignature(s: string): string {
   return parseRich(s)
     .map((r) => {
       if (r.kind === "text") {
-        return Array.from(r.text, (c) => (/^[^\S\u00a0]$/.test(c) ? " " : (r.italic ? "i" : "u") + c)).join("");
+        return Array.from(r.text, (c) => (/^[ \t\n\r]$/.test(c) ? " " : (r.italic ? "i" : "u") + c)).join("");
       }
       if (r.kind === "subsup") return `[${r.sub}|${r.sup}|${r.subItalic}|${r.supItalic}]`;
       if (r.kind === "break") return "\n";

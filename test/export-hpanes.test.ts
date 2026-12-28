@@ -436,21 +436,19 @@ describe("CONFIG-SPEC Horizontal panes: export titles break where the live title
     expect(num(before!, "y")).toBe(num(lines[lines.length - 1]!, "y"));
   });
 
-  it("no break before a digit after a hyphen, after a leading hyphen, or between two hyphens", () => {
+  // The live card's own breaks are held to these in hpane-title-breaks.browser.test.ts.
+  it("a hyphen breaks before a digit only after a letter or digit; it breaks when it opens a word, and when doubled", () => {
     const linesOf = (title: string): string[] => {
       const spec = { ...STACK3, small_multiples: { pane_titles: { a: "A", b: title, c: "C" } } } as ChartSpec;
       const root = buildExportSvg(spec, stack3Rows());
       const panes = panesOf(root);
+      const x = num(panes[1]!, "x") + Number(panes[1]!.dataset.marginLeft);
       expect(timelineTextWidth(title, 13, 700)).toBeGreaterThan(num(panes[1]!, "width") - Number(panes[1]!.dataset.marginLeft));
-      return rootTexts(root)
-        .map((t) => t.textContent ?? "")
-        .filter((s) => s.length > 1 && title.includes(s));
+      return rootTexts(root).filter((t) => num(t, "x") === x).map((t) => t.textContent ?? "");
     };
-    // One unbreakable run as the browser reads it: one (overflowing) line.
-    for (const title of ["Rate-1234567890123456789012345678901234567890", "-Substitutionaftershiftingpurchasestowarduntariffed"]) {
-      expect(linesOf(title)).toEqual([title]);
-    }
-    // "--" breaks after the second hyphen only.
+    expect(linesOf("Rate-1234567890123456789012345678901234567890")).toEqual(["Rate-", "1234567890123456789012345678901234567890"]);
+    expect(linesOf("(-1234567890123456789012345678901234567890)")).toEqual(["(-1234567890123456789012345678901234567890)"]);
+    expect(linesOf("-Substitutionaftershiftingpurchasestowarduntariffed")).toEqual(["-", "Substitutionaftershiftingpurchasestowarduntariffed"]);
     expect(linesOf("Substitutionafter--shiftingpurchasestowarduntariffed")).toEqual([
       "Substitutionafter--",
       "shiftingpurchasestowarduntariffed",

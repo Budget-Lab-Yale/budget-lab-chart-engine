@@ -82,9 +82,9 @@ export interface MarkContext {
    *  channel's symbols index it, so every pane keys a shape as the figure's shape legend does.
    *  Absent (single chart) → symbols index `shapeNames`. */
   paletteShapes?: string[];
-  /** Stacked `barStack.mono`: this pane's series list and series-scoped rows with every section
-   *  drawn, set only when `section_order` leaves rows out. The shades are ranked over these, so a
-   *  drawn series keeps the shade it has with that section drawn. Absent: ranked over the drawn rows. */
+  /** Stacked `barStack.mono`: the series and series-scoped rows the shades are ranked over, when they
+   *  are more than the rows drawn (RenderOptions.monoBasisRows, or the sections `section_order` leaves
+   *  out). Absent: ranked over the drawn rows. */
   monoBasis?: { seriesNames: string[]; dataInScope: PreparedRow[] };
   /** The horizontal-panes "blocks" fallback (RenderOptions.stackPaneOf): a row's `_section` (its
    *  block) -> the pane it stands for. The stacked builder then makes each sign-derived choice over
@@ -147,6 +147,8 @@ export interface MarkContext {
   /** Horizontal panes, every pane but the leftmost: draw no category labels (RenderOptions
    *  .hideCategoryLabels). The rows still align: every pane draws `sharedRowOrder`. */
   hideCategoryLabels?: boolean;
+  /** Horizontal panes: the width (px) a section header wraps to (RenderOptions.sectionHeaderWidth). */
+  sectionHeaderWidth?: number;
   /** Horizontal panes: the left gutter (px) the bar and stack builders use instead of sizing their own
    *  (RenderOptions.categoryGutter). */
   categoryGutter?: number;

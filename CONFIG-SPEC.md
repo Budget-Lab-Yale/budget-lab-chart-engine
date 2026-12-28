@@ -1823,7 +1823,7 @@ horizontal `dumbbell` makes no panes: see **Facets on a horizontal dumbbell** be
 | `small_multiples.mode` | enum | `shared` (one y-scale, y-labels in the left column only — default) \| `per-pane` (each pane its own y-scale/units). **In either mode, panes on a `temporal`, `quarterly` or `numeric` x-axis share one x range** (unless `small_multiples.x_range` is `per-pane`): the union of every pane's own (on a `temporal` or `quarterly` axis that includes any marker, band or callout reaching past a pane's data; a `numeric` axis fits its data), so the panes' axes line up even when one pane's data starts later. A `categorical` x-axis keeps each pane's own categories (to align panes with a category missing, add rows with a blank value for it, plus `x_order`), and a `histogram` keeps its own binning rules. On [horizontal panes](#horizontal-panes) only `shared` is accepted: `per-pane` is a validation error. |
 | `small_multiples.x_range` | enum | `shared` (default) \| `per-pane`. `per-pane` draws each pane over its own x range, the one it would have drawn alone, instead of the union of every pane's (see `mode` above): a pane whose data starts later starts its axis later too, on screen and in the PNG export, and its ticks are chosen for its own range (with `x_ticks: data`, its own x values only, in either `mode`). The coordinated cursor draws nothing on a pane whose range does not reach the hovered x: no guide, dot or value. `temporal`, `quarterly` and `numeric` x-axes only: a validation error on a `categorical` x-axis, which already keeps each pane's own categories, and on a `histogram`. |
 | `small_multiples.pane_order` | array | Pane render order + inclusion filter. A series whose rows sit only in panes it leaves out is drawn nowhere and gets no legend row. Colours and point markers still count that series, so every drawn series keeps the colour and marker it has with those panes included. A `columns.shape` value (a shape column that is not the series) found only in those panes gets no shape-legend row and, unlike a series, takes no marker position: shapes are numbered over the drawn panes only, as each pane numbers its own. |
-| `small_multiples.pane_titles` | object | `{ <facetValue>: "Display title" }`. Falls back to the raw facet value. A title that is empty or only white space draws nothing; beside a real title its pane keeps that title's height, so the plots of a row start level. On screen, a row whose titles are all blank takes no room for them (the PNG export keeps one line's height). |
+| `small_multiples.pane_titles` | object | `{ <facetValue>: "Display title" }`. Falls back to the raw facet value. A title that is empty or only white space draws nothing; beside a real title its pane keeps that title's height, so the plots of a row start level. A row whose titles are all blank takes no room for them, on screen or in the PNG export. |
 | `small_multiples.coordinated_cursor` | boolean | Hovering one pane echoes a secondary cursor on every pane at the same x — under `small_multiples.x_range: per-pane`, on every pane whose own x range reaches it; the others draw nothing. Default true. Three cases coordinate nothing with this field at its default, and each pane hovers with its own card instead: a **scatter** figure; a **histogram** with `small_multiples.mode: per-pane` (its panes bin independently, so there is no shared bin to echo); and a figure that resolves to a single pane of a type other than bar or stacked (**line, area, dotplot, dumbbell, histogram, waterfall**), which has nothing to coordinate and behaves as if this were `false` — but a single **bar or stacked** pane stays coordinated on purpose (the bar-end value pill is that chart type's hover treatment whether or not there are sibling panes), so there `false` is *not* equivalent to the default: it brings back the floating card. On a **line/area** pane the coordinated cursor *replaces* that pane's floating tooltip card with the in-place cursor — guide, per-series dot, value pill — so a reader gets the values from the pills rather than a card, and `overlays[].tooltip` has no card to report into. `test/hover-card-reach.test.ts` and `test/hover-claims-defaults.test.ts` gate each case. A validation error on [horizontal panes](#horizontal-panes), whatever its value. |
 | `small_multiples.pane_widths` | enum \| array | How a row's width splits among its columns (vertical bar facets; applied to every row). `equal` (default) — same data width per column. `equal-bar` — each column sized to its bar count so bars render at the same width in a single row (each column's data width follows the span of its category band, which pads its two ends as well as the gaps between categories; `test/export-pane-widths.test.ts` and `test/golden.test.ts` gate it to half a pixel, for single-series and grouped bars, at the default export frame and a 1280×618 one). Multi-row sizes each column to the busiest of its panes. An array like `[2, 1]` sets explicit per-column proportions (length must equal the column count). When set and `columns` is unset, the panes lay out in a single row. A validation error on [horizontal panes](#horizontal-panes), whatever its value. |
 
@@ -1881,7 +1881,9 @@ The panes sit side by side in one row, in `pane_order`:
   no headers. Every pane groups the same rows into the same sections, in `section_order`, else in
   the order the leftmost pane's rows reach them, and opens the same gap before each section (33px,
   or the smaller one a `renderFigure` height too small for the rows gives), so a section's rows sit at
-  the same height in every pane, beside their header. A label that repeats across sections in any
+  the same height in every pane, beside their header. A header longer than the label column runs on
+  over the first plots, in the gap; one wider than the whole figure wraps to its width, and every pane
+  opens room for the extra lines. A label that repeats across sections in any
   pane's rows is one row per section in every pane.
 - **One value axis.** Every pane draws its own value-axis ticks on one shared range, the union of
   the ranges the panes would take alone.
@@ -1925,8 +1927,8 @@ grouped bars:
 - Each pane's bars take its series colour, as the panes draw them where the panes colour each pane
   by its series (the palette, `series_colors` keyed by the facet value, `series_groups`,
   `highlightSeries` dimming). Where the panes paint every bar in one colour or by category
-  (`bar_color`, `category_colors`, a `barStack.mono` stack), the bars take the series colours
-  instead: one colour cannot tell the panes apart. With one pane drawn, its bars are painted as that
+  (`bar_color`, `category_colors`), the bars take the series colours instead: one colour cannot tell
+  the panes apart. So do those of a `barStack.mono` stack, whose panes are shades of one colour. With one pane drawn, its bars are painted as that
   pane paints them, `bar_color` and `category_colors` included.
 - The legend lists the panes in the panes' legend order and names each by its title, unless
   `series_labels` has an entry for its facet value, which wins.
@@ -1949,9 +1951,8 @@ Otherwise (`columns.series` another column, or none), that chart draws each pane
   [section](#section-axis-horizontal-charts) is. Its rows come in the panes' row order, each holding
   the series as the panes draw them (side by side, or one stack on a `stacked` chart), in the colours
   the panes draw them in. The legend lists the series in the panes' legend order.
-- On a `stacked` chart, the shades, the legend and the net dots follow the signs of the values as
-  each pane decides them over its own rows: a `barStack.mono` stack shades each block as its pane
-  does, the legend takes the first pane drawn's order, shades and net-dot "Total" row, and under
+- On a `stacked` chart, a `barStack.mono` stack gives each series the shade it has in every pane, the
+  legend is the panes' own, with its net-dot "Total" row when any pane drawn draws net dots, and under
   `netDisplay: auto` only the blocks of a pane that holds a negative value draw net dots. The hover
   mode and the value-pill default follow the signs over the whole chart: when any pane drawn holds a
   negative value, every block hovers as a diverging stack does (absent `barStack.hover`, the card,
@@ -1985,10 +1986,11 @@ The PNG export draws them as the live mount does at full width:
 - **One row.** The panes sit side by side, 20px apart, across the frame's width, whatever that
   width.
 - **Pane titles.** The same titles, in the same type, starting at each plot's left edge, and
-  wrapped at spaces and after a hyphen inside a word. The live title can also break where these
-  rules do not reach (at other punctuation the browser breaks after), so a title close to its
-  pane's width can wrap differently in the PNG. Every pane's plot
-  starts at the same height however many lines the titles wrap to.
+  wrapped where the live title wraps: at spaces (not at a no-break space), and inside a word after a
+  hyphen, an en dash, a question mark or an ellipsis and on either side of an em dash. The live title
+  can also break where these rules do not reach (at a soft hyphen, or between Chinese characters), so
+  such a title can wrap differently in the PNG. Every pane's plot starts at the same height however
+  many lines the titles wrap to. When every title is blank the panes take no room for them.
 - **Height.** Each pane is drawn at the rows' height (with `min_plot_height`), so the image grows
   with the rows. A `frame` with `fitRows` compresses the panes' rows to fit the frame, as on a single
   horizontal chart, down to a floor that leaves room for each row's marks in every pane (a net dot
@@ -3167,7 +3169,7 @@ callout label uses `{x}`.
 ### Control characters
 
 A control character is a validation error in any string or key of the spec, and in any cell of a data column
-the spec reads: U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, and U+007F. Tab, line feed and
+the spec reads: U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, and U+007F to U+009F. Tab, line feed and
 carriage return are accepted. The error names the field, or the data row and column, and the character.
 
 The rule does not depend on what is drawn. It covers every row, including one that `series_order`,

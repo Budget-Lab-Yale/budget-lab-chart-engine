@@ -26,6 +26,7 @@ import {
   type CursorDriver,
   type HoverInputs,
 } from "./hover-options.js";
+import { isBlankTitle } from "../title-lines.js";
 import { cardFitHeight } from "./card-height.js";
 import type { CardShell } from "./card-shell.js";
 import type { MountOptions, SetHoverOptions } from "../render-live.js";
@@ -59,7 +60,7 @@ const GRID_GAP = 16;
 function levelBlankTitles(titles: HTMLElement[], columns: number): void {
   // Fractional, and unscaled where the page scales the card.
   const height = (el: HTMLElement): number => parseFloat(getComputedStyle(el).height) || 0;
-  const blank = (el: HTMLElement): boolean => !/[^ \t\r\n\f]/.test(el.textContent ?? "");
+  const blank = (el: HTMLElement): boolean => isBlankTitle(el.textContent);
   for (let r = 0; r < titles.length; r += columns) {
     const row = titles.slice(r, r + columns);
     const blanks = row.filter(blank);

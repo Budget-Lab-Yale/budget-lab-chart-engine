@@ -1,0 +1,157 @@
+// Horizontal panes' titles and long section headers in real Chromium with the embedded Figtree: the PNG
+// breaks a pane title where the live card does, blank titles take no band in either, and a section
+// header stays inside the figure.
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import type { Browser, Page } from "playwright";
+import { EXPORT_BUNDLE_PATH } from "./setup/global-build";
+import { CHART_CSS } from "../src/embed/styles";
+import { FIGTREE_FONT_FACE } from "../src/embed/assets";
+import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const WIDTH = 730;
+const CATS = ["Alpha", "Beta", "Gamma"];
+const rows = ["P", "Q"].flatMap((p, i) => CATS.map((c, j) => ({ c, p, g: j ? "G2" : "G1", v: String(1 + i + j) })));
+const figure = (extra: Record<string, unknown>) => ({
+  chartType: "bar", orientation: "horizontal", title: "t", xAxisType: "categorical", data: "d.csv",
+  columns: { x: "c", facet: "p", value: "v" }, ...extra,
+});
+
+let browser: Browser;
+let page: Page;
+beforeAll(async () => {
+  if (!HAS_BROWSER) return;
+  browser = await launchBrowser();
+  page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
+  await page.setContent(
+    `<!doctype html><html><head><style>${FIGTREE_FONT_FACE} ${CHART_CSS}</style></head><body style="margin:0;background:#fff">` +
+      `<div id="chart" style="width:${WIDTH}px"></div><div id="png"></div><script>${readFileSync(EXPORT_BUNDLE_PATH, "utf8")}</script></body></html>`,
+    { waitUntil: "load" },
+  );
+  await page.evaluate(() => Promise.all(["500 13px", "600 13px", "700 13px"].map((f) => document.fonts.load(`${f} Figtree`))));
+});
+afterAll(() => closeBrowser(browser), CLOSE_HOOK_TIMEOUT_MS);
+
+interface Drawn { lines: string[]; plotTop: number; right: number; texts: Array<{ text: string; right: number; bottom: number }> }
+/** The first pane as the live card and the PNG draw it at the same width: its title's lines, its plot's
+ *  distance below the title block's top (live) or the last chrome above it, and its svg texts. */
+const draw = (extra: Record<string, unknown>): Promise<{ live: Drawn; png: Drawn }> =>
+  page.evaluate(([spec, rows, width]) => {
+    const E = (window as any).BudgetLabExport;
+    const texts = (svg: Element, left: number) =>
+      [...svg.querySelectorAll("text")].map((t) => { const r = t.getBoundingClientRect(); return { text: t.textContent!, right: r.right - left, bottom: r.bottom - svg.getBoundingClientRect().top }; });
+    const host = document.getElementById("chart")!;
+    host.replaceChildren();
+    const teardown = E.mountChart(host, { spec, rows });
+    const grid = host.querySelector(".figure-grid")!;
+    const g = grid.getBoundingClientRect();
+    const title = grid.querySelector(".figure-pane-title")!;
+    const node = title.firstChild;
+    const lines: string[] = [];
+    let y: number | null = null;
+    const range = document.createRange();
+    const s = node?.textContent ?? "";
+    for (let i = 0; i < s.length; i++) {
+      range.setStart(node!, i);
+      range.setEnd(node!, i + 1);
+      const r = [...range.getClientRects()].pop();
+      if (y === null || (r && r.top > y + 3)) { lines.push(s[i]!); y = r ? r.top : y; } else lines[lines.length - 1] += s[i]!;
+    }
+    const liveSvg = grid.querySelector("svg")!;
+    const live = { lines, plotTop: liveSvg.getBoundingClientRect().top - g.top, right: g.width, texts: texts(liveSvg, g.left) };
+    const x = document.getElementById("png")!;
+    const root = E.buildExportSvg(spec, rows, { frame: { width: width + 80, height: 400 } }) as SVGSVGElement;
+    x.replaceChildren(root);
+    const panes = [...root.children].filter((q) => q.tagName === "svg" && (q as SVGSVGElement).dataset.marginLeft) as SVGSVGElement[];
+    const pane = panes[0]!;
+    const at = Number(pane.getAttribute("x")) + Number(pane.dataset.marginLeft);
+    const titles = [...root.children].filter((q) => q.tagName === "text" && Math.abs(Number(q.getAttribute("x")) - at) < 0.01 && q.getAttribute("font-size") === "13");
+    const left = root.getBoundingClientRect().left + Number(pane.getAttribute("x"));
+    const png = { lines: titles.map((t) => t.textContent!), plotTop: Number(pane.getAttribute("y")), right: width, texts: texts(pane, left) };
+    teardown();
+    return { live, png };
+  }, [figure(extra), rows, WIDTH] as const);
+
+const titled = (P: string, Q = "After") => ({ small_multiples: { pane_titles: { P, Q } } });
+/** A line as it reads: collapsed white space at its ends is not drawn. */
+const read = (lines: string[]): string[] => lines.map((l) => l.replace(/^[ \t\n]+|[ \t\n]+$/g, ""));
+
+describe.skipIf(!HAS_BROWSER)("a horizontal pane's title breaks in the PNG where the live card breaks it", () => {
+  // Two halves that each fit the title's room and together do not: the title is on two lines only if the
+  // browser breaks between them.
+  const A = "Householdswithchildrenunder";
+  const B = "eighteenandeveryoneelse";
+  const FILL = "Households with children under the age of eighteen";
+  it.each([
+    ["at a space", `${A} ${B}`, 2],
+    ["not at a no-break space", `${A}\u00a0${B}`, 1],
+    ["not at a narrow no-break space", `${A}\u202f${B}`, 1],
+    ["after a hyphen", `${A}-${B}`, 2],
+    ["after an en dash", `${A}\u2013${B}`, 2],
+    ["after an em dash", `${A}\u2014${B}`, 2],
+    ["after a question mark", `${A}?${B}`, 2],
+    ["after an ellipsis", `${A}\u2026${B}`, 2],
+    ["at a zero-width space", `${A}\u200b${B}`, 2],
+    ["after two hyphens", `${A}--${B}`, 2],
+    ["not at a slash", `${A}/${B}`, 1],
+    ["not before a closing bracket", `${A}${B}-)`, 1],
+    ["not after a minus sign", `(-${"1234567890".repeat(5)})`, 1],
+    ["after a hyphen between a word and a number", `Rate-${"1234567890".repeat(4)}`, 2],
+    ["after a hyphen that opens a word", `-${A}${B}`, 2],
+    ["never inside a word", `${A}${B}`, 1],
+  ])("%s", async (_name, title, n) => {
+    const { live, png } = await draw(titled(title));
+    expect(live.lines).toHaveLength(n);
+    expect(png.lines).toEqual(read(live.lines));
+  });
+
+  it("before an em dash its line has no room for", async () => {
+    let before = 0;
+    for (let k = 0; k < 40; k++) {
+      const { live, png } = await draw(titled(`${A}${"i".repeat(k + 26)}\u2014${B}`));
+      expect(png.lines).toEqual(read(live.lines));
+      if (live.lines[1]!.startsWith("\u2014")) before++;
+    }
+    expect(before).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["words", `${FILL} and everyone else who lives with them all year`],
+    ["mixed breaks", `${FILL}\u00a0years \u2014 pre-substitution, 2025\u20132035 (or later?) and\u00a0after`],
+  ])("%s", async (_name, title) => {
+    const { live, png } = await draw(titled(title));
+    expect(read(png.lines)).toEqual(read(live.lines));
+  });
+});
+
+describe.skipIf(!HAS_BROWSER)("horizontal panes whose titles are all blank", () => {
+  it("take no title band, live or in the PNG", async () => {
+    const real = await draw(titled("Before"));
+    for (const [P, Q] of [["", ""], [" ", "\t\n"]]) {
+      const blank = await draw(titled(P!, Q));
+      // Live keeps the title's 2px margin.
+      expect(blank.live.plotTop).toBeLessThanOrEqual(2);
+      expect(real.png.plotTop - blank.png.plotTop).toBe(21);
+    }
+    const one = await draw(titled("", "After"));
+    expect(one.png.plotTop).toBe(real.png.plotTop);
+  });
+});
+
+describe.skipIf(!HAS_BROWSER)("a section header wider than horizontal panes", () => {
+  const LONG = "Goods whose prices move with the tariff on the country that sells them, whether they are bought for the household or by a firm that passes the cost on to its customers in the same year";
+  it("wraps inside the figure and clear of the row under it, live and in the PNG", async () => {
+    const got = await draw({ columns: { x: "c", facet: "p", value: "v", section: "g" }, section_labels: { G1: LONG, G2: LONG } });
+    for (const side of [got.live, got.png]) {
+      const headers = side.texts.filter((t) => t.text.startsWith("Goods whose")).sort((a, b) => a.bottom - b.bottom);
+      expect(headers).toHaveLength(2);
+      for (const h of headers) expect(h.right).toBeLessThanOrEqual(side.right + 0.5);
+      const bottomOf = (c: string): number => side.texts.find((t) => t.text === c)!.bottom;
+      expect(headers[0]!.bottom).toBeLessThan(bottomOf("Alpha") - 12);
+      expect(headers[1]!.bottom).toBeLessThan(bottomOf("Beta") - 12);
+      expect(headers[1]!.bottom - 40).toBeGreaterThan(bottomOf("Alpha") - 5);
+    }
+  });
+});

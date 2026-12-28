@@ -319,3 +319,41 @@ describe("value ticks of several lines on a horizontal chart", () => {
     clearOf(t, bars(svg));
   });
 });
+
+describe("horizontal panes with wrapped section headers and value ticks of several lines", () => {
+  const LONG = "Goods whose prices move with the tariff on the country that sells them, whether they are bought for the household or by a firm that passes the cost on".repeat(2);
+  const r = rowsOf("p,c,g,s,v", ["P", "Q"].flatMap((p) => ["a,G1", "b,G2", "c,G2", "d,G3"].flatMap((cg) => ["A", "B"].map((s) => `${p},${cg},${s},2`))));
+  const panes = (chartType: string, x_axis_ticks: string, wrapped: boolean, value_suffix: string): ChartSpec =>
+    spec(chartType, {
+      ...HORIZONTAL, x_axis_ticks, value_suffix, columns: { x: "c", facet: "p", series: "s", section: "g", value: "v" },
+      ...(wrapped ? { section_labels: { G1: LONG, G3: LONG } } : {}),
+    });
+  const SUFFIX = "\nM\nM";
+
+  for (const type of ["bar", "stacked"]) for (const at of ["bottom", "top", "both"]) {
+    it(`${type}, ticks ${at}: each takes its own room, and nothing meets`, () => {
+      const media = (wrapped: boolean, suffix: string): Array<[string, SVGSVGElement[]]> => {
+        const s = panes(type, at, wrapped, suffix);
+        return [["live", renderFigure(s, r, { gridWidth: 730, gridGap: 20, document }).panes.map((x) => x.svg as SVGSVGElement)], ["png", plotsIn(buildExportSvg(s, r))]];
+      };
+      const [plain, headers, tall, both] = [media(false, ""), media(true, ""), media(false, SUFFIX), media(true, SUFFIX)];
+      const height = (m: typeof plain, i: number): number => Number(m[i]![1][0]!.getAttribute("height"));
+      both.forEach(([medium, svgs], i) => {
+        expect(svgs, medium).toHaveLength(2);
+        const base = height(plain, i);
+        expect(height(headers, i) - base, medium).toBeGreaterThan(0);
+        expect(height(tall, i) - base, medium).toBe(at === "both" ? 42 : 21);
+        expect(height(both, i) - base, medium).toBe(height(headers, i) - base + (height(tall, i) - base));
+        svgs.forEach((svg, col) => {
+          const all = texts(svg, () => true);
+          expect(all.filter((x) => x.text.endsWith("|M|M")).length, medium).toBeGreaterThan(1);
+          if (col === 0) expect(all.filter((x) => x.text.startsWith("Goods") && x.text.includes("|")), medium).toHaveLength(2);
+          clearOfEachOther(all);
+          clearOf(all.filter((x) => x.text.startsWith("Goods") || x.text.endsWith("|M|M")), bars(svg));
+          for (const x of all) expect(x.y0, x.text).toBeGreaterThanOrEqual(0);
+          expect(bars(svg).map((b) => b.y0)).toEqual(bars(svgs[0]!).map((b) => b.y0));
+        });
+      });
+    });
+  }
+});

@@ -46,7 +46,7 @@ import { dumbbellRowExtent } from "./marks/dumbbell-gap";
 import { dumbbellCalloutRowPx } from "./callout-crowd";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
-import { rowBandGeometry, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
+import { rowBandGeometry, sectionHeaderRoom, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
@@ -319,6 +319,15 @@ export function horizontalPanesHeight(
     },
     opts,
   );
+}
+
+/** The height (px) the figure's section headers add to every pane of horizontal panes `width` px wide:
+ *  the lines past the first of a header too long for that width (category-band.ts sectionHeaderRoom). */
+function sectionHeadersPx(spec: ChartSpec, order: PaneRowOrder, width: number): number {
+  if (!order.sectionOf) return 0;
+  const sections = [...new Set(order.categories.map((c) => order.sectionOf!.get(c) ?? ""))];
+  const room = sectionHeaderRoom(sections.map((s) => ownValue(spec.section_labels, s) ?? s), width);
+  return room.top + room.gap * (sections.length - 1);
 }
 
 /** The row-sized height model over a chart's drawn rows (`categories`, in order), `nSeries` bars to a
@@ -997,9 +1006,12 @@ export function renderFigure(
   // series (horizontalPanesHeight), the engine's own (heightFromModel), fitted under `rowsMaxHeight`
   // when a framed PNG export passes one.
   const hp = horizontalPanes(spec) ? horizontalPanesLayout(spec, rows) : undefined;
+  // What section headers wrapped to the figure's width add to the rows' height, in every pane.
+  const headerRoomPx = hp ? sectionHeadersPx(spec, hp.order, opts.gridWidth ?? opts.width ?? 720) : 0;
+  const rowsHeight = (order: PaneRowOrder, maxHeight?: number): number =>
+    horizontalPanesHeight(spec, rows, order, maxHeight != null ? { maxHeight: maxHeight - headerRoomPx } : {}) + headerRoomPx;
   if (hp && opts.height == null) {
-    const fit = opts.rowsMaxHeight != null ? { maxHeight: opts.rowsMaxHeight } : {};
-    opts = { ...opts, height: horizontalPanesHeight(spec, rows, hp.order, fit), heightFromModel: true };
+    opts = { ...opts, height: rowsHeight(hp.order, opts.rowsMaxHeight), heightFromModel: true };
   }
   let effHeight = opts.height;
   // What stacked marker labels add to that height above the rows, once the panes are probed (below).
@@ -1141,6 +1153,15 @@ export function renderFigure(
   const paneRowsOf = (value: string): TidyRow[] => rows.filter((r) => (r[facetField] as string) === value);
   const allPaneRowsOf = (value: string): TidyRow[] => allRows.filter((r) => (r[facetField] as string) === value);
 
+  // A mono stack's shades are ranked ONCE, over the rows of every pane the figure draws under any
+  // selection, read pane by pane. A pane ranking its own rows shaded one series differently wherever a
+  // series summed to the other sign in it, or was missing from it, and the legend matched one pane.
+  // The rows of sections section_order leaves out count, as on a single chart (pane.ts
+  // rowsWithEverySection), so they come from `inputRows`.
+  const monoBasis: Partial<RenderOptions> = isMonoStack(spec)
+    ? { monoBasisRows: allPaneValues.flatMap((v) => inputRows.filter((r) => (r[facetField] as string) === v)) }
+    : {};
+
   // A pane's bin edges: the figure's in shared mode. Per-pane mode bins each pane on its own, so
   // under a filtering selector a pane bins at the edges of all ITS rows, as its probe does.
   const paneBins = (value: string): number[] | undefined =>
@@ -1171,8 +1192,7 @@ export function renderFigure(
     return p;
   };
   // Under a filtering selector, what a pane takes from every row of it beyond the mode's own options:
-  // its bin edges, a histogram's bin span (which `sharesXRange` leaves to each pane) and a mono
-  // stack's shade ranking. Its value axis is the mode's (selectionYDomains). Under `x_range: per-pane`
+  // its bin edges and a histogram's bin span (which `sharesXRange` leaves to each pane). Its value axis is the mode's (selectionYDomains). Under `x_range: per-pane`
   // (never on a histogram) the pane's own x range and `x_ticks: data` values, from its all-rows probe,
   // where the figure would otherwise share them, so neither moves between options.
   const filterPaneOpts = (value: string): Partial<RenderOptions> => {
@@ -1186,7 +1206,6 @@ export function renderFigure(
       ...(histX ? { sharedX: { data: histX, scale: histX } } : {}),
       ...(ownX ? { sharedX: ownX } : {}),
       ...(ownTicks ? { xTickValues: ownTicks } : {}),
-      ...(isMonoStack(spec) ? { monoBasisRows: allPaneRowsOf(value) } : {}),
     };
   };
 
@@ -1228,12 +1247,15 @@ export function renderFigure(
   // common ones exactly as the two loops' option literals once did. Panes render in pane order, each
   // with classNameSuffix `p${i}`, and each pane's afterRender fires right after its own render.
   const renderPanes = (modeOpts: (col: number, value: string) => Partial<RenderOptions>) => {
-    // The first pane's mark layers, for the figure-level legend (rect swatches for bar/stacked, the
-    // diverging-stack "Total" extra, mono/categorical seriesColors), and its value formatter, for a
+    // The first pane's mark layers, for the figure-level legend (rect swatches for bar/stacked,
+    // mono/categorical seriesColors), and its value formatter, for a
     // `{value}` token in a keyed annotation label. Per-pane mode: each pane has its own scale, so the
     // first one keys them. Shared mode: every pane shares one value scale, so it IS the figure's.
     let firstLayers: MarkLayers | undefined;
     let firstFormatValue: ((v: number) => string) | undefined;
+    // The "Total" row is keyed when ANY pane draws net dots: under `netDisplay: auto` each pane decides
+    // over its own rows, so the first may draw none beside one that does.
+    let legendExtras: MarkLayers["legendExtras"];
     // Each pane's PAINTED textures and fills, in pane order — folded into the figure legend's (see
     // figureSeriesHatches). Collected rather than taken from pane 0 so a series pane 0 lacks is
     // still keyed, matching how `figureSeries` is resolved over every pane's rows.
@@ -1248,6 +1270,7 @@ export function renderFigure(
       paletteSeries: figureSeries,
       ...(figureShapes ? { paletteShapes: figureShapes } : {}),
       chartSeriesCount,
+      ...monoBasis,
       ...filterPaneOpts(value),
       ...modeOpts(i % columns, value),
     });
@@ -1269,7 +1292,7 @@ export function renderFigure(
         markerRoom = { top: Math.max(...rooms.map((r) => r.top)), gap: Math.max(...rooms.map((r) => r.gap)) };
         const gaps = hp.order.sectionOf ? new Set(hp.order.categories.map((c) => hp.order.sectionOf!.get(c))).size - 1 : 0;
         if (opts.heightFromModel) markerRoomPx = markerRoom.top + markerRoom.gap * Math.max(0, gaps);
-        if (opts.rowsMaxHeight != null) effHeight = horizontalPanesHeight(spec, rows, hp.order, { maxHeight: opts.rowsMaxHeight - markerRoomPx });
+        if (opts.rowsMaxHeight != null) effHeight = rowsHeight(hp.order, opts.rowsMaxHeight - markerRoomPx);
       }
     }
     const panes: FigurePane[] = paneValues.map((value, i) => {
@@ -1278,6 +1301,7 @@ export function renderFigure(
         firstLayers = p.layers;
         firstFormatValue = p.formatValue;
       }
+      legendExtras ??= p.layers.legendExtras;
       panePainted.push(p.seriesHatches);
       paneFills.push(p.seriesPainted);
       paneShapes.push(p.layers.shapeNames);
@@ -1307,6 +1331,7 @@ export function renderFigure(
         seriesKeyRows: buildSeriesKeyRows(spec, p.seriesNames, p.colors, p.layers, p.seriesHatches, p.seriesPainted, figureSeries),
       };
     });
+    if (firstLayers && legendExtras) firstLayers = { ...firstLayers, legendExtras };
     return { panes, firstLayers, firstFormatValue, panePainted, paneFills, paneShapes };
   };
 
@@ -1448,6 +1473,7 @@ export function renderFigure(
         width: hpWidths[col],
         categoryGutter: col === 0 ? hp.gutter : SHARED_LABELLESS_MARGIN_LEFT,
         ...(col > 0 ? { hideCategoryLabels: true } : {}),
+        sectionHeaderWidth: availW,
         sharedRowOrder: hp.order.categories,
         // Sections: keyed and grouped as the figure decided, so every pane opens the same gaps.
         sharedSectionKeyed: hp.order.sectionKeyed,

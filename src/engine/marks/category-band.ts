@@ -18,6 +18,7 @@ import {
   FACETED_CAT_LABEL_PX,
 } from "../axes";
 import { TBL_MARGIN_TOP } from "../theme";
+import { titleLines } from "../title-lines";
 import type { MarkLayers, PreparedRow } from "./index";
 
 // Outer padding fraction for the horizontal category band, with `align: 0` so the (small) outer
@@ -176,16 +177,43 @@ export function bandGutter(categories: string[], catFont: number, sectioned: boo
   return shared ?? horizontalLeftGutter(categories, { fontSize: catFont, indent: sectioned ? SECTION_LABEL_INDENT : 0 });
 }
 
+/** A section header's lines: its label, wrapped to `width` px when given (titleLines), as a long
+ *  category label wraps in the same column. Never cut. */
+function headerLines(label: string, width: number | undefined, catFont: number): string[] {
+  return width == null ? [label] : titleLines(label, width, catFont);
+}
+
+/** What headers on more than one line add above their rows, a line at the category font each: `top` for
+ *  the first section's, over the rows; `gap` for the others', the most any one needs in every section
+ *  gap. `labels` are the headers in drawn order. */
+export function sectionHeaderRoom(labels: string[], width: number | undefined, catFont: number = FACETED_CAT_LABEL_PX): { top: number; gap: number } {
+  const [top = 0, ...rest] = labels.map((l) => (headerLines(l, width, catFont).length - 1) * catFont);
+  return { top, gap: Math.max(0, ...rest) };
+}
+
 /** The fy layer pieces for a category band on `fy` row facets: the band scale, the left-gutter
  *  category labels + section headers, the section gaps, and the margins. For an unsectioned band the
  *  header marks and gaps contribute nothing. `hideLabels` (a horizontal pane right of the label
- *  column) draws no labels or headers; the band, gaps and margins are unchanged, so its rows align. */
+ *  column) draws no labels or headers; the band, gaps and margins are unchanged, so its rows align.
+ *  `headerWidth` wraps the headers to that width and opens the room their extra lines take. */
 export function fyCategoryBandLayer(
   band: CategoryBand,
-  opts: { gutter: number; catFont: number; xAxisTicks: ChartSpec["x_axis_ticks"]; tickExtra: number; hideLabels?: boolean },
+  opts: { gutter: number; catFont: number; xAxisTicks: ChartSpec["x_axis_ticks"]; tickExtra: number; hideLabels?: boolean; headerWidth?: number },
 ): Pick<MarkLayers, "fyScaleOpts" | "xAxisMarks" | "marginLeft" | "marginTop" | "marginBottom" | "sectionGaps" | "sectionRows"> {
   const { gutter, catFont } = opts;
   const lift = sectionHeaderLift(catFont);
+  const headers = [...(band.topSectionHeader ? [band.topSectionHeader] : []), ...band.sectionHeaders];
+  const room = sectionHeaderRoom(headers.map((h) => h.label), opts.headerWidth, catFont);
+  const margins = horizontalValueAxisMargins(opts.xAxisTicks, {
+    sectioned: band.sectioned,
+    tickExtra: opts.tickExtra,
+    ...(band.topSectionHeader ? { topHeaderLift: lift } : {}),
+  });
+  // The last line stands where a one-line header does, the others above it.
+  const header = (h: Header): ReturnType<typeof tblSectionTopHeader> => {
+    const lines = headerLines(h.label, opts.headerWidth, catFont);
+    return tblSectionTopHeader({ ...h, label: lines.join("\n") }, gutter, lift + (lines.length - 1) * catFont, catFont);
+  };
   return {
     // Declaration order; never auto-sort (Style-Guide §9). No axis: labelled by the marks below.
     fyScaleOpts: { domain: band.bandDomain, paddingInner: HBAND_PADDING_INNER, paddingOuter: HBAND_PADDING_OUTER, align: 0, axis: null },
@@ -193,18 +221,15 @@ export function fyCategoryBandLayer(
       ? []
       : [
           ...tblFacetGroupYAxis(band.categories, gutter, catFont, band.sectioned ? SECTION_LABEL_INDENT : 0),
-          ...band.sectionHeaders.flatMap((h) => tblSectionTopHeader(h, gutter, lift, catFont)),
-          ...(band.topSectionHeader ? tblSectionTopHeader(band.topSectionHeader, gutter, lift, catFont) : []),
+          ...band.sectionHeaders.flatMap(header),
+          ...(band.topSectionHeader ? header(band.topSectionHeader) : []),
         ],
     marginLeft: gutter,
     ...(band.sectionHeaders.length
-      ? { sectionGaps: { before: band.sectionHeaders.map((h) => h.category), px: sectionGapPx(catFont) } }
+      ? { sectionGaps: { before: band.sectionHeaders.map((h) => h.category), px: sectionGapPx(catFont) + room.gap } }
       : {}),
     ...(band.sectionRows ? { sectionRows: band.sectionRows } : {}),
-    ...horizontalValueAxisMargins(opts.xAxisTicks, {
-      sectioned: band.sectioned,
-      tickExtra: opts.tickExtra,
-      ...(band.topSectionHeader ? { topHeaderLift: lift } : {}),
-    }),
+    ...margins,
+    ...(room.top ? { marginTop: margins.marginTop + room.top } : {}),
   };
 }

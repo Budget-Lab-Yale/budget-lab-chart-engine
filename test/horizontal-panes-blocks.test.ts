@@ -481,11 +481,10 @@ describe("CONFIG-SPEC Horizontal panes: narrow cards, blocks keep the panes' ord
   });
 
   for (const order of [["presub", "postsub"], ["postsub", "presub"]]) {
-  it(`a stack whose panes differ in sign (${order.join(", ")}): each block's shades, the legend and the net dots are its pane's`, async () => {
+  it(`a stack whose panes differ in sign (${order.join(", ")}): one shade per series in every block and in the legend, and the panes' net dots and Total row`, async () => {
     // Pane presub: Low positive, High negative. Pane postsub: both positive. Over the combined rows
-    // both sum positive, so one chart-wide ranking would shade presub's Low as postsub's and reverse
-    // the legend; a net dot belongs to presub's rows only, and the legend's Total row to a legend
-    // whose first pane draws them.
+    // both sum positive, and that one ranking shades both panes and both blocks. A net dot belongs to
+    // presub's rows only, and the legend has its Total row whichever pane comes first.
     const spec = {
       ...ALT, chartType: "stacked", annotations: undefined, series_order: ["Low", "High"],
       barStack: { mono: { base: "blue" } },
@@ -507,7 +506,8 @@ describe("CONFIG-SPEC Horizontal panes: narrow cards, blocks keep the panes' ord
     const dots = (svg: SVGSVGElement): number => svg.querySelectorAll("g.tbl-net-marker circle").length;
     const [pa, pb] = paneSvgs(m.host) as [SVGSVGElement, SVGSVGElement];
     const panes = { bars: [...bars(pa), ...bars(pb)].sort(), keys: legendKeys(m.host), dots: [dots(pa), dots(pb)] };
-    expect(new Set(panes.bars.filter((b) => b.startsWith("Low:"))).size, "precondition: the panes shade Low differently").toBe(2);
+    for (const s of ["Low:", "High:"]) expect(new Set(panes.bars.filter((b) => b.startsWith(s))).size, `one shade of ${s}`).toBe(1);
+    expect(panes.keys).toContain("__total__");
     expect(panes.dots, "precondition: only presub draws net dots").toEqual(order[0] === "presub" ? [CATS.length, 0] : [0, CATS.length]);
     await resizeTo(m, t - 1);
     const svg = chartSvg(m.host)!;
