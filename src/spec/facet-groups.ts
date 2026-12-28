@@ -118,6 +118,12 @@ export function horizontalPanesErrors(spec: ChartSpec): string[] {
   if (sm.coordinated_cursor !== undefined) {
     errors.push(`small_multiples.coordinated_cursor is not supported on horizontal panes: their hover is always coordinated — remove it`);
   }
+  if (sm.pane_formats !== undefined) {
+    errors.push(`small_multiples.pane_formats is not supported on horizontal panes: they share one value axis, so they print its numbers one way — remove it`);
+  }
+  if (sm.pane_subtitles !== undefined) {
+    errors.push(`small_multiples.pane_subtitles is not supported on horizontal panes — remove it`);
+  }
   // figurePaneValues draws a repeated entry's pane twice, which a vertical figure allows; horizontal
   // panes are one per facet value.
   const order = sm.pane_order ?? [];

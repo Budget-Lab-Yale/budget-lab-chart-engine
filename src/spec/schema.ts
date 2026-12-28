@@ -533,6 +533,29 @@ const SMALL_MULTIPLES = {
     mode: { type: "string", enum: ["shared", "per-pane"] },
     pane_order: { type: "array", items: { type: "string" } },
     pane_titles: { type: "object", additionalProperties: { type: "string" } },
+    pane_subtitles: { type: "object", additionalProperties: { type: "string" } },
+    // Each field is its figure-level namesake's schema.
+    pane_formats: {
+      type: "object",
+      additionalProperties: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          value_prefix: { type: "string" },
+          value_suffix: { type: "string" },
+          value_format: VALUE_FORMAT,
+          thousands_separator: { type: "boolean" },
+          axis_decimals: { type: "integer", minimum: 0, maximum: 10 },
+          valueLabels: {
+            type: "object",
+            additionalProperties: false,
+            properties: { decimals: { type: "integer", minimum: 0, maximum: 10 } },
+          },
+          tooltip_decimals: { type: "integer", minimum: 0, maximum: 10 },
+          tooltip_units: { type: "string", enum: ["auto", "thousand", "million", "billion", "trillion"] },
+        },
+      },
+    },
     coordinated_cursor: { type: "boolean" },
     x_range: { type: "string", enum: ["shared", "per-pane"] },
     pane_widths: {

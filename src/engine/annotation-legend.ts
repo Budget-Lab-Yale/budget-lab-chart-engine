@@ -183,11 +183,15 @@ export function buildAnnotationLegendItems(
   colors: Map<string, string>,
   {
     formatValue,
+    paneValue,
   }: {
     /** How to render a `{value}` token in a keyed reference-line label when the marker declares no
      *  `value_format` — the chart's value-axis tick formatter, so the legend row reads exactly as
      *  the in-frame label would have. Omitted ⇒ a bare number. */
     formatValue?: (v: number) => string;
+    /** Under `pane_formats`: how the pane a marker is scoped to prints a value, or the first pane for a marker on
+     *  them all. */
+    paneValue?: (facet: string | undefined) => { spec: ChartSpec; format: (v: number) => string } | undefined;
   } = {},
 ): LegendItem[] {
   if (spec.legend === false) return [];
@@ -266,7 +270,8 @@ export function buildAnnotationLegendItems(
   // — only unvalidated renderChart callers can get here with one.
   if (!valueAxisIsX(spec)) {
     ann.yAxis.forEach((m) => {
-      if (wantsRow(m)) rows.push(ruleRow(m, yMarkerLabel(m, fallbackFormat, annotationValueGrouping(spec, "y"))));
+      const at = paneValue?.(m.facet);
+      if (wantsRow(m)) rows.push(ruleRow(m, yMarkerLabel(m, at?.format ?? fallbackFormat, annotationValueGrouping(at?.spec ?? spec, "y"))));
     });
   }
 

@@ -600,6 +600,14 @@ body {
   color: var(--tbl-text-heading);
   margin: 0 0 2px 0;
 }
+/* A pane's line under its title (small_multiples.pane_subtitles): the title's size, in the figure subtitle's
+   weight and colour. */
+.figure-pane-subtitle {
+  font-size: 11px;
+  font-weight: var(--tw-semi);
+  color: var(--tbl-text-muted);
+  margin: 0 0 2px 0;
+}
 .figure-pane svg {
   display: block;
   max-width: 100%;

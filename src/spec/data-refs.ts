@@ -174,6 +174,15 @@ export const DATA_KEY_REFERENCES: readonly KeyRefRule[] = [
     refs: (s) => list("small_multiples.pane_titles", s.small_multiples?.pane_titles),
   },
   {
+    field: "small_multiples.pane_subtitles", domain: "pane",
+    refs: (s) => list("small_multiples.pane_subtitles", s.small_multiples?.pane_subtitles),
+  },
+  {
+    field: "small_multiples.pane_formats", domain: "paneScope", unfaceted: "ignore",
+    drawnNowhere: "nothing would print in its formats",
+    refs: (s) => Object.keys(s.small_multiples?.pane_formats ?? {}).flatMap((pane) => one("small_multiples.pane_formats", pane)),
+  },
+  {
     // annotation-legend.ts keys an overlay's legend row from the spec alone, with no rows, so it
     // cannot tell a misspelled pane from a real one: this check is deliberately the only gate.
     field: "overlays[].facet", domain: "paneScope", unfaceted: "error",

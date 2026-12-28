@@ -605,6 +605,18 @@ export type DataSource =
       map?: { timeField: string; seriesField: string; valueField: string };
     };
 
+/** One pane's own number formats: each field as its figure-level namesake, which stands where a pane sets none. */
+export interface PaneFormat {
+  value_prefix?: string;
+  value_suffix?: string;
+  value_format?: ValueFormat;
+  thousands_separator?: boolean;
+  axis_decimals?: number;
+  valueLabels?: { decimals?: number };
+  tooltip_decimals?: number;
+  tooltip_units?: TooltipUnit;
+}
+
 export interface SmallMultiplesConfig {
   /** Grid column COUNT (an integer) — distinct from the top-level `columns` role map. The
    *  pane-splitting data column is `columns.facet`. Default derived later (≈ ceil(sqrt(n)),
@@ -617,6 +629,10 @@ export interface SmallMultiplesConfig {
   pane_order?: string[];
   /** facet value → display title above the pane (falls back to the raw value). */
   pane_titles?: Record<string, string>;
+  /** facet value → a line under the pane's title: its unit, say. Vertical panes only. */
+  pane_subtitles?: Record<string, string>;
+  /** facet value → how that pane prints its numbers. `mode: per-pane` only (spec/pane-formats.ts). */
+  pane_formats?: Record<string, PaneFormat>;
   /** Coordinated cursor: hovering one pane echoes a secondary cursor (guide + compact value
    *  labels) on every other pane at the same x. Default true; set false to disable. */
   coordinated_cursor?: boolean;

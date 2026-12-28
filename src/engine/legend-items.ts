@@ -278,6 +278,7 @@ export function buildLegendItems(
   /** The rows the chart draws (every pane's, on a figure), in drawn order. Read only for
    *  `category_legend`, whose rows key the categories drawn. Omitted → no category rows. */
   drawnRows?: readonly PreparedRow[],
+  paneValue?: NonNullable<Parameters<typeof buildAnnotationLegendItems>[3]>["paneValue"],
 ): LegendItem[] | null {
   if (spec.legend === false) return null;
   let baseItems = legendShowsSeriesRows(spec, seriesNames, layers) ? collapseGroups(spec, seriesNames, keyRows) : null;
@@ -321,6 +322,7 @@ export function buildLegendItems(
   // rows — a single-series chart whose subject is its annotations gets a legend built from them.
   const annotationRows = buildAnnotationLegendItems(spec, seriesNames, colors, {
     ...(formatValue ? { formatValue } : {}),
+    ...(paneValue ? { paneValue } : {}),
   });
   if (annotationRows.length) {
     legendItems = legendItems ? [...legendItems, ...annotationRows] : annotationRows;

@@ -63,7 +63,7 @@ import {
   overlayTooltipLines,
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
-import { firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
+import { firstBarOnBands, ownPaneMargins, tickRoomOf, type TickRoom } from "./tick-room";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
@@ -132,6 +132,11 @@ export interface RenderOptions {
   tickPlates?: boolean;
   /** Set by tick-room.ts withTickRoom on the layouts it asks for, which ask for no other. */
   measuresTicks?: boolean;
+  /** Each pane's own left margin, by facet value (tick-room.ts ownPaneMargins). */
+  paneMargins?: ReadonlyMap<string, number>;
+  /** Under `pane_formats`, the spec of every pane drawn, whose affixes can take more lines than this one's: all
+   *  leave the most top margin any needs, so their plots stay level. */
+  paneSpecs?: readonly ChartSpec[];
   /** Small multiples (figure orchestrator only): the TOTAL inner width the row of panes spans.
    *  renderFigure uses it (with `gridGap`) to compute the per-column OUTER widths: in shared mode
    *  always (sharedColumnWidths), in per-pane mode only with a non-"equal" `pane_widths`
@@ -1341,7 +1346,8 @@ function assemblePaneResult(
         })
       : null;
   // The highest value tick stands at the plot's top: its lines past the first take the top margin too.
-  const tickRoom = valueAxisIsX(spec) ? 0 : valueTickExtraPx(spec);
+  const paneSpecs = opts.paneSpecs ?? [spec];
+  const tickRoom = valueAxisIsX(spec) ? 0 : Math.max(...paneSpecs.map(valueTickExtraPx));
   const gapLabels = gapsOfRows && tickRoom ? { ...gapsOfRows, lift: tickRoom } : gapsOfRows;
   const gapRoom = gapAsideRoom(gapLabels);
   let marginRight = gapRoom.right ? (baseMarginRight ?? TBL_MARGIN_RIGHT) + gapRoom.right : baseMarginRight;
@@ -1353,7 +1359,7 @@ function assemblePaneResult(
   const pinnedLabelRoom =
     labelsPastBars && !valueAxisIsX(spec) && policy.max != null &&
     (chartType !== "stacked" || resolveNetMode(spec, dataInScope.some((r) => (r._y ?? 0) < 0)) === "text")
-      ? (affixLines(spec) - 1) * TBL_VALUE_LABEL.fontSize
+      ? (Math.max(...paneSpecs.map(affixLines)) - 1) * TBL_VALUE_LABEL.fontSize
       : 0;
   const marginTop = (opts.gapRowLines ? gapRowTop(opts.gapRowLines) : Math.max(TBL_MARGIN_TOP, gapRoom.top)) + Math.max(pinnedLabelRoom, tickRoom);
 
@@ -2279,12 +2285,15 @@ function assemblePaneResult(
 
   // Bars start at their band, a histogram's at its first bin.
   let ownTickRoom: TickRoom | undefined;
-  if (!opts.hideYAxisLabels && !valueAxisIsX(spec) && (chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram")) {
+  if (!opts.hideYAxisLabels && !valueAxisIsX(spec) && (ownPaneMargins(spec) || chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram")) {
     const right = (opts.width || UNSIZED_WIDTH) - (marginRight ?? TBL_MARGIN_RIGHT);
     const margin = opts.marginLeft ?? TBL_MARGIN_LEFT;
     const bins = dataInScope.flatMap((r) => (Number.isFinite(Number(r._x0)) ? [Number(r._x0)] : []));
+    const barred = chartType === "bar" || chartType === "stacked" || chartType === "waterfall";
     const firstBar =
-      chartType !== "histogram"
+      !barred && chartType !== "histogram"
+        ? (from: number) => from
+        : barred
         ? firstBarOnBands(layers, (xOpts.xPlotOpts ?? {}) as Record<string, unknown>)
         : bins.length && xAxisDomain && xAxisDomain[1] > xAxisDomain[0]
           ? (from: number, to: number) => from + ((Math.min(...bins) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (to - from)

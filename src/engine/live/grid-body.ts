@@ -5,6 +5,7 @@
 import type { TidyRow } from "../../data/index.js";
 import type { HoverCtx } from "../../spec/hooks.js";
 import { resolveColumns } from "../../spec/columns.js";
+import { paneSpec } from "../../spec/pane-formats.js";
 import { rowsInSectionOrder } from "../../spec/section-key.js";
 import { filterRowsBySelections, hasRowFilter } from "../../spec/title.js";
 import { horizontalPanes } from "../../spec/facet-groups.js";
@@ -72,6 +73,26 @@ function levelBlankTitles(titles: HTMLElement[], columns: number): void {
       el.textContent = "\u00a0";
       if (tallest > height(el)) el.style.minHeight = `${tallest}px`;
     }
+  }
+}
+
+/** Gives every pane of a row with a subtitle in it the same height above its plot, the tallest pane's, so the row's
+ *  plots start level, as the PNG export's do. */
+function levelSubtitledPanes(titles: HTMLElement[], columns: number): void {
+  const size = (el: HTMLElement, of: "height" | "marginBottom"): number => parseFloat(getComputedStyle(el)[of]) || 0;
+  for (let r = 0; r < titles.length; r += columns) {
+    const heads = titles.slice(r, r + columns).map((title) => {
+      const next = title.nextElementSibling;
+      return next?.classList.contains("figure-pane-subtitle") ? [title, next as HTMLElement] : [title];
+    });
+    if (heads.every((h) => h.length === 1)) continue;
+    const heights = heads.map((h) => h.reduce((s, el) => s + size(el, "height") + size(el, "marginBottom"), 0));
+    const tallest = Math.max(...heights);
+    heads.forEach((h, i) => {
+      const last = h[h.length - 1]!;
+      const short = tallest - heights[i]!;
+      if (short > 0) last.style.marginBottom = `${size(last, "marginBottom") + short}px`;
+    });
   }
 }
 
@@ -359,10 +380,17 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
       title.textContent = pane.title;
       titles.push(title);
       cell.appendChild(title);
+      if (pane.subtitle != null) {
+        const subtitle = doc.createElement("div");
+        subtitle.className = "figure-pane-subtitle";
+        subtitle.textContent = pane.subtitle;
+        cell.appendChild(subtitle);
+      }
       if (pane.svg) cell.appendChild(pane.svg);
       grid.appendChild(cell);
     }
     if (!hpanes) levelBlankTitles(titles, fig.columns);
+    levelSubtitledPanes(titles, fig.columns);
     life.setSvgs(fig.panes.map((p) => (p.svg as SVGSVGElement | undefined) ?? undefined));
     for (const p of fig.panes) {
       if (p.svg) {
@@ -440,7 +468,7 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
       let drive: HoverDrive | null = null;
       let pills: HighlightPillsHandle | null = null;
       const driver = wireFigureSvg(pane.svg, handle, {
-        spec,
+        spec: paneSpec(spec, pane.value),
         tooltipContainer,
         dataInScope: pane.dataInScope ?? [],
         colors: pane.colors ?? new Map(),

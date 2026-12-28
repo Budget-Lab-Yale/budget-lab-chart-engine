@@ -46,6 +46,7 @@ import { validateStatemap, statemapDataErrors, statemapColumns, statemapGateErro
 import { validateAnnotationToggles } from "./annotation-toggles";
 import { validateControls } from "./controls";
 import { hoverRoundingErrors } from "./hover-rounding";
+import { paneFormatsErrors } from "./pane-formats";
 import { drawFailures } from "./draw-failures";
 import { printBlockErrors, printSchemaMessage } from "./print-block";
 
@@ -1407,6 +1408,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   seriesRampConflictErrors,
   seriesGroupErrors,
   single(smallMultiplesXRangeError),
+  paneFormatsErrors,
   // v1.23 (IRS Data Book): each feature's rules, in its own module.
   validateColorScale,
   validateStatemap,

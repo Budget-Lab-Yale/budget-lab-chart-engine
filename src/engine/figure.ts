@@ -14,6 +14,7 @@ import type { NetMode } from "../spec/bar-stack";
 import { resolveColumns, isPreBinned, categoryOrderFor, SINGLE_SERIES_KEY } from "../spec/columns";
 import { parseDate } from "../spec/parse-time";
 import { ownValue } from "../spec/own-key";
+import { isBlankTitle } from "./title-lines";
 import { sectionKeyer, categoryText, rowsInSectionOrder } from "../spec/section-key";
 import { isHorizontalDumbbell as isHorizontalDumbbellSpec } from "../spec/dumbbell-orientation";
 import { figurePaneValues } from "../spec/panes";
@@ -51,7 +52,8 @@ import type { ValueLabelNote } from "./label-ink";
 import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
-import { withTickRoom, type TickRoom } from "./tick-room";
+import { ownPaneMargins, withOwnTickRoom, withTickRoom, type TickRoom } from "./tick-room";
+import { hasPaneFormats, paneSpec } from "../spec/pane-formats";
 import type { SeriesHatch } from "./hatch";
 import type { OverlayTooltipLine } from "./overlays";
 
@@ -537,6 +539,8 @@ export function perPaneColumnWidths(
 export interface FigurePane {
   value: string;
   title: string;
+  /** The line under its title (`pane_subtitles`); unset for none. */
+  subtitle?: string;
   /** This pane's standalone SVG. */
   svg?: SVGSVGElement;
   /** Its value labels no ink reads under (label-ink.ts valueLabelWarnings); unset for none. */
@@ -939,6 +943,9 @@ export function renderFigure(
   if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
+  if (!opts.measuresTicks && ownPaneMargins(spec) && !opts.hooks?.tickLabel) {
+    return withOwnTickRoom(spec, opts, (o) => renderFigure(spec, rows, o), (f) => f.panes.map((p) => [p.value, p.tickRoom]));
+  }
   // The panes that draw value ticks take one left margin, at which each one's bars are clear of its ticks.
   if (!opts.measuresTicks) return withTickRoom(spec, opts, (o) => renderFigure(spec, rows, { ...o, measuresTicks: true }), (f) => f.panes.map((p) => p.tickRoom));
   const mode = sm.mode ?? "shared";
@@ -1021,6 +1028,10 @@ export function renderFigure(
     opts = { ...opts, height: rowsHeight(hp.order, opts.rowsMaxHeight), heightFromModel: true };
   }
   let effHeight = opts.height;
+  // The spec each pane is drawn from: the figure's, with the pane's own formats.
+  const paneSpecs = new Map(figurePaneValues(spec, allRows, facetField).map((v) => [v, paneSpec(spec, v)]));
+  const specOf = (value: string): ChartSpec => paneSpecs.get(value) ?? spec;
+  if (hasPaneFormats(spec)) opts = { ...opts, paneSpecs: paneValues.map(specOf) };
   // What stacked marker labels add to that height above the rows, once the panes are probed (below).
   let markerRoomPx = 0;
   // The panes the axes are probed over: every pane of the unfiltered figure, so a pane an option
@@ -1184,7 +1195,7 @@ export function renderFigure(
     if (cached) return cached;
     const bins = paneBins(value);
     const p = renderPane(
-      spec,
+      specOf(value),
       allPaneRowsOf(value),
       {
         ...opts,
@@ -1231,7 +1242,7 @@ export function renderFigure(
       const kept = filterRowsBySelections(spec, allRows, sel);
       for (const value of figurePaneValues(spec, kept, facetField)) {
         const p = selectionProbe(
-          spec,
+          specOf(value),
           kept.filter((r) => (r[facetField] as string) === value),
           { ...opts, height: effHeight, pane: true, paneFacetValue: value, ...filterPaneOpts(value), ...xOpts },
         );
@@ -1260,6 +1271,7 @@ export function renderFigure(
     // first one keys them. Shared mode: every pane shares one value scale, so it IS the figure's.
     let firstLayers: MarkLayers | undefined;
     let firstFormatValue: ((v: number) => string) | undefined;
+    const paneFormat = new Map<string, { spec: ChartSpec; format: (v: number) => string }>();
     // The "Total" row is keyed when ANY pane draws net dots: under `netDisplay: auto` each pane decides
     // over its own rows, so the first may draw none beside one that does.
     let legendExtras: MarkLayers["legendExtras"];
@@ -1285,7 +1297,7 @@ export function renderFigure(
     // any one does, read from a render with no hooks (each must run once, on the panes returned).
     const gapLines =
       spec.chartType === "dumbbell" && spec.gap_annotation
-        ? paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), hooks: undefined }, `p${i}`).gapRowLines ?? [])
+        ? paneValues.flatMap((value, i) => renderPane(specOf(value), paneRowsOf(value), { ...paneOpts(value, i), hooks: undefined }, `p${i}`).gapRowLines ?? [])
         : [];
     const gapRowLines = gapLines.length
       ? { rows: Math.max(...gapLines.map((l) => l.rows)), headerRows: Math.max(...gapLines.map((l) => l.headerRows)) }
@@ -1303,11 +1315,12 @@ export function renderFigure(
       }
     }
     const panes: FigurePane[] = paneValues.map((value, i) => {
-      const p = renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), ...(gapRowLines ? { gapRowLines } : {}), ...(markerRoom ? { markerRoom } : {}) }, `p${i}`);
+      const p = renderPane(specOf(value), paneRowsOf(value), { ...paneOpts(value, i), ...(gapRowLines ? { gapRowLines } : {}), ...(markerRoom ? { markerRoom } : {}) }, `p${i}`);
       if (i === 0) {
         firstLayers = p.layers;
         firstFormatValue = p.formatValue;
       }
+      paneFormat.set(value, { spec: specOf(value), format: p.formatValue });
       legendExtras ??= p.layers.legendExtras;
       panePainted.push(p.seriesHatches);
       paneFills.push(p.seriesPainted);
@@ -1321,6 +1334,7 @@ export function renderFigure(
       return {
         value,
         title: titleFor(value),
+        ...(isBlankTitle(ownValue(sm.pane_subtitles, value)) ? {} : { subtitle: ownValue(sm.pane_subtitles, value) as string }),
         svg: p.svg,
         ...(p.labelNotes.length ? { labelNotes: p.labelNotes } : {}),
         ...(p.tickRoom ? { tickRoom: p.tickRoom } : {}),
@@ -1341,7 +1355,7 @@ export function renderFigure(
       };
     });
     if (firstLayers && legendExtras) firstLayers = { ...firstLayers, legendExtras };
-    return { panes, firstLayers, firstFormatValue, panePainted, paneFills, paneShapes };
+    return { panes, firstLayers, firstFormatValue, paneFormat, panePainted, paneFills, paneShapes };
   };
 
   // The figure result over the rendered panes. Figure-level legend: series config is shared across
@@ -1351,7 +1365,7 @@ export function renderFigure(
   // figureColors — see figureSeriesHatches.
   const figureResult = (
     resultMode: FigureRenderResult["mode"],
-    { panes, firstLayers, firstFormatValue, panePainted, paneFills, paneShapes }: ReturnType<typeof renderPanes>,
+    { panes, firstLayers, firstFormatValue, paneFormat, panePainted, paneFills, paneShapes }: ReturnType<typeof renderPanes>,
     columnWidths: number[] | undefined,
     /** The columns' outer widths at another left margin, where they are not the same at every one. */
     widthsAt?: (left: number) => number[],
@@ -1374,6 +1388,7 @@ export function renderFigure(
       drawnKeyRows(buildSeriesKeyRows(spec, figureSeries, figureColors, figureLayers, figureSeriesHatches(panePainted), firstPainted(paneFills))),
       firstFormatValue,
       panes.flatMap((p) => p.dataInScope ?? []),
+      hasPaneFormats(spec) ? (facet) => paneFormat.get(facet ?? (paneValues[0] as string)) : undefined,
     );
 
     return {
@@ -1420,7 +1435,21 @@ export function renderFigure(
     const perPaneDataW = perPaneWidths
       ? perPaneWidths.map((w) => w - (opts.marginLeft ?? TBL_MARGIN_LEFT) - paneMarginRight)
       : Array.from({ length: columns }, () => (opts.width ?? availW) - (opts.marginLeft ?? TBL_MARGIN_LEFT) - paneMarginRight);
-    const { mode: ppXLabelMode, marginBottom: ppMarginBottom } = coordinateXLabels(perPaneDataW, perPaneDataW.map(() => opts.marginLeft ?? TBL_MARGIN_LEFT));
+    const paneMargins = opts.paneMargins;
+    if (paneMargins) {
+      paneValues.forEach((value, i) => {
+        const wider = (paneMargins.get(value) ?? TBL_MARGIN_LEFT) - TBL_MARGIN_LEFT;
+        const col = i % columns;
+        const width = (perPaneWidths?.[col] ?? opts.width ?? availW) - TBL_MARGIN_LEFT - paneMarginRight;
+        perPaneDataW[col] = Math.min(i < columns ? Infinity : (perPaneDataW[col] as number), width - wider);
+      });
+    }
+    // The labels' room to the left is each column's narrowest margin.
+    const perPaneLeft = perPaneDataW.map((_, col) =>
+      paneMargins
+        ? Math.min(...paneValues.flatMap((v, i) => (i % columns === col ? [paneMargins.get(v) ?? TBL_MARGIN_LEFT] : [])))
+        : opts.marginLeft ?? TBL_MARGIN_LEFT);
+    const { mode: ppXLabelMode, marginBottom: ppMarginBottom } = coordinateXLabels(perPaneDataW, perPaneLeft);
     // The panes share one x range (see sharesXRange), read off a probe render of each pane.
     const xProbes = sharesXRange(spec) ? allPaneValues.map(probePane) : [];
     const sharedX = figureSharedX(xProbes);
@@ -1429,7 +1458,7 @@ export function renderFigure(
     const xTickWidth = paneTickWidth(
       spec,
       Array.from({ length: columns }, (_, c) => perPaneWidths?.[c] ?? opts.width ?? availW),
-      opts.marginLeft ?? TBL_MARGIN_LEFT,
+      paneMargins ? Math.max(...paneMargins.values()) : opts.marginLeft ?? TBL_MARGIN_LEFT,
       opts,
     );
     // Each pane renders over its own rows only (own y-domain/units). Under a filtering selector its
@@ -1438,6 +1467,7 @@ export function renderFigure(
     const rendered = renderPanes((col, value) => ({
       ...(paneYDomains ? { yDomain: paneYDomains.get(value) ?? probePane(value).yDomain } : {}),
       ...(perPaneWidths ? { width: perPaneWidths[col] } : {}),
+      ...(paneMargins?.has(value) ? { marginLeft: paneMargins.get(value) } : {}),
       ...(ppXLabelMode ? { xLabelMode: ppXLabelMode } : {}),
       ...(ppMarginBottom != null ? { marginBottom: ppMarginBottom } : {}),
       ...(sharedX ? { sharedX } : {}),

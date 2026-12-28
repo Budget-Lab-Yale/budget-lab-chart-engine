@@ -43,6 +43,7 @@ import {
   BODY,
   AXIS,
   HEADING,
+  MUTED,
   SVG_NS,
   textEl as textElDoc,
   measureText,
@@ -955,8 +956,11 @@ export function buildExportSvg(
     // title that fits is drawn exactly as written. A grid row's title band is as tall as its
     // tallest title, so the panes of a row stay level. The column widths are the rendered figure's,
     // which do not depend on the pane height or on the hooks.
-    const titleLinesOf = (f: FigureRenderResult): string[][] =>
-      f.panes.map((pane, i) => titleLines(pane.title, f.columnWidths?.[i % cols] ?? equalPaneW, PANE_TITLE_FONT_PX));
+    const titleLinesOf = (f: FigureRenderResult, of: (pane: FigureRenderResult["panes"][number]) => string | undefined): string[][] =>
+      f.panes.map((pane, i) => {
+        const text = of(pane);
+        return text == null ? [] : titleLines(text, f.columnWidths?.[i % cols] ?? equalPaneW, PANE_TITLE_FONT_PX);
+      });
     const fillFor = (bands: number[]): { fillAvail: number; fillH: number; fills: boolean; paneChartH: number } => {
       const fillAvail = FH - chartTop - bottomH - bands.reduce((s, h) => s + h, 0) - (gridRows - 1) * ROW_GAP;
       const fillH = Math.floor(fillAvail / gridRows);
@@ -972,13 +976,18 @@ export function buildExportSvg(
     const layoutHooks = fillPanes && hasHooks ? undefined : opts.hooks;
     const oneLineFill = fillFor(Array.from({ length: gridRows }, () => PANE_TITLE_H));
     let fig = renderAt(oneLineFill.paneChartH, layoutHooks);
-    const paneLines = titleLinesOf(fig);
+    const paneLines = titleLinesOf(fig, (p) => p.title);
+    // `pane_subtitles`: each under its own pane's title, set and wrapped as the title is.
+    const subLines = titleLinesOf(fig, (p) => p.subtitle);
+    const linesH = (n: number): number => (n ? PANE_TITLE_H + (n - 1) * PANE_TITLE_LINE_H : 0);
+    const titleH = (i: number): number => {
+      const row = Math.floor(i / cols);
+      return fig.panes.slice(row * cols, (row + 1) * cols).every((p) => isBlankTitle(p.title)) ? 0 : linesH(paneLines[i]?.length || 1);
+    };
     // A row of blank titles takes no band, as live (grid-body.ts levelBlankTitles).
     const titleBands = Array.from({ length: gridRows }, (_, r) => {
-      if (fig.panes.slice(r * cols, (r + 1) * cols).every((p) => isBlankTitle(p.title))) return 0;
-      let n = 1;
-      for (let c = 0; c < cols; c++) n = Math.max(n, paneLines[r * cols + c]?.length ?? 1);
-      return PANE_TITLE_H + (n - 1) * PANE_TITLE_LINE_H;
+      const row = fig.panes.slice(r * cols, (r + 1) * cols);
+      return Math.max(0, ...row.map((_, c) => titleH(r * cols + c) + linesH(subLines[r * cols + c]!.length)));
     });
     const { fillAvail, fillH, fills, paneChartH } = fillFor(titleBands);
     if (paneChartH !== oneLineFill.paneChartH || layoutHooks !== opts.hooks) fig = renderAt(paneChartH, opts.hooks);
@@ -1029,6 +1038,7 @@ export function buildExportSvg(
       const y = rowY[row]!;
       const h = paneH(i);
       drawLines(root, paneLines[i]!, x, y + 12, PANE_TITLE_LINE_H, { size: PANE_TITLE_FONT_PX, weight: W_SEMI, fill: HEADING });
+      drawLines(root, subLines[i]!, x, y + titleH(i) + 12, PANE_TITLE_LINE_H, { size: PANE_TITLE_FONT_PX, weight: W_SEMI, fill: MUTED });
       if (pane.svg) {
         const ps = pane.svg;
         ps.setAttribute("x", String(x));

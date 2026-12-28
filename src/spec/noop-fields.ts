@@ -149,6 +149,15 @@ export function noopFieldWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
     seen.add(field);
     out.push(noopSentence(entry));
   }
+  // A pane's own formats draw nothing where the figure's would not, and a stack's panes print no value labels.
+  for (const [pane, formats] of Object.entries(spec.small_multiples?.pane_formats ?? {})) {
+    for (const field of ["valueLabels", "value_format"] as const) {
+      if (!asks(field, formats[field])) continue;
+      const entry = NOOP_FIELDS.find((e) => e.field === field && e.chartType === spec.chartType && (!e.condition || holds(e.condition, spec, rows)));
+      const unlabelled = field === "valueLabels" && spec.chartType === "stacked";
+      if (entry || unlabelled) out.push(noopSentence({ chartType: spec.chartType, ...entry, field: `small_multiples.pane_formats[${JSON.stringify(pane)}].${field}` }));
+    }
+  }
   return out;
 }
 
