@@ -1927,8 +1927,8 @@ grouped bars:
 - Each pane's bars take its series colour, as the panes draw them where the panes colour each pane
   by its series (the palette, `series_colors` keyed by the facet value, `series_groups`,
   `highlightSeries` dimming). Where the panes paint every bar in one colour or by category
-  (`bar_color`, `category_colors`, a `barStack.mono` stack), the bars take the series colours
-  instead: one colour cannot tell the panes apart. With one pane drawn, its bars are painted as that
+  (`bar_color`, `category_colors`), the bars take the series colours instead: one colour cannot tell
+  the panes apart. So do those of a `barStack.mono` stack, whose panes are shades of one colour. With one pane drawn, its bars are painted as that
   pane paints them, `bar_color` and `category_colors` included.
 - The legend lists the panes in the panes' legend order and names each by its title, unless
   `series_labels` has an entry for its facet value, which wins.
