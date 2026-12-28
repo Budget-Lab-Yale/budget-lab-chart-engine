@@ -126,7 +126,7 @@ export function buildBarMarks(
   // on one path while its sibling kept a hand-copied variant is exactly the shape that produced
   // the original phantom-facet defect (D1). `gutter` is the caller's resolved left-gutter width.
   const fyBandOpts = (gutter: number) =>
-    ({ gutter, catFont, xAxisTicks: spec.x_axis_ticks, ...(ctx.hideCategoryLabels ? { hideLabels: true } : {}) });
+    ({ gutter, catFont, xAxisTicks: spec.x_axis_ticks, ...(ctx.hideCategoryLabels ? { hideLabels: true } : {}), headerWidth: ctx.sectionHeaderWidth });
 
   const overlay: unknown[] = [];
 

@@ -233,9 +233,8 @@ export function buildStackedMarks(
   // individual categories — acceptable, and the only well-defined single classification.
   //
   // The horizontal-panes "blocks" fallback (ctx.stackPaneOf) draws several panes' rows in one chart:
-  // every sign-derived choice is then its pane's, made over that pane's rows alone, as the pane
-  // made it: the mono shades (per block), the legend order and swatches (the first drawn pane's, as
-  // the figure legend reads its first pane's), and where a net dot draws (`netDisplay: auto`).
+  // the legend order is then the first drawn pane's, as the figure legend reads its first pane's, and
+  // where a net dot draws (`netDisplay: auto`) is each pane's, over its own rows.
   const paneOf = ctx.stackPaneOf
     ? (d: PreparedRow): string => ctx.stackPaneOf!(d._section ?? "")
     : null;
@@ -254,41 +253,20 @@ export function buildStackedMarks(
   // series → mono tier hex (darkest at bottom of the visual stack), or null when categorical.
   let monoTierForSeries: Map<string, string> | null = null;
   let fillChannel: string | ((d: PreparedRow) => string);
-  // Ranked over every section's rows when section_order leaves some out (ctx.monoBasis), so a
-  // drawn series keeps its shade.
+  // Ranked over more than the drawn rows where the caller says so (ctx.monoBasis), so a series keeps
+  // its shade across panes, selections and left-out sections.
   const monoSeries = ctx.monoBasis?.seriesNames ?? seriesNames;
   if (monoBase) {
-    /** Each series' tier over `basis` (its series `names`), darkest at the bottom of the stack. */
-    const tiersOver = (names: string[], basis: readonly PreparedRow[]): { tiers: string[]; bySeries: Map<string, string> } => {
-      const split = splitBySign(names, basis);
-      const tiers = monoScale(monoBase, names.length); // darkest-first
-      // Bottom→top: bottommost negative first. Negatives stack downward in declaration
-      // order, so the last-declared negative sits at the visual bottom → reverse them.
-      const bottomToTop = [...split.negs.slice().reverse(), ...split.poss];
-      const bySeries = new Map<string, string>();
-      bottomToTop.forEach((s, i) => {
-        bySeries.set(s, tiers[Math.min(i, tiers.length - 1)] as string);
-      });
-      return { tiers, bySeries };
-    };
-    const basis = ctx.monoBasis?.dataInScope ?? data;
-    if (paneOf) {
-      // Each pane's shades over its own rows and series, as each pane ranks them.
-      const byPane = new Map<string, { tiers: string[]; bySeries: Map<string, string> }>();
-      for (const v of new Set(basis.map(paneOf))) {
-        const rowsOfPane = basis.filter((d) => paneOf(d) === v);
-        byPane.set(v, tiersOver(monoSeries.filter((s) => rowsOfPane.some((d) => d.series === s)), rowsOfPane));
-      }
-      monoTierForSeries = (firstPane != null ? byPane.get(firstPane)?.bySeries : undefined) ?? null;
-      fillChannel = (d: PreparedRow) => {
-        const own = byPane.get(paneOf(d));
-        return own?.bySeries.get(d.series) ?? (own?.tiers[0] as string) ?? TBL.color.blue;
-      };
-    } else {
-      const { tiers, bySeries } = tiersOver(monoSeries, ctx.monoBasis ? ctx.monoBasis.dataInScope : data);
-      monoTierForSeries = bySeries;
-      fillChannel = (d: PreparedRow) => bySeries.get(d.series) ?? (tiers[0] as string);
-    }
+    // One ranking for the whole figure: every pane ranks over all the drawn panes' rows, and the
+    // "blocks" fallback, which holds those rows, over its own.
+    const split = splitBySign(monoSeries, ctx.monoBasis?.dataInScope ?? data);
+    const tiers = monoScale(monoBase, monoSeries.length); // darkest-first
+    // Bottom→top: bottommost negative first. Negatives stack downward in declaration
+    // order, so the last-declared negative sits at the visual bottom → reverse them.
+    const bottomToTop = [...split.negs.slice().reverse(), ...split.poss];
+    const bySeries = new Map(bottomToTop.map((s, i) => [s, tiers[Math.min(i, tiers.length - 1)] as string]));
+    monoTierForSeries = bySeries;
+    fillChannel = (d: PreparedRow) => bySeries.get(d.series) ?? (tiers[0] as string);
   } else {
     // Categorical: literal accessor against the engine color map (matches the legend).
     fillChannel = (d: PreparedRow) => colors.get(d.series) || TBL.color.blue;
@@ -474,10 +452,8 @@ export function buildStackedMarks(
   // --- Legend extras: a stack that draws net dots adds a "Total" dot row (A8 renders it) ---
   // The row carries TOTAL_SERIES_KEY, shared with the net dot's data-series below, so the
   // legend row + net dots pin/hover/dim as one pseudo-series.
-  // The "blocks" fallback keys it as the panes' legend does, off the first pane drawn.
-  const firstPaneDots = !paneOf || resolveNetMode(spec, hasNegativeValues(firstPaneData)) === "dot";
   const legendExtras =
-    netDots && firstPaneDots
+    netDots
       ? [{ series: TOTAL_SERIES_KEY, label: "Total", markerShape: "dot" as const }]
       : undefined;
 
@@ -506,7 +482,7 @@ export function buildStackedMarks(
           // One inner slot per fy row, padding 0: the bar fills its row (the inter-row padding lives
           // on fy), as on a sectioned single-series bar.
           yScaleOpts: { type: "band", domain: [SINGLE_SLOT], padding: 0, axis: null },
-          ...fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: spec.x_axis_ticks, ...(hideLabels ? { hideLabels } : {}) }),
+          ...fyCategoryBandLayer(band, { gutter, catFont, xAxisTicks: spec.x_axis_ticks, ...(hideLabels ? { hideLabels } : {}), headerWidth: ctx.sectionHeaderWidth }),
         }
       : {
           yScaleOpts: { type: "band", domain: categories, padding: HSTACK_BAND_PADDING, axis: null },

@@ -74,6 +74,7 @@ export function mountHorizontalPanes(
         paletteSeries: fb.paletteSeries,
         ...(blocks ? { blockOf: (s: string) => blocks.get(s) } : {}),
         ...(fb.paneOf ? { stackPaneOf: fb.paneOf } : {}),
+        ...(fb.monoBasis ? { monoBasis: fb.monoBasis } : {}),
       },
     );
     return chart;
