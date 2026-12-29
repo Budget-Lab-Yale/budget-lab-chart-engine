@@ -329,13 +329,13 @@ export function makeXAdapter(
               // No numeric label is narrower than one digit.
               maxClearLabels(tickWidth!, measuredLabelWidth("1")),
             );
-            if (LISTED_TICKS.thin && sideMargins) {
+            if (LISTED_TICKS.thin !== "off" && sideMargins) {
               // As drawn, an end label moved in from the chart's edge included.
               const from = tickList ? listed : ticks;
               const labels = from.map((v) => ({ x: ((v - xMin) / (xMax - xMin)) * tickWidth!, w: measuredLabelWidth(tickText(v)) }));
               const right = tickWidth! + sideMargins.right;
               const left = tickGap != null ? -SHARED_LABELLESS_MARGIN_LEFT - tickSpill(tickGap, tickRowInset(labels, right)) : -sideMargins.left;
-              const shown = labels.length ? listedTicksShown(from, (some) => tickRowClear(some.map((i) => labels[i]!), { left, right })) : [];
+              const shown = labels.length ? listedTicksShown(from, (some) => tickRowClear(some.map((i) => labels[i]!), { left, right }), LISTED_TICKS.thin) : [];
               if (tickList) droppedTicks = from.filter((_, i) => !shown.includes(i)).map(tickText);
               ticks = shown.map((i) => from[i]!);
             }

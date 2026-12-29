@@ -98,6 +98,34 @@ describe("the same on a vertical chart", () => {
   });
 });
 
+describe("a top label its author nudged, on a vertical chart", () => {
+  const ROWS = rowsOf("x,v", ["0,1", "10,3"]);
+  const draw = (xAxis: object[]) =>
+    renderChart({ chartType: "line", title: "t", xAxisType: "numeric", data: "d.csv", columns: { x: "x", value: "v" }, annotations: { xAxis } } as unknown as ChartSpec, ROWS, { document, width: 600, height: 300 }).svg;
+  const auto = { x: 4.3, label: "Placed by the engine" };
+
+  it.each([{}, { labelSide: "right" }, { label: "Nudged by hand,\nin two lines" }])("keeps its place, and the engine's label keeps off it: %o", (own) => {
+    let moved = 0;
+    for (let labelDy = -60; labelDy <= 20; labelDy += 1) {
+      const hand = { x: 4, label: "Nudged by hand", ...own };
+      const text = hand.label.replace("\n", "");
+      const [plain, svg] = [draw([hand, auto]), draw([{ ...hand, labelDy }, auto])];
+      const at = (root: Element) => translateOf([...root.querySelectorAll("text")].find((t) => t.textContent === text)!, root);
+      const [x, y] = at(plain);
+      expect(at(svg)[0], String(labelDy)).toBeCloseTo(x, 6);
+      expect(at(svg)[1], String(labelDy)).toBeCloseTo(y - labelDy, 6);
+      const [now, was] = [inkOf(svg, auto.label), inkOf(plain, auto.label)];
+      const lines = hand.label.split("\n");
+      const w = Math.max(...lines.map((l) => measuredLabelWidth(l, 11)));
+      const box = { x0: at(svg)[0], x1: at(svg)[0] + w, y0: at(svg)[1] + 0.01 * 11, y1: at(svg)[1] + (0.71 + lines.length - 1 + 0.21) * 11 };
+      expect(meet(box, now), String(labelDy)).toBe(false);
+      if (JSON.stringify(now) !== JSON.stringify(was)) moved++;
+    }
+    expect(moved).toBeGreaterThan(5);
+    expect(moved).toBeLessThan(60);
+  });
+});
+
 const numeric = (extra: object = {}): ChartSpec =>
   ({ chartType: "line", title: "t", xAxisType: "numeric", data: "d.csv", columns: { x: "x", value: "v" }, ...extra }) as unknown as ChartSpec;
 const ticksOf = (root: Element): number[] => [...root.querySelectorAll('g[aria-label="x-axis tick label"] text')].map((t) => parseFloat(t.textContent!.replace("−", "-")));
@@ -134,39 +162,39 @@ describe("thinned ticks of a numeric x axis", () => {
 });
 
 describe("listed ticks whose labels would touch", () => {
-  afterEach(() => { LISTED_TICKS.thin = false; });
+  afterEach(() => { LISTED_TICKS.thin = "off"; });
   const ROWS = rowsOf("x,v", ["0,1", "10,3"]);
   const LONG = numeric({ x_ticks: [0, 5, 10], x_value_suffix: " thousand households of two people in the state" });
   const draw = (s: ChartSpec, width = 728) => renderChart(s, ROWS, { document, width, height: 300 });
 
   it("stay as they were with the switch off, and nothing is said", () => {
-    expect(LISTED_TICKS.thin).toBe(false);
+    expect(LISTED_TICKS.thin).toBe("off");
     expect(ticksOf(draw(LONG).svg)).toEqual([0, 5, 10]);
     expect(calloutInkWarnings(LONG, ROWS)).toEqual([]);
   });
 
-  it("with it on lose the middle ones, and a warning names them", () => {
-    LISTED_TICKS.thin = true;
+  it.each(["even", "ends"] as const)("under %s lose the middle ones, and a warning names them", (rule) => {
+    LISTED_TICKS.thin = rule;
     const d = draw(LONG);
     expect(ticksOf(d.svg)).toEqual([0, 10]);
     expect(d.labelWarnings).toEqual(['x_ticks: the label "5 thousand households of two people in the state" would touch the others: not drawn']);
     expect(ticksOf(draw(LONG, 430).svg)).toEqual([0]);
     const narrower = numeric({ x_ticks: [0, 2, 4, 6, 8, 10], x_value_suffix: " thousand households of two people" });
-    expect(ticksOf(buildExportSvg(narrower, ROWS))).toEqual([0, 6, 10]);
+    expect(ticksOf(buildExportSvg(narrower, ROWS))).toEqual(rule === "even" ? [0, 6, 10] : [0, 4, 10]);
     expect(calloutInkWarnings(narrower, ROWS)).toHaveLength(1);
   });
 
-  it("with it on, a list that fits is untouched", () => {
+  it.each(["even", "ends"] as const)("under %s a list that fits is untouched", (rule) => {
     const s = numeric({ x_ticks: [0, 2.5, 7, 10], x_value_suffix: " miles" });
     const off = draw(s).svg.outerHTML;
-    LISTED_TICKS.thin = true;
+    LISTED_TICKS.thin = rule;
     const on = draw(s);
     expect(on.svg.outerHTML).toBe(off);
     expect(on.labelWarnings ?? []).toEqual([]);
   });
 
-  it("panes side by side keep the same ones", () => {
-    LISTED_TICKS.thin = true;
+  it.each(["even", "ends"] as const)("under %s panes side by side keep the same ones", (rule) => {
+    LISTED_TICKS.thin = rule;
     const s = numeric({ x_ticks: [0, 5, 10], columns: { x: "x", value: "v", facet: "p" }, small_multiples: { columns: 2, mode: "shared" } });
     const rows = rowsOf("x,v,p", ["0,1,One", "10,3,One", "0,2,Two", "10,1,Two"]);
     for (let n = 0; n < 40; n += 2) {
@@ -175,11 +203,16 @@ describe("listed ticks whose labels would touch", () => {
     }
   });
 
-  it("keeps the first and last while those two fit", () => {
+  it("keep the first and last while those two fit, by either rule", () => {
     const apart = (px: number) => (some: number[]) => some.every((n, i) => i === 0 || n - some[i - 1]! >= px);
-    expect(listedTicksShown([0, 1, 2, 3, 4], apart(1))).toEqual([0, 1, 2, 3, 4]);
-    expect(listedTicksShown([0, 1, 2, 3, 4], apart(2))).toEqual([0, 2, 4]);
-    expect(listedTicksShown([-1, 0, 1, 2, 3, 4], apart(2))).toEqual([0, 5]);
-    expect(listedTicksShown([0, 1, 2], () => false)).toEqual([0]);
+    for (const rule of ["even", "ends"] as const) {
+      expect(listedTicksShown([0, 1, 2, 3, 4], apart(1), rule)).toEqual([0, 1, 2, 3, 4]);
+      expect(listedTicksShown([0, 1, 2, 3, 4], apart(2), rule)).toEqual([0, 2, 4]);
+      expect(listedTicksShown([0, 1, 2], () => false, rule)).toEqual([0]);
+    }
+    const uneven = [-1, 0, 1, 2, 3, 4];
+    const kept = (rule: "even" | "ends") => listedTicksShown(uneven, apart(2), rule).map((i) => uneven[i]);
+    expect(kept("even")).toEqual([-1, 4]);
+    expect(kept("ends")).toEqual([-1, 2, 4]);
   });
 });

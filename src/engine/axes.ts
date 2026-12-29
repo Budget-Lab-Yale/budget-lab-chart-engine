@@ -156,14 +156,19 @@ export function everyKthTick(ticks: number[], fits: (shown: number[]) => boolean
   return [Math.max(0, zero)];
 }
 
-/** The switch for the rule below: listed numeric ticks (`x_ticks`) whose labels would touch are thinned and warned of. */
-export const LISTED_TICKS = { thin: false };
+/** The switch for the rule below: whether listed numeric ticks (`x_ticks`) whose labels would touch are thinned and
+ *  warned of, and how. */
+export const LISTED_TICKS: { thin: "off" | "even" | "ends" } = { thin: "off" };
 
 /** The listed ticks, by index, whose labels show: `everyKthTick`'s, with the first and the last always among them
- *  while those two fit. */
-export function listedTicksShown(ticks: number[], fits: (shown: number[]) => boolean): number[] {
+ *  while those two fit. `even`: a step counts only when all its ticks fit beside those two. `ends`: its ticks that
+ *  touch either one are dropped, and the rest must fit. */
+export function listedTicksShown(ticks: number[], fits: (shown: number[]) => boolean, rule: "even" | "ends"): number[] {
   const last = ticks.length - 1;
-  const ends = (shown: number[]): number[] => [...new Set([0, ...shown, last])].sort((a, b) => a - b);
+  const ends = (shown: number[]): number[] => {
+    const inner = shown.filter((i) => i > 0 && i < last && (rule === "even" || (fits([0, i]) && fits([i, last]))));
+    return [...new Set([0, ...inner, last])];
+  };
   let found: number[] | undefined;
   everyKthTick(ticks, (shown) => {
     const kept = ends(shown);
