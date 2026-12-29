@@ -5,9 +5,10 @@
 // lighter blue, a 10th a lighter amber, etc. The light tier is computed in
 // sync-theme.mjs from each hue's tonal scale — see theme/tokens.ts.
 import { tokens } from "../theme/tokens";
-import { TBL_COLORS, isPaletteName } from "../spec/color-ref";
+import { TBL_COLORS, isPaletteName, withoutComments } from "../spec/color-ref";
 import { resolveActiveOptionColor } from "../spec/title";
 import type { ChartSpec } from "../spec/types";
+import { readCssFunction } from "./css-color";
 import { d3 } from "./vendor";
 
 export { TBL_COLORS };
@@ -25,14 +26,17 @@ function commaColor(color: string): string {
   return `${m[1]}a(${parts.join(", ")}, ${a})`;
 }
 
-/** A CSS colour's sRGB channels (0–255) and alpha, as d3.color reads it, the CSS4 space/slash
- *  rgb()/hsl() forms included: hex of 3, 4, 6 or 8 digits, rgb()/rgba(), hsl()/hsla() and the named
- *  colours. Null for anything d3.color cannot read (`currentColor`, `var()`, `lab()`, `oklch()`,
- *  `color()`, `color-mix()`, `hwb()`, a palette name). `transparent` has NaN channels at alpha 0. */
+/** A CSS colour's sRGB channels (0–255) and alpha. As d3.color reads it, the CSS4 space/slash rgb()/hsl()
+ *  forms included: hex of 3, 4, 6 or 8 digits, rgb()/rgba(), hsl()/hsla() and the named colours; and
+ *  every other rgb() and hsl() a browser paints, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` (css-color.ts). Null for the rest
+ *  (`currentColor`, `var()`, `url()`, `color-mix()`, a relative colour or a `calc()` in any of them, a
+ *  palette name). `transparent` has NaN channels at alpha 0. */
 export function parseCssColor(color: string): { r: number; g: number; b: number; opacity: number } | null {
   const c = d3.color(commaColor(color));
-  if (!c) return null;
+  if (!c) return readCssFunction(color);
   const { r, g, b, opacity } = c.rgb();
+  // d3 leaves channels past sRGB's range (`rgb(300, 0, 0)`, `hsl(0, 130%, 50%)`), which a browser cuts.
+  if ([r, g, b].some((v) => v < 0 || v > 255)) return readCssFunction(color) ?? { r, g, b, opacity };
   return { r, g, b, opacity };
 }
 
@@ -54,7 +58,7 @@ function splitTop(body: string, sep: string): string[] {
  *  What only the page can work out (`var()`, `calc()`, `url()`) counts as painting. */
 export function paints(color: string | undefined): boolean {
   if (color == null) return true;
-  const v = color.toLowerCase().replace(/\/\*[\s\S]*?\*\//g, " ").trim();
+  const v = withoutComments(color.toLowerCase()).trim();
   if (v === "none" || v === "transparent") return false;
   if (/^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$/.test(v)) return false;
   const [, name, body] = /^([a-z-]+)\(([^]*)\)$/.exec(v) ?? [];
@@ -305,7 +309,7 @@ function contrastOnWhite(hex: string): number {
  *  Itself at 4.5:1 or more; a grey, the tick labels' grey; a palette colour of a hue with a ramp (the categorical
  *  hues, their light tiers, the ramp tiers, the brand navy and sky), the lightest tier of that ramp at 4.5:1; any
  *  other, the same hue with its CIELAB L lowered by 0.1 until it is, at the most of its chroma sRGB shows there.
- *  A colour that is not opaque, or not one d3 reads, comes back as it is. */
+ *  A colour that is not opaque, or not one `parseCssColor` reads, comes back as it is. */
 export function labelColor(color: string): string {
   const c = parseCssColor(color);
   if (!c || !(c.opacity >= 1)) return color;

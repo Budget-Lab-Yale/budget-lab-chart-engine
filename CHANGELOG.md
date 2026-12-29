@@ -293,6 +293,12 @@ Labels, ticks and bars keep clear of each other:
   charts, when a painted mark comes within 4 px of a value tick's text the plot starts 4 px past
   the widest such tick, up to half the plot; panes that draw ticks share the margin. Not with a
   `tickLabel` hook. Each option of a selector takes its own margin, as bars do.
+- **Label inks, legend swatches and validation read every CSS colour form a browser paints on its
+  own:** `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()`, and `rgb()`/`hsl()` with
+  `none`, a hue unit or fractional channels. A label on a dark `oklch()` fill took dark ink.
+  Channels past their range (`rgb(300, 0, 0)`) are cut as a browser cuts them. `var()`, `calc()`,
+  `color-mix()` and relative colours are still drawn as written and not read. No published spec
+  uses any of these forms.
 
 ### Upgrading
 - **Ticks, totals, labels on bars** (97 published charts and 22 tables of `budget-lab-charts`,
