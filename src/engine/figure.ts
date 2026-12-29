@@ -1575,7 +1575,7 @@ export function renderFigure(
       ...(forcedMarginBottom != null ? { marginBottom: forcedMarginBottom } : {}),
       hideYAxisLabels: col > 0,
       marginLeft: colMarginLeft[col],
-      ...(xTickWidth != null ? { xTickWidth } : {}),
+      ...(xTickWidth != null ? { xTickWidth, ...(on.columns > 1 ? { xTickBeside: true } : {}) } : {}),
     });
     return { colWidths, pane };
   }

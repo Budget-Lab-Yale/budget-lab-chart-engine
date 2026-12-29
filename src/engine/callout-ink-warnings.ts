@@ -15,6 +15,7 @@ import { horizontalPanes } from "../spec/facet-groups";
 import { renderChart } from "./index";
 import { resolveAccentColor } from "./palette";
 import { valueLabelWarnings } from "./label-ink";
+import { LISTED_TICKS } from "./axes";
 import { normalizeSpec } from "./util";
 
 /** Px between the panes of the default PNG export's grid (embed/export-png.ts COL_GAP). */
@@ -23,12 +24,13 @@ const PANE_GAP = 20;
 /** The chart in its opening view, as wide as the default PNG export draws it and as tall as the page does. */
 export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   spec = normalizeSpec(spec);
-  if (spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "histogram" && spec.chartType !== "waterfall") return [];
+  const listedTicks = LISTED_TICKS.thin && spec.xAxisType === "numeric" && Array.isArray(spec.x_ticks);
+  if (!listedTicks && spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "histogram" && spec.chartType !== "waterfall") return [];
   ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
   // A stack prints its net totals unless told not to; a waterfall its levels only when told to.
   const valueLabels = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);
   const { points, xAxis, yAxis, bands } = resolveAnnotations(spec);
-  if ((!valueLabels && !points.length && ![...xAxis, ...yAxis, ...bands, ...(spec.overlays ?? [])].some((a) => a.label)) || emptyPickerMessage(spec)) return [];
+  if ((!listedTicks && !valueLabels && !points.length && ![...xAxis, ...yAxis, ...bands, ...(spec.overlays ?? [])].some((a) => a.label)) || emptyPickerMessage(spec)) return [];
   const selections = resolveSelections(spec);
   const accentColor = resolveAccentColor(spec, selections);
   const found: string[] = [];

@@ -43,7 +43,7 @@ import { pointDodgeOffsets, pointMarkerReach, symbolReach, type MarkerReach } fr
 import { dumbbellDotRadius } from "./marks/dumbbell";
 import { makeValueFormatter } from "./marks/stacked";
 import { resolveNetMode } from "../spec/bar-stack";
-import { UNSIZED_HEIGHT, UNSIZED_WIDTH, bandLabelMode, measuredLabelWidth, valueTickExtraPx, wrapToWidth } from "./axes";
+import { UNSIZED_HEIGHT, UNSIZED_WIDTH, bandLabelMode, listedTicksWarning, measuredLabelWidth, valueTickExtraPx, wrapToWidth } from "./axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { BandLabelMode, PxBox } from "./axes";
 import { makeXAdapter, numericAxisDomain, drawnDateDomain, type SidewaysLeader } from "./x-adapter";
@@ -175,6 +175,8 @@ export interface RenderOptions {
   /** Small multiples on a date axis: the plot width every pane fits its ticks to — see
    *  `BuildXOptsOptions.tickWidth`. */
   xTickWidth?: number;
+  /** Panes on one x range, side by side: each fits listed ticks as one right of another does. */
+  xTickBeside?: boolean;
   /** Small multiples with `x_ticks: data`: every pane's x values together, so all panes draw the same
    *  ticks. Absent → this pane's own x values. */
   xTickValues?: number[];
@@ -392,11 +394,11 @@ function xTickCandidates(
   adapter: XAdapter,
   rows: PreparedRow[],
   figureValues: number[] | undefined,
-): { tickValues: number[] } | undefined {
+): { tickValues: number[]; tickList?: true } | undefined {
   const ticks = spec.x_ticks;
   if (ticks == null) return undefined;
   if (ticks === "data") return { tickValues: figureValues ?? paneXValues(rows) };
-  return { tickValues: ticks.map((v) => +adapter.parseX(String(v))) };
+  return { tickValues: ticks.map((v) => +adapter.parseX(String(v))), tickList: true };
 }
 
 /** A pane's distinct x values on a continuous axis, in the axis' units (epoch ms on a date axis). */
@@ -1439,6 +1441,7 @@ function assemblePaneResult(
     sideMargins,
     ...(opts.xTickWidth != null ? { tickWidth: opts.xTickWidth } : {}),
     ...besidePane,
+    ...(opts.xTickBeside ? { tickGap: rowGap } : {}),
     ...(xTickCandidates(spec, adapter, dataInScope, opts.xTickValues) ?? {}),
     ...(sharedX ? { sharedX } : {}),
   });
@@ -2517,7 +2520,7 @@ function assemblePaneResult(
     ...(ownTickRoom ? { tickRoom: ownTickRoom } : {}),
     ...(lineLabelRoom ? { lineLabelRoom } : {}),
     ...(labelRoom ? { labelRoom } : {}),
-    ...(labelsPast ? { labelsPast } : {}),
+    ...(labelsPast || xOpts.droppedTicks ? { labelsPast: [...(labelsPast ?? []), ...(xOpts.droppedTicks ? [listedTicksWarning(xOpts.droppedTicks, opts.paneFacetValue)] : [])] } : {}),
     seriesNames,
     paletteSeries: opts.paletteSeries ?? seriesNames,
     colors,

@@ -156,6 +156,27 @@ export function everyKthTick(ticks: number[], fits: (shown: number[]) => boolean
   return [Math.max(0, zero)];
 }
 
+/** The switch for the rule below: listed numeric ticks (`x_ticks`) whose labels would touch are thinned and warned of. */
+export const LISTED_TICKS = { thin: false };
+
+/** The listed ticks, by index, whose labels show: `everyKthTick`'s, with the first and the last always among them
+ *  while those two fit. */
+export function listedTicksShown(ticks: number[], fits: (shown: number[]) => boolean): number[] {
+  const last = ticks.length - 1;
+  const ends = (shown: number[]): number[] => [...new Set([0, ...shown, last])].sort((a, b) => a - b);
+  let found: number[] | undefined;
+  everyKthTick(ticks, (shown) => {
+    const kept = ends(shown);
+    if (!fits(kept)) return false;
+    found = kept;
+    return true;
+  });
+  return found ?? (last > 0 && fits([0, last]) ? [0, last] : [0]);
+}
+
+export const listedTicksWarning = (dropped: string[], pane?: string): string =>
+  `x_ticks: the label${dropped.length > 1 ? "s" : ""} ${dropped.map((t) => JSON.stringify(t)).join(", ")}${pane ? ` in pane ${JSON.stringify(pane)}` : ""} would touch the others: not drawn`;
+
 /** Whether a row of tick labels, each `w` px wide on its tick at `x`, clears by MIN_TICK_LABEL_GAP. */
 export function tickRowClear(labels: Array<{ x: number; w: number }>, row: TickRow): boolean {
   const boxes = labels.map(({ x, w }) => tickBox(x, w, row)).sort((a, b) => a[0] - b[0]);
@@ -168,15 +189,16 @@ export function tickRowClear(labels: Array<{ x: number; w: number }>, row: TickR
  *  of a pane right of another is interior (`paneGap`, the px between the two; Infinity where it is not known): a label
  *  may cross it by `tickSpill`. A pane cannot tell its interior RIGHT edge from the figure's, so a label
  *  crossing it moves in too. `thin`: labels that would then stand closer than MIN_TICK_LABEL_GAP are thinned
- *  (`everyKthTick`), for an axis whose ticks Plot chose. Runs inside Plot's render, so the live chart and the PNG
+ *  (`everyKthTick`), for an axis whose ticks Plot chose, from the ticks' values and their places on the scale: Plot
+ *  shifts what it draws by half a px on a 1x screen and not on a 2x one, and both keep the same ticks. Runs inside Plot's render, so the live chart and the PNG
  *  export (which re-renders the spec) both get it; a row that fits is left exactly as Plot drew it. */
 export function keepTickLabelsInside({ paneGap, thin = false }: { paneGap?: number; thin?: boolean } = {}) {
   const fontSize = TBL.size.axis;
   return function (
     this: unknown,
     index: ArrayLike<number>,
-    scales: { x?: { invert?: (px: number) => unknown } },
-    values: { text?: ArrayLike<unknown> },
+    scales: unknown,
+    values: { text?: ArrayLike<unknown>; x?: ArrayLike<number>; channels?: { x?: { value?: ArrayLike<unknown> } } },
     dimensions: { width: number },
     context: unknown,
     next: (...args: unknown[]) => SVGGElement | null,
@@ -189,14 +211,17 @@ export function keepTickLabelsInside({ paneGap, thin = false }: { paneGap?: numb
       if (!m) return [];
       const i = index[j] as number;
       const text = values.text != null ? String(values.text[i] ?? "") : (t.textContent ?? "");
-      return [{ t, at: m[0], x: Number(m[1]) + groupX, w: measuredLabelWidth(text, fontSize) }];
+      return [{ t, i, at: m[0], x: Number(m[1]) + groupX, w: measuredLabelWidth(text, fontSize) }];
     });
     const right = dimensions.width;
-    const row: TickRow = { left: paneGap == null ? 0 : -tickSpill(paneGap, tickRowInset(labels, right)), right };
-    const invert = scales.x?.invert;
-    if (thin && invert && labels.length > 1) {
+    const rowOf = (of: Array<{ x: number; w: number }>): TickRow => ({ left: paneGap == null ? 0 : -tickSpill(paneGap, tickRowInset(of, right)), right });
+    const [px, ticks] = [values.x, values.channels?.x?.value];
+    const row = rowOf(labels);
+    if (thin && px && ticks && labels.length > 1) {
       labels.sort((a, b) => a.x - b.x);
-      const shown = new Set(everyKthTick(labels.map((l) => +(invert(l.x) as number)), (some) => tickRowClear(some.map((i) => labels[i]!), row)));
+      const placed = labels.map(({ i, w }) => ({ x: px[i]!, w }));
+      const within = rowOf(placed);
+      const shown = new Set(everyKthTick(labels.map((l) => Number(ticks[l.i])), (some) => tickRowClear(some.map((i) => placed[i]!), within)));
       labels = labels.filter((l, i) => shown.has(i) || (l.t.remove(), false));
     }
     for (const { t, at, x, w } of labels) {

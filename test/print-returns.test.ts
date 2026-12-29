@@ -1,0 +1,185 @@
+// @vitest-environment jsdom
+//
+// A marker label lifted from the middle or bottom of the plot is a text the engine's own labels and carried lines keep
+// off; ticks along a numeric axis are thinned from their values; and listed ticks can be thinned behind a switch.
+import { afterEach, describe, expect, it } from "vitest";
+import { buildExportSvg } from "../src/embed/export-png";
+import { LISTED_TICKS, keepTickLabelsInside, listedTicksShown, measuredLabelWidth } from "../src/engine/axes";
+import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
+import { renderChart, renderFigure } from "../src/engine/index";
+import type { TidyRow } from "../src/data/index";
+import type { ChartSpec } from "../src/spec/types";
+import { translateOf } from "./helpers/geometry";
+
+const rowsOf = (keys: string, lines: string[]): TidyRow[] =>
+  lines.map((l) => Object.fromEntries(keys.split(",").map((k, i) => [k, l.split(",")[i] ?? ""]))) as unknown as TidyRow[];
+
+interface Box { x0: number; x1: number; y0: number; y1: number }
+/** A marker label's ink as drawn. */
+const inkOf = (root: Element, text: string): Box => {
+  const t = [...root.querySelectorAll('g[aria-label="text"] text')].find((e) => e.textContent === text)!;
+  const [x, y] = translateOf(t, root);
+  const dy = parseFloat(t.getAttribute("y") ?? t.getAttribute("dy") ?? "0") * 11;
+  const w = measuredLabelWidth(text, 11);
+  const anchor = t.getAttribute("text-anchor") ?? t.parentElement?.getAttribute("text-anchor") ?? "middle";
+  const x0 = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+  return { x0, x1: x0 + w, y0: y + dy - 0.7 * 11, y1: y + dy + 0.21 * 11 };
+};
+const meet = (a: Box, b: Box): boolean => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const labels = (root: Element): string => [...root.querySelectorAll('g[aria-label="text"][font-weight="600"]')].map((g) => g.outerHTML).join("");
+
+describe("a marker label lifted from the middle or bottom, on a horizontal chart", () => {
+  const h = (xAxis: object[], extra: object = {}): ChartSpec =>
+    ({ chartType: "bar", orientation: "horizontal", title: "t", xAxisType: "categorical", data: "d.csv", columns: { x: "c", value: "v" }, yAxisPolicy: { min: 0, max: 100 }, annotations: { xAxis }, ...extra }) as unknown as ChartSpec;
+  const ROWS = rowsOf("c,v,s", ["A,30,One", "B,42,One", "C,25,Two"]);
+  const auto = { x: 52, label: "Average last year", style: "solid" };
+  const draw = (s: ChartSpec, extra: object = {}) => renderChart(s, ROWS, { document, width: 700, height: 130, ...extra }).svg;
+
+  it.each([["one band of rows", {}], ["sections", { columns: { x: "c", value: "v", section: "s" } }]])("moves the engine's label off it, by %s", (_, extra) => {
+    for (const labelPosition of ["middle", "bottom"]) {
+      let hits = 0;
+      for (let labelDy = 0; labelDy <= 130; labelDy += 3) {
+        const svg = draw(h([{ x: 50, label: "Lifted by hand", labelPosition, labelDy }, auto], extra));
+        const alone = draw(h([auto], extra));
+        const [lifted, now, was] = [inkOf(svg, "Lifted by hand"), inkOf(svg, auto.label), inkOf(alone, auto.label)];
+        // Where the label would stand without the other, on the plot as now drawn.
+        if (meet(lifted, was)) hits++;
+        expect(meet(lifted, now), `${labelPosition} ${labelDy}`).toBe(false);
+      }
+      expect(hits, labelPosition).toBeGreaterThan(1);
+    }
+  });
+
+  it("carries no line through it, live or in the PNG", () => {
+    // Print's fixture marker-stack-line-past-middle.
+    const s = h([{ x: -16, label: "Label number 1", labelPosition: "middle", labelDy: 40 }, { x: -13, label: "Label number 3", style: "solid" }], {
+      columns: { x: "c", value: "v", section: "s" }, yAxisPolicy: { min: -100, max: 100 },
+    });
+    const rows = rowsOf("c,v,s", ["A,60,One", "B,-60,One"]);
+    for (const root of [renderChart(s, rows, { document, width: 728, height: 90, heightFromModel: true } as never).svg, buildExportSvg(s, rows)]) {
+      const [one, three] = [inkOf(root, "Label number 1"), inkOf(root, "Label number 3")];
+      expect(meet(one, three)).toBe(false);
+      const stem = root.querySelector('[class*="stem"] path, path[class*="stem"]')!;
+      const [x, y] = translateOf(stem, root);
+      expect(x).toBeGreaterThan(one.x0);
+      expect(x).toBeLessThan(one.x1);
+      const ys = [...stem.getAttribute("d")!.matchAll(/([ML])[-\d.e]+,([-\d.e]+)/g)].map((m) => y + Number(m[2]));
+      for (let i = 0; i < ys.length; i += 2) expect(Math.min(ys[i]!, ys[i + 1]!) >= one.y1 || Math.max(ys[i]!, ys[i + 1]!) <= one.y0).toBe(true);
+    }
+  });
+
+  it("one that stays inside the rows changes nothing", () => {
+    for (const labelPosition of ["middle", "bottom"]) {
+      const inside = labels(draw(h([auto, { x: 50, label: "Stays", labelPosition, labelDy: 8 }])));
+      const other = labels(draw(h([auto])));
+      expect(inside.startsWith(other)).toBe(true);
+    }
+  });
+});
+
+describe("the same on a vertical chart", () => {
+  const v = (xAxis: object[]): ChartSpec =>
+    ({ chartType: "line", title: "t", xAxisType: "numeric", data: "d.csv", columns: { x: "x", value: "v" }, annotations: { xAxis } }) as unknown as ChartSpec;
+  const ROWS = rowsOf("x,v", ["0,1", "10,3"]);
+  const auto = { x: 4.3, label: "Placed by the engine", style: "solid" };
+  const draw = (s: ChartSpec) => renderChart(s, ROWS, { document, width: 600, height: 300 }).svg;
+
+  it.each(["middle", "bottom"])("the engine's label takes a row clear of one lifted from the %s", (labelPosition) => {
+    const was = inkOf(draw(v([auto])), auto.label);
+    let hits = 0;
+    for (let labelDy = 0; labelDy <= 290; labelDy += 5) {
+      const svg = draw(v([{ x: 4, label: "Lifted by hand", labelPosition, labelDy }, auto]));
+      const [lifted, now] = [inkOf(svg, "Lifted by hand"), inkOf(svg, auto.label)];
+      if (meet(lifted, was)) hits++;
+      else expect(now, String(labelDy)).toEqual(was);
+      expect(meet(lifted, now), String(labelDy)).toBe(false);
+    }
+    expect(hits).toBeGreaterThan(1);
+  });
+});
+
+const numeric = (extra: object = {}): ChartSpec =>
+  ({ chartType: "line", title: "t", xAxisType: "numeric", data: "d.csv", columns: { x: "x", value: "v" }, ...extra }) as unknown as ChartSpec;
+const ticksOf = (root: Element): number[] => [...root.querySelectorAll('g[aria-label="x-axis tick label"] text')].map((t) => parseFloat(t.textContent!.replace("−", "-")));
+
+describe("thinned ticks of a numeric x axis", () => {
+  const s = numeric({ x_value_suffix: " thousand households" });
+  const ROWS = rowsOf("x,v", ["-20,1", "7,3"]);
+
+  it("are counted from zero, on the page and in the PNG", () => {
+    const e = buildExportSvg(s, ROWS);
+    const svg = e.querySelector('g[aria-label="x-axis tick label"]')!.closest("svg")!;
+    const page = renderChart(s, ROWS, { document, width: Number(svg.getAttribute("width")), height: Number(svg.getAttribute("height")) }).svg;
+    expect(ticksOf(e)).toEqual([-18, -12, -6, 0, 6]);
+    expect(ticksOf(page)).toEqual(ticksOf(e));
+  });
+
+  // Plot shifts its marks half a px on a 1x screen and not on a 2x one.
+  it.each([0, 0.5])("are the same where Plot shifts its marks by %s px", (shift) => {
+    const NS = "http://www.w3.org/2000/svg";
+    const values = Array.from({ length: 14 }, (_, i) => -20 + 2 * i);
+    const px = values.map((_, i) => 40 + i * 30);
+    const next = () => {
+      const g = document.createElementNS(NS, "g");
+      g.setAttribute("transform", `translate(${shift},${shift})`);
+      for (const x of px) g.appendChild(document.createElementNS(NS, "text")).setAttribute("transform", `translate(${x},0)`);
+      return g;
+    };
+    const text = values.map((v) => `${v} thousand households`);
+    const g = keepTickLabelsInside({ thin: true }).call({}, values.map((_, i) => i), {}, { text, x: px, channels: { x: { value: values } } }, { width: 470 }, {}, next)!;
+    const kept = [...g.querySelectorAll("text")].map((t) => values[px.indexOf(Number(/translate\(([-\d.]+)/.exec(t.getAttribute("transform")!)![1]))]);
+    expect(kept.filter((v) => v != null)).toContain(0);
+    expect(g.querySelectorAll("text")).toHaveLength(3);
+  });
+});
+
+describe("listed ticks whose labels would touch", () => {
+  afterEach(() => { LISTED_TICKS.thin = false; });
+  const ROWS = rowsOf("x,v", ["0,1", "10,3"]);
+  const LONG = numeric({ x_ticks: [0, 5, 10], x_value_suffix: " thousand households of two people in the state" });
+  const draw = (s: ChartSpec, width = 728) => renderChart(s, ROWS, { document, width, height: 300 });
+
+  it("stay as they were with the switch off, and nothing is said", () => {
+    expect(LISTED_TICKS.thin).toBe(false);
+    expect(ticksOf(draw(LONG).svg)).toEqual([0, 5, 10]);
+    expect(calloutInkWarnings(LONG, ROWS)).toEqual([]);
+  });
+
+  it("with it on lose the middle ones, and a warning names them", () => {
+    LISTED_TICKS.thin = true;
+    const d = draw(LONG);
+    expect(ticksOf(d.svg)).toEqual([0, 10]);
+    expect(d.labelWarnings).toEqual(['x_ticks: the label "5 thousand households of two people in the state" would touch the others: not drawn']);
+    expect(ticksOf(draw(LONG, 430).svg)).toEqual([0]);
+    const narrower = numeric({ x_ticks: [0, 2, 4, 6, 8, 10], x_value_suffix: " thousand households of two people" });
+    expect(ticksOf(buildExportSvg(narrower, ROWS))).toEqual([0, 6, 10]);
+    expect(calloutInkWarnings(narrower, ROWS)).toHaveLength(1);
+  });
+
+  it("with it on, a list that fits is untouched", () => {
+    const s = numeric({ x_ticks: [0, 2.5, 7, 10], x_value_suffix: " miles" });
+    const off = draw(s).svg.outerHTML;
+    LISTED_TICKS.thin = true;
+    const on = draw(s);
+    expect(on.svg.outerHTML).toBe(off);
+    expect(on.labelWarnings ?? []).toEqual([]);
+  });
+
+  it("panes side by side keep the same ones", () => {
+    LISTED_TICKS.thin = true;
+    const s = numeric({ x_ticks: [0, 5, 10], columns: { x: "x", value: "v", facet: "p" }, small_multiples: { columns: 2, mode: "shared" } });
+    const rows = rowsOf("x,v,p", ["0,1,One", "10,3,One", "0,2,Two", "10,1,Two"]);
+    for (let n = 0; n < 40; n += 2) {
+      const [a, b] = renderFigure({ ...s, x_value_suffix: ` ${"m".repeat(n)}` } as ChartSpec, rows, { document, width: 728, gridWidth: 728, gridGap: 28, height: 260 } as never).panes.map((p) => ticksOf(p.svg));
+      expect(b, String(n)).toEqual(a);
+    }
+  });
+
+  it("keeps the first and last while those two fit", () => {
+    const apart = (px: number) => (some: number[]) => some.every((n, i) => i === 0 || n - some[i - 1]! >= px);
+    expect(listedTicksShown([0, 1, 2, 3, 4], apart(1))).toEqual([0, 1, 2, 3, 4]);
+    expect(listedTicksShown([0, 1, 2, 3, 4], apart(2))).toEqual([0, 2, 4]);
+    expect(listedTicksShown([-1, 0, 1, 2, 3, 4], apart(2))).toEqual([0, 5]);
+    expect(listedTicksShown([0, 1, 2], () => false)).toEqual([0]);
+  });
+});
