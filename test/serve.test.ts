@@ -14,10 +14,13 @@ import * as http from "node:http";
 import { findSpecs, createRequestHandler } from "../src/cli/serve";
 
 // ---------------------------------------------------------------------------
-// Repo root — used to prove findCharts discovers chart.yaml files in the tree
+// Repo root — the root the /chart/ tests serve fixtures from
 // ---------------------------------------------------------------------------
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+// The tests that search for specs start here, not at REPO_ROOT: a checkout that holds worktrees and
+// review cases has thousands of folders, and searching them takes 13 s on an idle machine.
+const FIXTURES = join(REPO_ROOT, "test", "fixtures");
 
 // ---------------------------------------------------------------------------
 // Stub injection
@@ -193,20 +196,19 @@ function runOpenAll(
 // ---------------------------------------------------------------------------
 
 describe("findSpecs", () => {
-  it("discovers chart.yaml files under the repo root", () => {
-    const found = findSpecs(REPO_ROOT);
+  it("discovers the chart.yaml files in the repo's fixtures", () => {
+    const found = findSpecs(FIXTURES);
     const normalized = found.map((p) => p.replace(/\\/g, "/"));
     expect(normalized.some((p) => p.endsWith("test/fixtures/sample-chart/chart.yaml"))).toBe(true);
   });
 
   it("skips node_modules, dist, and .git directories", () => {
-    const found = findSpecs(REPO_ROOT);
-    for (const p of found) {
-      const normalized = p.replace(/\\/g, "/");
-      expect(normalized).not.toContain("/node_modules/");
-      expect(normalized).not.toContain("/dist/");
-      expect(normalized).not.toContain("/.git/");
+    const dir = makeTempDir();
+    for (const name of ["node_modules", "dist", ".git", "kept"]) {
+      mkdirSync(join(dir, name));
+      writeFileSync(join(dir, name, "chart.yaml"), "chartType: line\ntitle: X\nxAxisType: temporal\ndata: d.csv\n");
     }
+    expect(findSpecs(dir)).toEqual([join(dir, "kept", "chart.yaml")]);
   });
 
   it("returns an empty array for a dir with no chart.yaml or table.yaml files", () => {
@@ -253,7 +255,7 @@ describe("findSpecs", () => {
 describe("GET / — index page", () => {
   it("returns 200 with HTML listing the example chart", async () => {
     const handler = createRequestHandler({
-      rootDir: REPO_ROOT,
+      rootDir: FIXTURES,
       liveBundleJs: STUB_BUNDLE,
       css: STUB_CSS,
     });

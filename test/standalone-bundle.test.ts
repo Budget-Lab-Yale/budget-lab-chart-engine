@@ -63,7 +63,7 @@ describe("standalone HTML", () => {
     expect(doc.querySelector(".figure-title")?.textContent).toBe("Bundle smoke");
     // The eyebrow is supplied at embed time (baked into the bootstrap) and shown by default.
     expect(chart?.querySelector(".figure-supertitle")?.textContent).toBe("Figure 1");
-  });
+  }, 60_000); // a limit for a loaded machine: nothing here checks speed
 
   it("hides the baked-in eyebrow when the page URL carries ?eyebrow=off", () => {
     const liveBundleJs = readFileSync(BUNDLE_PATH, "utf8");
@@ -77,7 +77,7 @@ describe("standalone HTML", () => {
     const doc = dom.window.document;
     expect(doc.querySelector("#chart svg")).toBeTruthy(); // chart still mounts
     expect(doc.querySelector(".figure-supertitle")).toBeNull();
-  });
+  }, 60_000); // a limit for a loaded machine: nothing here checks speed
 
   it("renders no eyebrow (and emits no eyebrow bootstrap) when none is supplied", () => {
     const liveBundleJs = readFileSync(BUNDLE_PATH, "utf8");
@@ -86,7 +86,7 @@ describe("standalone HTML", () => {
 
     const dom = new JSDOM(html, { runScripts: "dangerously", pretendToBeVisual: true });
     expect(dom.window.document.querySelector(".figure-supertitle")).toBeNull();
-  });
+  }, 60_000); // a limit for a loaded machine: nothing here checks speed
 
   it("neutralizes a literal </script> inside the inlined bundle", () => {
     const html = buildStandaloneHtml({
@@ -319,7 +319,10 @@ describe("browser bundle contents", () => {
     const inputs = metaInputs(VALIDATE_BUNDLE_META_PATH);
     expect(inputs).toContain("src/spec/generated/chart-spec-validator.js");
     expect(inputs).toContain("src/spec/generated/table-spec-validator.js");
-    const ajv = inputs.filter((p) => p.includes("node_modules/ajv/"));
+    // Where node_modules is a link to another checkout's (a git worktree), esbuild names the real file, so
+    // the path climbs out first: ../../../node_modules/ajv/... Only that climb is dropped; a second Ajv
+    // nested in another package's node_modules still fails below.
+    const ajv = inputs.filter((p) => p.includes("node_modules/ajv/")).map((p) => p.replace(/^(?:\.\.\/)+(?=node_modules\/)/, ""));
     expect(ajv.length).toBeGreaterThan(0);
     expect(ajv.filter((p) => !p.startsWith("node_modules/ajv/dist/runtime/")), "Ajv modules outside dist/runtime").toEqual([]);
     expect(inputs.filter((p) => p.includes("ajv/dist/compile"))).toEqual([]);
