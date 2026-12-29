@@ -161,6 +161,33 @@ describe("thinned ticks of a numeric x axis", () => {
   });
 });
 
+describe("tick labels clear by 8px wherever Plot draws them", () => {
+  const boxes = (root: Element, suffix: RegExp) =>
+    [...root.querySelectorAll("text")].filter((t) => suffix.test(t.textContent!)).map((t) => {
+      const x = translateOf(t, root)[0];
+      const w = measuredLabelWidth(t.textContent!);
+      const anchor = t.getAttribute("text-anchor") ?? t.parentElement!.getAttribute("text-anchor") ?? "middle";
+      return anchor === "start" ? [x, x + w] : anchor === "end" ? [x - w, x] : [x - w / 2, x + w / 2];
+    }).sort((a, b) => a[0]! - b[0]!);
+  const least = (b: number[][]): number => Math.min(...b.slice(1).map((q, i) => q[0]! - b[i]![1]!));
+
+  // At 698 the last label, moved in to the edge, stood 7.7px from the one before it, which Plot shifts half a px.
+  it.each([697, 698, 699, 700])("on a numeric x axis %i wide", (width) => {
+    const s = numeric({ xAxisPolicy: { tickCount: 3 }, x_value_suffix: " thousand households" });
+    const b = boxes(renderChart(s, rowsOf("x,v", ["0,1", "2,3"]), { document, width, height: 300 }).svg, /households$/);
+    expect(b.length).toBeGreaterThan(1);
+    expect(least(b)).toBeGreaterThanOrEqual(8 - 1e-6);
+  });
+
+  it("on a horizontal chart's value axis", () => {
+    const s = { chartType: "bar", orientation: "horizontal", title: "t", xAxisType: "categorical", data: "d.csv", columns: { x: "x", value: "v" }, value_suffix: " thousand households" } as unknown as ChartSpec;
+    for (let max = 1; max < 40; max += 1.5) for (let width = 400; width < 800; width += 20) {
+      const b = boxes(renderChart(s, rowsOf("x,v", ["A,1", `B,${max}`]), { document, width, height: 120 }).svg, /households$/);
+      expect(least(b), `${max} at ${width}`).toBeGreaterThanOrEqual(8 - 1e-6);
+    }
+  });
+});
+
 describe("listed ticks whose labels would touch", () => {
   afterEach(() => { LISTED_TICKS.thin = "off"; });
   const ROWS = rowsOf("x,v", ["0,1", "10,3"]);

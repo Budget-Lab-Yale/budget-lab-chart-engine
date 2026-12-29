@@ -6,7 +6,7 @@
 import { Plot } from "./vendor";
 import { SHARED_LABELLESS_MARGIN_LEFT, TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
 import { gapLabelBoxes, type GapLabelChart } from "./marks/dumbbell-gap";
-import { UNSIZED_HEIGHT, UNSIZED_WIDTH, tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, everyKthTick, tickRowClear, tickRowInset, tickSpill, tickLinesPx, valueTickExtraPx, measuredLabelWidth, type PxBox } from "./axes";
+import { UNSIZED_HEIGHT, UNSIZED_WIDTH, tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, everyKthTick, tickRowClearDrawn, tickRowInset, tickSpill, tickLinesPx, valueTickExtraPx, measuredLabelWidth, type PxBox } from "./axes";
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
@@ -1398,7 +1398,7 @@ export function assemblePlot({
       w: measuredLabelWidth(tickTexts![i]!),
     }));
     const row = { left: rowGap != null ? frameLeft - SHARED_LABELLESS_MARGIN_LEFT - tickSpill(rowGap, tickRowInset(labels, right)) : 0, right };
-    const shown = yDomain[0] === yDomain[1] ? labels.map((_, i) => i) : everyKthTick(yTicks, (some) => tickRowClear(some.map((i) => labels[i]!), row));
+    const shown = yDomain[0] === yDomain[1] ? labels.map((_, i) => i) : everyKthTick(yTicks, (some) => tickRowClearDrawn(some.map((i) => labels[i]!), row));
     const ticks = shown.map((i) => yTicks[i]!);
     const tickText = (_: number, i: number): string => tickTexts![shown[i]!]!;
     const xTicksMode = spec.x_axis_ticks ?? "bottom";

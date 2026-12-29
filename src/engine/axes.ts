@@ -156,6 +156,11 @@ export function everyKthTick(ticks: number[], fits: (shown: number[]) => boolean
   return [Math.max(0, zero)];
 }
 
+/** Whether a row of tick labels clears wherever Plot draws it: it shifts its marks half a px on a 1x screen and not on
+ *  a 2x one, and a label moved in from an edge ends there on both. */
+export const tickRowClearDrawn = (labels: Array<{ x: number; w: number }>, row: TickRow): boolean =>
+  tickRowClear(labels, row) && tickRowClear(labels.map(({ x, w }) => ({ x: x + 0.5, w })), row);
+
 /** The switch for the rule below: whether listed numeric ticks (`x_ticks`) whose labels would touch are thinned and
  *  warned of, and how. */
 export const LISTED_TICKS: { thin: "off" | "even" | "ends" } = { thin: "off" };
@@ -226,7 +231,7 @@ export function keepTickLabelsInside({ paneGap, thin = false }: { paneGap?: numb
       labels.sort((a, b) => a.x - b.x);
       const placed = labels.map(({ i, w }) => ({ x: px[i]!, w }));
       const within = rowOf(placed);
-      const shown = new Set(everyKthTick(labels.map((l) => Number(ticks[l.i])), (some) => tickRowClear(some.map((i) => placed[i]!), within)));
+      const shown = new Set(everyKthTick(labels.map((l) => Number(ticks[l.i])), (some) => tickRowClearDrawn(some.map((i) => placed[i]!), within)));
       labels = labels.filter((l, i) => shown.has(i) || (l.t.remove(), false));
     }
     for (const { t, at, x, w } of labels) {

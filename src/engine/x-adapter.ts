@@ -5,7 +5,7 @@
 import { numericXPolicy } from "../spec/x-bounds";
 import { d3 } from "./vendor";
 import {
-  tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, binEdgeTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth, LISTED_TICKS, listedTicksShown, tickRowClear, tickRowInset, tickSpill,
+  tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, binEdgeTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth, LISTED_TICKS, listedTicksShown, tickRowClearDrawn, tickRowInset, tickSpill,
   tblBandXAxis, bandXNames, bandLabelMarginBottom, type BandLabelMode, type NameBox,
 } from "./axes";
 import { parseXValue, parseDate, parseQuarter, formatQuarter } from "../spec/parse-time";
@@ -335,7 +335,7 @@ export function makeXAdapter(
               const labels = from.map((v) => ({ x: ((v - xMin) / (xMax - xMin)) * tickWidth!, w: measuredLabelWidth(tickText(v)) }));
               const right = tickWidth! + sideMargins.right;
               const left = tickGap != null ? -SHARED_LABELLESS_MARGIN_LEFT - tickSpill(tickGap, tickRowInset(labels, right)) : -sideMargins.left;
-              const shown = labels.length ? listedTicksShown(from, (some) => tickRowClear(some.map((i) => labels[i]!), { left, right }), LISTED_TICKS.thin) : [];
+              const shown = labels.length ? listedTicksShown(from, (some) => tickRowClearDrawn(some.map((i) => labels[i]!), { left, right }), LISTED_TICKS.thin) : [];
               if (tickList) droppedTicks = from.filter((_, i) => !shown.includes(i)).map(tickText);
               ticks = shown.map((i) => from[i]!);
             }
