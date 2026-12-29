@@ -116,6 +116,24 @@ describe("ticks of several lines up a value axis", () => {
     // Five lines: four line pitches and the glyphs' height, 4px clear.
     for (const y of [tall, low]) expect(step(y)).toBeGreaterThanOrEqual(42 + 0.92 * 10.5 + 4);
   });
+
+  it("stay as they are under a tickLabel hook, whose text is not known: it is asked once a tick", () => {
+    let calls = 0;
+    const hooks = { tickLabel: (v: number) => (calls++, String(v)) };
+    const { svg } = renderChart(FIVE, FALL, { document, width: 728, height: 300, hooks });
+    expect(textsOf(svg).filter((t) => /^-?\d+$/.test(t.text)).map((t) => +t.text)).toEqual([-10, 0, 10, 20, 30, 40]);
+    expect(calls).toBe(6);
+  });
+
+  it("along x the hook's own text is measured, at no more calls than there are ticks", () => {
+    let calls = 0;
+    const hooks = { tickLabel: (v: number) => (calls++, `${v} thousand households`) };
+    const flat = { ...FIVE, value_suffix: undefined, orientation: "horizontal" } as unknown as ChartSpec;
+    const row = textsOf(renderChart(flat, FALL, { document, width: 500, height: 300, hooks }).svg).filter((t) => /households$/.test(t.text));
+    expect(row.length).toBeGreaterThan(1);
+    expect(Math.min(...gaps(row))).toBeGreaterThanOrEqual(8 - 1e-6);
+    expect(calls).toBe(6);
+  });
 });
 
 describe("a waterfall's levels and the category names", () => {
@@ -162,6 +180,12 @@ describe("a waterfall's levels and the category names", () => {
     const figure = { ...SHARED, yAxisPolicy: { min: -10, max: 20 } } as ChartSpec;
     expect(calloutInkWarnings(figure, PANES.map((x) => ({ ...x, v: (x as any).v === "-20.5" ? "-25.5" : (x as any).v })) as TidyRow[]).filter((w) => /category names/.test(w)).join()).toContain('in pane "Two"');
   });
+
+  it("a plot too small for its labels keeps its bars", () => {
+    const rows = PANES.map((r) => ({ ...r, c: `${(r as any).c} Supercalifragilistic` })) as TidyRow[];
+    const [lo, hi] = domainOf(renderFigure(SHARED, rows, { document, height: 180, gridWidth: 728, gridGap: 16 }).panes[0]!.svg!);
+    expect(hi! - lo!).toBeLessThan(1000);
+  });
 });
 
 describe("shared panes' callouts", () => {
@@ -178,5 +202,42 @@ describe("a legend label that wraps", () => {
   it("starts each line at the left", () => {
     const rule = /\n\.tbl-legend-item \{([^}]*)\}/.exec(CHART_CSS)![1]!;
     expect(rule).toMatch(/text-align: left;/);
+  });
+});
+
+describe("the axis kept for a filtering selector", () => {
+  const FILTER = { title_selectors: { o: { column: "o", options: [{ id: "x", label: "x" }, { id: "y", label: "y" }], default: "x" } } };
+  const twice = (keys: string, lines: string[]): TidyRow[] => rowsOf(`${keys},o`, ["x", "y"].flatMap((o) => lines.map((l) => `${l},${o}`)));
+  const LEVELS = twice("c,v,k,f", ["Start,5,total,One", "Fall,-9.8,,One", "Start,5,total,Two", "Fall,95,,Two"]);
+  const waterfall = (): ChartSpec =>
+    spec("waterfall", { columns: { x: "c", value: "v", kind: "k", facet: "f" }, valueLabels: { show: true }, value_suffix: "\nbillion", small_multiples: { mode: "shared" }, ...FILTER });
+  const figureAt = (s: ChartSpec, rows: TidyRow[], height: number, selections?: Record<string, string>): number[] =>
+    domainOf(renderFigure(s, rows, { document, gridWidth: 728, gridGap: 16, height, ...(selections ? { selections } : {}) }).panes[0]!.svg!);
+
+  it("is the axis of the size drawn, whatever was drawn before", () => {
+    const s = waterfall();
+    const [tall, short] = [figureAt(s, LEVELS, 620), figureAt(s, LEVELS, 180)];
+    expect(short).toEqual(figureAt(waterfall(), [...LEVELS], 180));
+    expect(short).not.toEqual(tall);
+    expect(figureAt(s, LEVELS, 620)).toEqual(tall);
+  });
+
+  it("a PNG drawn after the page is the PNG drawn alone", () => {
+    const s = waterfall();
+    for (const h of [180, 620]) figureAt(s, LEVELS, h);
+    expect(buildExportSvg(s, LEVELS).outerHTML).toBe(buildExportSvg(waterfall(), [...LEVELS]).outerHTML);
+  });
+
+  it("does not depend on the option drawn first", () => {
+    // Option y's names are long enough to tilt, which takes height from its plots.
+    const long = ["x", "y"].flatMap((o) => rowsOf("c,v,k,f", ["Start,5,total,One", "Fall,-7,,One", "Start,5,total,Two", "Fall,8,,Two"]).map((r) => ({ ...r, o, c: (r as any).c + (o === "y" ? " Supercalifragilistic" : "") }))) as unknown as TidyRow[];
+    for (const height of [180, 220]) {
+      const axes = ["x", "y"].map((first) => {
+        const s = waterfall();
+        const rows = [...long];
+        return [figureAt(s, rows, height, { o: first }), figureAt(s, rows, height, { o: "x" }), figureAt(s, rows, height, { o: "y" })];
+      });
+      expect(new Set(axes.flat().map((d) => d.join())).size).toBe(1);
+    }
   });
 });
