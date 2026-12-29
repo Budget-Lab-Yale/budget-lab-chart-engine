@@ -116,22 +116,66 @@ export function gridAndYLabels(
   return marks;
 }
 
+/** Where a row of tick labels along x must stay, in svg px. */
+export interface TickRow {
+  /** The least x a label may reach: the svg's edge, or, in a pane right of another, some of the gap between them
+   *  (`tickSpill`). */
+  left: number;
+  right: number;
+}
+
+/** How far (px) the tick labels of a pane right of another may run into the `gap` between them and still clear the
+ *  other's last label, taken to end as far from its pane's edge as this pane's own last label does from its (`inset`):
+ *  panes side by side draw the same axis. */
+export const tickSpill = (gap: number, inset = 0): number => Math.max(0, gap + Math.max(0, inset) - MIN_TICK_LABEL_GAP);
+
+/** The px between a row's last label and the svg's right edge. */
+export const tickRowInset = (labels: Array<{ x: number; w: number }>, right: number): number =>
+  right - Math.max(...labels.map(({ x, w }) => Math.min(right, x + w / 2)));
+
+/** A tick label's box: centred on its tick at `x`, or moved in by the least that keeps it in its row. */
+function tickBox(x: number, w: number, { left, right }: TickRow): [number, number] {
+  if (x + w / 2 > right) return [right - w, right];
+  return x - w / 2 < left ? [left, left + w] : [x - w / 2, x + w / 2];
+}
+
+/** The ticks, by index, whose labels show: all of them where each `fits` beside the next, else every k-th for the
+ *  smallest k at which they do, counted from zero whether or not zero is on the axis, so that the ones left are
+ *  multiples of a step k times as long. Ticks that are not multiples of one step count from the first. */
+export function everyKthTick(ticks: number[], fits: (shown: number[]) => boolean): number[] {
+  const all = ticks.map((_, i) => i);
+  if (ticks.length < 2 || fits(all)) return all;
+  const step = ticks[1]! - ticks[0]!;
+  const nth = ticks.map((t) => t / step);
+  const even = nth.every((n, i) => Math.abs(n - Math.round(n)) < 1e-3 && (i === 0 || Math.round(n) - Math.round(nth[i - 1]!) === 1));
+  for (let k = 2; k < ticks.length; k++) {
+    const shown = all.filter((i) => (even ? Math.round(nth[i]!) : i) % k === 0);
+    if (fits(shown)) return shown;
+  }
+  const zero = ticks.findIndex((t) => t === 0);
+  return [Math.max(0, zero)];
+}
+
+/** Whether a row of tick labels, each `w` px wide on its tick at `x`, clears by MIN_TICK_LABEL_GAP. */
+export function tickRowClear(labels: Array<{ x: number; w: number }>, row: TickRow): boolean {
+  const boxes = labels.map(({ x, w }) => tickBox(x, w, row)).sort((a, b) => a[0] - b[0]);
+  return boxes.every((b, i) => i === 0 || b[0] - boxes[i - 1]![1] >= MIN_TICK_LABEL_GAP);
+}
+
 /** A Plot `render` transform for a row of centred tick labels along x: a label whose estimated box
- *  (`measuredLabelWidth`, centred on its tick) crosses the svg's right edge anchors `end`, its end on
- *  that edge. Only the last tick sits that close to the edge, so in practice only it moves, and by the
- *  least that keeps it inside rather than ending at its own tick, which would run it into its
- *  neighbour. Runs inside Plot's render, so the live chart and the PNG export (which re-renders the
- *  spec) both get it; a row that fits is left exactly as Plot drew it. The LEFT edge is deliberately
- *  not handled: a single chart's left margin is at least TBL_MARGIN_LEFT (or the category gutter), so
- *  no tick label reaches it, and the only svgs whose left edge a label crosses are the non-leftmost
- *  panes of a figure, where that edge is interior and the label spills into the gap between panes,
- *  centred on its tick as it should be. (A pane cannot tell its interior RIGHT edge from the figure's,
- *  so a label crossing it moves in too.) */
-export function keepTickLabelsInside(fontSize: number = TBL.size.axis) {
+ *  (`measuredLabelWidth`, centred on its tick) crosses an edge of the svg anchors on that edge. Only the first and
+ *  last ticks sit that close, so in practice only they move, and by the least that keeps them inside. The left edge
+ *  of a pane right of another is interior (`paneGap`, the px between the two; Infinity where it is not known): a label
+ *  may cross it by `tickSpill`. A pane cannot tell its interior RIGHT edge from the figure's, so a label
+ *  crossing it moves in too. `thin`: labels that would then stand closer than MIN_TICK_LABEL_GAP are thinned
+ *  (`everyKthTick`), for an axis whose ticks Plot chose. Runs inside Plot's render, so the live chart and the PNG
+ *  export (which re-renders the spec) both get it; a row that fits is left exactly as Plot drew it. */
+export function keepTickLabelsInside({ paneGap, thin = false }: { paneGap?: number; thin?: boolean } = {}) {
+  const fontSize = TBL.size.axis;
   return function (
     this: unknown,
     index: ArrayLike<number>,
-    scales: unknown,
+    scales: { x?: { invert?: (px: number) => unknown } },
     values: { text?: ArrayLike<unknown> },
     dimensions: { width: number },
     context: unknown,
@@ -140,19 +184,28 @@ export function keepTickLabelsInside(fontSize: number = TBL.size.axis) {
     const g = next(index, scales, values, dimensions, context);
     if (!g) return g;
     const groupX = Number(/translate\(([-\d.e]+)/.exec(g.getAttribute("transform") ?? "")?.[1] ?? 0);
-    const width = dimensions.width;
-    Array.from(g.querySelectorAll("text")).forEach((t, j) => {
+    let labels = Array.from(g.querySelectorAll("text")).flatMap((t, j) => {
       const m = /translate\(([-\d.e]+)/.exec(t.getAttribute("transform") ?? "");
-      if (!m) return;
-      const own = Number(m[1]);
+      if (!m) return [];
       const i = index[j] as number;
       const text = values.text != null ? String(values.text[i] ?? "") : (t.textContent ?? "");
-      const half = measuredLabelWidth(text, fontSize) / 2;
-      const x = own + groupX;
-      if (!(x + half > width)) return;
-      t.setAttribute("text-anchor", "end");
-      t.setAttribute("transform", (t.getAttribute("transform") as string).replace(m[0], `translate(${width - groupX}`));
+      return [{ t, at: m[0], x: Number(m[1]) + groupX, w: measuredLabelWidth(text, fontSize) }];
     });
+    const right = dimensions.width;
+    const row: TickRow = { left: paneGap == null ? 0 : -tickSpill(paneGap, tickRowInset(labels, right)), right };
+    const invert = scales.x?.invert;
+    if (thin && invert && labels.length > 1) {
+      labels.sort((a, b) => a.x - b.x);
+      const shown = new Set(everyKthTick(labels.map((l) => +(invert(l.x) as number)), (some) => tickRowClear(some.map((i) => labels[i]!), row)));
+      labels = labels.filter((l, i) => shown.has(i) || (l.t.remove(), false));
+    }
+    for (const { t, at, x, w } of labels) {
+      const [x0, x1] = tickBox(x, w, row);
+      if (x + w / 2 <= row.right && x - w / 2 >= row.left) continue;
+      const last = x + w / 2 > row.right;
+      t.setAttribute("text-anchor", last ? "end" : "start");
+      t.setAttribute("transform", (t.getAttribute("transform") as string).replace(at, `translate(${(last ? x1 : x0) - groupX}`));
+    }
     return g;
   };
 }
@@ -172,6 +225,8 @@ export function tblXAxis(
   /** Extra px to push the tick labels DOWN, away from the axis. The x-axis rug uses it to open a
    *  gap for its strip (the caller grows marginBottom by the same amount). Default 0. */
   labelDy = 0,
+  /** `keepTickLabelsInside`'s, in a pane right of another. */
+  paneGap?: number,
 ): Mark[] {
   return [
     Plot.axisX({
@@ -184,7 +239,7 @@ export function tblXAxis(
       fontWeight: 500,
       tickFormat: xTickFormat,
       ...(ticks ? { ticks } : {}),
-      render: keepTickLabelsInside(),
+      render: keepTickLabelsInside({ paneGap, thin: !Array.isArray(ticks) }),
     }),
   ];
 }
@@ -204,7 +259,7 @@ export function pickTemporalCadence(xDomain: [Date, Date]): number {
 // 1-2-5 steps of years.
 const TEMPORAL_CADENCES = [3, 6, 12, 24, 60, 120, 240, 600];
 // Minimum clear space (px) between two adjacent tick labels.
-const MIN_TICK_LABEL_GAP = 8;
+export const MIN_TICK_LABEL_GAP = 8;
 
 function nextCadence(months: number): number {
   const listed = TEMPORAL_CADENCES.find((c) => c > months);

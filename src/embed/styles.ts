@@ -731,6 +731,8 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  /* A button centres its text, so the lines of a label that wraps would each start somewhere else. */
+  text-align: left;
   cursor: pointer;
   border-radius: 4px;
   box-shadow: inset 0 -2px 0 transparent;

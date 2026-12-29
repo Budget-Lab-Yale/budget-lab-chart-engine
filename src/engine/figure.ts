@@ -25,7 +25,7 @@ import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
 import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
-import type { RenderOptions, PaneResult } from "./pane";
+import type { MeasuringOptions, RenderOptions, PaneResult } from "./pane";
 import type { MarkerRoom } from "./assemble-plot";
 import { resolveAnnotations } from "../spec/annotations";
 import { figureSeriesColors } from "./color-map";
@@ -759,23 +759,42 @@ function unionValueDomain(
  *  selection's rows. The union fits every option and does not move between them.
  *
  *  It is measured with one probe render per selection (per selection and pane on small multiples),
- *  which is too costly to repeat on every draw, and it depends only on the spec and the rows (not
- *  on the width, the height or the active selection). So it is kept per rows array and spec object
- *  (identity): a live mount redraws, resizes and reselects over the same two, and its PNG export
- *  re-renders them, so each measures it once. A render that forces an option the probes inherit
+ *  which is too costly to repeat on every draw, and it depends only on the spec, the rows and, where
+ *  labels past the bars make the axis longer by px, the size (`sizeKey`), never on the active
+ *  selection. So it is kept per rows array and spec object (identity) and size: a live mount redraws
+ *  and reselects over the same ones, and its PNG export re-renders them, so each measures it once. A render that forces an option the probes inherit
  *  measures afresh and keeps nothing (forcesValueDomain). */
 interface SelectionDomains {
   chart?: [number, number];
   figure?: { shared?: [number, number]; panes: Map<string, [number, number]> };
 }
-const selectionDomainCache = new WeakMap<TidyRow[], WeakMap<ChartSpec, SelectionDomains>>();
-function selectionDomainsFor(rows: TidyRow[], spec: ChartSpec): SelectionDomains {
+const selectionDomainCache = new WeakMap<TidyRow[], WeakMap<ChartSpec, Map<string, SelectionDomains>>>();
+/** The sizes one chart's axes are kept at: a page's, its image's two passes, and a few of a resize. */
+const SIZES_KEPT = 8;
+function selectionDomainsFor(rows: TidyRow[], spec: ChartSpec, opts: RenderOptions): SelectionDomains {
   let bySpec = selectionDomainCache.get(rows);
   if (!bySpec) selectionDomainCache.set(rows, (bySpec = new WeakMap()));
-  let entry = bySpec.get(spec);
-  if (!entry) bySpec.set(spec, (entry = {}));
+  let bySize = bySpec.get(spec);
+  if (!bySize) bySpec.set(spec, (bySize = new Map()));
+  const key = sizeKey(spec, opts);
+  let entry = bySize.get(key);
+  if (!entry) {
+    if (bySize.size >= SIZES_KEPT) bySize.delete(bySize.keys().next().value!);
+    bySize.set(key, (entry = {}));
+  }
   return entry;
 }
+
+/** The size options a value axis measured in px depends on: a waterfall's, longer for its levels, and that of
+ *  bars, longer for their callouts. Every other axis is one at every size. */
+function sizeKey(spec: ChartSpec, o: RenderOptions): string {
+  if (!MEASURED_IN_PX.has(spec.chartType)) return "";
+  return JSON.stringify([
+    o.width, o.height, o.heightFromModel, o.rowsMaxHeight, o.gridWidth, o.gridGap, o.columns,
+    o.marginLeft, o.marginRight, o.marginBottom, o.xLabelMode, o.sectionHeaderWidth, o.categoryGutter,
+  ].map((v) => v ?? null));
+}
+const MEASURED_IN_PX: ReadonlySet<string> = new Set(["bar", "stacked", "histogram", "waterfall"]);
 
 /** The caller forced an option the selection probes inherit and that can move a value axis: a
  *  domain (`yDomain`), bins (`binThresholds`), an x range (`sharedX`, which crops a `column`
@@ -807,6 +826,25 @@ function selectionProbe(spec: ChartSpec, rows: TidyRow[], opts: RenderOptions): 
     if (e instanceof Error && e.message === "No data.") return undefined;
     throw e;
   }
+}
+
+/** A value axis several charts share (a figure's panes, a chart's selections), made longer until the printed labels past
+ *  the bars have their room in every one of them: `drawnOn` lays each out on `domain`, and the axis runs on as far as
+ *  the one that needs most. Only a waterfall takes room so, for levels of several lines and callouts past a level; every other chart keeps `domain`. The page and the
+ *  PNG both come through here, so their axes cannot differ but by the plot's height. */
+function withLabelRoom(spec: ChartSpec, domain: [number, number], drawnOn: (opts: MeasuringOptions) => Array<PaneResult | undefined>): [number, number] {
+  if (spec.chartType !== "waterfall" || spec.valueLabels?.show !== true || isReversedDomain(domain)) return domain;
+  let [lo, hi] = domain;
+  let first: [number, number] | undefined;
+  for (let k = 0; k < 6; k++) {
+    const own = drawnOn({ yDomain: [lo, hi], growYDomain: true, measureOnly: () => {} }).flatMap((p) => (p ? [p.yDomain] : []));
+    const next: [number, number] = [Math.min(lo, ...own.map((d) => d[0])), Math.max(hi, ...own.map((d) => d[1]))];
+    if (next[0] === lo && next[1] === hi) return [lo, hi];
+    [lo, hi] = next;
+    first ??= next;
+  }
+  // A plot too small for its labels asks for more every time, until its bars are gone.
+  return first!;
 }
 
 /** Every selection a value axis is measured over (R15), or none past SELECTOR_COMBINATION_LIMIT,
@@ -875,11 +913,14 @@ export function selectorFilterOptions(
       const probes = [...measuredSelections(spec, opts)].flatMap(
         (sel) => selectionProbe(spec, filterRowsBySelections(spec, rows, sel), { ...opts, ...xOpts }) ?? [],
       );
-      return probes.length ? unionValueDomain(probes) : probe.yDomain;
+      if (!probes.length) return probe.yDomain;
+      return withLabelRoom(spec, unionValueDomain(probes), (o) =>
+        [...measuredSelections(spec, opts)].map((sel) => selectionProbe(spec, filterRowsBySelections(spec, rows, sel), { ...opts, ...xOpts, ...o })),
+      );
     };
     // A caller's own bins, x range or pane can move the axis, and so can the selection under
     // `controls`: such a render measures afresh (measuresAfresh).
-    yDomain = measuresAfresh(spec, opts) ? measure() : (selectionDomainsFor(rows, spec).chart ??= measure());
+    yDomain = measuresAfresh(spec, opts) ? measure() : (selectionDomainsFor(rows, spec, opts).chart ??= measure());
   }
   return {
     rows: kept,
@@ -1074,16 +1115,18 @@ export function renderFigure(
   const variableWidths = sm.pane_widths != null && sm.pane_widths !== "equal";
   // Horizontal panes are always one row of all their panes, whatever a caller's `columns` (a live
   // reflow) or the spec asks: a second row's first pane would draw a second label column.
-  const requestedColumns = hp
-    ? horizontalPaneCount(spec, rows)
-    : opts.columns && opts.columns > 0
-      ? opts.columns
-      : sm.columns && sm.columns > 0
-        ? sm.columns
-        : variableWidths
-          ? paneValues.length
-          : defaultColumns(paneValues.length);
-  const columns = Math.max(1, Math.min(requestedColumns, paneValues.length));
+  const requestedColumns = (panes: string[]): number =>
+    hp
+      ? horizontalPaneCount(spec, rows)
+      : opts.columns && opts.columns > 0
+        ? opts.columns
+        : sm.columns && sm.columns > 0
+          ? sm.columns
+          : variableWidths
+            ? panes.length
+            : defaultColumns(panes.length);
+  const columnsOf = (panes: string[]): number => Math.max(1, Math.min(requestedColumns(panes), panes.length));
+  const columns = columnsOf(paneValues);
   const gridRows = Math.ceil(paneValues.length / columns);
 
   const titleFor = (value: string): string => ownValue(sm.pane_titles, value) ?? value;
@@ -1095,11 +1138,10 @@ export function renderFigure(
   // `opts.gridWidth` (live grid) else `opts.width` (golden tests pass one width as the row total).
   const gridGap = opts.gridGap ?? 0;
   const availW = opts.gridWidth ?? opts.width ?? 720;
-  let colWeights: number[] | undefined;
-  {
+  const colWeightsOf = (rows: TidyRow[], paneValues: string[], columns: number): number[] | undefined => {
     const pw = sm.pane_widths;
     if (Array.isArray(pw) && pw.length === columns) {
-      colWeights = pw;
+      return pw;
     } else if (pw === "equal-bar") {
       const barCount = (value: string): { cats: number; perCat: number } => {
         const pr = rows.filter((r) => (r[facetField] as string) === value);
@@ -1128,9 +1170,19 @@ export function renderFigure(
         const col = i % columns;
         weights[col] = Math.max(weights[col] as number, barSpan(v));
       });
-      colWeights = weights;
+      return weights;
     }
+    return undefined;
+  };
+  const colWeights = colWeightsOf(rows, paneValues, columns);
+
+  // The panes a layout is found for: the ones this render draws, or those another selection would.
+  interface DrawnPanes {
+    rows: TidyRow[];
+    paneValues: string[];
+    columns: number;
   }
+  const drawnNow: DrawnPanes = { rows, paneValues, columns };
 
   // Vertical categorical facets: coordinate the x-axis label layout so panes' baselines align — used
   // by BOTH modes. Each pane would otherwise pick single/wrap/rotate from ITS own width + category
@@ -1141,6 +1193,7 @@ export function renderFigure(
   const coordinateXLabels = (
     dataWByCol: number[],
     leftByCol: number[],
+    { rows, paneValues, columns }: DrawnPanes = drawnNow,
   ): { mode?: BandLabelMode; marginBottom?: number } => {
     if (spec.xAxisType !== "categorical") return {};
     const rank: Record<BandLabelMode, number> = { single: 0, wrap: 1, rotate: 2 };
@@ -1179,6 +1232,8 @@ export function renderFigure(
   // (figureBinThresholds), so a per-pane probe passes none unless a selector filters. Under a
   // filtering selector the probe reads every row of the pane. Each pane is probed at most once.
   const probeCache = new Map<string, PaneResult>();
+  // Shared mode: the layout a pane is drawn at, where its value axis is measured in px (sharedLayout, below).
+  let layoutOf: (value: string, on?: DrawnPanes) => MeasuringOptions = () => ({});
   const probePane = (value: string): PaneResult => {
     const cached = probeCache.get(value);
     if (cached) return cached;
@@ -1192,6 +1247,7 @@ export function renderFigure(
         pane: true,
         paneFacetValue: value,
         ...(bins ? { binThresholds: bins } : {}),
+        ...layoutOf(value),
       },
       "probe",
     );
@@ -1224,24 +1280,34 @@ export function renderFigure(
   // probe's and so the axis drawn, and is not kept for later renders. A pane no selection could be
   // measured in (past SELECTOR_COMBINATION_LIMIT) is left to its all-rows probe.
   const selectionYDomains = (xOpts: Partial<RenderOptions>): NonNullable<SelectionDomains["figure"]> => {
-    const entry: SelectionDomains = measuresAfresh(spec, opts) ? {} : selectionDomainsFor(inputRows, spec);
+    const entry: SelectionDomains = measuresAfresh(spec, opts) ? {} : selectionDomainsFor(inputRows, spec, opts);
     if (entry.figure) return entry.figure;
-    const byPane = new Map<string, PaneResult[]>();
-    for (const sel of measuredSelections(spec, opts)) {
-      const kept = filterRowsBySelections(spec, allRows, sel);
-      for (const value of figurePaneValues(spec, kept, facetField)) {
-        const p = selectionProbe(
-          spec,
-          kept.filter((r) => (r[facetField] as string) === value),
-          { ...opts, height: effHeight, pane: true, paneFacetValue: value, ...filterPaneOpts(value), ...xOpts },
-        );
-        if (p) byPane.set(value, [...(byPane.get(value) ?? []), p]);
+    // Each pane's probes, one per selection that draws it; of pane `only` alone when it is given.
+    const probesOn = (o: MeasuringOptions, only?: string): Map<string, PaneResult[]> => {
+      const byPane = new Map<string, PaneResult[]>();
+      for (const sel of measuredSelections(spec, opts)) {
+        const kept = filterRowsBySelections(spec, allRows, sel);
+        const panes = figurePaneValues(spec, kept, facetField);
+        // The layout this selection is drawn at, not the active one's: the axis is every selection's.
+        const on: DrawnPanes = { rows: kept, paneValues: panes, columns: columnsOf(panes) };
+        for (const value of panes) {
+          if (only != null && value !== only) continue;
+          const p = selectionProbe(
+            spec,
+            kept.filter((r) => (r[facetField] as string) === value),
+            { ...opts, height: effHeight, pane: true, paneFacetValue: value, ...filterPaneOpts(value), ...xOpts, ...layoutOf(value, on), ...o },
+          );
+          if (p) byPane.set(value, [...(byPane.get(value) ?? []), p]);
+        }
       }
-    }
+      return byPane;
+    };
+    const byPane = probesOn({});
+    const roomy: typeof withLabelRoom = (s, domain, drawnOn) => (opts.yDomain != null ? domain : withLabelRoom(s, domain, drawnOn));
     const all = [...byPane.values()].flat();
     return (entry.figure = {
-      ...(all.length ? { shared: unionValueDomain(all) } : {}),
-      panes: new Map([...byPane].map(([value, probes]) => [value, unionValueDomain(probes)])),
+      ...(all.length && mode === "shared" ? { shared: roomy(spec, unionValueDomain(all), (o) => [...probesOn(o).values()].flat()) } : {}),
+      panes: new Map(mode === "shared" ? [] : [...byPane].map(([value, probes]) => [value, roomy(spec, unionValueDomain(probes), (o) => probesOn(o, value).get(value) ?? [])])),
     });
   };
 
@@ -1447,6 +1513,37 @@ export function renderFigure(
     return figureResult("per-pane", rendered, perPaneWidths, perPaneWidths && perPaneWidthsAt);
   }
 
+  // Shared mode's layout: its columns' widths and the x-axis labels its panes agree on.
+  function sharedLayout(on: DrawnPanes = drawnNow) {
+    // 3. Per-row width math (single source: sharedColumnWidths). The label-less (non-leftmost)
+    //    columns drop the label gutter for a small left margin; column OUTER widths are made unequal
+    //    so the inner DATA width is IDENTICAL across a row (labeled col 0 wider, label-less cols
+    //    narrower). `availW`/`gridGap`/`colWeights` were resolved once above (shared by both modes).
+    const { colWidths, marginLeft: colMarginLeft } = sharedColumnWidths(
+      availW,
+      on.columns,
+      gridGap,
+      opts.marginLeft ?? TBL_MARGIN_LEFT,
+      on === drawnNow ? colWeights : colWeightsOf(on.rows, on.paneValues, on.columns),
+    );
+
+    // 3b. Vertical categorical facets: coordinate the x-axis label layout so panes' baselines align
+    //     (shared by both modes — see coordinateXLabels). Data width per column: the shared-mode
+    //     column outer width minus its own left margin + the right margin.
+    const colDataW = colWidths.map((w, c) => w - (colMarginLeft[c] as number) - paneMarginRight);
+    const { mode: forcedXLabelMode, marginBottom: forcedMarginBottom } = coordinateXLabels(colDataW, colMarginLeft, on);
+    const xTickWidth = paneTickWidth(spec, colWidths, colMarginLeft, opts);
+    const pane = (col: number): Partial<RenderOptions> => ({
+      width: colWidths[col],
+      ...(forcedXLabelMode ? { xLabelMode: forcedXLabelMode } : {}),
+      ...(forcedMarginBottom != null ? { marginBottom: forcedMarginBottom } : {}),
+      hideYAxisLabels: col > 0,
+      marginLeft: colMarginLeft[col],
+      ...(xTickWidth != null ? { xTickWidth } : {}),
+    });
+    return { colWidths, pane };
+  }
+
   // SHARED mode: the SAME per-pane composition as above (N independent mini-SVGs in the grid,
   // each its own frame with its own crosshair / dimming / selection), with TWO differences:
   //   1. ALL panes use ONE shared y-domain, computed once over ALL in-scope rows.
@@ -1469,15 +1566,35 @@ export function renderFigure(
   //    Dropping the pane instead lost such a marker's extent and drew it off the frame. Only when
   //    every pane needs the fallback does the figure take it, as the union of their fallback domains.
   //    Reversed axes are unioned on their numeric bounds (see unionValueDomain).
+  //    Vertical bars, stacks and histograms are probed at the layout they are drawn at: their callouts make the
+  //    axis longer by px. A waterfall's levels take their room on the shared axis itself, in every pane
+  //    (withLabelRoom), so its probes leave their own axes as they are.
+  const shared = hp ? undefined : sharedLayout();
+  if (shared) {
+    const layouts = new Map([[drawnNow, shared]]);
+    const at = (value: string, on: DrawnPanes = drawnNow): Partial<RenderOptions> => {
+      if (!layouts.has(on)) layouts.set(on, sharedLayout(on));
+      return layouts.get(on)!.pane(Math.max(0, on.paneValues.indexOf(value)) % on.columns);
+    };
+    if (spec.chartType === "waterfall") layoutOf = (value, on) => ({ ...at(value, on), growYDomain: false });
+    else if (spec.chartType === "bar" || spec.chartType === "stacked" || spec.chartType === "histogram") layoutOf = at;
+  }
   const probes = allPaneValues.map(probePane);
   //    Shared x range (continuous axes), from the same probes; ticks fit the narrowest column (3c).
   const sharedX = sharesXRange(spec) ? figureSharedX(probes) : undefined;
   //    Under a filtering selector, the union over every selection and pane instead (R15), each pane
   //    probed at the shared bins and x range it is drawn with.
-  const sharedYDomain: [number, number] =
+  let sharedYDomain: [number, number] =
     (filtering
       ? selectionYDomains({ ...(binThresholds ? { binThresholds } : {}), ...(sharedX ? { sharedX } : {}) }).shared
       : undefined) ?? unionValueDomain(probes);
+  if (shared && !filtering && opts.yDomain == null) {
+    // Only `valueLabel` of the hooks prints what is measured here.
+    const hooks = opts.hooks?.valueLabel ? { valueLabel: opts.hooks.valueLabel } : undefined;
+    sharedYDomain = withLabelRoom(spec, sharedYDomain, (o) =>
+      allPaneValues.map((value) => renderPane(spec, allPaneRowsOf(value), { ...opts, height: effHeight, pane: true, paneFacetValue: value, hooks, ...layoutOf(value), ...o }, "probe")),
+    );
+  }
 
   // Horizontal panes: one row, the label column left of the first pane and HPANE_GAP between panes,
   // every plot the same width (sharedColumnWidths with the label column as col 0's margin). Each pane
@@ -1514,27 +1631,9 @@ export function renderFigure(
     };
   }
 
-  // 3. Per-row width math (single source: sharedColumnWidths). The label-less (non-leftmost)
-  //    columns drop the label gutter for a small left margin; column OUTER widths are made unequal
-  //    so the inner DATA width is IDENTICAL across a row (labeled col 0 wider, label-less cols
-  //    narrower). `availW`/`gridGap`/`colWeights` were resolved once above (shared by both modes).
-  const { colWidths, marginLeft: colMarginLeft } = sharedColumnWidths(
-    availW,
-    columns,
-    gridGap,
-    opts.marginLeft ?? TBL_MARGIN_LEFT,
-    colWeights,
-  );
-
-  // 3b. Vertical categorical facets: coordinate the x-axis label layout so panes' baselines align
-  //     (shared by both modes — see coordinateXLabels). Data width per column: the shared-mode
-  //     column outer width minus its own left margin + the right margin.
-  const colDataW = colWidths.map((w, c) => w - (colMarginLeft[c] as number) - paneMarginRight);
-  const { mode: forcedXLabelMode, marginBottom: forcedMarginBottom } = coordinateXLabels(colDataW, colMarginLeft);
   // 3c. x ticks (the shared x range is above, with the y probes); ticks fit the narrowest column.
   //     Under `x_range: per-pane` each pane ticks its own values (filterPaneOpts, else renderPane's).
   const xTickValues = ownXRange ? undefined : figureXTickValues(spec, probes);
-  const xTickWidth = paneTickWidth(spec, colWidths, colMarginLeft, opts);
 
   // 4. Render each pane as its own single frame at its column's OUTER width + left margin, forcing
   //    the shared y-domain. Panes hide the y-tick LABELS on non-leftmost columns.
@@ -1542,13 +1641,8 @@ export function renderFigure(
     yDomain: sharedYDomain,
     ...(binThresholds ? { binThresholds } : {}),
     ...(sharedX ? { sharedX } : {}),
-    ...(xTickWidth != null ? { xTickWidth } : {}),
     ...(xTickValues ? { xTickValues } : {}),
-    width: colWidths[col],
-    ...(forcedXLabelMode ? { xLabelMode: forcedXLabelMode } : {}),
-    ...(forcedMarginBottom != null ? { marginBottom: forcedMarginBottom } : {}),
-    hideYAxisLabels: col > 0,
-    marginLeft: colMarginLeft[col],
+    ...shared!.pane(col),
   }));
-  return figureResult("shared", rendered, colWidths, (left) => sharedColumnWidths(availW, columns, gridGap, left, colWeights).colWidths);
+  return figureResult("shared", rendered, shared!.colWidths, (left) => sharedColumnWidths(availW, columns, gridGap, left, colWeights).colWidths);
 }
