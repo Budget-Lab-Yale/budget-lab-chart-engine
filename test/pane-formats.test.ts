@@ -136,6 +136,8 @@ describe("pane_formats: drawn values", () => {
       // Its own format is one text in every pane.
       [[{ y: 3, label: "All {value}", value_format: { decimals: 1, suffix: " pts" } }], FORMATS, ["All 3.0 pts"]],
       [[{ y: 3, label: "Plain" }], FORMATS, ["Plain"]],
+      // Unvalidated: a pane that is not drawn. The first pane's format.
+      [[{ y: 3000, label: "Gone {value}", facet: "Nowhere" }], FORMATS, ["Gone $3,000"]],
     ];
     for (const [marks, formats, want] of cases) {
       const [live, png] = keyed(marks, formats);
@@ -152,6 +154,38 @@ describe("pane_formats: drawn values", () => {
     expect(drawn[0]).toEqual([keys[0]]);
     expect(drawn[1]!.sort()).toEqual([...keys].sort());
     container.remove();
+  });
+  // Hovering the row lights every line it names and dims the others: `lit[pane]` is each line's state, by height.
+  const hoverRow = (yAxis: Extra[], label: string, paneFormats: Extra): { rows: string[]; lit: boolean[][] } => {
+    const s = spec("line", { annotations: { yAxis: yAxis.map((m) => ({ legend: true, ...m })) } }, { pane_formats: paneFormats });
+    const { container, svgs } = mountHover(s, ROWS, true);
+    const items = [...container.querySelectorAll<HTMLElement>(".tbl-legend-item[data-annotation]")];
+    const item = items.find((e) => e.textContent!.trim() === label);
+    expect(item, items.map((e) => e.textContent).join("|")).toBeDefined();
+    for (const e of ["pointerenter", "mouseenter", "pointerover", "mouseover"]) item!.dispatchEvent(new MouseEvent(e, { bubbles: true }));
+    const lit = svgs.map((v) => [...v.querySelectorAll("[data-annotation]")].map((g) => !g.classList.contains("tbl-dimmed")));
+    expect(svgs[0]!.querySelectorAll(".tbl-dimmed").length).toBeGreaterThan(0);
+    container.remove();
+    return { rows: items.map((e) => e.textContent!.trim()), lit };
+  };
+  it("a line's own value_format prints once, as the first pane does, and its row lights both lines", () => {
+    const marks = [{ y: 2500, label: "Target {value}", value_format: { decimals: 0 } }];
+    for (const [first, want] of [[false, "Target 2500"], [true, "Target 2,500"]] as Array<[boolean, string]>) {
+      const formats = { Dollars: { thousands_separator: first }, Percent: { thousands_separator: !first } };
+      expect(keyed(marks, formats)[0]).toEqual([want]);
+      expect(keyed(marks, formats)[1]).toContain(want);
+      expect(hoverRow(marks, want, formats)).toEqual({ rows: [want], lit: [[true], [true]] });
+    }
+  });
+  it("lines whose labels print alike share one row, and it lights them all", () => {
+    const dollars = { Dollars: { value_prefix: "$" }, Percent: { value_prefix: "$", axis_decimals: 0 } };
+    const marks = [{ y: 2.001, label: "Target {value}" }, { y: 2.004, label: "Target {value}" }, { y: 3, label: "Other {value}" }];
+    const label = keyed(marks, dollars)[0].find((l) => l.startsWith("Target"))!;
+    expect(hoverRow(marks, label, dollars)).toEqual({ rows: [label, expect.stringMatching(/^Other/)], lit: [[true, true, false], [true, true, false]] });
+    // A line of one pane, and one on every pane, that print the same text.
+    const one = { Dollars: { value_prefix: "$" }, Percent: { value_prefix: "$" } };
+    const mixed = [{ y: 3, label: "Cap {value}" }, { y: 3, label: "Cap $3", facet: "Percent" }];
+    expect(hoverRow(mixed, "Cap $3", one)).toEqual({ rows: ["Cap $3"], lit: [[true], [true, true]] });
   });
   it("affixes of several lines in one pane: both plots keep one height", () => {
     const s = spec("bar", {}, { pane_formats: { Dollars: { value_suffix: "\nbillion\ndollars" }, Percent: { value_suffix: "%" } } });

@@ -29,6 +29,7 @@ import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLi
 import type { RenderOptions, PaneResult } from "./pane";
 import type { MarkerRoom } from "./assemble-plot";
 import { resolveAnnotations } from "../spec/annotations";
+import { paneRowKeys, type PaneValue } from "./annotation-legend";
 import { figureSeriesColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
 import { endLabelsMarginRight } from "./marks/line";
@@ -1392,6 +1393,16 @@ export function renderFigure(
     }
     const first = panes[0];
     const figureLayers = firstLayers ?? { underlay: [], overlay: [], tagging: [], dashedNames: new Set<string>() };
+    const paneValue: PaneValue | undefined = hasPaneFormats(spec) ? (facet) => valueFormats(facet != null ? [facet] : paneValues, paneFormat) : undefined;
+    if (paneValue) {
+      const rowKeys = paneRowKeys(spec, paneValue);
+      for (const p of rowKeys.size ? panes : []) {
+        p.svg?.querySelectorAll("[data-annotation]").forEach((el) => {
+          const key = rowKeys.get(el.getAttribute("data-annotation") as string);
+          if (key != null) el.setAttribute("data-annotation", key);
+        });
+      }
+    }
     const legendItems = buildLegendItems(
       spec,
       legendSeries,
@@ -1400,7 +1411,7 @@ export function renderFigure(
       drawnKeyRows(buildSeriesKeyRows(spec, figureSeries, figureColors, figureLayers, figureSeriesHatches(panePainted), firstPainted(paneFills))),
       firstFormatValue,
       panes.flatMap((p) => p.dataInScope ?? []),
-      hasPaneFormats(spec) ? (facet) => valueFormats(facet != null ? [facet] : paneValues, paneFormat) : undefined,
+      paneValue,
     );
 
     return {

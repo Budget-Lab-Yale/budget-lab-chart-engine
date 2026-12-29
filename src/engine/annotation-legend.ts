@@ -68,12 +68,36 @@ export function xMarkerRowKey(spec: ChartSpec, m: XAxisMarker): string | undefin
   return labelMovedToLegend(spec, m) ? annotationKey(m.label as string) : undefined;
 }
 
-/** The key of a keyed yAxis marker `m` (as the spec has it) and of its row, whose label prints as `printed`. Under
- *  `pane_formats` a line on every pane prints its value differently in each, and its one row names them all, so
- *  there the key has the plain number. */
+/** The key a keyed yAxis marker `m` (as the spec has it) is drawn with, its label printing as `printed`: its row's
+ *  key. Under `pane_formats` a line on every pane prints differently in each, and no pane knows its row's label, so
+ *  there the key holds the marker, and the figure puts the row's in its place (`paneRowKeys`). */
 export function yMarkerRowKey(spec: ChartSpec, m: YAxisMarker, printed: string): string {
-  const manyFormats = hasPaneFormats(spec) && m.facet == null && !m.value_format;
-  return annotationKey(manyFormats ? yMarkerLabel(m, String) : printed);
+  return annotationKey(hasPaneFormats(spec) && m.facet == null ? JSON.stringify([m.label, m.y, m.value_format ?? null]) : printed);
+}
+
+/** How each pane that draws a marker prints a value, in pane order, one entry per distinct format: the pane the
+ *  marker is scoped to, or every pane. */
+export type PaneValue = (facet: string | undefined) => Array<{ spec: ChartSpec; format: (v: number) => string }>;
+
+/** A keyed yAxis marker's row label under `pane_formats`. Panes that print the value differently each have it in the
+ *  one row, "Target: $2 / 2.0%"; the marker's own `value_format` prints it once, as the first pane does. Undefined
+ *  where no pane drawn has the marker. */
+function paneRowLabel(m: YAxisMarker, paneValue: PaneValue): string | undefined {
+  const all = paneValue(m.facet);
+  if (!all.length) return undefined;
+  const at = m.value_format ? all.slice(0, 1) : all;
+  const each = (): string =>
+    [...new Set(at.map((p) => formatAnnotationValue(m.y, m.value_format, p.format, annotationValueGrouping(p.spec, "y"))))].join(" / ");
+  return yMarkerLabel({ ...m, value_format: undefined }, each);
+}
+
+/** Under `pane_formats`: the key each keyed line on every pane is drawn with, to its row's. */
+export function paneRowKeys(spec: ChartSpec, paneValue: PaneValue): Map<string, string> {
+  const keyed = resolveAnnotations(spec).yAxis.filter((m) => m.facet == null && labelMovedToLegend(spec, m));
+  return new Map(keyed.flatMap((m) => {
+    const label = paneRowLabel(m, paneValue);
+    return label == null ? [] : [[yMarkerRowKey(spec, m, ""), annotationKey(label)] as const];
+  }));
 }
 
 /** Flatten `color` at `opacity` over white, so a swatch shows the tint the reader will actually
@@ -198,9 +222,8 @@ export function buildAnnotationLegendItems(
      *  `value_format` — the chart's value-axis tick formatter, so the legend row reads exactly as
      *  the in-frame label would have. Omitted ⇒ a bare number. */
     formatValue?: (v: number) => string;
-    /** Under `pane_formats`: how each pane that draws a marker prints a value, in pane order, one entry per distinct
-     *  format: the pane it is scoped to, or every pane. */
-    paneValue?: (facet: string | undefined) => Array<{ spec: ChartSpec; format: (v: number) => string }>;
+    /** Set under `pane_formats`. */
+    paneValue?: PaneValue;
   } = {},
 ): LegendItem[] {
   if (spec.legend === false) return [];
@@ -280,12 +303,7 @@ export function buildAnnotationLegendItems(
   if (!valueAxisIsX(spec)) {
     ann.yAxis.forEach((m) => {
       if (!wantsRow(m)) return;
-      const at = paneValue?.(m.facet) ?? [];
-      // Panes that print the value differently each have it in the one row: "Target: $2 / 2.0%".
-      const each = (): string =>
-        [...new Set(at.map((p) => formatAnnotationValue(m.y, m.value_format, p.format, annotationValueGrouping(p.spec, "y"))))].join(" / ");
-      const label = at.length ? yMarkerLabel({ ...m, value_format: undefined }, each) : yMarkerLabel(m, fallbackFormat, annotationValueGrouping(spec, "y"));
-      rows.push({ ...ruleRow(m, label), series: yMarkerRowKey(spec, m, label) });
+      rows.push(ruleRow(m, (paneValue && paneRowLabel(m, paneValue)) ?? yMarkerLabel(m, fallbackFormat, annotationValueGrouping(spec, "y"))));
     });
   }
 
