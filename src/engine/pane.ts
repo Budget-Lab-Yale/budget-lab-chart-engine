@@ -1402,6 +1402,10 @@ function assemblePaneResult(
     tagCategoryLabels: chartType === "bar" || chartType === "stacked",
     bottomGutter: rugAllowance(spec),
     dataWidth: dataWidthForX,
+  // The labels of ticks along x may run into the gap left of a pane that has another there. A figure drawn without its
+  // gap leaves them be.
+  const rowGap = opts.gridGap ?? Infinity;
+  const besidePane = opts.hideCategoryLabels || opts.hideYAxisLabels ? { paneGap: rowGap } : {};
     sideMargins,
     ...(opts.xTickWidth != null ? { tickWidth: opts.xTickWidth } : {}),
     ...(xTickCandidates(spec, adapter, dataInScope, opts.xTickValues) ?? {}),
@@ -1409,6 +1413,7 @@ function assemblePaneResult(
   });
   // Faceted vertical bars: the figure forces a shared bottom margin (the max across panes) so every
   // pane's baseline lines up regardless of its own label length. Flows to plotHeight + assemblePlot.
+    ...besidePane,
   if (opts.marginBottom != null) xOpts.marginBottom = opts.marginBottom;
 
   // `min_plot_height`, on a height the engine picked (a host's is never raised). Raised here, before
@@ -2292,6 +2297,8 @@ function assemblePaneResult(
     if (firstBar) {
       const ticks = yTicks.map(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)));
       ownTickRoom = tickRoomOf(ticks, firstBar, margin, right - margin, opts.tickPlates === true);
+    ...besidePane,
+    ...(opts.pane && valueAxisIsX(spec) ? { rowGap } : {}),
     }
   }
 
