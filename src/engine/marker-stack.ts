@@ -35,6 +35,9 @@ export interface StackLabel {
   engineSide: boolean;
   /** The author's own nudge: the label is placed by hand and stays there. */
   labelDy?: number;
+  /** A label from the middle or bottom of the rows, placed by hand too: how far its last baseline stands above
+   *  a lone top label's. */
+  foot?: number;
   /** Its line's painted width. Absent: 1px. */
   stroke?: number;
 }
@@ -65,10 +68,15 @@ const crosses = (s: Stem, t: Text): boolean =>
 /** A label as it draws alone: its fit, and the px it takes above a lone label's foot. */
 function alone(l: StackLabel): { fit: MarkerLabelFit; up: Iv } {
   const fit = l.fit ?? { text: l.text, lines: l.text.split("\n").length, anchor: l.anchor, dx: l.dx, width: annotationLabelWidth(l.text) };
+  if (l.foot != null) return { fit, up: [l.foot, l.foot + fit.lines * LINE_H - 1] };
   // A label the engine wrapped rises by its extra line; an author's own lines run down.
   const lo = (fit.text !== l.text ? 0 : -(fit.lines - 1) * LINE_H) + (l.labelDy ?? 0);
   return { fit, up: [lo, lo + fit.lines * LINE_H - 1] };
 }
+
+/** Whether a label `lines` high, its last baseline `foot` px above a lone top label's, reaches up to where top labels
+ *  stand: a lone one's lowest ink and all above it. */
+export const reachesStack = (foot: number, lines: number): boolean => foot + lines * LINE_H - 1 > 0;
 
 const meets = (a: Iv, b: Iv, gap = 0): boolean => a[0] < b[1] + gap && b[0] < a[1] + gap;
 
