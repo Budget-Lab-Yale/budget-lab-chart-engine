@@ -219,8 +219,8 @@ describe("annotation legend swatches", () => {
   it("flattenOverWhite passes colors it cannot read through untouched", () => {
     expect(flattenOverWhite("currentColor", 0.5)).toBe("currentColor");
     for (const c of [
-      "var(--x)", "oklch(from red l c h)", "lab(calc(50) 20 30)", "color-mix(in srgb, red, blue)", "hsl(120deg 100% 50%)", "hsl(120deg, 100%, 50%)",
-      "rgb(255.5, 0, 0)", "rgb(255.5 0 0)", "rgb(none 0 0)",
+      "var(--x)", "oklch(from red l c h)", "lab(calc(50) 20 30)", "color-mix(in srgb, red, blue)", "hsl(120deg, 100, 50)",
+      "rgb(50%, 0, 0)", "rgb(none, 0, 0)",
     ]) {
       expect(flattenOverWhite(c, 0.5)).toBe(c);
     }

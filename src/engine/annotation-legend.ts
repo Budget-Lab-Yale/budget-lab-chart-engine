@@ -70,8 +70,8 @@ export function xMarkerRowKey(spec: ChartSpec, m: XAxisMarker): string | undefin
 /** Flatten `color` at `opacity` over white, so a swatch shows the tint the reader will actually
  *  see on the chart rather than the fill's full-strength hue. Any colour `parseCssColor` reads is
  *  flattened (the forms CONFIG-SPEC's swatch row lists: hex of every length, named colours,
- *  rgb()/hsl() with plain channels in either syntax, and hwb() to color()), and its own alpha multiplies `opacity`, as it
- *  does where the fill is painted. Anything else (`var()`, `color-mix()`, `hsl(120deg …)`) passes through at
+ *  rgb()/hsl() in either syntax, and hwb() to color()), and its own alpha multiplies `opacity`, as it
+ *  does where the fill is painted. Anything else (`var()`, `color-mix()` …) passes through at
  *  full strength. */
 export function flattenOverWhite(color: string, opacity: number): string {
   // A fully opaque fill IS its own color — return it untouched rather than a recomputed (and

@@ -1,4 +1,5 @@
-// The CSS Color 4 functions d3.color does not read (hwb, lab, lch, oklab, oklch, color) to sRGB, by the
+// The CSS Color 4 functions d3.color does not read (hwb, lab, lch, oklab, oklch, color, and the rgb and hsl forms it
+// refuses: `none`, a hue with a unit, fractional or mixed channels) to sRGB, by the
 // specification's own sample code (w3.org/TR/css-color-4, sections 10 and 18). Parsed and computed: no DOM.
 
 type Vec = [number, number, number];
@@ -96,6 +97,14 @@ function fromHwb(h: number, w: number, b: number): Vec {
   return [0, 8, 4].map((n) => hue(n) * (1 - w - b) + w) as Vec;
 }
 
+function fromHsl(h: number, s: number, l: number): Vec {
+  const a = s * Math.min(l, 1 - l);
+  return [0, 8, 4].map((n) => {
+    const k = (n + h / 30) % 12;
+    return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+  }) as Vec;
+}
+
 function fromSpace(space: string, v: Vec): Vec | null {
   if (space === "srgb") return v;
   if (space === "srgb-linear") return v.map(linearToSrgb) as Vec;
@@ -129,18 +138,32 @@ function argsOf(body: string): Arg[] | null {
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
-/** `color`, an `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` or `color()`, as sRGB channels (0 to 255) and alpha. A
+/** The channels and alpha of an `rgb()` or `hsl()` in the comma form: no `none`, rgb channels all numbers or all
+ *  percentages, hsl's last two percentages. Null for anything else. */
+function commaArgs(name: string, body: string): { channels: Arg[]; alpha: Arg[] } | null {
+  const parts = body.split(",").map(argsOf);
+  if (parts.length < 3 || parts.length > 4 || parts.some((p) => p?.length !== 1 || p[0]!.none)) return null;
+  const all = parts.map((p) => p![0]!);
+  const channels = all.slice(0, 3);
+  const [x, y, z] = channels as [Arg, Arg, Arg];
+  if (y.unit !== z.unit || (name === "rgb" ? x.unit !== y.unit : y.unit !== "%")) return null;
+  return { channels, alpha: all.length > 3 ? [all[3]!] : [{ v: 1, unit: "" }] };
+}
+
+/** `color`, an `rgb()`, `hsl()` (or their `a` names), `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` or `color()`, as sRGB channels (0 to 255) and alpha. A
  *  colour sRGB does not have is cut channel by channel, as a browser paints it on an sRGB screen. Null for any other
  *  value, a relative colour (`from`) and one with a function inside (`var()`, `calc()`) included. */
 export function readCssFunction(color: string): { r: number; g: number; b: number; opacity: number } | null {
   const v = color.toLowerCase().replace(/\/\*[^]*?\*\//g, " ").trim();
-  const [, name, body] = /^(hwb|lab|lch|oklab|oklch|color)\(([^()]*)\)$/.exec(v) ?? [];
+  const [, name, body] = /^(rgb(?=a?\()|hsl(?=a?\()|(?:hwb|lab|lch|oklab|oklch|color)(?=\())a?\(([^()]*)\)$/.exec(v) ?? [];
   if (name == null || body == null) return null;
   const halves = body.split("/");
   if (halves.length > 2) return null;
   let space = "";
-  const channels = argsOf(name === "color" ? halves[0]!.replace(/^\s*([a-z][a-z0-9-]*)(?=\s)/, (_m, s: string) => ((space = s), "")) : halves[0]!);
-  const alpha = halves.length > 1 ? argsOf(halves[1]!) : [{ v: 1, unit: "" }];
+  const legacy = (name === "rgb" || name === "hsl") && body.includes(",") ? commaArgs(name, body) : undefined;
+  if (legacy === null) return null;
+  const channels = legacy ? legacy.channels : argsOf(name === "color" ? halves[0]!.replace(/^\s*([a-z][a-z0-9-]*)(?=\s)/, (_m, s: string) => ((space = s), "")) : halves[0]!);
+  const alpha = legacy ? legacy.alpha : halves.length > 1 ? argsOf(halves[1]!) : [{ v: 1, unit: "" }];
   if (channels?.length !== 3 || alpha?.length !== 1) return null;
 
   // A number, or a percentage of `whole`.
@@ -156,7 +179,13 @@ export function readCssFunction(color: string): { r: number; g: number; b: numbe
   const polar = (c: number, h: number): [number, number] => [c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)];
   const [x, y, z] = channels as [Arg, Arg, Arg];
   let rgb: Vec | null;
-  if (name === "hwb") rgb = fromHwb(angle(x), Math.max(0, num(y, 100)) / 100, Math.max(0, num(z, 100)) / 100);
+  if (name === "rgb") rgb = [num(x, 255) / 255, num(y, 255) / 255, num(z, 255) / 255];
+  else if (name === "hsl") {
+    // Chromium does not hold these to 100% beside a `none`; the channels are cut all the same.
+    const most = channels.some((a) => a.none) ? Infinity : 100;
+    rgb = fromHsl(angle(x), clamp(num(y, 100), 0, most) / 100, clamp(num(z, 100), 0, most) / 100);
+  }
+  else if (name === "hwb") rgb = fromHwb(angle(x), Math.max(0, num(y, 100)) / 100, Math.max(0, num(z, 100)) / 100);
   else if (name === "lab") rgb = fromLab(clamp(num(x, 100), 0, 100), num(y, 125), num(z, 125));
   else if (name === "lch") rgb = fromLab(clamp(num(x, 100), 0, 100), ...polar(Math.max(0, num(y, 150)), angle(z)));
   else if (name === "oklab") rgb = fromOklab(clamp(num(x, 1), 0, 1), num(y, 0.4), num(z, 0.4));

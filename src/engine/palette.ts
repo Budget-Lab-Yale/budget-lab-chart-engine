@@ -28,13 +28,15 @@ function commaColor(color: string): string {
 
 /** A CSS colour's sRGB channels (0–255) and alpha. As d3.color reads it, the CSS4 space/slash rgb()/hsl()
  *  forms included: hex of 3, 4, 6 or 8 digits, rgb()/rgba(), hsl()/hsla() and the named colours; and
- *  `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` (css-color.ts). Null for the rest
+ *  every other rgb() and hsl() a browser paints, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` (css-color.ts). Null for the rest
  *  (`currentColor`, `var()`, `url()`, `color-mix()`, a relative colour or a `calc()` in any of them, a
  *  palette name). `transparent` has NaN channels at alpha 0. */
 export function parseCssColor(color: string): { r: number; g: number; b: number; opacity: number } | null {
   const c = d3.color(commaColor(color));
   if (!c) return readCssFunction(color);
   const { r, g, b, opacity } = c.rgb();
+  // d3 leaves channels past sRGB's range (`rgb(300, 0, 0)`, `hsl(0, 130%, 50%)`), which a browser cuts.
+  if ([r, g, b].some((v) => v < 0 || v > 255)) return readCssFunction(color) ?? { r, g, b, opacity };
   return { r, g, b, opacity };
 }
 
