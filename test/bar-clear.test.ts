@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+// A label its author did not place keeps BAR_CLEAR px between its halo and every bar as painted, live and in the
+// PNG export: marker and band labels, and callouts with their leaders.
+import { describe, it, expect } from "vitest";
+import { renderChart } from "../src/engine/index";
+import { buildExportSvg } from "../src/embed/export-png";
+import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
+import { BAR_CLEAR } from "../src/engine/bar-clear";
+import { CALLOUT_HALO_RIM } from "../src/engine/callout-placement";
+import { barRects, boxesMeet, labelBox, leaders, segMeetsBox, type Box } from "./helpers/callout-geometry";
+import type { ChartSpec } from "../src/spec/types";
+import type { TidyRow } from "../src/data/index";
+
+const RIM = CALLOUT_HALO_RIM + BAR_CLEAR;
+const make = (chartType: string, annotations: unknown, extra: Record<string, unknown> = {}): ChartSpec =>
+  ({ chartType, title: "t", xAxisType: "categorical", data: "d.csv", columns: { x: "c", value: "v" }, annotations, ...extra }) as unknown as ChartSpec;
+const data = (o: Record<string, number>): TidyRow[] => Object.entries(o).map(([c, v]) => ({ c, v: String(v) })) as unknown as TidyRow[];
+
+const live = (s: ChartSpec, rows: TidyRow[], width: number, height = 420): Element => renderChart(s, rows, { width, height, document }).svg;
+const exported = (s: ChartSpec, rows: TidyRow[]): Element =>
+  [...buildExportSvg(s, rows).querySelectorAll("svg")].find((x) => (x as SVGSVGElement).dataset.marginLeft)!;
+const everywhere = (s: ChartSpec, rows: TidyRow[], height?: number): Array<[string, Element]> => [
+  ["728", live(s, rows, 728, height)],
+  ["430", live(s, rows, 430, height)],
+  ["png", exported(s, rows)],
+];
+
+/** Every painted bar or step. */
+const bars = (svg: Element): Box[] => {
+  const steps = barRects(svg);
+  if (steps.length) return steps;
+  // A histogram's bins are a rect mark, drawn after any band's.
+  return [...[...svg.querySelectorAll('g[aria-label="rect"]')].at(-1)!.querySelectorAll("rect")].map((r) => {
+    const n = (k: string): number => Number(r.getAttribute(k));
+    return { x0: n("x"), x1: n("x") + n("width"), y0: n("y"), y1: n("y") + n("height") };
+  });
+};
+/** The box of the text that reads `label` once its line breaks are spaces. */
+const boxOf = (svg: Element, label: string): Box => {
+  const t = [...svg.querySelectorAll("text")].map((e) => [...e.querySelectorAll("tspan")].map((s) => s.textContent).join("\n") || e.textContent!);
+  return labelBox(svg, t.find((x) => x.replace(/\n/g, " ") === label)!);
+};
+/** Px between a label's glyphs and the nearest bar over or under it, or beside it within the clear gap. */
+const onBar = (svg: Element, label: string): boolean => {
+  const b = boxOf(svg, label);
+  // The helper's widths run 3% over the engine's, so only up and down is held to the full gap.
+  const slack = (b.x1 - b.x0) * 0.03 + 0.1;
+  const grown = { x0: b.x0 - RIM + slack, x1: b.x1 + RIM - slack, y0: b.y0 - RIM + 0.1, y1: b.y1 + RIM - 0.1 };
+  return bars(svg).some((r) => boxesMeet(grown, r));
+};
+
+describe("a waterfall's callouts", () => {
+  const ROWS = data({ Start: 5, Up: 3, Down: -2, Fall: -9, Back: 2 });
+  const NOTES = [
+    { x: "Up", y: 8, label: "Over the peak of the year" },
+    { x: "Down", y: 6, label: "A long note on the second step that runs over its neighbors" },
+    { x: "Fall", y: -3, label: "Under the low" },
+  ];
+  for (const show of [true, false]) {
+    it(`stand clear of every bar, levels ${show ? "printed" : "off"}`, () => {
+      const s = make("waterfall", { points: NOTES }, { valueLabels: { show } });
+      for (const [at, svg] of everywhere(s, ROWS)) {
+        expect(bars(svg).length, at).toBeGreaterThanOrEqual(5);
+        for (const n of NOTES) expect(onBar(svg, n.label), `${at}: ${n.label}`).toBe(false);
+        for (const l of leaders(svg)) for (const b of bars(svg)) expect(segMeetsBox(l, b), at).toBe(false);
+      }
+      expect(calloutInkWarnings(s, ROWS)).toEqual([]);
+    });
+  }
+
+  it("one at the low end of its step stays there, the axis running on for it", () => {
+    const s = make("waterfall", { points: [NOTES[2]] }, { valueLabels: { show: true } });
+    for (const [at, svg] of everywhere(s, ROWS)) {
+      const low = Math.max(...bars(svg).map((b) => b.y1));
+      expect(boxOf(svg, "Under the low").y0, at).toBeGreaterThan(low);
+    }
+  });
+
+  it("a leader asked for ends at the bar's edge, not at the point inside it", () => {
+    const s = make("waterfall", { points: [{ x: "Fall", y: 1, label: "Mid-bar", connector: true }] });
+    for (const [at, svg] of everywhere(s, ROWS)) {
+      const ls = leaders(svg);
+      expect(ls, at).toHaveLength(1);
+      for (const b of bars(svg)) expect(segMeetsBox(ls[0]!, b), at).toBe(false);
+      expect(onBar(svg, "Mid-bar"), at).toBe(false);
+    }
+  });
+
+  it("one placed by hand stays on its bar, and nothing warns", () => {
+    const s = make("waterfall", { points: [{ x: "Fall", y: 1, label: "Placed", dx: 0, dy: 0, color: "#ffffff" }] });
+    expect(onBar(live(s, ROWS, 728), "Placed")).toBe(true);
+    expect(calloutInkWarnings(s, ROWS).filter((w) => w.includes("within 4px"))).toEqual([]);
+  });
+});
+
+describe("a bar chart's callouts", () => {
+  const LABEL = "Beside a taller bar at its right";
+  const s = make("bar", { points: [{ x: "West", y: 4, label: LABEL }] });
+  // Px across from the label to the bar on its right, and px from the label down to West's end, over a run of widths.
+  const across = (rest: number): Array<{ gap: number; rise: number }> => {
+    const out: Array<{ gap: number; rise: number }> = [];
+    for (let width = 700; width <= 780; width += 2) {
+      const svg = live(s, data({ North: 12, South: 24.6, East: -9.6, West: 4, Rest: rest }), width, 380);
+      const [west, last] = bars(svg).sort((a, b) => a.x0 - b.x0).slice(-2) as [Box, Box];
+      const l = boxOf(svg, LABEL);
+      out.push({ gap: last.x0 - l.x1, rise: west.y0 - l.y1 });
+    }
+    return out;
+  };
+  it("one whose end comes within 4px of a taller bar's side goes past that bar", () => {
+    const all = across(9);
+    expect(all.some((a) => a.gap > 0 && a.gap < RIM && a.rise > 20)).toBe(true);
+    // The helper's widths run up to 3% (5px) over the engine's.
+    expect(all.some((a) => a.gap > RIM && a.rise < 7)).toBe(true);
+    expect(all.some((a) => a.gap < RIM - 5 && a.rise < 7)).toBe(false);
+  });
+
+  it("but stays at its own bar's end where that would set it more than 40px further off", () => {
+    for (const a of across(20)) if (a.gap > 1.5) expect(a.rise).toBeLessThan(7);
+  });
+});
+
+describe("a vertical chart's marker labels", () => {
+  const TWO_LINES = "The tallest bar\nof the three here";
+  const LAW = "The tallest bar of the three here";
+  const TALL = data({ A: 4, B: 11.4, C: 7 });
+  it("the value axis runs on until the bars end below them", () => {
+    const s = make("bar", { xAxis: [{ x: "B", label: TWO_LINES }] });
+    for (const [at, svg] of everywhere(s, TALL)) expect(onBar(svg, LAW), at).toBe(false);
+    expect(calloutInkWarnings(s, TALL)).toEqual([]);
+  });
+
+  it("over bins too, and for a band's label", () => {
+    const rows = [0.5, 1.2, 1.7, 2.5, 3.5].map((v) => ({ v: String(v) })) as unknown as TidyRow[];
+    const s = { ...make("histogram", { xAxis: [{ x: 1.5, label: "Left label", labelSide: "left" }], bands: [{ start: 1.1, end: 1.9, label: "Band" }] }, { xAxisType: "numeric", histogram: { binWidth: 1, domain: [0, 4] } }), columns: { x: "v" } } as unknown as ChartSpec;
+    for (const [at, svg] of everywhere(s, rows)) {
+      expect(bars(svg).length, at).toBeGreaterThan(2);
+      for (const l of ["Left label", "Band"]) expect(onBar(svg, l), `${at}: ${l}`).toBe(false);
+    }
+  });
+
+  it("a chart whose label is clear of the bars draws as it would without the rule", () => {
+    const s = make("bar", { xAxis: [{ x: "A", label: "Low" }] });
+    const ticks = (x: ChartSpec) => barRects(live(x, TALL, 728)).map((b) => b.y0);
+    expect(ticks(s)).toEqual(ticks(make("bar", {})));
+  });
+
+  it("a pinned top end stays, and validate warns", () => {
+    const pinned = { yAxisPolicy: { max: 12 } };
+    const s = make("bar", { xAxis: [{ x: "B", label: TWO_LINES }] }, pinned);
+    expect(barRects(live(s, TALL, 728))).toEqual(barRects(live(make("bar", {}, pinned), TALL, 728)));
+    expect(calloutInkWarnings(s, TALL)).toEqual(['annotations.xAxis "The tallest bar of the three here" is on a bar or within 4px of one: no place for it is clear']);
+  });
+
+  it("a band's label warns too; one whose band draws nothing neither warns nor stops validate", () => {
+    const rows = [1.2, 1.7, 2.5].map((v) => ({ v: String(v) })) as unknown as TidyRow[];
+    const h = { ...make("histogram", { bands: [{ start: 1.1, end: 1.9, label: "Band" }] }, { xAxisType: "numeric", yAxisPolicy: { max: 2 }, histogram: { binWidth: 1, domain: [0, 4] } }), columns: { x: "v" } } as unknown as ChartSpec;
+    expect(calloutInkWarnings(h, rows)).toEqual(['annotations.bands "Band" is on a bar or within 4px of one: no place for it is clear']);
+    expect(calloutInkWarnings(make("bar", { bands: [{ start: "A", end: "B", label: "Band" }] }), TALL)).toEqual([]);
+  });
+
+  it("one with its own labelDy stays, and the axis with it", () => {
+    const s = make("bar", { xAxis: [{ x: "B", label: TWO_LINES, labelDy: -4 }] });
+    expect(barRects(live(s, TALL, 728))).toEqual(barRects(live(make("bar", {}), TALL, 728)));
+  });
+});
+
+describe("a horizontal chart's marker labels", () => {
+  const ROWS = data({ North: 30, South: 12, East: 22 });
+  const H = { orientation: "horizontal", yAxisPolicy: { min: 0, max: 40 } };
+  it("one over the first bar goes up above the rows with its line", () => {
+    const s = make("bar", { xAxis: [{ x: 10, label: "Average" }] }, H);
+    for (const [at, svg] of everywhere(s, ROWS, 200)) {
+      expect(onBar(svg, "Average"), at).toBe(false);
+      expect(boxOf(svg, "Average").y0, at).toBeGreaterThan(0);
+      expect(svg.querySelectorAll("g.tbl-marker-stem path"), at).toHaveLength(1);
+    }
+  });
+
+  it("so does a stack, and one past the first bar's end stays", () => {
+    const close = make("stacked", { xAxis: [{ x: 10, label: "Median household" }, { x: 12, label: "National average" }] }, H);
+    for (const [at, svg] of everywhere(close, ROWS, 200)) for (const l of ["Median household", "National average"]) expect(onBar(svg, l), `${at}: ${l}`).toBe(false);
+    const past = make("bar", { xAxis: [{ x: 33, label: "Past" }] }, H);
+    expect(live(past, ROWS, 728, 200).querySelectorAll("g.tbl-marker-stem path")).toHaveLength(0);
+  });
+});

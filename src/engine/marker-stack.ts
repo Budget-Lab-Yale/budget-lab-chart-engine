@@ -2,9 +2,11 @@
 // another, moved apart. The layout is the vertical chart's (annotation-paint.ts placeLabelCluster)
 // turned over: a vertical chart's labels hang down beside their lines, a horizontal chart's stand
 // above the rows, where the lines do not reach, so the rows count UP from the first bar and each
-// stacked label is joined to its line by carrying the line up beside it. Estimates only, no DOM, so
-// the live chart and the PNG export agree.
+// stacked label is joined to its line by carrying the line up beside it. A label, or a whole stack, that
+// would come within BAR_CLEAR px of a bar rises until it does not. Estimates only, no DOM, so the live
+// chart and the PNG export agree.
 import { annotationLabelWidth, edgeLabelWidth, labelSpan, placeLabelCluster, FRAME_LABEL_EDGE_PAD, type ClusterLabel, type MarkerLabelFit } from "./annotation-paint";
+import type { OverBars } from "./bar-clear";
 import { TBL } from "./theme";
 
 /** Line pitch inside a label, and row pitch between labels (the vertical stagger's 13). */
@@ -50,16 +52,33 @@ function alone(l: StackLabel): { fit: MarkerLabelFit; up: Iv } {
 const meets = (a: Iv, b: Iv, gap = 0): boolean => a[0] < b[1] + gap && b[0] < a[1] + gap;
 
 /**
- * The labels to move, by marker index: empty when no two overlap, so such a chart draws as it always
- * did. Labels that overlap, directly or through one another, are laid out as a set, clear of the
- * labels that stay. `base` is how far above a lone label's place a home's stack starts.
+ * The labels to move, by marker index: empty when no two overlap and none is near a bar, so such a chart
+ * draws as it always did. Labels that overlap, directly or through one another, are laid out as a set,
+ * clear of the labels that stay. `base` is how far above a lone label's place a home's stack starts, and
+ * the least a lone label that rises does. `over` is how far one must rise for the bars; one placed by hand
+ * never does.
  */
 export function stackMarkerLabels(
   labels: ReadonlyArray<StackLabel>,
-  ctx: { left: number; svgWidth: number; base: (home: string) => number },
+  ctx: { left: number; svgWidth: number; base: (home: string) => number; over?: OverBars | undefined },
 ): Map<number, StackedLabel> {
   const moved = new Map<number, StackedLabel>();
-  const at = labels.map(alone);
+  const over = (l: StackLabel, f: MarkerLabelFit, foot: number): number => {
+    if (!ctx.over) return 0;
+    const [x0, x1] = labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
+    return ctx.over(l.home, x0, x1, foot, foot + (f.lines - 1) * LINE_H);
+  };
+  // `place`: where it stands before it rises over the bars.
+  const at = labels.map((l) => {
+    const { fit, up: place } = alone(l);
+    let more = l.labelDy != null ? 0 : over(l, fit, place[0]);
+    // Over any value ticks above the rows too.
+    if (more > 0 && place[0] + more < ctx.base(l.home)) {
+      more = ctx.base(l.home) - place[0];
+      more += over(l, fit, place[0] + more);
+    }
+    return { fit, place, raised: more > 0, up: [place[0] + more, place[1] + more] as Iv };
+  });
   const ink = labels.map((l, i) => {
     const f = at[i]!.fit;
     return labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
@@ -70,7 +89,9 @@ export function stackMarkerLabels(
   labels.forEach((a, i) => {
     for (let j = i + 1; j < labels.length; j++) {
       const b = labels[j]!;
-      if (a.home !== b.home || !meets(ink[i]!, ink[j]!, FRAME_LABEL_EDGE_PAD) || !meets(at[i]!.up, at[j]!.up)) continue;
+      if (a.home !== b.home || !meets(ink[i]!, ink[j]!, FRAME_LABEL_EDGE_PAD)) continue;
+      // Two that meet before one rises are a set all the same: its line would be carried up through the other.
+      if (!meets(at[i]!.up, at[j]!.up) && !meets(at[i]!.place, at[j]!.place)) continue;
       hits.add(i).add(j);
       // One placed by hand is something to clear, not a link between two others.
       if (a.labelDy == null && b.labelDy == null) parent[root(j)] = root(i);
@@ -82,7 +103,7 @@ export function stackMarkerLabels(
   for (const group of [...groups.values()].sort((a, b) => Math.min(...a) - Math.min(...b))) {
     group.sort((a, b) => labels[a]!.px - labels[b]!.px || a - b);
     const home = labels[group[0]!]!.home;
-    const base = ctx.base(home);
+    let base = ctx.base(home);
     const others = labels.flatMap((l, i): Array<{ x: Iv; up: Iv }> => {
       if (l.home !== home || group.includes(i)) return [];
       const m = moved.get(l.marker);
@@ -107,10 +128,23 @@ export function stackMarkerLabels(
         },
       );
     // No layout inside the edges: every label keeps the text and side it has alone, and only rises.
-    for (const p of place(false) ?? place(true) ?? []) {
+    const lay = () => place(false) ?? place(true) ?? [];
+    // Laid out again wherever the bars push it, since higher up a label can take another row or side.
+    let placed = lay();
+    for (;;) {
+      const more = placed.reduce((m, p) => Math.max(m, over(labels.find((l) => l.marker === p.marker)!, p.fit, base + p.row * ROW_H)), 0);
+      if (more === 0) break;
+      base += more;
+      placed = lay();
+    }
+    for (const p of placed) {
       const foot = base + p.row * ROW_H;
       moved.set(p.marker, { fit: p.fit, foot, rise: foot + (p.fit.lines - 1) * LINE_H });
     }
   }
+  labels.forEach((l, i) => {
+    const { fit, raised, up } = at[i]!;
+    if (raised && !moved.has(l.marker)) moved.set(l.marker, { fit, foot: up[0], rise: up[0] + (fit.lines - 1) * LINE_H });
+  });
   return moved;
 }

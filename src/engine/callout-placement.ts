@@ -15,6 +15,19 @@ export interface CalloutSpot {
   anchor: CalloutAnchor;
   leader: boolean;
   soft: number;
+  /** The text as wrapped for this spot, where that is not the callout's own. */
+  form?: CalloutForm;
+  /** Where its leader ends (px from the point), right on it: a bar's edge. Absent: short of the point. */
+  to?: { x: number; y: number };
+}
+
+/** A callout's text wrapped one way: its lines, and its sizes as in CalloutItem. */
+export interface CalloutForm {
+  lines: string[];
+  w: number;
+  up: number;
+  down: number;
+  rows: number;
 }
 
 /** One callout. Sizes are its text's: `w` the widest line, `up`/`down` how far the glyphs reach above
@@ -39,8 +52,8 @@ export interface CalloutItem {
   /** The label was placed by its author (`dx`, `dy`, or a `position` that is not moved): it may cover
    *  what it covers, and only what it does to other callouts counts. */
   pinned: boolean;
-  /** Bars this label alone keeps clear of where that takes it no further than COST_OVER_AVOIDED px. */
-  avoid?: PxBox[];
+  /** Bars its label keeps BAR_CLEAR px off, and its leader does not cross. */
+  keepOff?: PxBox[];
 }
 
 /** What the chart draws that a label must not cover. */
@@ -82,8 +95,11 @@ const COST_SECOND_SIDE = 2;
 const COST_ACROSS = 20;
 const COST_LEADER_OVER_LINE = 10;
 const COST_LEADER_OVER_DOT = 40;
-const COST_OVER_AVOIDED = 40;
 const COST_LEADERS_CROSS = 40;
+/** BAR_CLEAR (bar-clear.ts), less a hair, so a label placed just that far off is clear. */
+const KEEP_OFF = 4 - 1e-6;
+/** A leader that reaches this far into a bar's edge only touches it. */
+const EDGE_TOL = 0.5;
 
 /**
  * How far along its leader a label's line starts from the label's anchor: to where the line toward
@@ -111,19 +127,24 @@ export type Seg = [number, number, number, number];
 
 /** The box a label's text paints at a spot, halo included. */
 export function boxAt(c: CalloutItem, s: CalloutSpot): PxBox {
-  const left = c.x + s.dx - (s.anchor === "start" ? 0 : s.anchor === "end" ? c.w : c.w / 2);
+  const { w, up, down } = s.form ?? c;
+  const left = c.x + s.dx - (s.anchor === "start" ? 0 : s.anchor === "end" ? w : w / 2);
   const r = CALLOUT_HALO_RIM;
-  return { x0: left - r, x1: left + c.w + r, y0: c.y + s.dy - c.up - r, y1: c.y + s.dy + c.down + r };
+  return { x0: left - r, x1: left + w + r, y0: c.y + s.dy - up - r, y1: c.y + s.dy + down + r };
 }
 
 /** The leader's shaft at a spot, or null when the spot draws none or it has no room. */
 export function shaftAt(c: CalloutItem, s: CalloutSpot): Seg | null {
   if (!s.leader) return null;
-  const len = Math.hypot(s.dx, s.dy);
-  const start = leaderLabelInset(s.dx, s.dy, s.anchor, c.w + 2 * CALLOUT_HALO_RIM, c.rows, CALLOUT_ROW_H);
-  if (len - start - c.clear <= 0) return null;
-  const at = (d: number): [number, number] => [c.x + (s.dx * d) / len, c.y + (s.dy * d) / len];
-  return [...at(len - start), ...at(c.clear)];
+  const { w, rows } = s.form ?? c;
+  const [tx, ty] = [s.to?.x ?? 0, s.to?.y ?? 0];
+  const [dx, dy] = [s.dx - tx, s.dy - ty];
+  const len = Math.hypot(dx, dy);
+  const start = leaderLabelInset(dx, dy, s.anchor, w + 2 * CALLOUT_HALO_RIM, rows, CALLOUT_ROW_H);
+  const end = s.to ? 0 : c.clear;
+  if (len - start - end <= (s.to ? LEADER_MIN_SHAFT - 1e-6 : 0)) return null;
+  const at = (d: number): [number, number] => [c.x + tx + (dx * d) / len, c.y + ty + (dy * d) / len];
+  return [...at(len - start), ...at(end)];
 }
 
 export const inflate = (b: PxBox, dx: number, dy: number): PxBox => ({ x0: b.x0 - dx, x1: b.x1 + dx, y0: b.y0 - dy, y1: b.y1 + dy });
@@ -260,7 +281,7 @@ export function onALine(x: number, y: number, lines: CalloutObstacles["lines"], 
 }
 
 /** What a set of spots costs, compared left to right: labels that overlap, markers covered by a label,
- *  leaders through a label, data lines and bars covered by a label, then the soft cost in px. */
+ *  leaders through a label, data lines and bars covered by a label (a waterfall's bars its leader crosses too), then the soft cost in px. */
 type Cost = [number, number, number, number, number];
 const ZERO: Cost = [0, 0, 0, 0, 0];
 const plus = (a: Cost, b: Cost): Cost => [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], a[4] + b[4]];
@@ -327,9 +348,10 @@ export function placeCallouts(items: CalloutItem[], obstacles: CalloutObstacles)
         if (boxesMeet(inflate(box, LABEL_AIR_X, 0), b)) own[0]++;
         if (shaft && segMeetsBox(shaft, inflate(b, LEADER_AIR, LEADER_AIR))) own[2]++;
       }
-      for (const b of c.avoid ?? []) {
-        if (boxesMeet(box, b)) own[4] += COST_OVER_AVOIDED;
-        if (shaft && segMeetsBox(shaft, b)) own[4] += COST_LEADER_OVER_LINE;
+      for (const b of c.keepOff ?? []) {
+        // Too near a bar counts one, on it two, and a leader across it one; a leader may end on its edge.
+        if (boxesMeet(inflate(box, KEEP_OFF, KEEP_OFF), b)) own[3] += boxesMeet(box, b) ? 2 : 1;
+        if (shaft && segMeetsBox(shaft, inflate(b, -EDGE_TOL, -EDGE_TOL))) own[3]++;
       }
       for (const b of obstacles.bars) {
         if (boxesMeet(box, b)) own[3]++;
@@ -435,21 +457,6 @@ export function placeCallouts(items: CalloutItem[], obstacles: CalloutObstacles)
   }
   return at;
 }
-
-/** The spots past a waterfall's level (marks/outer-label.ts), the nearest at `dy`, then further out by SPOT_STEP
- *  over PAST_LEVEL_MAX px, for a taller bar or another label beside it. None has a leader, which would run through the level. */
-export function pastLevelSpots(c: Omit<CalloutItem, "spots">, dy: number, side: "above" | "below", frame: PxBox): CalloutSpot[] {
-  const out: CalloutSpot[] = [];
-  for (let d = 0; d <= PAST_LEVEL_MAX; d += SPOT_STEP) {
-    const spot: CalloutSpot = { dx: 0, dy: side === "above" ? dy - d : dy + d, anchor: "middle", leader: false, soft: d };
-    const b = boxAt(c as CalloutItem, spot);
-    if (b.y0 < frame.y0 - 1e-6 || b.y1 > frame.y1 + 1e-6 || b.x1 - b.x0 > frame.x1 - frame.x0) break;
-    spot.dx = b.x0 < frame.x0 ? frame.x0 - b.x0 : b.x1 > frame.x1 ? frame.x1 - b.x1 : 0;
-    out.push(spot);
-  }
-  return out;
-}
-const PAST_LEVEL_MAX = 40;
 
 /** How a callout's spots are listed (calloutSpots). */
 export interface SpotOpts {
@@ -614,6 +621,8 @@ export interface BarFrame {
   top: number;
   bottom: number;
   domain: [number, number];
+  /** Keep the full clear gap (BAR_CLEAR) from the side of a bar that reaches past a block too. */
+  beside?: boolean;
 }
 
 /** Where a bar callout draws. Its block is centred `dx` px across from its bar's centre. Its near
@@ -688,7 +697,9 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
     let edge = pxOf(c.y, f);
     let pad = 0;
     for (const b of bars) {
-      if (!(b.x0 < x1 && b.x1 > x0)) continue;
+      // A bar too near the block (its halo is in `w`) counts as under it; a printed total does not.
+      const near = f.beside && b.pad == null ? KEEP_OFF : 0;
+      if (!(b.x0 < x1 + near && b.x1 > x0 - near)) continue;
       const extra = b.pad != null && b.padDir === dir ? b.pad : 0;
       for (const v of [b.lo, b.hi]) {
         const p = pxOf(v, f) + dir * extra;

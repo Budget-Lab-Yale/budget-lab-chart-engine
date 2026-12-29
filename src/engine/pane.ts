@@ -30,10 +30,12 @@ import {
   isReversedDomain,
   roomForOuterLabels,
 } from "./scales";
-import { barCalloutBlock, calloutDrawnBox } from "./annotation-paint";
+import { barCalloutBlock } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
 import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
-import { defaultDy, handPlacedOnBars } from "./callout-hand";
+import { handPlacedOnBars } from "./callout-hand";
+import { BAR_CLEAR, labelOnBarWarning, type ChartBar } from "./bar-clear";
+import { calloutForm } from "./callout-bars";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, boxesMeet, pxOf, LEADER_DODGE_MAX, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot, type HandObstacle } from "./callout-placement";
 import { d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
@@ -51,7 +53,7 @@ import { binValues, histogramThresholds, normalizeBinned } from "./histogram-bin
 import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
-import { assemblePlot, calloutLabelPrinter, layoutValueMarkers, withMarkerRoom, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
+import { assemblePlot, calloutLabelPrinter, waterfallCalloutWraps, layoutValueMarkers, withMarkerRoom, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { isHatchChar, resolveHatch, type SeriesHatch } from "./hatch";
@@ -66,7 +68,7 @@ import type { OverlayTooltipLine } from "./overlays";
 import { firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
-import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
+import { AT_LEVEL_PX, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
 import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots, type DrawnText } from "./marks/overlay";
@@ -1549,6 +1551,30 @@ function assemblePaneResult(
   // What `measureOnly` is told of the laid-out callouts' ink: the last layout's, the one drawn.
   let inkWarnings: string[] = [];
   const onItsSide = valueAxisIsX(spec);
+  const plainBand = (o: unknown): Record<string, unknown> => {
+    const { axis: _axis, label: _label, ...rest } = (o ?? {}) as Record<string, unknown>;
+    return rest;
+  };
+  // Every bar drawn, each side of zero of a stack as one: what a label the engine places keeps clear of.
+  const chartBars = ((): ChartBar[] => {
+    if (chartType === "histogram") {
+      return dataInScope.flatMap((r) => (r._x0 != null && r._x1 != null && Number.isFinite(r._y as number) ? [{ x0: +r._x0, x1: +r._x1, lo: Math.min(0, r._y as number), hi: Math.max(0, r._y as number) }] : []));
+    }
+    if (chartType === "waterfall") return computeWaterfallSteps(dataInScope).flatMap((s) => (s.base !== s.top ? [{ cat: s.cat, lo: Math.min(s.base, s.top), hi: Math.max(s.base, s.top) }] : []));
+    if (chartType === "stacked") return [...barExtents()].map(([cat, [lo, hi]]) => ({ cat, lo, hi }));
+    if (chartType !== "bar") return [];
+    // Rows of one category and series add up, as Plot stacks them.
+    const bars = new Map<string, ChartBar>();
+    for (const r of dataInScope) {
+      if (r._xc == null || !Number.isFinite(r._y as number)) continue;
+      const key = JSON.stringify([r._xc, r.series]);
+      const b = bars.get(key) ?? { cat: r._xc, slot: r.series, lo: 0, hi: 0 };
+      if ((r._y as number) < 0) b.lo += r._y as number;
+      else b.hi += r._y as number;
+      bars.set(key, b);
+    }
+    return [...bars.values()];
+  })();
   // The mark layer alone, for what it says of the chart: its rows and margins, its net dots and labels.
   const buildLayers = (hooks?: RenderHooks): MarkLayers =>
     markBuilderFor(chartType)(dataInScope, spec, {
@@ -1578,7 +1604,7 @@ function assemblePaneResult(
     let probe = buildLayers(opts.hooks);
     const stacked = (): OuterLabel[] => (probe.outerLabels ?? []).filter((l) => l.lines > 1);
     if (stacked().length && onItsSide) {
-      const { room } = layoutValueMarkers({ spec, layers: probe, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom: opts.markerRoom });
+      const { room } = layoutValueMarkers({ spec, layers: probe, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom: opts.markerRoom, height, heightFromModel: opts.heightFromModel, marginBottom: xOpts.marginBottom, chartBars });
       const roomy = withMarkerRoom(probe, height, opts.heightFromModel, room);
       const rows = horizontalRows(roomy.layers, roomy.height, opts.heightFromModel, xOpts.marginBottom);
       const tops = (rows?.categories ?? []).flatMap((c) => rows!.row(c)?.[0] ?? []);
@@ -1601,17 +1627,30 @@ function assemblePaneResult(
     // The room a callout that goes past its step's level needs (assemblePlot places it). Only its lines count, so
     // `{value}` is read without the `tickLabel` hook, which would be called once more.
     const printed = levelCallouts.length ? calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), undefined) : null;
+    const levelBand = drawnBand({ ...plainBand(xOpts.xPlotOpts), ...(probe.xScaleOpts ?? {}) }, [opts.marginLeft ?? TBL_MARGIN_LEFT, opts.width - (marginRight ?? TBL_MARGIN_RIGHT)]);
+    const bandPx = levelBand.bandwidth ?? 0;
     const pastLevels = levelCallouts.flatMap((p): OuterLabel[] => {
       const cat = xOpts.markerToX({ x: p.x! });
       const level = probe.levels?.find((l) => l.cat === cat);
       if (!level || (Math.abs((p.y as number) - level.value) / Math.abs(yDomain[1] - yDomain[0])) * span > AT_LEVEL_PX) return [];
-      const label = printed!(p);
-      const lines = (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, TBL.size.annotation) : label).split("\n");
-      const at = calloutDrawnBox(lines, 0, defaultDy(p), "middle", TBL.size.annotation);
-      if (at.y0 >= level.bottom + LEVEL_AIR || at.y1 <= level.top - LEVEL_AIR) return [];
-      const g = calloutDrawnBox(lines, 0, 0, "middle", TBL.size.annotation);
-      const dy = pastLevelDy(level, -g.y0 - CALLOUT_HALO_RIM, g.y1 - CALLOUT_HALO_RIM);
-      return [{ value: level.value, toward: level.toward, lines: lines.length, reach: level.side === "above" ? -(dy + g.y0) : dy + g.y1 }];
+      // Where it stands past the level in the wide wrapping, or, that one near a bar beside its own, the narrow.
+      const px = (v: number): number => marginTop + ((yDomain[1] - v) / (yDomain[1] - yDomain[0])) * span;
+      const past = waterfallCalloutWraps(p, { band: bandPx, step: levelBand.step ?? bandPx }).map((w) => {
+        const form = calloutForm(barCalloutBlock(printed!(p), w, TBL.size.annotation).text.split("\n"));
+        const dy = pastLevelDy(level, form.up, form.down);
+        const [y0, y1] = [dy - form.up - CALLOUT_HALO_RIM, dy + form.down + CALLOUT_HALO_RIM];
+        const [x, y, half] = [levelBand.apply(level.cat) ?? NaN, px(level.value), form.w / 2 + CALLOUT_HALO_RIM + BAR_CLEAR];
+        const near = chartBars.some((b) => {
+          const x0 = levelBand.apply(b.cat) ?? NaN;
+          return b.cat !== level.cat && boxesMeet(
+            { x0: x + bandPx / 2 - half, x1: x + bandPx / 2 + half, y0: y + y0 - BAR_CLEAR, y1: y + y1 + BAR_CLEAR },
+            { x0, x1: x0 + bandPx, y0: Math.min(px(b.lo), px(b.hi)), y1: Math.max(px(b.lo), px(b.hi)) },
+          );
+        });
+        return { near, lines: form.rows, reach: level.side === "above" ? -y0 : y1 };
+      });
+      const { lines, reach } = past.find((f) => !f.near) ?? past[past.length - 1]!;
+      return [{ value: level.value, toward: level.toward, lines, reach }];
     });
     runOn([...stacked(), ...pastLevels]);
     // A net total still cut at the image's edge: the axis runs on for it where it may, and the margin holds
@@ -1625,6 +1664,35 @@ function assemblePaneResult(
       if (margin > (marginRight ?? TBL_MARGIN_RIGHT)) marginRight = margin;
     }
   }
+  // A vertical chart's top marker and band labels stand in the plot, where a tall bar reaches them. The value axis
+  // runs on until every bar under or beside one ends BAR_CLEAR px below it, where its high end may move.
+  let labelsOnBars: Array<[at: string, label: string]> = [];
+  if (!onItsSide && chartBars.length && opts.width != null && height != null && (ann.xAxis.length || ann.bands.length)) {
+    const probe = buildLayers();
+    if (marginTop !== TBL_MARGIN_TOP) probe.marginTop = marginTop;
+    const span = height - marginTop - xOpts.marginBottom;
+    const xDomain = numericAxisDomain(xOpts.xPlotOpts?.domain) ?? xExtent;
+    for (let k = 0; k < 4; k++) {
+      const { topLabels = [] } = assemblePlot({
+        layers: probe, yDomain, yTicks, valueAffixes: resolveValueAffixes(spec), xOpts, seriesNames, colors, spec, points: [],
+        width: opts.width, height, marginRight, document: opts.document, classNameSuffix, hooks: undefined, chartBars, topLabelsOnly: true,
+        ...(xDomain ? { xAxisDomain: xDomain } : {}),
+        ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
+        ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
+      });
+      const over = topLabels.flatMap((l) =>
+        l.bars.flatMap((b): Array<OuterLabel & { of: string; text: string }> => {
+          const top = marginTop + ((yDomain[1] - (isReversedDomain(yDomain) ? b.lo : b.hi)) / (yDomain[1] - yDomain[0])) * span;
+          return top < l.y1 + BAR_CLEAR - 1e-6 ? [{ of: l.of, text: l.text, value: b.hi, toward: "larger", lines: 1, reach: l.y1 + BAR_CLEAR - marginTop }] : [];
+        }),
+      );
+      const roomy = opts.yDomain == null && over.length ? roomForOuterLabels(yDomain, over, span, { raise: policy.max == null, lower: false }, tickCount) : null;
+      labelsOnBars = [...new Map(over.map((l) => [`${l.of} ${l.text}`, [`annotations.${l.of}`, l.text] as [string, string]])).values()];
+      if (!roomy) break;
+      ({ domain: yDomain, ticks: yTicks } = roomy);
+    }
+  }
+  if (classNameSuffix !== "probe") for (const [at, text] of labelsOnBars) opts.measureOnly?.(labelOnBarWarning(at, text, undefined, opts.paneFacetValue));
   // `room` is what stacked marker labels take above a horizontal chart's rows. Returns that chart's mark
   // layer as probed, or null for a chart that lays no callouts out here.
   const layOutBarCallouts = (room: MarkerRoom | undefined): MarkLayers | null => {
@@ -1642,7 +1710,7 @@ function assemblePaneResult(
     const rows = roomy && horizontalRows(roomy.layers, roomy.height, opts.heightFromModel, xOpts.marginBottom);
     const mLeft = opts.marginLeft ?? probe?.marginLeft ?? TBL_MARGIN_LEFT;
     const mRight = marginRight ?? TBL_MARGIN_RIGHT;
-    const { axis: _axis, label: _label, ...bandOpts } = (xOpts.xPlotOpts ?? {}) as Record<string, unknown>;
+    const bandOpts = plainBand(xOpts.xPlotOpts);
     const nCats = Array.isArray(bandOpts.domain) ? bandOpts.domain.length : 0;
     // The band the bars draw on.
     const band = !onItsSide && nCats > 0
@@ -1685,10 +1753,12 @@ function assemblePaneResult(
       const across = binSpan && cat != null && typeof cat !== "string" ? binPx(+cat) : at ? (at[0] + at[1]) / 2 : NaN;
       return Number.isFinite(across) ? [{ p, across }] : [];
     });
+    // Whether callouts keep the full gap from the side of a bar that reaches past them (settled below).
+    let beside = true;
     const frameAt = (domain: [number, number]): BarFrame =>
       rows
-        ? { left: rows.top, right: rows.bottom, top: mRight - opts.width!, bottom: -mLeft, domain }
-        : { left: mLeft, right: opts.width! - mRight, top: marginTop, bottom: height - xOpts.marginBottom, domain };
+        ? { left: rows.top, right: rows.bottom, top: mRight - opts.width!, bottom: -mLeft, domain, beside }
+        : { left: mLeft, right: opts.width! - mRight, top: marginTop, bottom: height - xOpts.marginBottom, domain, beside };
     // The bars, segments or bins as painted, across and along the value axis.
     let painted: PaintedBox[] | undefined;
     const paintedBars = (): PaintedBox[] => {
@@ -1834,7 +1904,8 @@ function assemblePaneResult(
         });
       };
       const [domain0, ticks0] = [yDomain, yTicks];
-      const layOut = (leaders: boolean) => {
+      const layOut = (leaders: boolean, clearBeside = beside) => {
+        beside = clearBeside;
         let [domain, ticks] = [domain0, ticks0];
         let callouts = sizeCallouts(ticks);
         let hand = handAt(domain, ticks, leaders);
@@ -1855,16 +1926,22 @@ function assemblePaneResult(
         // Whether each stands past its bar's end with room, and how far off its own value.
         const fits = spots.map((s, k) => barCalloutFits(callouts[k]!, s, f));
         const off = spots.map((s, k) => s.dir * (pxOf(s.anchor, f) + s.off - pxOf(callouts[k]!.y, f)));
-        return { domain, ticks, callouts, hand, spots, fits, off };
+        return { domain, ticks, callouts, hand, spots, fits, off, beside };
       };
+      type Laid = ReturnType<typeof layOut>;
+      const costs = (to: Laid, than: Laid): boolean => than.fits.some((ok, k) => ok && (!to.fits[k] || to.off[k]! - than.off[k]! > LEADER_DODGE_MAX));
       // Clear of the hand-placed leaders too, unless that costs a callout more than the line under it does:
       // the room it had past its bar (it would go inside, or be held at the frame's edge), or
       // LEADER_DODGE_MAX px of distance from the bar. Leaders are painted under every label.
       let laidOut = layOut(true);
       if (laidOut.hand.some((o) => o.leader)) {
         const over = layOut(false);
-        if (over.fits.some((ok, k) => ok && (!laidOut.fits[k] || laidOut.off[k]! - over.off[k]! > LEADER_DODGE_MAX))) laidOut = over;
+        if (costs(laidOut, over)) laidOut = over;
       }
+      // Clear of a longer bar's side by the full gap on the same terms; else just clear of the bar.
+      const close = layOut(laidOut.hand.some((o) => o.leader), false);
+      if (costs(laidOut, close)) laidOut = close;
+      beside = laidOut.beside;
       let { callouts, spots } = laidOut;
       const { hand } = laidOut;
       ({ domain: yDomain, ticks: yTicks } = laidOut);
@@ -1969,7 +2046,7 @@ function assemblePaneResult(
   for (;;) {
     const probed = layOutBarCallouts(markerRoom);
     if (!probed) break;
-    const { room } = layoutValueMarkers({ spec, layers: probed, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom });
+    const { room } = layoutValueMarkers({ spec, layers: probed, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom, height, heightFromModel: opts.heightFromModel, marginBottom: xOpts.marginBottom, chartBars });
     if ((room?.top ?? 0) === (markerRoom?.top ?? 0) && (room?.gap ?? 0) === (markerRoom?.gap ?? 0)) break;
     markerRoom = room;
     [yDomain, yTicks] = [domainBefore, ticksBefore];
@@ -2199,8 +2276,8 @@ function assemblePaneResult(
     const spans = new Map<string, Array<[number, number]>>();
     if (chartType === "stacked" || chartType === "bar") for (const [x, e] of barExtents()) spans.set(x, [e]);
     if (chartType === "waterfall") for (const s of computeWaterfallSteps(dataInScope)) spans.set(s.cat, [[Math.min(s.base, s.top), Math.max(s.base, s.top)]]);
-    if (chartType === "waterfall" && layers.levels) {
-      marks.levels = layers.levels;
+    if (chartType === "waterfall") {
+      if (layers.levels) marks.levels = layers.levels;
       marks.steps = [...spans].flatMap(([x, [e]]) => (e![1] > e![0] ? [{ x, lo: e![0], hi: e![1] }] : []));
     }
     if (chartType === "histogram") {
@@ -2252,6 +2329,7 @@ function assemblePaneResult(
     ...(markerRoom ? { markerRoom } : {}),
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
     ...(paintedPx ? { paintedPx } : {}),
+    ...(chartBars.length ? { chartBars } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
     ...(spec.overlays?.length ? { drawnTexts } : {}),
     yDomain,
