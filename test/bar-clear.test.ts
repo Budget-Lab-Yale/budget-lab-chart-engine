@@ -378,3 +378,13 @@ it("validate says a callout is held over a bar, and nothing of one inside its ow
   const short = make("bar", { points: [{ x: "South", y: 9.6, label: "A note" }] }, { orientation: "horizontal", yAxisPolicy: { min: 0, max: 10 } });
   expect(calloutInkWarnings(short, rows).filter((x) => x.includes("within 4px"))).toEqual([]);
 });
+
+it("a reference line's label counts the half px Plot shifts its text by", () => {
+  // The line's height over the last bar, by tenths of a px, through the place where 4px is just short.
+  for (let k = 0; k < 40; k++) {
+    const y = 10 + k / 200;
+    const svg = live(make("bar", { yAxis: [{ y, label: "Average", labelSide: "top" }] }, { yAxisPolicy: { min: 0, max: 20 } }), data({ A: 2, B: 2, C: 2, D: 9.8 }), 728);
+    const b = boxOf(svg, "Average");
+    for (const r of bars(svg)) if (r.x1 > b.x0 && r.x0 < b.x1) expect(r.y0 - b.y1, String(y)).toBeGreaterThanOrEqual(RIM - 1e-6);
+  }
+});

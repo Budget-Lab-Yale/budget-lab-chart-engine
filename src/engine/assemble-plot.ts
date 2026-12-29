@@ -887,7 +887,9 @@ export function assemblePlot({
       const { x, dx, dy, anchor, lineAnchor } = lineLabelPlace(m);
       const right = lastGroup != null && drawnCategories ? (drawnCategories.px(lastGroup) ?? NaN) + drawnCategories.band / 2 : width - margin;
       const at = x === "left" ? effMarginLeft : x === "middle" ? effMarginLeft + plot / 2 : right;
-      return annotationDrawnBox(m.label.split("\n"), at + dx, py(m.y) + dy, anchor, lineAnchor ?? "middle", size);
+      const box = annotationDrawnBox(m.label.split("\n"), at + dx, py(m.y) + dy, anchor, lineAnchor ?? "middle", size);
+      // Plot draws text half a px right and down on a screen of one device px to the px, and in the PNG.
+      return { ...box, x1: box.x1 + 0.5, y1: box.y1 + 0.5 };
     });
     if (yAxisAnn.some((m, i) => boxes[i] && !placedByHand(m))) {
       const at = (right: number): LineLabelPlot => {
