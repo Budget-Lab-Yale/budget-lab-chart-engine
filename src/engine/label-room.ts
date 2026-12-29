@@ -4,6 +4,7 @@ import { categoryText } from "../spec/section-key";
 import { measuredLabelWidth, type PxBox } from "./axes";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 import type { BarBox, LabelBox, ValueLabelKind } from "./label-ink";
+import { CAT_LABEL_TOP, LEVEL_AIR } from "./marks/outer-label";
 import { TBL } from "./theme";
 
 /** The least px between two labels that stand side by side. */
@@ -36,7 +37,7 @@ export interface LabelRoom {
   faults: Array<{ why: Fault; text: string; cat: string }>;
   /** Those past the plot's foot, on the category names: the axis runs on for them unless the author pinned its end, and
    *  then they are drawn there. */
-  onNames: Array<{ text: string; cat: string }>;
+  onNames: Array<{ text: string; cat: string; pane?: string }>;
   /** The px its plot has to move right for every label to clear the ticks level with it. */
   tickShort: number;
   /** The most lines a label has. */
@@ -54,6 +55,8 @@ export interface LabelScene {
   /** The labels are broken to their step. */
   wrapped: boolean;
   bars: BarBox[];
+  /** The pane's facet value, in a figure. */
+  pane?: string;
 }
 
 export function labelRoomOf(labels: LabelBox[], s: LabelScene): LabelRoom | null {
@@ -97,7 +100,7 @@ export function labelRoomOf(labels: LabelBox[], s: LabelScene): LabelRoom | null
     if (l.box.x0 < (s.horizontal ? s.frame.x0 : 0) || l.box.x1 > s.width) say("cut", l);
     const [broken, low] = [l.text !== l.whole, !s.horizontal && l.box.y1 > s.frame.y1 + LINE_AIR_PX];
     if (broken && (l.box.y0 < 0 || low)) say("end", l);
-    else if (low) onNames.push({ text: l.whole, cat: categoryText(l.cat) });
+    else if (low && l.box.y1 > s.frame.y1 + CAT_LABEL_TOP - 2 * LEVEL_AIR) onNames.push({ text: l.whole, cat: categoryText(l.cat), pane: s.pane });
     for (const t of ticks) {
       if (!level(l.box, t) || l.box.x0 >= t.x1 + TICK_AIR_PX) continue;
       say("tick", l);
@@ -115,8 +118,8 @@ const WHY: Record<Fault, string> = {
   end: "run past the end of the value axis",
 };
 
-const named = (of: Array<{ text: string; cat: string }>): string => {
-  const names = [...new Set(of.map((f) => `${JSON.stringify(f.text)} of category ${JSON.stringify(f.cat)}`))];
+const named = (of: Array<{ text: string; cat: string; pane?: string }>): string => {
+  const names = [...new Set(of.map((f) => `${JSON.stringify(f.text)} of category ${JSON.stringify(f.cat)}${f.pane != null ? `, pane ${JSON.stringify(f.pane)}` : ""}`))];
   return `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
 };
 const NOUN = (r: LabelRoom): string => (r.kind === "net" ? "net totals" : "level labels");

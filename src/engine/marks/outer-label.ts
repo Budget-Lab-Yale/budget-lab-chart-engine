@@ -3,7 +3,7 @@
 // rest grow away from the bar.
 import { measuredLabelWidth } from "../axes";
 import { BAR_CALLOUT_GAP, CAP_EM, DESCENDER_EM } from "../callout-placement";
-import { TBL_VALUE_LABEL } from "../theme";
+import { TBL, TBL_VALUE_LABEL } from "../theme";
 import { breakLines } from "../title-lines";
 
 /** Where Plot puts the one baseline of a label centred on its anchor, in em below it. */
@@ -84,6 +84,8 @@ export interface LevelLabel {
 
 /** Px between a level's box, as callouts keep clear of it, and its ink above and below. */
 export const LEVEL_AIR = 1.5;
+/** How far (px) under the plot the tops of the category names stand (axes.ts tblBandXAxis, on one line). */
+export const CAT_LABEL_TOP = 12 - (CAP_EM - MIDDLE_EM) * TBL.size.axis;
 /** How far (px) a callout's point may stand from its step's end and still be the end's. */
 export const AT_LEVEL_PX = 3;
 

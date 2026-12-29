@@ -224,6 +224,29 @@ it("under a selector that filters rows, every option has the lines' room on the 
   for (const o of ["x", "y"]) clear(o, renderChart(s, r, { document, width: 728, height: 400, selections: { o } }).svg);
 });
 
+it("print's page 17 chart with labels of one line: the shared axis clears the names in every pane", () => {
+  const P17 = rowsOf("c,v,k,f", ["Start,5,total,One", "Up,3,,One", "Down,-2,,One", "Fall,-9,,One", "End,-1,total,One",
+    "Start,10,total,Two", "Up,6,,Two", "Down,-2,,Two", "Fall,-18,,Two", "End,-1,total,Two"]);
+  const s = LEVELS({ value_suffix: "", columns: { x: "c", value: "v", kind: "k", facet: "f" }, small_multiples: { mode: "shared" } });
+  const clearOfNames = (svg: Element, where: string): void => {
+    const names = [...svg.querySelectorAll("text")].filter((t) => ["Start", "Up", "Down", "Fall", "End"].includes(t.textContent!));
+    expect(names, where).toHaveLength(5);
+    const foot = [...svg.querySelectorAll('g[aria-label="text"][font-weight="700"] text')].map((t) => read(t, 10.5, (x) => x.length, "middle"));
+    expect(foot.map((l) => l.lines[0]), where).toContain(foot.some((l) => l.lines[0] === "10") ? "-4" : "-3");
+    expect(Math.min(...names.map((t) => read(t, 10.5, (x) => x.length, "start").y0)) - Math.max(...foot.map((l) => l.y1)), where).toBeGreaterThan(0);
+  };
+  for (const [where, size] of [["730", { gridWidth: 730, gridGap: 16 }], ["430", { gridWidth: 430, gridGap: 16, columns: 1 }]] as const) {
+    const f = renderFigure(s, P17, { document, height: 420, ...size });
+    expect(new Set(f.panes.map((p) => String((p.svg as never as { scale(n: string): { domain: number[] } }).scale("y").domain))).size, where).toBe(1);
+    for (const p of f.panes) clearOfNames(p.svg!, where);
+    expect(f.labelWarnings ?? []).toEqual([]);
+  }
+  const png = buildExportSvg(s, P17);
+  const panes = [...png.querySelectorAll("svg")].filter((x) => x.querySelector("g.tbl-y-tick-label, g[aria-label='bar']") && !x.querySelector("svg"));
+  expect(panes).toHaveLength(2);
+  for (const p of panes) clearOfNames(p, "png");
+});
+
 describe("a tickLabel hook, whose ticks are not measured", () => {
   const TENS = (n: number, extra: object = {}): TidyRow[] => Array.from({ length: n }, (_, i) => ({ c: String(2015 + i), v: "10", s: "A", ...extra })) as unknown as TidyRow[];
   let calls = 0;

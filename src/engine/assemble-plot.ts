@@ -4,9 +4,9 @@
 // line overlay — then returns the SVG with margin metadata stamped on for the
 // crosshair/overlay layers to read.
 import { Plot } from "./vendor";
-import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
+import { SHARED_LABELLESS_MARGIN_LEFT, TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
 import { gapLabelBoxes, type GapLabelChart } from "./marks/dumbbell-gap";
-import { UNSIZED_HEIGHT, UNSIZED_WIDTH, tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, tickLinesPx, valueTickExtraPx, type PxBox } from "./axes";
+import { UNSIZED_HEIGHT, UNSIZED_WIDTH, tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, everyKthTick, tickRowClear, tickRowInset, tickSpill, tickLinesPx, valueTickExtraPx, measuredLabelWidth, type PxBox } from "./axes";
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
@@ -33,6 +33,7 @@ import {
   leaderLabelInset,
   CALLOUT_HALO_RIM,
   CALLOUT_ROW_H,
+  CAP_EM,
   DESCENDER_EM,
   type BarCalloutSpot,
   type CalloutAnchor,
@@ -99,6 +100,9 @@ export const LABEL_HALO = { stroke: "#FFFFFF", strokeWidth: 3, paintOrder: "stro
 // the frame's top edge and clear of every bar. `labelDy` (which the caller applies on top of this
 // base) still nudges from there.
 const HORIZONTAL_MARKER_TOP_DY = -6;
+/** The least px between the lines of a vertical value axis' ticks, one tick to the next. */
+const MIN_TICK_LINE_GAP = 4;
+
 /** The height a row of value ticks takes above a horizontal chart's rows. */
 const VALUE_TICK_ROW = 12;
 /** A stacked marker label's line, carried up to it above the rows. */
@@ -395,6 +399,11 @@ export interface AssembleOptions {
    *  carry a `facet` key to this pane only (see `filterAnnotationsByFacet`). Absent (single
    *  chart, or a faceted call that omits it) → every marker renders, unchanged from today. */
   paneFacetValue?: string;
+  /** A pane right of another: the px between them, into which its tick labels along x may run (axes.ts `tickSpill`). */
+  paneGap?: number;
+  /** Horizontal panes: the px between any two. Every pane's value ticks are thinned as one's right of another are, so
+   *  that they all show the same ones. */
+  rowGap?: number;
   /** Programmatic render hooks (see spec/hooks.ts). Only `tickLabel` is consumed here, at every
    *  `makeTickFormatter` call site — wrapped rather than edited into `scales.ts`, so the hook
    *  applies uniformly and the underlying formatter stays a pure function of ticks + affixes.
@@ -425,8 +434,8 @@ export interface AssembleResult {
   labelNotes: ValueLabelNote[];
   /** A segment label was left out for not fitting its segment (label-ink.ts), beyond those its builder left out. */
   segmentLabelsDropped: boolean;
-  /** Where the value labels stand, the bars as painted, and the plot they stand in; unset where the chart draws no net total or level. */
-  labelsAt?: { boxes: LabelBox[]; bars: BarBox[]; frame: { x0: number; x1: number; y0: number; y1: number } };
+  /** Where the value labels stand, the bars as painted, the plot they stand in and a vertical chart's value ticks that show; unset where the chart draws no net total or level. */
+  labelsAt?: { boxes: LabelBox[]; bars: BarBox[]; frame: { x0: number; x1: number; y0: number; y1: number }; tickValues: number[] };
   /** Series → the flat colour its marks are actually painted, for FILLED marks. A series is absent
    *  when nothing filled was painted for it (every line chart), in which case the colour map is the
    *  right answer and the key falls back to it. */
@@ -629,6 +638,8 @@ export function assemblePlot({
   marginLeft,
   hideYAxisLabels,
   paneFacetValue,
+  paneGap,
+  rowGap,
   hooks,
   markerRoom,
 }: AssembleOptions): AssembleResult {
@@ -1044,6 +1055,8 @@ export function assemblePlot({
     }
   });
 
+  let tickValues = yTicks;
+
   // 1. Band underlay (behind everything).
   marks.push(...layers.underlay);
 
@@ -1054,7 +1067,17 @@ export function assemblePlot({
     // direction here — same yTicks/valueAffixes as the vertical case, so ctx.axis reports the
     // semantic value axis ("y") rather than the screen direction, letting a tickLabel hook (e.g.
     // thousands separators) apply consistently regardless of orientation.
-    const tickText = (_: number, i: number): string => tickTexts![i]!;
+    // A row of ticks whose labels would touch keeps every k-th, with its gridline.
+    const right = width ?? UNSIZED_WIDTH;
+    const plotW = right - effMarginRight - frameLeft;
+    const labels = yTicks.map((t, i) => ({
+      x: frameLeft + ((t - yDomain[0]) / (yDomain[1] - yDomain[0])) * plotW,
+      w: measuredLabelWidth(tickTexts![i]!),
+    }));
+    const row = { left: rowGap != null ? frameLeft - SHARED_LABELLESS_MARGIN_LEFT - tickSpill(rowGap, tickRowInset(labels, right)) : 0, right };
+    const shown = yDomain[0] === yDomain[1] ? labels.map((_, i) => i) : everyKthTick(yTicks, (some) => tickRowClear(some.map((i) => labels[i]!), row));
+    const ticks = shown.map((i) => yTicks[i]!);
+    const tickText = (_: number, i: number): string => tickTexts![shown[i]!]!;
     const xTicksMode = spec.x_axis_ticks ?? "bottom";
     const showBottomTicks = xTicksMode !== "top";
     const showTopTicks = xTicksMode === "top" || xTicksMode === "both";
@@ -1063,7 +1086,7 @@ export function assemblePlot({
     const CAP = 0.71 * TBL.size.axis;
     marks.push(
       Plot.ruleX(
-        yTicks.filter((t) => t !== 0),
+        ticks.filter((t) => t !== 0),
         {
           stroke: TBL.color.gridline,
           strokeWidth: 1,
@@ -1074,7 +1097,7 @@ export function assemblePlot({
     );
     if (showBottomTicks) {
       marks.push(
-        Plot.text(yTicks, {
+        Plot.text(ticks, {
           x: (d: number) => d,
           text: tickText,
           frameAnchor: "bottom",
@@ -1084,13 +1107,13 @@ export function assemblePlot({
           fontSize: TBL.size.axis,
           fontWeight: 500,
           ...(fyFaceted ? { className: X_TICK_LABEL_CLASS } : {}),
-          render: keepTickLabelsInside(),
+          render: keepTickLabelsInside({ paneGap }),
         }),
       );
     }
     if (showTopTicks) {
       marks.push(
-        Plot.text(yTicks, {
+        Plot.text(ticks, {
           x: (d: number) => d,
           text: tickText,
           frameAnchor: "top",
@@ -1100,7 +1123,7 @@ export function assemblePlot({
           fontSize: TBL.size.axis,
           fontWeight: 500,
           ...(fyFaceted ? { className: X_TICK_LABEL_TOP_CLASS } : {}),
-          render: keepTickLabelsInside(),
+          render: keepTickLabelsInside({ paneGap }),
         }),
       );
     }
@@ -1124,7 +1147,15 @@ export function assemblePlot({
   } else {
     // 2. Gridlines + y-tick labels. 3. X-axis. (extend across both label columns so the
     //    chart edges sit flush with the canvas.)
-    const gridMarks = gridAndYLabels(yTicks, {
+    // Ticks whose lines would touch the ones over them keep every k-th, with its gridline. The lines are the chart's
+    // own (its prefix and suffix), which every pane of a figure prints: `tall`, below. A `tickLabel` hook prints others,
+    // not known here without calling it once more, so its ticks all stay. (A horizontal chart's row has its text.)
+    const plotH = (height ?? UNSIZED_HEIGHT) - vMarginTop - xOpts.marginBottom;
+    const pitch = Math.abs((yTicks[1]! - yTicks[0]!) / (yDomain[1] - yDomain[0])) * plotH;
+    const tickH = valueTickExtraPx(spec) + (CAP_EM + DESCENDER_EM) * TBL.size.axis;
+    const shown = everyKthTick(yTicks, (some) => hooks?.tickLabel != null || some.length < 2 || !((some[1]! - some[0]!) * pitch < tickH + MIN_TICK_LINE_GAP));
+    tickValues = shown.map((i) => yTicks[i]!);
+    const gridMarks = gridAndYLabels(tickValues, {
       yTickFormat: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
         axis: "y",
         ticks: yTicks,
@@ -1999,7 +2030,7 @@ export function assemblePlot({
       ...(layers.segmentGap ? { gap: { px: layers.segmentGap, floor: SEGMENT_GAP_FLOOR } } : {}),
     };
     const { changed, dropped, notes, kept, painted } = inkValueLabels(layers.valueLabels, geo, paneFacetValue);
-    if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), bars: painted, frame };
+    if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), bars: painted, frame, tickValues };
     labelNotes = notes;
     segmentLabelsDropped = dropped;
     if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();

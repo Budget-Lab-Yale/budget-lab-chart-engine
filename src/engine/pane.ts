@@ -280,6 +280,11 @@ export interface RenderOptions {
   stackPaneOf?: (section: string) => string;
 }
 
+/** What renderFigure's and selectorFilterOptions' measuring passes add (figure.ts `withLabelRoom`). Not an option of a
+ *  chart: with `yDomain`, the axis starts there and is made longer for the labels past the bars, as an axis of the
+ *  chart's own is (`true`), or a chart's own axis is left as it is without them (`false`). */
+export type MeasuringOptions = RenderOptions & { growYDomain?: boolean };
+
 function uniqueSeries(rows: PreparedRow[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -1402,6 +1407,10 @@ function assemblePaneResult(
   // adapter as a bottom GUTTER, which it adds to both its marginBottom and its tick-label dy — so
   // the room made and the offset taken are one number applied in one place. assemblePlot draws the
   // strip into that gap and must NOT re-add it. 0 when the chart has no rug tracks.
+  // The labels of ticks along x may run into the gap left of a pane that has another there. A figure drawn without its
+  // gap leaves them be.
+  const rowGap = opts.gridGap ?? Infinity;
+  const besidePane = opts.hideCategoryLabels || opts.hideYAxisLabels ? { paneGap: rowGap } : {};
   const xOpts = adapter.buildXOpts(dataInScope, {
     labelMode: xLabelMode,
     tagCategoryLabels: chartType === "bar" || chartType === "stacked",
@@ -1409,6 +1418,7 @@ function assemblePaneResult(
     dataWidth: dataWidthForX,
     sideMargins,
     ...(opts.xTickWidth != null ? { tickWidth: opts.xTickWidth } : {}),
+    ...besidePane,
     ...(xTickCandidates(spec, adapter, dataInScope, opts.xTickValues) ?? {}),
     ...(sharedX ? { sharedX } : {}),
   });
@@ -1589,11 +1599,13 @@ function assemblePaneResult(
   let joinNetLines = false;
   const severalLines = affixLines(spec) > 1 || opts.hooks?.valueLabel != null || labelWrapPx != null;
   const levelCallouts = chartType === "waterfall" ? pointsForPlot.filter((p) => p.dx == null && p.dy == null && p.position == null && Number.isFinite(p.y as number)) : [];
-  if (labelsPastBars && opts.width != null && height != null && (severalLines || onItsSide || chartType === "waterfall")) {
+  const grow = (opts as MeasuringOptions).growYDomain;
+  const printsLevels = chartType === "waterfall" && !onItsSide;
+  if (labelsPastBars && (opts.width != null || printsLevels) && height != null && (severalLines || onItsSide || printsLevels)) {
     let probe = buildLayers(opts.hooks);
     const stacked = (): OuterLabel[] => (probe.outerLabels ?? []).filter((l) => l.lines > 1);
     if (stacked().length && onItsSide) {
-      const { room } = layoutValueMarkers({ spec, layers: probe, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom: opts.markerRoom });
+      const { room } = layoutValueMarkers({ spec, layers: probe, yDomain, width: opts.width!, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom: opts.markerRoom });
       const roomy = withMarkerRoom(probe, height, opts.heightFromModel, room);
       const rows = horizontalRows(roomy.layers, roomy.height, opts.heightFromModel, xOpts.marginBottom);
       const tops = (rows?.categories ?? []).flatMap((c) => rows!.row(c)?.[0] ?? []);
@@ -1606,11 +1618,11 @@ function assemblePaneResult(
       }
     }
     const span = onItsSide
-      ? opts.width - (opts.marginLeft ?? probe.marginLeft ?? TBL_MARGIN_LEFT) - (marginRight ?? TBL_MARGIN_RIGHT)
+      ? opts.width! - (opts.marginLeft ?? probe.marginLeft ?? TBL_MARGIN_LEFT) - (marginRight ?? TBL_MARGIN_RIGHT)
       : height - marginTop - xOpts.marginBottom;
     const free = { raise: policy.max == null, lower: policy.min == null };
     const runOn = (labels: OuterLabel[]): void => {
-      const roomy = opts.yDomain == null && labels.length ? roomForOuterLabels(yDomain, labels, span, free, tickCount) : null;
+      const roomy = (grow ?? opts.yDomain == null) && labels.length ? roomForOuterLabels(yDomain, labels, span, free, tickCount) : null;
       if (roomy) ({ domain: yDomain, ticks: yTicks } = roomy);
     };
     // The room a callout that goes past its step's level needs (assemblePlot places it). Only its lines count, so
@@ -2294,6 +2306,8 @@ function assemblePaneResult(
     ...(opts.hideYAxisLabels ? { hideYAxisLabels: true } : {}),
     ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
     ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
+    ...besidePane,
+    ...(opts.pane && valueAxisIsX(spec) ? { rowGap } : {}),
   });
 
   if (segmentLabelsDropped) layers.segmentLabelsDropped = true;
@@ -2303,8 +2317,8 @@ function assemblePaneResult(
   const plates = opts.tickPlates === true;
   const printedTicks = (): string[] => yTicks.map(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)));
   const labelRoom = labelsAt && labelRoomOf(labelsAt.boxes, {
-    horizontal: onItsSide, width: opts.width || UNSIZED_WIDTH, frame: labelsAt.frame, bars: labelsAt.bars, domain: yDomain, wrapped: labelWrapPx != null,
-    ticks: opts.hideYAxisLabels || onItsSide ? [] : printedTicks().map((text, i) => ({ value: yTicks[i]!, text })),
+    horizontal: onItsSide, width: opts.width || UNSIZED_WIDTH, frame: labelsAt.frame, bars: labelsAt.bars, domain: yDomain, wrapped: labelWrapPx != null, pane: opts.paneFacetValue,
+    ticks: opts.hideYAxisLabels || onItsSide ? [] : printedTicks().flatMap((text, i) => (labelsAt.tickValues.includes(yTicks[i]!) ? [{ value: yTicks[i]!, text }] : [])),
     plate: plates ? PLATE_PAD_PX : 0,
   });
   if (!opts.hideYAxisLabels && !valueAxisIsX(spec) && (chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram")) {
