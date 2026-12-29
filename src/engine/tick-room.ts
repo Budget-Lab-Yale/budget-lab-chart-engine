@@ -46,6 +46,8 @@ export interface TickRoom {
   plotAt: (left: number) => number;
   /** Whether a tick covers a mark (tick-marks.ts). Unset for bars, where the widest one reaching the first bar counts. */
   covers?: boolean;
+  /** Set with it: whether a tick is long enough to cover a mark that stands where the plot starts. */
+  near?: boolean;
 }
 
 /** The room of a chart or pane drawn at `margin` with a plot `plot` px wide, its outer width fixed. */
@@ -90,8 +92,10 @@ export interface DrawnRooms {
  *  they clear the ticks; where that is not enough they are all left out and `warn` is told. Totals asked for by name
  *  stay as broken. A hook may be called once for each thing it names, so a chart with hooks is measured first in
  *  layouts that draw nothing and call none but `valueLabel`, whose answers are kept; one with a `tickLabel` hook,
- *  whose ticks cannot be measured so, keeps its margin, and no label of it counts as on a tick. */
-export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (opts: RenderOptions) => T, readRooms: (drawn: T) => DrawnRooms, warn: (w: string) => void): T {
+ *  whose ticks cannot be measured so, keeps its margin, and no label of it counts as on a tick.
+ *  `elsewhere` gives the rooms of the title selectors' options: the marks of every one count, so that a change of
+ *  option does not move the plot. */
+export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (opts: RenderOptions) => T, readRooms: (drawn: T) => DrawnRooms, warn: (w: string) => void, elsewhere?: (opts: RenderOptions) => TickRoom[]): T {
   const horizontal = spec.orientation === "horizontal";
   const labelled = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);
   const moves = drawsOverTicks(spec) && opts.marginLeft == null && !opts.hooks?.tickLabel;
@@ -122,7 +126,8 @@ export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (o
   };
   let at: At = {};
   let drawn = measure(at);
-  const first = moves ? roomsOf(drawn).ticks : [];
+  const drawnFirst = moves ? roomsOf(drawn).ticks : [];
+  const first = drawnFirst.some((r) => r.near) ? [...drawnFirst, ...(elsewhere?.(own) ?? [])] : drawnFirst;
   const margin = marginForTicks(first);
   if (margin != null) {
     at = { marginLeft: margin };

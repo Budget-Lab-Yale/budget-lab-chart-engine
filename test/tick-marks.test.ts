@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { buildExportSvg } from "../src/embed/export-png";
 import { measuredLabelWidth } from "../src/engine/axes";
 import { renderChart, renderFigure } from "../src/engine/index";
+import { tickMarksRoom } from "../src/engine/tick-marks";
 import { mountChart } from "../src/engine/render-live";
 import type { RenderOptions } from "../src/engine/pane";
 import type { TidyRow } from "../src/data/index";
@@ -114,6 +115,74 @@ describe("value ticks and a chart's marks", () => {
     const s = spec("scatter", { xAxisPolicy: { min: 0 }, overlays: [{ slope: 0, intercept: 11, domain: "axis" }] });
     expect(margin(s, apart)).toBe(44);
   });
+
+  it("marks that paint nothing do not count", () => {
+    expect(margin(spec("line", { series_colors: { A: "transparent" } }), rise(11))).toBe(44);
+    expect(margin(spec("line", { points: true, series_colors: { A: "transparent" } }), rise(11))).toBe(44);
+    expect(margin(spec("area", { series_colors: { A: "transparent" } }), rise(11))).toBe(44);
+    expect(margin(spec("scatter", { series_colors: { A: "#0072B200" } }), rise(11))).toBe(44);
+    // Dots at 3 and 25, clear of every tick; the connector crosses the 10 and 20 ticks.
+    const cats = rowsOf("x,v,s", "abcdefghijkl".split("").flatMap((c) => [`${c},3,A`, `${c},25,B`]));
+    const stem = (connector: Record<string, unknown>): number =>
+      margin(spec("dumbbell", { xAxisType: "categorical", orientation: "vertical", connector }), cats, 430);
+    expect(stem({})).toBeGreaterThan(44);
+    expect(stem({ color: "transparent" })).toBe(44);
+    expect(stem({ width: 0 })).toBe(44);
+  });
+
+  it("a mark cut at a pinned axis counts by the part that shows", () => {
+    const pinned = { xAxisPolicy: { min: 0, max: 10 } };
+    expect(margin(spec("scatter", pinned), rowsOf("x,v,s", ["-0.02,11,A", "10,35,A"]))).toBeGreaterThan(44);
+    expect(margin(spec("scatter", pinned), rowsOf("x,v,s", ["-1,11,A", "10,35,A"]))).toBe(44);
+    // Half the stroke of a line just below the axis' foot shows, under the "0" tick.
+    expect(margin(spec("line"), rowsOf("x,v,s", ["0,-0.05,A", "10,-0.05,A"]))).toBeGreaterThan(44);
+    expect(margin(spec("line"), rowsOf("x,v,s", ["0,-2,A", "10,-2,A"]))).toBe(44);
+  });
+
+  it("restacking an area does not move the plot", () => {
+    // B's own top edge starts at 25, clear of the ticks; with A beneath it, at 11, under the 10 tick.
+    const rows = rowsOf("x,v,s", ["0,25,A", "10,20,A", "0,11,B", "10,15,B"]);
+    const s = spec("area", { series_order: ["A", "B"] });
+    const usual = margin(s, rows);
+    expect(margin(s, rows, 728, { stackOrder: ["B", "A"] })).toBe(usual);
+  });
+
+  it("a title selector's options all take the margin any of them needs", () => {
+    const rows = [...rise(11).map((r) => ({ ...r, m: "Low" })), ...rise(25).map((r) => ({ ...r, m: "High" }))] as unknown as TidyRow[];
+    const s = spec("line", { title: "Rate, {m}", title_selectors: { m: { column: "m", default: "Low", options: [{ id: "Low", label: "Low" }, { id: "High", label: "High" }] } } });
+    const at = (m: string): number => margin(s, rows, 728, { selections: { m } });
+    expect(at("Low")).toBe(Math.ceil(wide("10" + LONG) + 5));
+    expect(at("High")).toBe(at("Low"));
+    const f = [{ f: "one" }, { f: "two" }].flatMap((x) => rows.map((r) => ({ ...r, ...x }))) as unknown as TidyRow[];
+    const fig = { ...s, columns: { ...s.columns, facet: "f" }, small_multiples: { columns: 2, mode: "per-pane" } } as unknown as ChartSpec;
+    const figAt = (m: string): number[] => renderFigure(fig, f, OPTS(728, { selections: { m } })).panes.map((p) => marginOf(p.svg!));
+    expect(figAt("High")).toEqual(figAt("Low"));
+    expect(figAt("High")[0]).toBeGreaterThan(44);
+  });
+
+  it("a hook is called as often as without wide ticks", () => {
+    const calls = (value_suffix: string): number => {
+      let n = 0;
+      renderChart(spec("line", { value_suffix }), rise(11), OPTS(728, { hooks: { afterRender: () => { n++; } } as never }));
+      return n;
+    };
+    expect(calls(LONG)).toBe(1);
+    expect(calls("")).toBe(1);
+  });
+
+  it("a chart of 200,000 dots and line breaks does not overflow the call stack", () => {
+    const n = 200_000;
+    const xs = Array.from({ length: n }, (_, i) => i);
+    const scene = {
+      ticks: [{ value: 10, text: "10" + LONG }], yDomain: [0, 40] as [number, number], frame: { x0: 44, x1: 712, y0: 18, y1: 378 },
+      x: { domain: [0, n] as [number, number] }, clipped: false, plates: false,
+    };
+    const dots = xs.map((x) => ({ x, y: 11, dx: 0, left: 4, right: 4, up: 4, down: 4 }));
+    const paths = xs.map((x) => ({ points: [[x, 11], [x + 0.5, 11]] as Array<[number, number]>, half: 1 }));
+    expect(tickMarksRoom({ ...scene, marks: { dots, paths } })?.covers).toBe(true);
+    const gaps = rowsOf("x,v,s", xs.map((x) => `${x},${x % 3 ? 25 : ""},A`));
+    expect(margin(spec("line"), gaps)).toBe(44);
+  }, 60_000);
 
   it("panes that draw ticks share the margin any of them needs", () => {
     const rows = [...rise(11).map((r) => ({ ...r, f: "one" })), ...rise(25).map((r) => ({ ...r, f: "two" }))] as unknown as TidyRow[];

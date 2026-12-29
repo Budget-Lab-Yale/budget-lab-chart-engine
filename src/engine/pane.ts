@@ -64,7 +64,8 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { PLATE_PAD_PX, drawsOverTicks, firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
-import { tickMarksRoom, type TickMarks } from "./tick-marks";
+import { resolveColor } from "./palette";
+import { paints, tickMarksRoom, type TickMarks } from "./tick-marks";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { LABEL_AIR_PX, LINE_AIR_PX, labelRoomOf, type LabelPlan, type LabelRoom } from "./label-room";
@@ -78,7 +79,7 @@ import { netDotsDrawn } from "./marks/stacked";
 import { emptyPickerMessage } from "../spec/controls";
 import { renderEmptyPane } from "./empty-pane";
 import { valueAxisFormat } from "./number-words";
-import { areaLayout, type AreaLayout, stackRank, stackSequence, drawnStackOrder, onBandRun } from "./marks/stack-order";
+import { areaLayout, type AreaLayout, stackRank, stackSequence, drawnStackOrder, areaBandRuns, onBandRun } from "./marks/stack-order";
 import { areaVisibleExtent, lineBoundaryYs } from "./pinned-x-extent";
 
 export interface RenderOptions {
@@ -2248,25 +2249,31 @@ function assemblePaneResult(
     return runs.filter((run) => run.length);
   };
   // What the value ticks must not cover (tick-marks.ts). An area's bands count at their top outlines, not their fill;
-  // shading, confidence bands and overlays are not the data's own marks.
+  // shading, confidence bands and overlays are not the data's own marks. A mark that paints nothing covers nothing. An
+  // area is taken in its own order, so that a reader's restacking does not move the plot.
   const tickMarks = (): TickMarks => {
     const paths: TickMarks["paths"] = [];
+    const shows = (s: string): boolean => paints(colors.get(s));
     if (chartType === "line") {
-      for (const s of seriesNames) {
+      for (const s of seriesNames.filter(shows)) {
         const half = TBL.strokeWidth[spec.series_styles?.[s]?.bold ? "bold" : spec.series_styles?.[s]?.dashed ? "dashed" : "solid"] / 2;
-        paths.push(...lineRuns(s).map((points) => ({ points, half })));
+        for (const points of lineRuns(s)) paths.push({ points, half });
       }
     }
-    if (chartType === "area") paths.push(...(layers.bandRuns ?? []).map((run) => ({ points: run.map((q): [number | string, number] => [q.x, q.y2]), half: 0 })));
+    if (chartType === "area") {
+      const layout = areaLayout(dataInScope, stackSequence(seriesNames, undefined), adapter.xField);
+      const rows = layout.rows.filter((r) => shows(r.series) || ownValue(spec.series_patterns ?? {}, r.series) != null);
+      for (const run of areaBandRuns({ ...layout, rows }, adapter.xField)) paths.push({ points: run.map((q) => [q.x, q.y2]), half: 0 });
+    }
     const dodge = chartType === "dotplot" && seriesNames.length > 1 ? pointDodgeOffsets(seriesNames, !!opts.pane) : null;
     const at = (x: Date | number | string): number | string => (x instanceof Date ? x.getTime() : x);
     const dots = (layers.dots ?? []).flatMap((d): TickMarks["dots"] => {
       const reach = chartType === "dumbbell" ? symbolReach("circle", dotReach(spec)) : d.r != null ? symbolReach("circle", d.r) : markerReachFor(d.row, d.row?.series);
-      return reach ? [{ x: at(d.x), y: d.y, dx: dodge?.get(d.row?.series ?? "") ?? 0, left: reach.left, up: reach.up, down: reach.down }] : [];
+      return reach && (d.row == null || shows(d.row.series)) ? [{ x: at(d.x), y: d.y, dx: dodge?.get(d.row?.series ?? "") ?? 0, left: reach.left, right: reach.right, up: reach.up, down: reach.down }] : [];
     });
-    if (chartType === "dumbbell") {
+    if (chartType === "dumbbell" && connectorWidth(spec) > 0 && paints(spec.connector?.color && resolveColor(spec.connector.color))) {
       const stems = new Map<number | string, number[]>();
-      for (const { x, y } of dots) stems.set(x, [...(stems.get(x) ?? []), y]);
+      for (const { x, y } of layers.dots ?? []) stems.set(at(x), [...(stems.get(at(x)) ?? []), y]);
       for (const [x, ys] of stems) if (ys.length > 1) paths.push({ points: [[x, Math.min(...ys)], [x, Math.max(...ys)]], half: connectorWidth(spec) / 2 });
     }
     return { paths, dots };

@@ -2,13 +2,20 @@
 // dumbbell's dots and stem. tick-room.ts moves the plot right of the ticks that do. A bar chart asks for its first bar
 // instead (firstBarOnBands).
 import { drawnBand } from "./drawn-band";
+import { parseCssColor } from "./palette";
 import type { FirstBarAt, TickRoom } from "./tick-room";
 import { AIR_PX, tickRoomOf } from "./tick-room";
 import { TBL } from "./theme";
+import { minMax } from "./util";
 
 /** How far over its gridline a tick's box reaches, its foot being the gridline: the plate a card draws it on
  *  (embed/styles.ts .figure-y-axis-overlay span), whose text is one em lower than that per line after the first. */
 export const TICK_BOX_PX = 12.6;
+
+const TOUCH_PX = 1e-6;
+
+/** Whether a mark of this colour paints anything. A colour it cannot read counts as one that does. */
+export const paints = (color: string | undefined): boolean => color == null || (parseCssColor(color)?.opacity ?? 1) > 0;
 
 type At = number | string;
 
@@ -17,7 +24,7 @@ export interface TickMarks {
   /** Joined points, painted `half` px to each side. */
   paths: Array<{ points: Array<[At, number]>; half: number }>;
   /** Dots, `dx` px from their place on x, with what they paint to each side. */
-  dots: Array<{ x: At; y: number; dx: number; left: number; up: number; down: number }>;
+  dots: Array<{ x: At; y: number; dx: number; left: number; right: number; up: number; down: number }>;
 }
 
 export interface TickScene {
@@ -69,31 +76,34 @@ export function tickMarksRoom(s: TickScene): TickRoom | null {
     points.slice(1).flatMap((q, i) => {
       const p = points[i]!;
       const [ya, yb] = [yAt(p[1]), yAt(q[1])];
-      let span = within(ya, yb, y0, y1, [0, 1]);
+      let span: [number, number] | null = [0, 1];
       const [fa, fb] = [share(p[0]), share(q[0])];
-      if (s.clipped && fa != null && fb != null) span = within(fa, fb, 0, 1, span);
+      // Cut at the plot's edge, a line still shows the part of its stroke that is inside.
+      if (s.clipped) span = within(ya, yb, y0 - half, y1 + half, span);
+      if (s.clipped && fa != null && fb != null) span = within(fa, fb, -half / (x1 - x0), 1 + half / (x1 - x0), span);
       return span && Number.isFinite(drawn(p[0])) && Number.isFinite(drawn(q[0])) ? [{ a: p[0], b: q[0], ya, yb, span, half }] : [];
     }),
   );
   const dots = s.marks.dots.flatMap((d) => {
     const [x, y] = [drawn(d.x), yAt(d.y)];
-    if (!Number.isFinite(x) || (s.clipped && (x < x0 || x > x1 || y < y0 || y > y1))) return [];
+    if (!Number.isFinite(x) || (s.clipped && (x + d.dx + d.right <= x0 || x + d.dx - d.left >= x1 || y + d.down <= y0 || y - d.up >= y1))) return [];
     return [{ ...d, y }];
   });
   if (!segments.length && !dots.length) return null;
 
   const covered = s.ticks.filter(({ value, text }) => {
-    const foot = yAt(value);
-    const top = foot - TICK_BOX_PX - (text.split("\n").length - 1) * TBL.size.axis;
+    const base = yAt(value);
+    const box = base - TICK_BOX_PX - (text.split("\n").length - 1) * TBL.size.axis;
+    const [top, foot] = s.clipped ? [Math.max(box, y0), Math.min(base, y1)] : [box, base];
     // Less than AIR_PX from the text counts, which is where a plate ends.
     const end = tickRoomOf([text], () => 0, 0, 0, s.plates).end + AIR_PX;
     if (s.clipped && end <= x0) return false;
     if (dots.some((d) => drawn(d.x) + d.dx - d.left < end && d.y - d.up < foot && d.y + d.down > top)) return true;
     return segments.some(({ a, b, ya, yb, span, half }) => {
-      const level = within(ya, yb, top - half, foot + half, span);
+      // Touching edges are not an overlap.
+      const level = within(ya, yb, top - half + TOUCH_PX, foot + half - TOUCH_PX, span);
       const [xa, xb] = [drawn(a), drawn(b)];
-      // Touching at a corner is not covering.
-      return level != null && (level[1] > level[0] || ya === yb || span[0] === span[1]) && Math.min(...level.map((t) => xa + (xb - xa) * t)) - half < end;
+      return level != null && Math.min(...level.map((t) => xa + (xb - xa) * t)) - half < end;
     });
   });
 
@@ -111,9 +121,11 @@ export function tickMarksRoom(s: TickScene): TickRoom | null {
   }
   const firstMark: FirstBarAt = (left, right) => {
     const px = scaleOn(left, right);
-    const at = Math.min(...[...lefts.values()].map(({ at: { a, b, t }, reach }) => px(a) + (px(b) - px(a)) * t - reach));
+    const [at] = minMax([...lefts.values()].map(({ at: { a, b, t }, reach }) => px(a) + (px(b) - px(a)) * t - reach));
     return s.clipped ? Math.max(left, at) : at;
   };
-  if (!covered.length) return { end: 0, margin: x0, firstBar: (left) => left, plotAt: (left) => x1 - x0 - (left - x0), covers: false };
-  return { ...tickRoomOf(covered.map((t) => t.text), firstMark, x0, x1 - x0, s.plates), covers: true };
+  // What a mark reaches left of its place, for whether the ticks of a chart with other data could cover one at all.
+  const near = Math.max(0, ...s.ticks.map((t) => tickRoomOf([t.text], () => 0, 0, 0, s.plates).end)) + AIR_PX > x0 - Math.max(minMax(segments.map((g) => g.half))[1], minMax(dots.map((d) => d.left - d.dx))[1]);
+  if (!covered.length) return { end: 0, margin: x0, firstBar: (left) => left, plotAt: (left) => x1 - x0 - (left - x0), covers: false, near };
+  return { ...tickRoomOf(covered.map((t) => t.text), firstMark, x0, x1 - x0, s.plates), covers: true, near };
 }
