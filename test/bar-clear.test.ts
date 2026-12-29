@@ -325,3 +325,44 @@ describe("a horizontal reference line's label", () => {
     expect(boxesMeet(boxOf(svg, LINE), boxOf(svg, "The other line"))).toBe(false);
   });
 });
+
+describe("labels on a histogram", () => {
+  const hist = (extra: Record<string, unknown>): ChartSpec =>
+    make("histogram", {}, { xAxisType: "numeric", columns: { x: "v" }, histogram: { thresholds: [0, 1, 2, 3, 4, 5, 6, 7, 8] }, ...extra });
+  const COUNTS = [1, 3, 8, 14, 20, 9, 4, 2];
+  const VALUES = COUNTS.flatMap((n, bin) => Array.from({ length: n }, () => ({ v: String(bin + 0.5) }))) as unknown as TidyRow[];
+
+  it("reference line and band labels: the value axis runs on until the bins end below them", () => {
+    for (const annotations of [
+      { xAxis: [{ x: 3.5, label: "The median" }] },
+      { bands: [{ start: 3, end: 5, label: "The middle" }] },
+      { xAxis: [{ x: 4, label: "The mean of every value in the sample" }], bands: [{ start: 3, end: 6, label: "The middle" }] },
+    ] as unknown as Array<Record<string, Array<{ label: string }>>>) {
+      const s = hist({ annotations });
+      for (const [at, svg] of everywhere(s, VALUES)) for (const a of Object.values(annotations).flat()) expect(onBar(svg, a.label), `${at}: ${a.label}`).toBe(false);
+      expect(calloutInkWarnings(s, VALUES)).toEqual([]);
+    }
+  });
+
+  // Straight from the first bin's foot to over the last: its right end is clear, its middle in the bins.
+  const overlay = (extra: object, y: [number, number] = [2, 20]): ChartSpec =>
+    hist({ overlays: [{ label: "The trend", slope: (y[1] - y[0]) / 8, intercept: y[0], ...extra }] });
+
+  it("an overlay line's label moves along its line to where it is clear of the bins", () => {
+    for (const labelPosition of ["left", "middle", "right"]) {
+      const s = overlay({ labelPosition });
+      for (const [at, svg] of everywhere(s, VALUES)) expect(onBar(svg, "The trend"), `${labelPosition} ${at}`).toBe(false);
+      expect(calloutInkWarnings(s, VALUES)).toEqual([]);
+    }
+  });
+
+  it("one with no clear place says so; one its author nudged stays and does not", () => {
+    const flat = Array.from({ length: 8 }, (_, bin) => Array.from({ length: 10 }, () => ({ v: String(bin + 0.5) }))).flat() as unknown as TidyRow[];
+    const s = overlay({}, [4, 4]);
+    expect(onBar(live(s, flat, 728), "The trend")).toBe(true);
+    const w = calloutInkWarnings(s, flat);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('overlays[0].label "The trend"');
+    expect(calloutInkWarnings(overlay({ labelDx: 0 }, [4, 4]), flat)).toEqual([]);
+  });
+});

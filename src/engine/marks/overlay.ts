@@ -19,8 +19,10 @@ import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { annotationKey } from "../annotation-legend";
 import { LABEL_HALO } from "../assemble-plot";
 import { TBL, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
+import { labelOnBarWarning, type ChartBar } from "../bar-clear";
+import { boxesMeet, inflate } from "../callout-placement";
 import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
-import { placeOverlayLabels, type OverlayText, type OverlayLabel, type OverlayLine, type PxDot, type PxPoint, type PxRect } from "../overlay-label-placement";
+import { BIN_PAD, placeOverlayLabels, type OverlayText, type OverlayLabel, type OverlayLine, type PxDot, type PxPoint, type PxRect } from "../overlay-label-placement";
 import type { MarkLayers } from "./index";
 import type { ResolvedOverlay } from "../overlays";
 import type { Overlay } from "../../spec/types";
@@ -53,6 +55,8 @@ export interface OverlayMarkContext {
   /** The texts of the annotations, which labels keep off. Read when Plot renders, by when assemblePlot
    *  has placed them and filled this in. */
   texts?: readonly DrawnText[];
+  /** A histogram's bins, which labels keep clear of. */
+  bins?: readonly ChartBar[];
 }
 
 /** An annotation's text as assemblePlot draws it: its box in px from the pixel of (`x`, `y`), a
@@ -380,6 +384,12 @@ function clipRunToFrame(
   return runs;
 }
 
+export interface OverlayLabelMarks {
+  marks: unknown[];
+  /** `validate`'s warnings for the labels no place clears of the bins, the plot's frame at `frame`. */
+  onBins: (frame: PxRect, pane?: string) => string[];
+}
+
 /** In-frame labels for the overlays that carry one.
  *
  *  An overlay line is SLOPED, so unlike an `annotations.yAxis` label this cannot anchor to a frame
@@ -390,7 +400,7 @@ function clipRunToFrame(
  *  worse at these sizes and does not survive a resize.
  *
  *  That is the DEFAULT place. A label that would leave the plot there, or cover another overlay
- *  label, a dot, a point callout or a reference line's or band's label, moves along its own line (overlay-label-placement.ts), unless the author set
+ *  label, a dot, a histogram's bin, a point callout or a reference line's or band's label, moves along its own line (overlay-label-placement.ts), unless the author set
  *  labelDx or labelDy.
  *
  *  NOT clipped, per the standing decision on MarkContext.clipMarks: "annotations and reference
@@ -401,10 +411,10 @@ export function buildOverlayLabelMarks(
   resolved: ResolvedOverlay[],
   ctx: OverlayMarkContext,
   entries: Overlay[] = [],
-): unknown[] {
+): OverlayLabelMarks {
   const marks: unknown[] = [];
   /** What placement needs of each label, in data units; `offset` is its ink relative to its anchor. */
-  const placed: Array<{ anchor: DataPoint; offset: PxRect; pinned: boolean; side: ResolvedOverlay["labelSide"]; line: number }> = [];
+  const placed: Array<{ anchor: DataPoint; offset: PxRect; pinned: boolean; side: ResolvedOverlay["labelSide"]; line: number; label: string; entry: number }> = [];
   const lineRuns = resolved.map((o) => dataRuns(o).flatMap((r) => clipRunToFrame(r, ctx.xDomain, ctx.yDomain)));
   const lineDots = resolved.map((o) =>
     lonePointsOf(o, entries[o.entryIndex], ctx).map((p) => ({ ...p, r: loneDotRadius(o, ctx.pane) })),
@@ -412,7 +422,7 @@ export function buildOverlayLabelMarks(
   type Scale<V> = ((v: V) => number) & { range: () => number[] };
   type Scales = { x: Scale<number | Date>; y: Scale<number> };
   /** Every label's move, with the plot's own scales. */
-  const place = (scales: Scales): Array<{ dx: number; dy: number }> => {
+  const place = (scales: Scales): Array<{ dx: number; dy: number; onBin?: boolean }> => {
     if (!ctx.xDomain || !ctx.yDomain) return placed.map(() => ({ dx: 0, dy: 0 }));
     const px = (p: DataPoint): PxPoint => ({ x: scales.x(toAxisX(p.x, ctx.xField)), y: scales.y(p.y) });
     const pxDot = (d: PxDot): PxDot => ({ ...d, ...px(d) });
@@ -439,7 +449,20 @@ export function buildOverlayLabelMarks(
         ...(e ? { end: { x: x + e.x, y: ly + e.y, r: e.r } } : {}),
       };
     });
-    return placeOverlayLabels(labels, lines, (ctx.dots ?? []).map(pxDot), frame, texts);
+    // As painted: cut at the frame.
+    const bins = (ctx.bins ?? []).flatMap((b): PxRect[] => {
+      if (b.x0 == null || b.x1 == null) return [];
+      const [xa, xz] = [scales.x(toAxisX(b.x0, ctx.xField)), scales.x(toAxisX(b.x1, ctx.xField))];
+      const [ya, yz] = [scales.y(b.lo), scales.y(b.hi)];
+      const box = { x0: Math.max(frame.x0, Math.min(xa, xz)), x1: Math.min(frame.x1, Math.max(xa, xz)), y0: Math.max(frame.y0, Math.min(ya, yz)), y1: Math.min(frame.y1, Math.max(ya, yz)) };
+      return box.x1 > box.x0 && box.y1 > box.y0 ? [box] : [];
+    });
+    const moves = placeOverlayLabels(labels, lines, (ctx.dots ?? []).map(pxDot), frame, texts, bins);
+    return moves.map((m, i) => {
+      const { x0, x1, y0, y1 } = labels[i]!.box;
+      const box = inflate({ x0: x0 + m.dx, x1: x1 + m.dx, y0: y0 + m.dy, y1: y1 + m.dy }, BIN_PAD - 1e-6, BIN_PAD - 1e-6);
+      return { ...m, onBin: bins.some((b) => boxesMeet(box, b)) };
+    });
   };
   // Every label's initializer asks, and Plot hands them all the same scales object: place them once.
   let last: { scales: Scales; moves: Array<{ dx: number; dy: number }> } | undefined;
@@ -575,7 +598,7 @@ export function buildOverlayLabelMarks(
     const index = placed.length;
     placed.push({
       anchor, offset: { x0, x1: x0 + w, y0, y1: y0 + h }, side: o.labelSide, line,
-      pinned: o.labelDx != null || o.labelDy != null,
+      pinned: o.labelDx != null || o.labelDy != null, label: o.label, entry: o.entryIndex,
     });
 
     marks.push(
@@ -607,5 +630,12 @@ export function buildOverlayLabelMarks(
       }),
     );
   }
-  return marks;
+  const onBins = (frame: PxRect, pane?: string): string[] => {
+    if (!ctx.bins?.length || !ctx.xDomain || !ctx.yDomain) return [];
+    const linear = <V,>([a, z]: [number, number], from: number, to: number): Scale<V> =>
+      Object.assign((v: V) => (z === a ? (from + to) / 2 : from + ((Number(v) - a) / (z - a)) * (to - from)), { range: () => [from, to] });
+    const at = place({ x: linear<number | Date>(ctx.xDomain, frame.x0, frame.x1), y: linear<number>(ctx.yDomain, frame.y1, frame.y0) });
+    return placed.flatMap((l, i) => (at[i]!.onBin && !l.pinned ? [labelOnBarWarning(`overlays[${l.entry}].label`, l.label.replace(/\n/g, " "), undefined, pane)] : []));
+  };
+  return { marks, onBins };
 }

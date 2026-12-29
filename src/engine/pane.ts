@@ -72,7 +72,7 @@ import type { ValueLabelNote } from "./label-ink";
 import { AT_LEVEL_PX, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
-import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots, type DrawnText } from "./marks/overlay";
+import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots, type DrawnText, type OverlayLabelMarks } from "./marks/overlay";
 import { lonePoints, lonePointRadius } from "./marks/line";
 import { endLabelsMarginRight } from "./marks/line";
 import { netDotsDrawn } from "./marks/stacked";
@@ -2196,6 +2196,7 @@ function assemblePaneResult(
   let overlayDots: Array<{ x: number; y: number; r: number }> = [];
   // Filled by assemblePlot, read by the overlay labels when Plot renders.
   const drawnTexts: DrawnText[] = [];
+  let overlayLabelsOnBins: OverlayLabelMarks["onBins"] | undefined;
   if (spec.overlays?.length && adapter.xField !== "_xc") {
     // `domain: "axis"` means the drawn x-scale domain. See `xAxisDomain` above.
     const resolvedOverlays = resolveOverlays(spec, dataInScope, {
@@ -2258,7 +2259,8 @@ function assemblePaneResult(
     // projected fade, which covers that layer, they go in the layer above it. Either way they sit
     // BELOW assemblePlot's annotation labels (pushed at its step 8) — correct precedence: an
     // `annotations` placement is the more deliberate one, and both are nudgeable.
-    const overlayLabels = buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots, texts: drawnTexts }, spec.overlays ?? []);
+    const { marks: overlayLabels, onBins } = buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots, texts: drawnTexts, ...(chartType === "histogram" ? { bins: chartBars } : {}) }, spec.overlays ?? []);
+    overlayLabelsOnBins = onBins;
     if (layers.veil?.length) (layers.overVeil ??= []).push(...overlayLabels);
     else layers.overlay.push(...overlayLabels);
     layers.tagging.push(...om.tagging);
@@ -2361,6 +2363,11 @@ function assemblePaneResult(
   });
 
   if (segmentLabelsDropped) layers.segmentLabelsDropped = true;
+  // The overlay labels are placed as Plot renders, which a layout that draws nothing never does.
+  if (opts.measureOnly && classNameSuffix !== "probe" && overlayLabelsOnBins && opts.width != null && height != null) {
+    const frame = { x0: opts.marginLeft ?? TBL_MARGIN_LEFT, x1: opts.width - (marginRight ?? TBL_MARGIN_RIGHT), y0: marginTop, y1: height - xOpts.marginBottom };
+    for (const w of overlayLabelsOnBins(frame, opts.paneFacetValue)) opts.measureOnly(w);
+  }
 
   // Bars start at their band, a histogram's at its first bin.
   let ownTickRoom: TickRoom | undefined;
