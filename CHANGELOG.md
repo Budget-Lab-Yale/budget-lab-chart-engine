@@ -299,6 +299,11 @@ Labels, ticks and bars keep clear of each other:
   Channels past their range (`rgb(300, 0, 0)`) are cut as a browser cuts them. `var()`, `calc()`,
   `color-mix()` and relative colours are still drawn as written and not read. No published spec
   uses any of these forms.
+- **A net total or waterfall level cut at a pinned axis end is left out, with a warning.** Past a
+  pinned `yAxisPolicy.max` or `min` such a label crossed the chart's edge: the page cut it and the
+  PNG painted it above the plot. It is now drawn in neither, and `tbl-chart validate` and the
+  console name the label, its category and the bound. A label past a pinned `min` that fits but
+  lies on a category name stays and warns. No published chart moves or gains the warning.
 
 ### Upgrading
 - **Ticks, totals, labels on bars** (97 published charts and 22 tables of `budget-lab-charts`,

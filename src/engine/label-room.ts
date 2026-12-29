@@ -1,9 +1,9 @@
 // Room for the labels that stand past a vertical bar's end or beside a horizontal one: a stack's net totals and a
 // waterfall's levels. Here is what is wrong with them as drawn; tick-room.ts lays the chart out again for it.
 import { categoryText } from "../spec/section-key";
-import { measuredLabelWidth, type PxBox } from "./axes";
+import { measuredLabelWidth, nameMeets, type NameBox, type PxBox } from "./axes";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
-import type { BarBox, LabelBox, ValueLabelKind } from "./label-ink";
+import { labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabel, type ValueLabelKind } from "./label-ink";
 import { CAT_LABEL_TOP, LEVEL_AIR } from "./marks/outer-label";
 import { TBL } from "./theme";
 
@@ -58,6 +58,72 @@ export interface LabelScene {
   /** The pane's facet value, in a figure. */
   pane?: string;
 }
+
+/** A net total or level that does not fit inside the chart at an end of the value axis its author pinned. */
+export interface PastEdge {
+  label: ValueLabel;
+  end: "min" | "max";
+}
+
+/** Those of `labels` that cross the edge of a `width` by `height` svg at a pinned end of the value axis, which would be
+ *  cut there on the page and lie on the title or legend in the PNG. One whose value is on the axis is here only where it
+ *  crosses the top in the lines it was given: the other ways it may not fit are `labelRoomOf`'s. */
+export function labelsPastEdge(
+  labels: ValueLabel[],
+  geo: LabelGeometry,
+  s: { width: number; height: number; domain: [number, number]; pinned: { min?: number; max?: number } },
+): PastEdge[] {
+  const [from, to] = s.domain;
+  return labels.flatMap((label): PastEdge[] => {
+    // 0 at the axis' `min` end and 1 at its `max` end, on a reversed axis too.
+    const share = (label.value - from) / (to - from);
+    const end = share < 0 ? "min" : "max";
+    if (label.kind === "segment" || s.pinned[end] == null) return [];
+    const box = labelBoxes([label], geo)[0]?.box;
+    if (!box) return [];
+    const onAxis = share >= 0 && share <= 1;
+    const sideways = box.x0 < 0 || box.x1 > s.width;
+    const past = onAxis
+      ? !geo.horizontal && box.y0 < 0 && (label.whole ?? label.text) === label.text
+      : sideways || (!geo.horizontal && (box.y0 < 0 || box.y1 > s.height));
+    return past ? [{ label, end }] : [];
+  });
+}
+
+const oneLabel = (l: ValueLabel, pane?: string): string =>
+  `${l.kind === "net" ? "net total" : "level label"} ${JSON.stringify(l.whole ?? l.text)} of category ${JSON.stringify(categoryText(l.cat))}` +
+  `${pane != null ? ` in pane ${JSON.stringify(pane)}` : ""}`;
+
+/** The warning for one of them. */
+export function pastEdgeWarning({ label, end }: PastEdge, bound: number, pane?: string): string {
+  return (
+    `${oneLabel(label, pane)} does not fit inside the chart at the pinned end of the value axis (yAxisPolicy.${end}: ${bound}): it is not drawn`
+  );
+}
+
+/** A category name and its origin in the svg's px. */
+export interface PlacedName {
+  name: NameBox;
+  x: number;
+  y: number;
+}
+
+/** Those of `labels` past the axis' `min` end that stand on a category name. They are drawn, as a pinned axis is drawn as
+ *  set. `namesOf` is called only where one is past it. */
+export function labelsOnNames(labels: ValueLabel[], geo: LabelGeometry, domain: [number, number], namesOf: () => PlacedName[]): ValueLabel[] {
+  const [from, to] = domain;
+  const past = labels.filter((l) => l.kind !== "segment" && (l.value - from) / (to - from) < 0);
+  if (!past.length) return [];
+  const names = namesOf();
+  return past.filter((l) => {
+    const box = labelBoxes([l], geo)[0]?.box;
+    return box != null && names.some(({ name, x, y }) => nameMeets(name, { x0: box.x0 - x, x1: box.x1 - x, y0: box.y0 - y, y1: box.y1 - y }, LINE_AIR_PX));
+  });
+}
+
+/** The warning for one of them. */
+export const pastOnNameWarning = (label: ValueLabel, bound: number, pane?: string): string =>
+  `${oneLabel(label, pane)} lies on the category names, past the pinned end of the value axis (yAxisPolicy.min: ${bound})`;
 
 export function labelRoomOf(labels: LabelBox[], s: LabelScene): LabelRoom | null {
   const [lo, hi] = [Math.min(...s.domain), Math.max(...s.domain)];

@@ -50,6 +50,7 @@ import {
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { inkValueLabels, labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
+import { labelsOnNames, labelsPastEdge, pastEdgeWarning, pastOnNameWarning, type PlacedName } from "./label-room";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
@@ -451,6 +452,8 @@ export interface AssembleResult {
   segmentLabelsDropped: boolean;
   /** Where the value labels stand, the bars as painted, the plot they stand in and a vertical chart's value ticks that show; unset where the chart draws no net total or level. */
   labelsAt?: { boxes: LabelBox[]; bars: BarBox[]; frame: { x0: number; x1: number; y0: number; y1: number } };
+  /** The warnings for its net totals and levels left out, or on a category name, at a pinned axis end (label-room.ts). */
+  labelsPast?: string[];
   /** The value ticks drawn, of those given. */
   tickValues: number[];
   /** Series → the flat colour its marks are actually painted, for FILLED marks. A series is absent
@@ -870,6 +873,68 @@ export function assemblePlot({
     };
   };
   const drawnCategories = categoriesAt(width);
+  const frameAt = (width: number | undefined, height: number | undefined, heightFromModel: boolean | undefined) => {
+    const rows = horizontal && height != null ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom) : null;
+    const innerW = width != null ? width - frameLeft - effMarginRight : null;
+    const innerH = height == null ? null : horizontal ? (rows ? rows.bottom - rows.top : null) : height - vMarginTop - xOpts.marginBottom;
+    const top = rows ? rows.top : vMarginTop;
+    const frame = innerW != null && innerW > 0 && innerH != null && innerH > 0 ? { x0: frameLeft, x1: frameLeft + innerW, y0: top, y1: top + innerH } : null;
+    return { rows, frame, innerWForPx: innerW, innerHForPx: innerH };
+  };
+  const { rows, frame, innerWForPx, innerHForPx } = frameAt(width, height, heightFromModel);
+  // Where the value labels stand. A chart given no width or height is drawn at the defaults, its section gaps added to
+  // the height.
+  const unsizedGaps = height == null ? drawnSectionGaps(layers, height, heightFromModel, xOpts.marginBottom) : undefined;
+  const at = !layers.valueLabels
+    ? null
+    : width && height != null
+      ? { rows, frame, categories: drawnCategories }
+      : {
+          ...frameAt(width || UNSIZED_WIDTH, height ?? UNSIZED_HEIGHT + (unsizedGaps ? unsizedGaps.before.length * unsizedGaps.px : 0), height == null || heightFromModel),
+          categories: categoriesAt(width || UNSIZED_WIDTH),
+        };
+  const valueGeo = ((): (LabelGeometry & { frame: NonNullable<NonNullable<typeof at>["frame"]> }) | null => {
+    if (!at?.frame || yDomain[1] === yDomain[0]) return null;
+    const { rows, frame, categories } = at;
+    return {
+      frame,
+      horizontal,
+      across: (cat) => {
+        if (horizontal) return rows?.row(cat) ?? null;
+        const x = categories?.px(cat);
+        return x == null ? null : [x - categories!.band / 2, x + categories!.band / 2];
+      },
+      along: (v) => {
+        const share = (v - yDomain[0]) / (yDomain[1] - yDomain[0]);
+        return horizontal ? frame.x0 + share * (frame.x1 - frame.x0) : frame.y1 - share * (frame.y1 - frame.y0);
+      },
+      ...(layers.segmentGap ? { gap: { px: layers.segmentGap, floor: SEGMENT_GAP_FLOOR } } : {}),
+    };
+  })();
+  // The net totals and levels a pinned axis end leaves no room for are out before anything is placed around the labels.
+  const labelsPast: string[] = [];
+  const levelsOut = new Set<string>();
+  const pinned = spec.yAxisPolicy ?? {};
+  if (layers.valueLabels && valueGeo && !topLabelsOnly && (pinned.min != null || pinned.max != null)) {
+    const past = labelsPastEdge(layers.valueLabels.labels, valueGeo, { width: width || UNSIZED_WIDTH, height: height ?? UNSIZED_HEIGHT, domain: yDomain, pinned });
+    for (const p of past) {
+      p.label.omit?.();
+      if (p.label.kind === "level") levelsOut.add(p.label.cat);
+      labelsPast.push(pastEdgeWarning(p, pinned[p.end]!, paneFacetValue));
+    }
+    if (past.length) layers = { ...layers, valueLabels: { ...layers.valueLabels, labels: layers.valueLabels.labels.filter((l) => !past.some((p) => p.label === l)) } };
+    if (pinned.min != null) {
+      const { rows, categories } = at!;
+      const placed = (): PlacedName[] =>
+        ((horizontal ? layers.rowNames?.() : xOpts.names?.(categories?.step ?? NaN)) ?? []).flatMap((name) => {
+          const row = horizontal ? rows?.row(name.cat) : null;
+          const x = horizontal ? valueGeo.frame.x0 : categories?.px(name.cat);
+          const y = horizontal ? (row ? (row[0] + row[1]) / 2 : null) : valueGeo.frame.y1;
+          return x == null || y == null ? [] : [{ name, x, y }];
+        });
+      for (const l of labelsOnNames(layers.valueLabels!.labels, valueGeo, yDomain, placed)) labelsPast.push(pastOnNameWarning(l, pinned.min, paneFacetValue));
+    }
+  }
   const categoryPx = drawnCategories?.px ?? null;
   const categoryBandPx = drawnCategories?.band ?? 0;
   // Labels fitted to the svg (annotation-paint.ts): an xAxis label that wraps or would cross an svg
@@ -1698,15 +1763,6 @@ export function assemblePlot({
   //     a label that would overhang only the empty right margin is not flipped, and the frame hold
   //     shifts it inside by the least distance instead. On the left it is the inner FRAME edge,
   //     because the left margin is the y-tick-label gutter.
-  const frameAt = (width: number | undefined, height: number | undefined, heightFromModel: boolean | undefined) => {
-    const rows = horizontal && height != null ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom) : null;
-    const innerW = width != null ? width - frameLeft - effMarginRight : null;
-    const innerH = height == null ? null : horizontal ? (rows ? rows.bottom - rows.top : null) : height - vMarginTop - xOpts.marginBottom;
-    const top = rows ? rows.top : vMarginTop;
-    const frame = innerW != null && innerW > 0 && innerH != null && innerH > 0 ? { x0: frameLeft, x1: frameLeft + innerW, y0: top, y1: top + innerH } : null;
-    return { rows, frame, innerWForPx: innerW, innerHForPx: innerH };
-  };
-  const { rows, frame, innerWForPx, innerHForPx } = frameAt(width, height, heightFromModel);
   // A data coordinate in svg px: `x` a number, epoch ms or category (a horizontal chart's row key), `v`
   // the value. Null where the chart draws no such place or has no px geometry (grouped bars included).
   const dataPx = (x: number | string, v: number): [number, number] | null => {
@@ -1810,6 +1866,7 @@ export function assemblePlot({
       texts.push(barBlockBox(p, at));
     }
     const levelsPx = (calloutMarks?.levels ?? []).flatMap((level) => {
+      if (levelsOut.has(level.cat)) return [];
       const at = dataPx(level.cat, level.value);
       return at ? [{ level, at, box: { x0: at[0] - level.w / 2, x1: at[0] + level.w / 2, y0: at[1] + level.top - LEVEL_AIR, y1: at[1] + level.bottom + LEVEL_AIR } }] : [];
     });
@@ -2250,43 +2307,19 @@ export function assemblePlot({
   }
 
   // The value labels' ink, on the final geometry and before Plot reads the marks.
-  // A chart given no width or height is drawn at the defaults, its section gaps added to the height.
   let labelNotes: ValueLabelNote[] = [];
   let segmentLabelsDropped = false;
   let labelsAt: AssembleResult["labelsAt"];
-  const unsizedGaps = height == null ? drawnSectionGaps(layers, height, heightFromModel, xOpts.marginBottom) : undefined;
-  const at = !layers.valueLabels
-    ? null
-    : width && height != null
-      ? { rows, frame, categories: drawnCategories }
-      : {
-          ...frameAt(width || UNSIZED_WIDTH, height ?? UNSIZED_HEIGHT + (unsizedGaps ? unsizedGaps.before.length * unsizedGaps.px : 0), height == null || heightFromModel),
-          categories: categoriesAt(width || UNSIZED_WIDTH),
-        };
-  if (layers.valueLabels && at?.frame && yDomain[1] !== yDomain[0]) {
-    const { rows, frame, categories } = at;
+  if (layers.valueLabels && valueGeo) {
     const { uniform } = layers.valueLabels;
-    const geo: LabelGeometry = {
-      horizontal,
-      across: (cat) => {
-        if (horizontal) return rows?.row(cat) ?? null;
-        const x = categories?.px(cat);
-        return x == null ? null : [x - categories!.band / 2, x + categories!.band / 2];
-      },
-      along: (v) => {
-        const share = (v - yDomain[0]) / (yDomain[1] - yDomain[0]);
-        return horizontal ? frame.x0 + share * (frame.x1 - frame.x0) : frame.y1 - share * (frame.y1 - frame.y0);
-      },
-      ...(layers.segmentGap ? { gap: { px: layers.segmentGap, floor: SEGMENT_GAP_FLOOR } } : {}),
-    };
-    const { changed, dropped, notes, kept, painted } = inkValueLabels(layers.valueLabels, geo, paneFacetValue);
-    if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), bars: painted, frame };
+    const { changed, dropped, notes, kept, painted } = inkValueLabels(layers.valueLabels, valueGeo, paneFacetValue);
+    if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, valueGeo), bars: painted, frame: valueGeo.frame };
     labelNotes = notes;
     segmentLabelsDropped = dropped;
     if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();
   }
 
-  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));
@@ -2574,5 +2607,5 @@ export function assemblePlot({
     parseX: (v: string) => xOpts.markerToX({ x: v }),
   });
 
-  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
 }

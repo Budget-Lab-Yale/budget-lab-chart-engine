@@ -167,7 +167,7 @@ export function renderChart(
     legendVisualOrder: layers.legendVisualOrder,
     netMode: layers.netMode,
     segmentLabelsDropped: layers.segmentLabelsDropped,
-    labelWarnings: [...valueLabelWarnings(pane.labelNotes, layers.yScaleOpts != null), ...roomWarnings],
+    labelWarnings: [...valueLabelWarnings(pane.labelNotes, layers.yScaleOpts != null), ...roomWarnings, ...(pane.labelsPast ?? [])],
   };
 }
 

@@ -218,6 +218,36 @@ export interface PxBox {
   y1: number;
 }
 
+/** A category name as drawn, from the middle of its bar and the plot's foot, or on a horizontal chart from the plot's
+ *  left edge and the middle of its row: its ink before any turn, and whether it is turned 45° about `turn`. */
+export interface NameBox {
+  cat: string;
+  box: PxBox;
+  turn?: { x: number; y: number };
+}
+
+/** The ink of `lines` whose first baseline is at `base`, from `x0`. */
+const linesInk = (lines: string[], base: number, x0: number, w: number, size: number): PxBox =>
+  ({ x0, x1: x0 + w, y0: base - 0.71 * size, y1: base + (lines.length - 1 + 0.21) * size });
+/** Where Plot puts the first baseline of lines centred on their anchor. */
+const centredBase = (lines: string[], size: number): number => (0.32 - (lines.length - 1) / 2) * size;
+
+/** Whether a category name comes within `air` px of `box`, whose origin is the name's own. */
+export function nameMeets({ box: n, turn }: NameBox, box: PxBox, air: number): boolean {
+  const b = { x0: box.x0 - air, x1: box.x1 + air, y0: box.y0 - air, y1: box.y1 + air };
+  const corners = (r: PxBox): Array<[number, number]> => [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]];
+  const at = turn ?? { x: 0, y: 0 };
+  const name = corners(n).map(([x, y]): [number, number] =>
+    turn ? [at.x + (x - at.x + y - at.y) * Math.SQRT1_2, at.y + (y - at.y - x + at.x) * Math.SQRT1_2] : [x, y]);
+  const other = corners(b);
+  // Two rectangles are apart where a side of either one parts them.
+  const sides: Array<[number, number]> = turn ? [[1, 0], [0, 1], [1, 1], [1, -1]] : [[1, 0], [0, 1]];
+  return sides.every(([p, q]) => {
+    const [s, t] = [name, other].map((r) => r.map(([x, y]) => x * p + y * q)) as [number[], number[]];
+    return Math.max(...s) > Math.min(...t) && Math.max(...t) > Math.min(...s);
+  });
+}
+
 // X-axis tick labels (numeric): left-anchored at each tick, just below the bottom
 // gridline. `ticks` is Plot's: the tick values, or a target count (`xAxisPolicy.tickCount`).
 export function tblXAxis(
@@ -570,6 +600,28 @@ function thinYearLabels(categories: string[], scaleField: "x" | "fx") {
   };
 }
 
+/** Px from the plot's foot to the anchor of a category name, and of one wrapped to two lines. */
+const NAME_DY = 12;
+const WRAPPED_NAME_DY = 9;
+
+/** Where `tblBandXAxis` draws each category's name at a band step of `pitch` px. */
+export function bandXNames(categories: string[], mode: BandLabelMode, room: BandRoom | undefined, pitch: number): NameBox[] {
+  const size = TBL.size.axis;
+  const drawn = bandAxisLines(categories, mode, room);
+  const years = isYearAxis(categories);
+  const shown = years ? yearLabelsShown(categories, pitch) : null;
+  const turned = mode === "rotate" && !years;
+  return categories.flatMap((cat, i): NameBox[] => {
+    if (shown?.[i] === false) return [];
+    const lines = drawn[i]!;
+    const w = measuredLabelWidth(lines.join("\n"), size);
+    const dy = turned ? rotatedLabelDy(categories, drawn) : 0;
+    // A name anchored to the frame's foot has its last baseline on its anchor, unless it hangs from its first line.
+    const base = turned ? dy - (lines.length - 1) * size : mode === "wrap" ? WRAPPED_NAME_DY + 0.71 * size : NAME_DY;
+    return [{ cat, box: linesInk(lines, base, -w / 2, w, size), ...(turned ? { turn: { x: 0, y: dy } } : {}) }];
+  });
+}
+
 export function tblBandXAxis(
   categories: string[],
   scaleField: "x" | "fx" = "x",
@@ -597,12 +649,12 @@ export function tblBandXAxis(
     mode === "rotate" && !years
       ? { rotate: -45, textAnchor: "middle" as const, dy: rotatedLabelDy(categories, drawn) }
       : mode === "wrap"
-        ? { textAnchor: "middle" as const, lineAnchor: "top" as const, dy: 9 }
+        ? { textAnchor: "middle" as const, lineAnchor: "top" as const, dy: WRAPPED_NAME_DY }
         : maxLines(drawn) > 1
           ? // Broken by its author: hung from its first line, which stands where a one-line label does (Plot
             // sets a bottom-anchored baseline on the anchor, a top-anchored one 0.71em below).
-            { textAnchor: "middle" as const, lineAnchor: "top" as const, dy: 12 - 0.71 * TBL.size.axis }
-          : { textAnchor: "middle" as const, dy: 12 };
+            { textAnchor: "middle" as const, lineAnchor: "top" as const, dy: NAME_DY - 0.71 * TBL.size.axis }
+          : { textAnchor: "middle" as const, dy: NAME_DY };
 
   if (scaleField === "fx") {
     // GROUPED: each category is its own FACET frame. Facet the text mark on `fx` (one label
@@ -962,6 +1014,14 @@ export function tblBandYAxis(
       ...(anyMultiline ? { lineAnchor: "middle" as const } : {}),
     }),
   ];
+}
+
+/** Where `tblBandYAxis` or, `indent`ed in sections, `tblFacetGroupYAxis` draws each row's name. */
+export function rowNames(categories: string[], marginLeft: number, fontSize: number, indent = 0): NameBox[] {
+  return categories.map((cat) => {
+    const lines = wrapToWidth(categoryText(cat), marginLeft - GUTTER_TEXT_PAD - indent, fontSize).split("\n");
+    return { cat, box: linesInk(lines, centredBase(lines, fontSize), indent - marginLeft, measuredLabelWidth(lines.join("\n"), fontSize), fontSize) };
+  });
 }
 
 // Group (category) labels for HORIZONTAL GROUPED bars: categories are the `fy` ROW FACETS
