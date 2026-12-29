@@ -21,7 +21,6 @@ import {
   X_BAND_CLASS,
 } from "./facet-chrome";
 import { annotationValueGrouping, domainBounds, makeTickFormatter, makeValueTokenFormatter } from "./scales";
-import type { PrintedLabelDecimals } from "./value-decimals";
 import {
   LineIndex,
   boxAt,
@@ -397,7 +396,7 @@ export interface AssembleOptions {
    *  chart, or a faceted call that omits it) → every marker renders, unchanged from today. */
   paneFacetValue?: string;
   /** The decimals of the value labels the chart prints, for a `{value}` token; absent where it prints none. */
-  printedLabelDecimals?: PrintedLabelDecimals;
+  printedLabelDecimals?: number;
   /** Programmatic render hooks (see spec/hooks.ts). Only `tickLabel` is consumed here, at every
    *  `makeTickFormatter` call site — wrapped rather than edited into `scales.ts`, so the hook
    *  applies uniformly and the underlying formatter stays a pure function of ticks + affixes.
@@ -470,9 +469,9 @@ export function valueTokenPrinter(
   ticks: number[],
   affixes: ValueAffixes,
   hooks: RenderHooks | undefined,
-  labels: PrintedLabelDecimals | undefined,
+  labelDecimals: number | undefined,
 ): (v: number) => string {
-  return withTickLabelHook(makeValueTokenFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec), labels), hooks, { axis: "y", ticks, affixes });
+  return withTickLabelHook(makeValueTokenFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec), labelDecimals), hooks, { axis: "y", ticks, affixes });
 }
 
 /** What each point callout's label prints, its tokens filled in: the one place that is worked out, for the
@@ -482,9 +481,9 @@ export function calloutLabelPrinter(
   yTicks: number[],
   affixes: ValueAffixes,
   hooks: RenderHooks | undefined,
-  labels: PrintedLabelDecimals | undefined,
+  labelDecimals: number | undefined,
 ): (p: ResolvedPointCallout) => string {
-  const tokenFmt = valueTokenPrinter(spec, yTicks, affixes, hooks, labels);
+  const tokenFmt = valueTokenPrinter(spec, yTicks, affixes, hooks, labelDecimals);
   const group = annotationValueGrouping(spec, "y");
   return (p) => {
     const value = Number.isFinite(p.y as number) && p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tokenFmt, group) : undefined;

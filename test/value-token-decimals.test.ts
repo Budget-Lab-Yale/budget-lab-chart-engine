@@ -38,11 +38,10 @@ describe("tokenDecimals", () => {
     const cases: Array<[number, number, number]> = [[8.25, 0, 2], [16.7, 0, 1], [5, 0, 0], [5, 1, 1], [12.3456, 0, 2], [5.001, 0, 0], [0.1 + 0.2, 0, 1], [-7.5, 0, 1], [0.0005, 4, 4]];
     for (const [v, ticks, want] of cases) expect(tokenDecimals(v, ticks), String(v)).toBe(want);
   });
-  it("follows the value labels: the author's decimals as they are, else at least the labels' own", () => {
-    expect(tokenDecimals(8.25, 3, { fixed: 0 })).toBe(0);
-    expect(tokenDecimals(16.7, 0, { needed: 2 })).toBe(2);
-    expect(tokenDecimals(8.25, 0, { needed: 0 })).toBe(2);
-    expect(tokenDecimals(5, 1, { needed: 0 })).toBe(0);
+  it("follows the value labels: exactly their decimals, more or fewer than the value needs", () => {
+    expect(tokenDecimals(8.25, 3, 0)).toBe(0);
+    expect(tokenDecimals(16.7, 0, 2)).toBe(2);
+    expect(tokenDecimals(16.74, 0, 1)).toBe(1);
   });
 });
 
@@ -57,6 +56,12 @@ describe("a callout's {value}", () => {
     const one = spec("waterfall", at(16.7), { ...money, valueLabels: { show: true } });
     expect(callouts(one, rowsOf([16.7, 3, -5]))).toEqual(["C $16.7"]);
     expect(texts(buildExportSvg(one, rowsOf([16.7, 3, -5])))).toContain("$16.7");
+    // Never finer than the labels, whether they count their decimals or are given them.
+    const finer = { ...one, annotations: { points: at(16.74) } } as unknown as ChartSpec;
+    expect(callouts(finer, rowsOf([16.7, 3, -5]))).toEqual(["C $16.7"]);
+    const given = { ...finer, valueLabels: { show: true, decimals: 1 } } as ChartSpec;
+    expect(callouts(given, rowsOf([16.74, 3, -5]))).toEqual(["C $16.7"]);
+    expect(texts(buildExportSvg(given, rowsOf([16.74, 3, -5])))).toContain("$16.7");
     // Labels at two decimals because another level needs them.
     expect(callouts(one, rowsOf(FALL))).toEqual(["C $16.70"]);
     expect(texts(buildExportSvg(one, rowsOf(FALL)))).toContain("$16.70");
@@ -98,6 +103,10 @@ it("a yAxis line prints its value the same way, in the frame and in its legend r
   expect(callouts(line({}), rowsOf([9, 14, 3]))).toEqual(["C 8.25"]);
   expect(legendOf(line({ legend: true }), rowsOf([9, 14, 3]))).toContain("C 8.25");
   expect(texts(buildExportSvg(line({ legend: true }), rowsOf([9, 14, 3])))).toContain("C 8.25");
+  // Among value labels it takes theirs, though it is no value of the data.
+  const stack = (more: Extra): ChartSpec => ({ ...line(more), chartType: "stacked" }) as ChartSpec;
+  expect(callouts(stack({}), rowsOf([9, 14, 3]))).toEqual(["C 8"]);
+  expect(legendOf(stack({ legend: true }), rowsOf([9, 14, 3]))).toContain("C 8");
 });
 
 it("the hovered value and the ticks do not follow the callout", () => {

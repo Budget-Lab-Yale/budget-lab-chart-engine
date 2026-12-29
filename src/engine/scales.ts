@@ -4,7 +4,7 @@ import type { ChartSpec, ChartType, ValueAffixes } from "../spec/types";
 import type { PreparedRow } from "./marks/index";
 import { applyValueAffixes, minMax } from "./util";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
-import { tickFractionDigits, tokenDecimals, valueLabelDecimals, type PrintedLabelDecimals } from "./value-decimals";
+import { tickFractionDigits, tokenDecimals, valueLabelDecimals } from "./value-decimals";
 import type { ValueAxisFormat } from "./number-words";
 
 export interface YAxisResult {
@@ -576,7 +576,7 @@ export function makeValueTokenFormatter(
   affixes: ValueAffixes,
   group: boolean,
   axis: ValueAxisFormat | undefined,
-  labels: PrintedLabelDecimals | undefined,
+  labelDecimals: number | undefined,
 ): (d: number) => string {
   const scale = axis?.scale ?? ((v: number) => v);
   const tickDecimals = Math.max(axis?.minDecimals ?? 0, tickFractionDigits(ticks.map(scale)));
@@ -584,7 +584,7 @@ export function makeValueTokenFormatter(
   return (d: number) => {
     if (!Number.isFinite(d)) return "";
     const v = scale(d);
-    const s = v.toFixed(tokenDecimals(v, tickDecimals, labels));
+    const s = v.toFixed(tokenDecimals(v, tickDecimals, labelDecimals));
     return applyValueAffixes(grouped ? groupThousands(s) : s, affixes);
   };
 }

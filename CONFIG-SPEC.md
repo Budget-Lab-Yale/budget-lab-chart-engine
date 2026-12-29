@@ -609,10 +609,11 @@ callout's resolved value). `value_format` controls the substitution: `{decimals?
 (decimals default 2), and nothing below about decimals applies to it. Without `value_format`, a
 `yAxis` or `points` value prints with the value-axis ticks' prefix, suffix, unit and grouping, at its
 own decimals. Where the chart prints value labels (a waterfall's levels, a stack's segment labels or
-net totals) and sets `valueLabels.decimals`, it takes those. Otherwise it prints the decimals it needs,
-at most two (it is rounded to two and trailing zeros go), and never fewer than the value labels print
-or, on a chart with no value labels, than the ticks print: `8.25` reads `8.25%` over ticks `0%, 5%,
-10%`, `16.7` reads `$16.7`, and `5` reads `5.0` beside ticks that step by 0.5. An `xAxis` value without
+net totals) it takes exactly their decimals, `valueLabels.decimals` or the fewest the labels need (at
+most 2), and rounds to them: `16.74` reads `$16.7` among labels of one decimal. Where a stack prints
+both kinds, it takes the larger count. On a chart with no value labels it prints the decimals it needs,
+at most two (it is rounded to two and trailing zeros go), and never fewer than the ticks: `8.25` reads
+`8.25%` over ticks `0%, 5%, 10%`, and `5` reads `5.0` beside ticks that step by 0.5. An `xAxis` value without
 `value_format` prints as the raw `x` string (as does any `x` that doesn't
 parse as a number); with `thousands_separator` on a horizontal `bar`, `stacked` or `dumbbell`,
 where x is the value axis, that raw `x` groups its digits (`2500` reads `2,500`), and under

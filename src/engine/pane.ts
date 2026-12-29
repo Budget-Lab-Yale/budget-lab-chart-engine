@@ -41,7 +41,6 @@ import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MA
 import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
 import { dumbbellDotRadius } from "./marks/dumbbell";
 import { makeValueFormatter, stackLabelDecimals } from "./marks/stacked";
-import type { PrintedLabelDecimals } from "./value-decimals";
 import { resolveNetMode } from "../spec/bar-stack";
 import { UNSIZED_WIDTH, bandLabelMode, measuredLabelWidth, valueTickExtraPx, wrapToWidth } from "./axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
@@ -1449,11 +1448,10 @@ function assemblePaneResult(
     return Number.isFinite(n) && xOpts.tooltipXFormat ? xOpts.tooltipXFormat(n) : x;
   };
   // The value labels this chart prints, whose decimals a `{value}` token follows.
-  const printedLabelDecimals: PrintedLabelDecimals | undefined =
+  const printedLabelDecimals: number | undefined =
     chartType === "stacked" ? stackLabelDecimals(dataInScope, spec, opts.pane === true)
     : chartType !== "waterfall" || spec.valueLabels?.show !== true ? undefined
-    : spec.valueLabels.decimals != null ? { fixed: spec.valueLabels.decimals }
-    : { needed: waterfallValueDecimals(dataInScope, undefined, valueAxisFormat(spec)?.scale) };
+    : waterfallValueDecimals(dataInScope, spec.valueLabels.decimals, valueAxisFormat(spec)?.scale);
   const pointsForPlot: ResolvedPointCallout[] = resolvedPoints.map((p, i) => {
     const row = pointRows[i];
     return {
@@ -2282,7 +2280,7 @@ function assemblePaneResult(
     document: opts.document,
     classNameSuffix,
     hooks: opts.hooks,
-    ...(printedLabelDecimals ? { printedLabelDecimals } : {}),
+    ...(printedLabelDecimals != null ? { printedLabelDecimals } : {}),
     ...(opts.hideYAxisLabels ? { hideYAxisLabels: true } : {}),
     ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
     ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),

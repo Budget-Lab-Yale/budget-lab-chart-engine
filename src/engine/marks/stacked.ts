@@ -24,7 +24,7 @@ import { markerInk } from "../marker-ink";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_VALUE_LABEL } from "../theme";
 import { CAP_EM, DESCENDER_EM } from "../callout-placement";
 import { domainBounds, groupThousands, isReversedDomain } from "../scales";
-import { valueLabelDecimals, type PrintedLabelDecimals } from "../value-decimals";
+import { valueLabelDecimals } from "../value-decimals";
 import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import {
   tblBandYAxis,
@@ -144,13 +144,13 @@ export function makeValueFormatter(
 }
 
 /** The decimals a stack's printed labels take, segments and net totals together; undefined where it prints none. */
-export function stackLabelDecimals(data: readonly PreparedRow[], spec: ChartSpec, pane: boolean): PrintedLabelDecimals | undefined {
+export function stackLabelDecimals(data: readonly PreparedRow[], spec: ChartSpec, pane: boolean): number | undefined {
   const netMode = resolveNetMode(spec, hasNegativeValues(data as PreparedRow[]));
   const segments = stackedSegmentLabelsShown(spec, netMode, pane);
   const nets = netMode === "text" && !pane;
   if (!segments && !nets) return undefined;
   const fixed = spec.valueLabels?.decimals;
-  if (fixed != null) return { fixed };
+  if (fixed != null) return fixed;
   const scale = valueAxisFormat(spec)?.scale ?? ((v: number) => v);
   const own: number[] = [];
   const netOf = new Map<string, number>();
@@ -160,7 +160,7 @@ export function stackLabelDecimals(data: readonly PreparedRow[], spec: ChartSpec
     netOf.set(r._xc ?? "", (netOf.get(r._xc ?? "") ?? 0) + r._y);
   }
   // Each set counted alone, as its own formatter counts it.
-  return { needed: Math.max(segments ? valueLabelDecimals(own) : 0, nets ? valueLabelDecimals([...netOf.values()].map(scale)) : 0) };
+  return Math.max(segments ? valueLabelDecimals(own) : 0, nets ? valueLabelDecimals([...netOf.values()].map(scale)) : 0);
 }
 
 export function buildStackedMarks(
