@@ -78,13 +78,13 @@ export interface DrawnRooms {
 }
 
 /** `render` at the left margin its value ticks need, and with its net totals or levels in a form that runs into
- *  nothing (label-room.ts): drawn once, and again only where the `roomsOf` what it drew ask for more. A label that
+ *  nothing (label-room.ts): drawn once, and again only where the `readRooms` of what it drew ask for more. A label that
  *  touches another, a bar beside its own, a tick or the chart's edge has every one broken to its band step, the margin then growing until
  *  they clear the ticks; where that is not enough they are all left out and `warn` is told. Totals asked for by name
  *  stay as broken. A hook may be called once for each thing it names, so a chart with hooks is measured first in
  *  layouts that draw nothing and call none but `valueLabel`, whose answers are kept; one with a `tickLabel` hook,
- *  whose ticks cannot be measured so, keeps its margin. */
-export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (opts: RenderOptions) => T, roomsOf: (drawn: T) => DrawnRooms, warn: (w: string) => void): T {
+ *  whose ticks cannot be measured so, keeps its margin, and no label of it counts as on a tick. */
+export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (opts: RenderOptions) => T, readRooms: (drawn: T) => DrawnRooms, warn: (w: string) => void): T {
   const horizontal = spec.orientation === "horizontal";
   const labelled = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);
   const bars = spec.chartType === "bar" || spec.chartType === "histogram" || spec.chartType === "stacked" || spec.chartType === "waterfall";
@@ -93,6 +93,11 @@ export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (o
   const hooks = labelled ? keptValueLabels(opts.hooks) : opts.hooks;
   const own = { ...opts, measuresTicks: true, ...(hooks ? { hooks } : {}) };
   const hooked = Object.values(hooks ?? {}).some((h) => h != null);
+  // The measured ticks are the engine's own text, not what a `tickLabel` hook writes.
+  const roomsOf = (drawn: T): DrawnRooms => {
+    const { ticks, labels } = readRooms(drawn);
+    return { ticks, labels: opts.hooks?.tickLabel ? labels.map((l) => ({ ...l, faults: l.faults.filter((f) => f.why !== "tick"), tickShort: 0 })) : labels };
+  };
   // Notes are of the layout that is kept.
   let notes: string[] = [];
   type At = Pick<RenderOptions, "marginLeft" | "labelPlan">;

@@ -223,3 +223,36 @@ it("under a selector that filters rows, every option has the lines' room on the 
   const s = NET({ title: "In {o}", title_selectors: { o: { column: "o", default: "x", options: [{ value: "x", label: "X" }, { value: "y", label: "Y" }] } } });
   for (const o of ["x", "y"]) clear(o, renderChart(s, r, { document, width: 728, height: 400, selections: { o } }).svg);
 });
+
+describe("a tickLabel hook, whose ticks are not measured", () => {
+  const TENS = (n: number, extra: object = {}): TidyRow[] => Array.from({ length: n }, (_, i) => ({ c: String(2015 + i), v: "10", s: "A", ...extra })) as unknown as TidyRow[];
+  let calls = 0;
+  const hooks = { tickLabel: () => (calls++, "x") } as never;
+  const oneLine = (svg: Element, n: number, where: string): void => expect(labels(svg).map((l) => l.lines.length), where).toEqual(Array(n).fill(1));
+
+  it("takes no total or level off for the engine's own tick text, on the page, in the PNG and in panes", () => {
+    calls = 0;
+    const d = renderChart(NET(), TENS(5), { document, width: 728, height: 400, hooks });
+    oneLine(d.svg, 5, "page");
+    expect(d.labelWarnings ?? []).toEqual([]);
+    expect(ticks(d.svg).map((t) => t.lines[0])).toEqual(Array(calls).fill("x"));
+    // Nine stand too close for one line there, and still fit on two.
+    const png = buildExportSvg(NET(), TENS(9), { hooks });
+    expect(labels(png).map((l) => l.lines.length), "png").toEqual(Array(9).fill(2));
+    const paned = LEVELS({ value_suffix: " billion dollars", columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode: "per-pane", columns: 1 } });
+    const f = renderFigure(paned, [...TENS(5, { g: "a", k: "total" }), ...TENS(5, { g: "b", k: "total" })], { document, width: 600, height: 320, hooks });
+    for (const p of f.panes) oneLine(p.svg!, 5, "pane");
+    expect(f.labelWarnings ?? []).toEqual([]);
+  });
+  it("other faults still count, and the hook is called once for each tick drawn", () => {
+    calls = 0;
+    const d = renderChart(NET(), NINE, { document, width: 728, height: 400, hooks });
+    expect(ticks(d.svg)).toHaveLength(calls);
+    clear("hook", d.svg);
+    expect(labels(d.svg)[0]!.lines.length).toBeGreaterThan(1);
+    const out = renderChart(WORDS(), TWENTY, { document, width: 728, height: 400, hooks });
+    expect(labels(out.svg)).toEqual([]);
+    expect(out.labelWarnings).toEqual([expect.stringMatching(/^the net totals run into each other/)]);
+    expect(out.labelWarnings![0]).not.toContain("value ticks");
+  });
+});

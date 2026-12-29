@@ -2301,11 +2301,10 @@ function assemblePaneResult(
   // Bars start at their band, a histogram's at its first bin.
   let ownTickRoom: TickRoom | undefined;
   const plates = opts.tickPlates === true;
-  // A `tickLabel` hook's ticks are not known here.
   const printedTicks = (): string[] => yTicks.map(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)));
   const labelRoom = labelsAt && labelRoomOf(labelsAt.boxes, {
     horizontal: onItsSide, width: opts.width || UNSIZED_WIDTH, frame: labelsAt.frame, bars: labelsAt.bars, domain: yDomain, wrapped: labelWrapPx != null,
-    ticks: opts.hideYAxisLabels || onItsSide || opts.hooks?.tickLabel ? [] : printedTicks().map((text, i) => ({ value: yTicks[i]!, text })),
+    ticks: opts.hideYAxisLabels || onItsSide ? [] : printedTicks().map((text, i) => ({ value: yTicks[i]!, text })),
     plate: plates ? PLATE_PAD_PX : 0,
   });
   if (!opts.hideYAxisLabels && !valueAxisIsX(spec) && (chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram")) {
