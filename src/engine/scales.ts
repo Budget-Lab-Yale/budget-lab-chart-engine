@@ -4,7 +4,7 @@ import type { ChartSpec, ChartType, ValueAffixes } from "../spec/types";
 import type { PreparedRow } from "./marks/index";
 import { applyValueAffixes, minMax } from "./util";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
-import { tickFractionDigits, tokenDecimals, valueLabelDecimals } from "./value-decimals";
+import { tickFractionDigits, tokenDecimals, valueLabelDecimals, type TokenOwner } from "./value-decimals";
 import type { ValueAxisFormat } from "./number-words";
 
 export interface YAxisResult {
@@ -572,6 +572,7 @@ export function makeTickFormatter(
 /** What an annotation's `{value}` prints with no `value_format`: the ticks' affixes, unit and grouping, at its own
  *  decimals (tokenDecimals), so a value finer than the ticks is not rounded to them. */
 export function makeValueTokenFormatter(
+  owner: TokenOwner,
   ticks: number[],
   affixes: ValueAffixes,
   group: boolean,
@@ -584,7 +585,7 @@ export function makeValueTokenFormatter(
   return (d: number) => {
     if (!Number.isFinite(d)) return "";
     const v = scale(d);
-    const s = v.toFixed(tokenDecimals(v, tickDecimals, labelDecimals));
+    const s = v.toFixed(tokenDecimals(v, owner, tickDecimals, labelDecimals));
     return applyValueAffixes(grouped ? groupThousands(s) : s, affixes);
   };
 }

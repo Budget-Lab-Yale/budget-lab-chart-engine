@@ -21,6 +21,7 @@ import {
   X_BAND_CLASS,
 } from "./facet-chrome";
 import { annotationValueGrouping, domainBounds, makeTickFormatter, makeValueTokenFormatter } from "./scales";
+import type { TokenOwner } from "./value-decimals";
 import {
   LineIndex,
   boxAt,
@@ -462,16 +463,17 @@ export function sidewaysLeaderDx(p: PointCallout): number | null {
   return leaderShaftFits(p.dx, defaultDy(p), 2) ? p.dx : null;
 }
 
-/** How an annotation's `{value}` prints without a `value_format`: one printer for the callouts, the `yAxis` lines
- *  and those lines' legend rows. A `tickLabel` hook still has the last word, as on the ticks. */
+/** How an annotation's `{value}` prints without a `value_format`: a callout's, or a `yAxis` line's and its legend
+ *  row's. A `tickLabel` hook still has the last word, as on the ticks. */
 export function valueTokenPrinter(
+  owner: TokenOwner,
   spec: ChartSpec,
   ticks: number[],
   affixes: ValueAffixes,
   hooks: RenderHooks | undefined,
   labelDecimals: number | undefined,
 ): (v: number) => string {
-  return withTickLabelHook(makeValueTokenFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec), labelDecimals), hooks, { axis: "y", ticks, affixes });
+  return withTickLabelHook(makeValueTokenFormatter(owner, ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec), labelDecimals), hooks, { axis: "y", ticks, affixes });
 }
 
 /** What each point callout's label prints, its tokens filled in: the one place that is worked out, for the
@@ -483,7 +485,7 @@ export function calloutLabelPrinter(
   hooks: RenderHooks | undefined,
   labelDecimals: number | undefined,
 ): (p: ResolvedPointCallout) => string {
-  const tokenFmt = valueTokenPrinter(spec, yTicks, affixes, hooks, labelDecimals);
+  const tokenFmt = valueTokenPrinter("callout", spec, yTicks, affixes, hooks, labelDecimals);
   const group = annotationValueGrouping(spec, "y");
   return (p) => {
     const value = Number.isFinite(p.y as number) && p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tokenFmt, group) : undefined;
@@ -720,12 +722,12 @@ export function assemblePlot({
     ticks: yTicks,
     affixes: valueAffixes,
   });
-  const tokenFmt = valueTokenPrinter(spec, yTicks, valueAffixes, hooks, printedLabelDecimals);
+  const lineFmt = valueTokenPrinter("line", spec, yTicks, valueAffixes, hooks, printedLabelDecimals);
   // A `value_format` path groups by `thousands_separator` too; the token's own format groups itself.
   const groupY = annotationValueGrouping(spec, "y");
   const groupX = annotationValueGrouping(spec, "x");
   const yAxisAnn = ann.yAxis.map((m) =>
-    m.label ? { ...m, label: yMarkerLabel(m, tokenFmt, groupY) } : m,
+    m.label ? { ...m, label: yMarkerLabel(m, lineFmt, groupY) } : m,
   );
   const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX, annotationXValue(spec)) } : m));
   // A horizontal chart's value ticks, printed once. The builders made room for the lines the chart's own prefix

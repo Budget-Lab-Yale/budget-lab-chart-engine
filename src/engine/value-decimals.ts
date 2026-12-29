@@ -66,12 +66,16 @@ export function valueLabelDecimals(values: readonly number[], explicit?: number)
   return Math.min(VALUE_LABEL_DECIMALS_CAP, fractionDigitsNeeded(values));
 }
 
-/** Decimal places of an annotation's `{value}` with no `value_format`. Where the chart prints value labels it takes
- *  exactly theirs (`labelDecimals`), so a callout never reads finer than the label beside it. Else as many as `value`
- *  needs, at least the ticks': it is rounded to VALUE_LABEL_DECIMALS_CAP places and its trailing zeros go (8.25 → 2,
- *  16.7 → 1, 5.001 → 0). `value` is in the unit it prints in. */
-export function tokenDecimals(value: number, tickDecimals: number, labelDecimals?: number): number {
-  if (labelDecimals != null) return labelDecimals;
+/** What an annotation's `{value}` belongs to: a point callout names a value the chart draws, a `yAxis` line one the
+ *  author typed. */
+export type TokenOwner = "callout" | "line";
+
+/** Decimal places of an annotation's `{value}` with no `value_format`. A callout on a chart that prints value labels
+ *  takes exactly theirs (`labelDecimals`), so it never reads finer than the label beside it. Else as many as `value`
+ *  needs: it is rounded to VALUE_LABEL_DECIMALS_CAP places and its trailing zeros go (8.25 → 2, 16.7 → 1, 5.001 → 0);
+ *  and at least the labels', or with no labels the ticks'. `value` is in the unit it prints in. */
+export function tokenDecimals(value: number, owner: TokenOwner, tickDecimals: number, labelDecimals?: number): number {
+  if (owner === "callout" && labelDecimals != null) return labelDecimals;
   const own = (value.toFixed(VALUE_LABEL_DECIMALS_CAP).split(".")[1] ?? "").replace(/0+$/, "").length;
-  return Math.max(tickDecimals, own);
+  return Math.max(labelDecimals ?? tickDecimals, own);
 }

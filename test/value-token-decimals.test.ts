@@ -36,12 +36,15 @@ afterEach(() => { document.body.innerHTML = ""; });
 describe("tokenDecimals", () => {
   it("counts what is left of the value at two decimals, at least the ticks'", () => {
     const cases: Array<[number, number, number]> = [[8.25, 0, 2], [16.7, 0, 1], [5, 0, 0], [5, 1, 1], [12.3456, 0, 2], [5.001, 0, 0], [0.1 + 0.2, 0, 1], [-7.5, 0, 1], [0.0005, 4, 4]];
-    for (const [v, ticks, want] of cases) expect(tokenDecimals(v, ticks), String(v)).toBe(want);
+    for (const [v, ticks, want] of cases) for (const owner of ["callout", "line"] as const) expect(tokenDecimals(v, owner, ticks), String(v)).toBe(want);
   });
-  it("follows the value labels: exactly their decimals, more or fewer than the value needs", () => {
-    expect(tokenDecimals(8.25, 3, 0)).toBe(0);
-    expect(tokenDecimals(16.7, 0, 2)).toBe(2);
-    expect(tokenDecimals(16.74, 0, 1)).toBe(1);
+  it("a callout takes exactly the value labels' decimals; a line at least those", () => {
+    expect(tokenDecimals(8.25, "callout", 3, 0)).toBe(0);
+    expect(tokenDecimals(16.7, "callout", 0, 2)).toBe(2);
+    expect(tokenDecimals(16.74, "callout", 0, 1)).toBe(1);
+    expect(tokenDecimals(2.5, "line", 0, 0)).toBe(1);
+    expect(tokenDecimals(2.5, "line", 0, 2)).toBe(2);
+    expect(tokenDecimals(2, "line", 1, 0)).toBe(0);
   });
 });
 
@@ -103,10 +106,16 @@ it("a yAxis line prints its value the same way, in the frame and in its legend r
   expect(callouts(line({}), rowsOf([9, 14, 3]))).toEqual(["C 8.25"]);
   expect(legendOf(line({ legend: true }), rowsOf([9, 14, 3]))).toContain("C 8.25");
   expect(texts(buildExportSvg(line({ legend: true }), rowsOf([9, 14, 3])))).toContain("C 8.25");
-  // Among value labels it takes theirs, though it is no value of the data.
-  const stack = (more: Extra): ChartSpec => ({ ...line(more), chartType: "stacked" }) as ChartSpec;
-  expect(callouts(stack({}), rowsOf([9, 14, 3]))).toEqual(["C 8"]);
-  expect(legendOf(stack({ legend: true }), rowsOf([9, 14, 3]))).toContain("C 8");
+  // The author typed it, so whole-number value labels do not round it, as they do a callout; finer ones add zeros.
+  const stack = (more: Extra, decimals?: number): ChartSpec =>
+    ({ ...line({ y: 2.5, ...more }), chartType: "stacked", ...(decimals != null ? { valueLabels: { decimals } } : {}) }) as ChartSpec;
+  for (const [decimals, want] of [[undefined, "C 2.5"], [0, "C 2.5"], [2, "C 2.50"]] as const) {
+    expect(callouts(stack({}, decimals), rowsOf([9, 14, 3]))).toEqual([want]);
+    const keyed = stack({ legend: true }, decimals);
+    expect(legendOf(keyed, rowsOf([9, 14, 3]))).toContain(want);
+    expect(texts(buildExportSvg(keyed, rowsOf([9, 14, 3])))).toContain(want);
+  }
+  expect(callouts(spec("stacked", at(2.5)), rowsOf([9, 14, 3]))).toEqual(["C 3"]);
 });
 
 it("the hovered value and the ticks do not follow the callout", () => {
