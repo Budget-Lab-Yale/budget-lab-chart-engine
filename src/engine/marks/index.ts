@@ -112,6 +112,10 @@ export interface MarkContext {
   marginTop?: number;
   /** A horizontal stack's rows are too thin for net totals of several lines (pane.ts): draw each on one line. */
   joinNetLines?: boolean;
+  /** A vertical chart's net totals and levels broken into lines no wider than this (label-room.ts). */
+  labelWrapPx?: number;
+  /** They are left out, no layout having room for them. */
+  labelsOut?: boolean;
   /** The plot's left margin where the caller sets it (a shared pane's); absent: TBL_MARGIN_LEFT. */
   marginLeft?: number;
   /** The plot's right margin where it is not TBL_MARGIN_RIGHT. */

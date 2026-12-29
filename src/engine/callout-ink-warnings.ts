@@ -42,8 +42,8 @@ export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
     // A per-pane figure's panes are each given their width, which its number of columns decides.
     const equal = !horizontalPanes(spec) && spec.small_multiples.mode === "per-pane";
     const cols = equal ? figure(INNER_W).columns : 1;
-    const { panes } = figure(equal ? Math.floor((INNER_W - PANE_GAP * (cols - 1)) / cols) : undefined, (w) => found.push(w));
-    onLabels = valueLabelWarnings(panes.flatMap((p) => p.labelNotes ?? []), horizontalPanes(spec));
+    const { panes, labelWarnings = [] } = figure(equal ? Math.floor((INNER_W - PANE_GAP * (cols - 1)) / cols) : undefined, (w) => found.push(w));
+    onLabels = valueLabelWarnings(panes.flatMap((p) => p.labelNotes ?? []), horizontalPanes(spec)).concat(labelWarnings);
   } else {
     const drawn = filterRowsBySelections(spec, rows, selections);
     const height = growsWithRows(spec) ? horizontalBarChartHeight(spec, drawn) : FIXED_CHART_HEIGHT;

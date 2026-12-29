@@ -1,7 +1,9 @@
-// The left margin that keeps a vertical chart's bars clear of its value ticks. The ticks are drawn from the svg's left
+// The layout of a bar chart whose value ticks or value labels would run into something: the left margin that keeps a
+// vertical chart's bars clear of its ticks, and what becomes of its net totals and levels. The ticks are drawn from the svg's left
 // edge, over the plot where they are wider than its margin.
 import { measuredLabelWidth } from "./axes";
 import { drawnBand } from "./drawn-band";
+import { labelRoomWarning, onNamesWarning, type LabelRoom } from "./label-room";
 import type { MarkLayers } from "./marks/index";
 import { TBL } from "./theme";
 import type { RenderOptions } from "./pane";
@@ -9,7 +11,7 @@ import type { ChartSpec } from "../spec/types";
 
 /** Px from the svg's left edge to a tick's text, and past the text to the end of its plate, on a card that draws the
  *  ticks on plates (embed/styles.ts .figure-y-axis-overlay). */
-const PLATE_PAD_PX = 4;
+export const PLATE_PAD_PX = 4;
 /** Px left between a tick and the first bar where the margin grows. */
 const AIR_PX = 4;
 
@@ -66,22 +68,96 @@ function marginForTicks(drawn: TickRoom[]): number | null {
   return null;
 }
 
-/** `render` at the left margin its value ticks need: drawn once, and again only where the `roomsOf` what it drew ask for
- *  more. A hook may be called once for each thing it names, so a chart with hooks is measured first in a layout that
- *  draws nothing and calls none; one with a `tickLabel` hook, whose ticks cannot be measured so, keeps its margin. */
-export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (opts: RenderOptions) => T, roomsOf: (drawn: T) => Array<TickRoom | undefined>): T {
-  const bars = spec.chartType === "bar" || spec.chartType === "stacked" || spec.chartType === "waterfall" || spec.chartType === "histogram";
-  if (!bars || spec.orientation === "horizontal" || opts.marginLeft != null || opts.measuresTicks || opts.hooks?.tickLabel) {
-    return render(opts);
-  }
-  const own = { ...opts, measuresTicks: true };
-  const hooked = Object.values(opts.hooks ?? {}).some((h) => h != null);
+/** Layouts tried before net totals and levels are given up on. Each one moves the margin or adds a line, so few are. */
+const TRIES = 12;
+
+/** What a chart, or each of a figure's panes, says of its layout. */
+export interface DrawnRooms {
+  ticks: TickRoom[];
+  labels: LabelRoom[];
+}
+
+/** `render` at the left margin its value ticks need, and with its net totals or levels in a form that runs into
+ *  nothing (label-room.ts): drawn once, and again only where the `readRooms` of what it drew ask for more. A label that
+ *  touches another, a bar beside its own, a tick or the chart's edge has every one broken to its band step, the margin then growing until
+ *  they clear the ticks; where that is not enough they are all left out and `warn` is told. Totals asked for by name
+ *  stay as broken. A hook may be called once for each thing it names, so a chart with hooks is measured first in
+ *  layouts that draw nothing and call none but `valueLabel`, whose answers are kept; one with a `tickLabel` hook,
+ *  whose ticks cannot be measured so, keeps its margin, and no label of it counts as on a tick. */
+export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (opts: RenderOptions) => T, readRooms: (drawn: T) => DrawnRooms, warn: (w: string) => void): T {
+  const horizontal = spec.orientation === "horizontal";
+  const labelled = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);
+  const bars = spec.chartType === "bar" || spec.chartType === "histogram" || spec.chartType === "stacked" || spec.chartType === "waterfall";
+  const moves = bars && !horizontal && opts.marginLeft == null && !opts.hooks?.tickLabel;
+  if (opts.measuresTicks || !(moves || labelled)) return render(opts);
+  const hooks = labelled ? keptValueLabels(opts.hooks) : opts.hooks;
+  const own = { ...opts, measuresTicks: true, ...(hooks ? { hooks } : {}) };
+  const hooked = Object.values(hooks ?? {}).some((h) => h != null);
+  // The measured ticks are the engine's own text, not what a `tickLabel` hook writes.
+  const roomsOf = (drawn: T): DrawnRooms => {
+    const { ticks, labels } = readRooms(drawn);
+    return { ticks, labels: opts.hooks?.tickLabel ? labels.map((l) => ({ ...l, faults: l.faults.filter((f) => f.why !== "tick"), tickShort: 0 })) : labels };
+  };
   // Notes are of the layout that is kept.
-  const notes: string[] = [];
-  const first = render(hooked ? { ...own, hooks: undefined, measureOnly: () => {} } : opts.measureOnly ? { ...own, measureOnly: (w) => notes.push(w) } : own);
-  const margin = marginForTicks(roomsOf(first).flatMap((r) => r ?? []));
-  if (margin != null) return render({ ...own, marginLeft: margin });
-  if (hooked) return render(own);
-  for (const w of notes) opts.measureOnly!(w);
-  return first;
+  let notes: string[] = [];
+  type At = Pick<RenderOptions, "marginLeft" | "labelPlan" | "plotLost">;
+  const measure = (at: At): T => {
+    const into: string[] = (notes = []);
+    const o = { ...own, ...at };
+    if (hooked) return render({ ...o, hooks: labelled && hooks?.valueLabel ? { valueLabel: hooks.valueLabel } : undefined, measureOnly: (w) => into.push(w) });
+    return render(opts.measureOnly ? { ...o, measureOnly: (w) => into.push(w) } : o);
+  };
+  const keep = (drawn: T, at: At): T => {
+    const low = labelled ? onNamesWarning(roomsOf(drawn).labels) : null;
+    if (low) warn(low);
+    if (hooked) return render({ ...own, ...at });
+    for (const w of notes) opts.measureOnly?.(w);
+    return drawn;
+  };
+  let at: At = {};
+  let drawn = measure(at);
+  const first = moves ? roomsOf(drawn).ticks : [];
+  // What the plot gives up on the left, the right margin's own growth cannot have (line-label.ts marginLimit).
+  const leftAt = (left: number): At => ({ marginLeft: left, plotLost: Math.max(0, ...first.map((r) => r.plotAt(r.margin) - r.plotAt(left))) });
+  const margin = marginForTicks(first);
+  if (margin != null) {
+    at = leftAt(margin);
+    drawn = measure(at);
+  }
+  const faulty = (d: T): boolean => roomsOf(d).labels.some((l) => l.faults.length > 0);
+  if (!labelled || !faulty(drawn)) return keep(drawn, at);
+  const usual = at;
+  for (let k = 0, lines = 1; k < TRIES; k++) {
+    drawn = measure(at = { ...at, labelPlan: { kind: "wrap", lines } });
+    const { ticks, labels } = roomsOf(drawn);
+    const most = Math.max(lines, ...labels.map((l) => l.lines));
+    const now = at.marginLeft ?? Math.max(0, ...first.map((r) => r.margin));
+    const left = Math.max(marginForTicks(ticks) ?? now, now + Math.ceil(Math.max(0, ...labels.map((l) => l.tickShort))));
+    const grows = first.length > 0 && left > now && first.every((r) => r.plotAt(left) >= r.plotAt(r.margin) / 2);
+    if (most === lines && !grows) break;
+    lines = most;
+    if (grows) at = { ...at, ...leftAt(left) };
+  }
+  const { labels } = roomsOf(drawn);
+  if (!labels.some((l) => l.faults.length)) return keep(drawn, at);
+  const asked = spec.chartType === "stacked" && spec.barStack?.netDisplay === "text";
+  warn(labelRoomWarning(labels, horizontal, asked));
+  if (asked) return keep(drawn, at);
+  at = { ...usual, labelPlan: { kind: "out" } };
+  return keep(measure(at), at);
+}
+
+/** `hooks` with a `valueLabel` that is called once for each label, however often the chart is laid out. */
+export function keptValueLabels(hooks: RenderOptions["hooks"]): RenderOptions["hooks"] {
+  const hook = hooks?.valueLabel;
+  if (!hook) return hooks;
+  const kept = new Map<string, string | null>();
+  return {
+    ...hooks,
+    valueLabel: (ctx) => {
+      const key = JSON.stringify([ctx.facet ?? null, ctx.series, ctx.category, ctx.value, ctx.rendered]);
+      if (!kept.has(key)) kept.set(key, hook(ctx));
+      return kept.get(key)!;
+    },
+  };
 }

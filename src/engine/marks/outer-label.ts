@@ -3,7 +3,8 @@
 // rest grow away from the bar.
 import { measuredLabelWidth } from "../axes";
 import { BAR_CALLOUT_GAP, CAP_EM, DESCENDER_EM } from "../callout-placement";
-import { TBL_VALUE_LABEL } from "../theme";
+import { TBL, TBL_VALUE_LABEL } from "../theme";
+import { breakLines } from "../title-lines";
 
 /** Where Plot puts the one baseline of a label centred on its anchor, in em below it. */
 const MIDDLE_EM = 0.32;
@@ -20,6 +21,8 @@ export interface OuterLabel {
   reach: number;
   /** Its lines, before any join. */
   lines: number;
+  /** The axis may run on below zero for it (scales.ts roomForOuterLabels). */
+  belowZero?: boolean;
 }
 
 export const lineCount = (text: string): number => text.split("\n").length;
@@ -27,6 +30,10 @@ const mostLines = (texts: string[]): number => Math.max(1, ...texts.map(lineCoun
 
 /** A label's lines on one line, for a row too thin to stack them. */
 export const joinLines = (text: string): string => text.split("\n").map((l) => l.trim()).filter(Boolean).join(" ");
+
+/** A label broken where its text may break, so that no line is wider than `px`; a longer word stays whole. */
+export const wrapLabel = (text: string, px: number | undefined, size: number): string =>
+  px == null ? text : text.split("\n").flatMap((l) => (boldWidth(l, size) <= px ? [l] : breakLines(l, px, (s) => boldWidth(s, size)))).join("\n");
 
 /** Plot's `dy` (and `lineAnchor`) for labels above or below a bar's end. A chart whose labels all have one line
  *  gets the plain offset. */
@@ -77,6 +84,8 @@ export interface LevelLabel {
 
 /** Px between a level's box, as callouts keep clear of it, and its ink above and below. */
 export const LEVEL_AIR = 1.5;
+/** How far (px) under the plot the tops of the category names stand (axes.ts tblBandXAxis, on one line). */
+export const CAT_LABEL_TOP = 12 - (CAP_EM - MIDDLE_EM) * TBL.size.axis;
 /** How far (px) a callout's point may stand from its step's end and still be the end's. */
 export const AT_LEVEL_PX = 3;
 

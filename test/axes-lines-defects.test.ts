@@ -109,6 +109,7 @@ describe("D1: a lone line point draws a dot", () => {
 describe("D5: an edge value-tick label stays inside the svg", () => {
   // Inventory repro C11c: horizontal bar at 431 px, value axis pinned 0-63,000, last tick "$70,000"
   // centred at x 415 with a 16 px right margin, about 41 px wide.
+  // Drawn at 440 px (a PNG of 520), where the moved label keeps 8 px from its neighbour.
   const rows = asRows(["A", "B", "C", "D"].map((c, i) => ({ category: c, value: String(41000 + i * 5500) })));
   const hbar = spec({
     chartType: "bar",
@@ -122,11 +123,11 @@ describe("D5: an edge value-tick label stays inside the svg", () => {
   const ticks = (svg: Element) => [...svg.querySelectorAll("text")].filter((t) => /^\$[\d,]+$/.test(t.textContent ?? ""));
 
   it("anchors the right end tick `end`, its end on the svg edge, clear of its neighbour", () => {
-    const { svg } = renderChart(hbar, rows, { ...W, width: 431, height: 300 });
+    const { svg } = renderChart(hbar, rows, { ...W, width: 440, height: 300 });
     const ts = ticks(svg);
     const last = ts.find((t) => t.textContent === "$70,000")!;
     expect(last.getAttribute("text-anchor")).toBe("end");
-    expect(svgX(last)).toBeCloseTo(431, 5);
+    expect(svgX(last)).toBeCloseTo(440, 5);
     const prev = ts.find((t) => t.textContent === "$60,000")!;
     expect(prev.getAttribute("text-anchor")).toBeNull();
     const lastLeft = svgX(last) - measuredLabelWidth("$70,000");
@@ -135,16 +136,22 @@ describe("D5: an edge value-tick label stays inside the svg", () => {
   });
 
   it("on the top tick row too", () => {
-    const { svg } = renderChart(spec({ ...hbar, x_axis_ticks: "both" }), rows, { ...W, width: 431, height: 300 });
+    const { svg } = renderChart(spec({ ...hbar, x_axis_ticks: "both" }), rows, { ...W, width: 440, height: 300 });
     const ends = ticks(svg).filter((t) => t.textContent === "$70,000");
     expect(ends.length).toBe(2);
     for (const t of ends) expect(t.getAttribute("text-anchor")).toBe("end");
   });
 
   it("does the same in the PNG export", () => {
-    const svg = buildExportSvg(hbar, rows, { frame: { width: 431, height: 300 } });
+    const svg = buildExportSvg(hbar, rows, { frame: { width: 520, height: 300 } });
     const last = ticks(svg).find((t) => t.textContent === "$70,000")!;
     expect(last.getAttribute("text-anchor")).toBe("end");
+  });
+
+  it("at 431 px, where it would stand 7 px from its neighbour, every second tick stays", () => {
+    const { svg } = renderChart(hbar, rows, { ...W, width: 431, height: 300 });
+    expect(ticks(svg).map((t) => t.textContent)).toEqual(["$0", "$20,000", "$40,000", "$60,000"]);
+    for (const t of ticks(svg)) expect(t.getAttribute("text-anchor")).toBeNull();
   });
 
   it("leaves a tick that fits alone", () => {

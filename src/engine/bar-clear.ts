@@ -6,6 +6,8 @@ import { drawnBand } from "./drawn-band";
 import { horizontalRows } from "./horizontal-rows";
 import type { MarkLayers } from "./marks/index";
 import { TBL } from "./theme";
+import { resolveAnnotations } from "../spec/annotations";
+import type { ChartSpec } from "../spec/types";
 
 /** Px kept clear between a label's halo and any bar as painted, for a label its author did not place. */
 export const BAR_CLEAR = 4;
@@ -13,6 +15,15 @@ export const BAR_CLEAR = 4;
 /** `tbl-chart validate`'s warning for a label no place clears of the bars. */
 export const labelOnBarWarning = (at: string, label: string, x?: string, pane?: string): string =>
   `${at} ${JSON.stringify(label)}${x != null ? ` at x ${JSON.stringify(x)}` : ""}${pane ? ` in pane ${JSON.stringify(pane)}` : ""} is on a bar or within ${BAR_CLEAR}px of one: no place for it is clear`;
+
+/** Whether a vertical chart with bars has a marker or band label the engine places at the top of its plot, where its
+ *  value axis may run on for it (pane.ts). */
+export function topLabelsOverBars(spec: ChartSpec): boolean {
+  if (spec.orientation === "horizontal" || spec.yAxisPolicy?.max != null) return false;
+  if (spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "waterfall" && spec.chartType !== "histogram") return false;
+  const { xAxis, bands } = resolveAnnotations(spec);
+  return xAxis.some((m) => m.label && m.labelDy == null && (m.labelPosition ?? "top") === "top") || bands.some((b) => b.label);
+}
 
 /** A bar as the chart draws it: its category, its slot in a group, and the values it spans (a stack's whole
  *  side of zero is one). A histogram's bin has x values instead of a category. */

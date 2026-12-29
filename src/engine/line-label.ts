@@ -3,6 +3,7 @@
 import type { PxBox } from "./axes";
 import { BAR_CLEAR } from "./bar-clear";
 import { TBL_MARGIN_RIGHT } from "./theme";
+import { keptValueLabels } from "./tick-room";
 import type { RenderOptions } from "./pane";
 import { resolveAnnotations } from "../spec/annotations";
 import type { ChartSpec } from "../spec/types";
@@ -60,29 +61,33 @@ export interface LineLabelRoom {
   margin?: number;
 }
 
-/** The most a right margin may grow to from `base`: the plot keeps half the width it has there. */
-export const marginLimit = (base: number, plot: number): number => Math.floor(base + plot / 2);
+/** The most a right margin may grow to from `base`: the plot, `plot` px wide there, keeps half the width it had before
+ *  the left margin took `lost` px of it (tick-room.ts). */
+export const marginLimit = (base: number, plot: number, lost = 0): number => Math.floor(base + Math.max(0, plot - lost) / 2);
 
 /** How often a layout may change under the margin it asked for. */
 const PASSES = 3;
 
 /** `render` at the right margin its horizontal reference lines' labels need: drawn once, and again only where the
  *  `roomsOf` what it drew ask for more. A figure's panes all take one margin, so their plots stay level. A hook may be
- *  called once for each thing it names, so a chart with hooks is measured first in a layout that calls none. */
+ *  called once for each thing it names, so a chart with hooks is measured first in layouts that call none but
+ *  `valueLabel`, whose answers are kept: the label keeps off what it prints. */
 export function withLineLabelRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (opts: RenderOptions) => T, roomsOf: (drawn: T) => Array<LineLabelRoom | undefined>): T {
   const base = opts.marginRight ?? TBL_MARGIN_RIGHT;
-  const own: RenderOptions = { ...opts, lineLabelMargin: base };
+  let own: RenderOptions = { ...opts, lineLabelMargin: base };
   const bars = spec.chartType === "bar" || spec.chartType === "stacked" || spec.chartType === "waterfall" || spec.chartType === "histogram";
   if (!bars || spec.orientation === "horizontal" || !resolveAnnotations(spec).yAxis.some((m) => m.label && !placedByHand(m))) return render(own);
   const hooked = Object.values(opts.hooks ?? {}).some((h) => h != null);
+  const hooks = keptValueLabels(opts.hooks);
+  if (hooked) own = { ...own, hooks };
   let margin = base;
   for (let pass = 1; ; pass++) {
     // Notes are of the layout that is kept.
     const notes: string[] = [];
     const at = { ...own, ...(margin > base ? { marginRight: margin } : {}) };
-    const drawn = render(hooked ? { ...at, hooks: undefined, measureOnly: () => {} } : opts.measureOnly ? { ...at, measureOnly: (w) => notes.push(w) } : at);
+    const drawn = render(hooked ? { ...at, hooks: hooks?.valueLabel ? { valueLabel: hooks.valueLabel } : undefined, measureOnly: () => {} } : opts.measureOnly ? { ...at, measureOnly: (w) => notes.push(w) } : at);
     const rooms = roomsOf(drawn).flatMap((r) => r ?? []);
-    const limit = Math.min(...rooms.map((r) => marginLimit(base, r.plot + margin - base)));
+    const limit = Math.min(...rooms.map((r) => marginLimit(base, r.plot + margin - base, opts.plotLost)));
     const need = Math.max(margin, ...rooms.flatMap((r) => (r.margin != null && r.margin <= limit ? [r.margin] : [])));
     if (need > margin && pass <= PASSES) {
       margin = need;
