@@ -76,7 +76,7 @@ import type { MarkerReach } from "./marks/point";
 import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { BAR_CLEAR, labelOnBarWarning, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
 import { calloutForm, ownBarSpots } from "./callout-bars";
-import { marginLimit, placeLineLabel, placedByHand, type LineLabelPlace, type LineLabelPlot, type LineLabelRoom } from "./line-label";
+import { lineEndShift, marginLimit, moveAcross, placeLineLabel, placedByHand, type LineLabelPlace, type LineLabelPlot, type LineLabelRoom } from "./line-label";
 import { stackMarkerLabels, type StackedLabel, type StackLabel } from "./marker-stack";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
@@ -890,6 +890,8 @@ export function assemblePlot({
   // Horizontal reference lines' labels, by marker index, on a vertical chart with bars.
   const lineLabels = new Map<number, LineLabelPlace & { box: PxBox }>();
   let lineLabelRoom: LineLabelRoom | undefined;
+  // The labels of reference lines and markers where they usually stand, for a callout that is moved off a bar.
+  const usualLabels: PxBox[] = [];
   if (chartBars?.length && !horizontal && width != null && height != null && yDomain[1] !== yDomain[0]) {
     const span = height - vMarginTop - xOpts.marginBottom;
     const py = (v: number): number => vMarginTop + ((yDomain[1] - v) / (yDomain[1] - yDomain[0])) * span;
@@ -899,15 +901,17 @@ export function assemblePlot({
     const plot = width - effMarginLeft - margin;
     // Its last group's right edge on grouped bars, where the label is drawn, else the frame's.
     const lastGroup = faceted ? (layers.fxScaleOpts?.domain as string[] | undefined)?.at(-1) : undefined;
-    const boxes = yAxisAnn.map((m): PxBox | null => {
+    const boxAtMargin = (m: YAxisMarker, margin: number): PxBox | null => {
       if (!m.label || keyedInLegend(m)) return null;
       const { x, dx, dy, anchor, lineAnchor } = lineLabelPlace(m);
-      const right = lastGroup != null && drawnCategories ? (drawnCategories.px(lastGroup) ?? NaN) + drawnCategories.band / 2 : width - margin;
-      const at = x === "left" ? effMarginLeft : x === "middle" ? effMarginLeft + plot / 2 : right;
+      const cats = lastGroup == null ? null : margin === effMarginRight ? drawnCategories : categoriesAt(width, margin);
+      const right = cats ? (cats.px(lastGroup!) ?? NaN) + cats.band / 2 : width - margin;
+      const at = x === "left" ? effMarginLeft : x === "middle" ? (effMarginLeft + width - margin) / 2 : right;
       const box = annotationDrawnBox(m.label.split("\n"), at + dx, py(m.y) + dy, anchor, lineAnchor ?? "middle", size);
       // Plot draws text half a px right and down on a screen of one device px to the px, and in the PNG.
       return { ...box, x1: box.x1 + 0.5, y1: box.y1 + 0.5 };
-    });
+    };
+    const boxes = yAxisAnn.map((m) => boxAtMargin(m, margin));
     if (yAxisAnn.some((m, i) => boxes[i] && !placedByHand(m))) {
       const at = (right: number): LineLabelPlot => {
         const cats = right === margin ? drawnCategories : categoriesAt(width, right);
@@ -950,19 +954,23 @@ export function assemblePlot({
       const limit = marginLimit(base, plot + margin - base, plotLost);
       const free = (box: PxBox): LineLabelPlace => placeLineLabel(box, { width, margin, limit, at: (r) => (r === margin ? now : at(r)), others: [] });
       // Those that stay are placed first, so the ones that move keep off them.
-      const others = boxes.flatMap((box, i) => (box && (placedByHand(yAxisAnn[i]!) || !free(box).onBar && free(box).shift === 0) ? [box] : []));
+      const settled = boxes.flatMap((box, i) => (box && (placedByHand(yAxisAnn[i]!) || !free(box).onBar && free(box).shift === 0) ? [i] : []));
+      const others = settled.map((i) => (r: number): PxBox => boxAtMargin(yAxisAnn[i]!, r)!);
       yAxisAnn.forEach((m, i) => {
         const box = boxes[i];
-        if (!box || placedByHand(m) || others.includes(box)) return;
+        if (!box || placedByHand(m) || settled.includes(i)) return;
         const place = placeLineLabel(box, { width, margin, limit, at: (r) => (r === margin ? now : at(r)), others });
         const stands = { ...box, x0: box.x0 + place.shift, x1: box.x1 + place.shift };
-        others.push(stands);
+        // At the end of its line, now or at the margin it asks for, it stands by the image's edge whatever the margin.
+        const atEnd = lineEndShift(box, width);
+        others.push((r) => (place.shift === atEnd || (place.margin != null && r >= place.margin) ? moveAcross(box, atEnd) : moveAcross(boxAtMargin(m, r)!, place.shift)));
         lineLabels.set(i, { ...place, box: stands });
         if (place.onBar) measureOnly?.(labelOnBarWarning("annotations.yAxis", m.label!.replace(/\n/g, " "), undefined, paneFacetValue));
       });
       const need = Math.max(0, ...[...lineLabels.values()].map((l) => l.margin ?? 0));
       lineLabelRoom = { plot, ...(need > 0 ? { margin: need } : {}) };
     }
+    boxes.forEach((box, i) => { if (box && !lineLabels.get(i)?.shift) usualLabels.push(box); });
   }
   if (width != null && (numericX || (categoryPx != null && xAxisAnn.length > 0))) {
     const innerW = width - effMarginLeft - effMarginRight;
@@ -1433,6 +1441,11 @@ export function assemblePlot({
       const dy = baseDy + nudge;
       if (drawnTexts && !horizontal && typeof mx !== "string") {
         drawnTexts.push({ x: mx, y: pos, box: annotationDrawnBox((fit?.text ?? m.label).split("\n"), dx, dy, anchor, vAnchor, TBL.size.annotation) });
+      }
+      const labelPx = !horizontal && typeof mx === "string" && height != null ? (categoryPx?.(mx) ?? null) : null;
+      if (labelPx != null) {
+        const [y0, y1] = [vMarginTop, height! - xOpts.marginBottom];
+        usualLabels.push(annotationDrawnBox((fit?.text ?? m.label).split("\n"), labelPx + dx, (vAnchor === "top" ? y0 : vAnchor === "bottom" ? y1 : (y0 + y1) / 2) + dy, anchor, vAnchor, TBL.size.annotation));
       }
       labelMarks.push(
         Plot.text([{ x: mx, t: fit?.text ?? m.label, ...(labelFy != null ? { fy: labelFy } : {}), ...(fxCat != null ? { fx: fxCat } : {}) }], {
@@ -1915,7 +1928,8 @@ export function assemblePlot({
       // A waterfall's callout whose first place is on a bar, too near one, or on a level: wrapped, and off to the
       // places by its own bar, or, for a point off its bar, to the usual ones.
       const first = moves && !pinned && stepsPx.length ? calloutDrawnBox(lines, px + home.dx, py + home.dy, anchor, TBL.size.annotation) : null;
-      if (first && (stepsPx.some((b) => boxesMeet(inflate(first, BAR_CLEAR - 1e-6, BAR_CLEAR - 1e-6), b)) || levelsPx.some((l) => boxesMeet(inflate(first, LABEL_AIR_X, 0), l.box)))) {
+      const blocked = first != null && (stepsPx.some((b) => boxesMeet(inflate(first, BAR_CLEAR - 1e-6, BAR_CLEAR - 1e-6), b)) || levelsPx.some((l) => boxesMeet(inflate(first, LABEL_AIR_X, 0), l.box)));
+      if (blocked) {
         const forms = waterfallCalloutWraps(p, drawnCategories!).map((w) => calloutForm(barCalloutBlock(p.label, w, TBL.size.annotation).text.split("\n")));
         if (forms.length > 1 && forms[1]!.lines.join("\n") === forms[0]!.lines.join("\n")) forms.pop();
         const own = steps.find((s) => s.x === calloutX(p) && py >= s.box.y0 - AT_LEVEL_PX && py <= s.box.y1 + AT_LEVEL_PX);
@@ -1942,7 +1956,7 @@ export function assemblePlot({
           )];
         }
       }
-      items.push({ ...base, pinned: !moves, spots: free.length ? free : [home], ...(stepsPx.length ? { keepOff: stepsPx } : {}) });
+      items.push({ ...base, pinned: !moves, spots: free.length ? free : [home], ...(stepsPx.length ? { keepOff: stepsPx } : {}), ...(blocked && usualLabels.length ? { texts: usualLabels } : {}) });
       itemOf.push(i);
       // A marker at the point: the leader stops clear of it. None: it runs to the point itself (the
       // placement above still tests it only as far as `clear`, so leaders to one point do not count as

@@ -1,5 +1,6 @@
 // The clear space the engine keeps between a label it places and a bar, and where a horizontal chart's bars
 // stand, for the marker labels above its rows (marker-stack.ts). Worked out before the render, no DOM.
+import { labelMovedToLegend } from "./annotation-legend";
 import type { PxBox } from "./axes";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { drawnBand } from "./drawn-band";
@@ -16,13 +17,14 @@ export const BAR_CLEAR = 4;
 export const labelOnBarWarning = (at: string, label: string, x?: string, pane?: string): string =>
   `${at} ${JSON.stringify(label)}${x != null ? ` at x ${JSON.stringify(x)}` : ""}${pane ? ` in pane ${JSON.stringify(pane)}` : ""} is on a bar or within ${BAR_CLEAR}px of one: no place for it is clear`;
 
-/** Whether a vertical chart with bars has a marker or band label the engine places at the top of its plot, where its
- *  value axis may run on for it (pane.ts). */
+/** Whether a vertical chart with bars may have a marker or band label the engine places at the top of its plot, where its
+ *  value axis may run on for it: for a chart with no size, which is not laid out (pane.ts). */
 export function topLabelsOverBars(spec: ChartSpec): boolean {
   if (spec.orientation === "horizontal" || spec.yAxisPolicy?.max != null) return false;
   if (spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "waterfall" && spec.chartType !== "histogram") return false;
   const { xAxis, bands } = resolveAnnotations(spec);
-  return xAxis.some((m) => m.label && m.labelDy == null && (m.labelPosition ?? "top") === "top") || bands.some((b) => b.label);
+  const drawn = (e: Parameters<typeof labelMovedToLegend>[1]): boolean => !!e.label && !labelMovedToLegend(spec, e);
+  return xAxis.some((m) => drawn(m) && m.labelDy == null && (m.labelPosition ?? "top") === "top") || bands.some(drawn);
 }
 
 /** A bar as the chart draws it: its category, its slot in a group, and the values it spans (a stack's whole

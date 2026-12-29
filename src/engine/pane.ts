@@ -331,6 +331,9 @@ export interface PaneResult {
    *  size than at another, whether or not it had to be at this one. An axis measured over several charts is then
    *  kept per size (figure.ts keptDomains), and else for every size. */
   axisInPx?: true;
+  /** Set when marker or band labels stand at the top of its plot, over or beside bars or not, and its value axis may run
+   *  on for them. */
+  topLabelsPlaced?: true;
   /** The series list this pane's colours and per-series markers index: `opts.paletteSeries` when
    *  given (or resolved before section scoping), else `seriesNames`. A filtering title selector's
    *  probe reads it, so the filtered chart colours its series as the unfiltered one does. */
@@ -1714,7 +1717,8 @@ function assemblePaneResult(
   // A vertical chart's top marker and band labels stand in the plot, where a tall bar reaches them. The value axis
   // runs on until every bar under or beside one ends BAR_CLEAR px below it, where its high end may move.
   let labelsOnBars: Array<[at: string, label: string]> = [];
-  if (chartBars.length && topLabelsOverBars(spec)) axisInPx = true;
+  let topLabelsPlaced = false;
+  if (chartBars.length && (opts.width == null || height == null) && topLabelsOverBars(spec)) axisInPx = true;
   if (!onItsSide && chartBars.length && opts.width != null && height != null && (ann.xAxis.length || ann.bands.length)) {
     const probe = buildLayers();
     if (marginTop !== TBL_MARGIN_TOP) probe.marginTop = marginTop;
@@ -1728,6 +1732,7 @@ function assemblePaneResult(
         ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
         ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
       });
+      if (topLabels.length && policy.max == null) topLabelsPlaced = axisInPx = true;
       const over = topLabels.flatMap((l) =>
         l.bars.flatMap((b): Array<OuterLabel & { of: string; text: string }> => {
           const bar = paintedBar(b, yDomain, marginTop, span);
@@ -2462,6 +2467,7 @@ function assemblePaneResult(
       : {}),
     ...(yNothingVisible ? { yNothingVisible: true as const } : {}),
     ...(axisInPx ? { axisInPx: true as const } : {}),
+    ...(topLabelsPlaced ? { topLabelsPlaced: true as const } : {}),
     // Wrapped with the SAME tickLabel hook + ctx assemblePlot used internally for the in-frame
     // annotation label (yTickFallbackFmt) — this is what buildLegendItems passes through as
     // pane.formatValue for a keyed annotation's LEGEND row token. Left un-wrapped, the two would

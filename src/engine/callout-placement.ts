@@ -54,6 +54,8 @@ export interface CalloutItem {
   pinned: boolean;
   /** Bars its label keeps BAR_CLEAR px off, and its leader does not cross. */
   keepOff?: PxBox[];
+  /** Other text this label alone keeps off, as it does CalloutObstacles' `texts`. */
+  texts?: PxBox[];
 }
 
 /** What the chart draws that a label must not cover. */
@@ -344,7 +346,7 @@ export function placeCallouts(items: CalloutItem[], obstacles: CalloutObstacles)
         if (line.some(wide, (g) => segMeetsBox(g, wide))) own[3]++;
         if (shaft && line.meets(shaft)) own[4] += COST_LEADER_OVER_LINE;
       }
-      for (const b of obstacles.texts) {
+      for (const b of c.texts ? [...obstacles.texts, ...c.texts] : obstacles.texts) {
         if (boxesMeet(inflate(box, LABEL_AIR_X, 0), b)) own[0]++;
         if (shaft && segMeetsBox(shaft, inflate(b, LEADER_AIR, LEADER_AIR))) own[2]++;
       }

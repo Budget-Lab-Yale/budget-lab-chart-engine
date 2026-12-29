@@ -156,3 +156,48 @@ describe("a waterfall's callouts and its levels as drawn", () => {
     expect([...seen].sort()).toEqual(["lines", "out", "whole"]);
   });
 });
+
+/** Whether two drawn labels' glyphs overlap. */
+const overprint = (svg: Element, a: string, b: string): boolean => boxesMeet(byWords(svg, a), byWords(svg, b));
+const byWords = (svg: Element, label: string): Box =>
+  textBox([...svg.querySelectorAll("text")].find((t) => ([...t.querySelectorAll("tspan")].map((s) => s.textContent).join(" ") || t.textContent) === label)!);
+
+describe("a reference line's label at the end of its line", () => {
+  const FIVE = csv("c,v", ["A,14", "B,14", "C,14", "D,14", "E,14"]);
+  const png = (s: ChartSpec): Element => plots(buildExportSvg(s, FIVE))[0]!;
+  const live = (s: ChartSpec): Element => renderChart(s, FIVE, { document, width: 728, height: 420 }).svg;
+  const lines = (yAxis: unknown[]): ChartSpec => make("bar", { yAxis }, { yAxisPolicy: { min: 0, max: 20 } });
+
+  it("does not go there over a label its author placed, in the margin as it is or in a larger one", () => {
+    const s = lines([{ y: 7, label: "Average" }, { y: 7.1, label: "Hi", labelDx: 12 }]);
+    for (const [at, svg] of [["live", live(s)], ["png", png(s)]] as const) expect(overprint(svg, "Average", "Hi"), at).toBe(false);
+  });
+
+  it("goes there past one that the larger margin moves out of its way", () => {
+    // "Mean" stands by the frame, which the margin for "Average" moves left with it.
+    const s = lines([{ y: 7, label: "Average" }, { y: 7.1, label: "Mean", labelDx: -6 }]);
+    const svg = live(s);
+    expect(Number((svg as SVGSVGElement).dataset.marginRight)).toBeGreaterThan(TBL_MARGIN_RIGHT);
+    expect(overprint(svg, "Average", "Mean")).toBe(false);
+    expect(nearBar(svg, "Average")).toBe(false);
+  });
+
+  it("two of the engine's do not both go there: the second stays, and validate says so", () => {
+    const s = lines([{ y: 7, label: "Average" }, { y: 7.3, label: "Median of all" }]);
+    const svg = live(s);
+    expect(nearBar(svg, "Average")).toBe(false);
+    expect(nearBar(svg, "Median of all")).toBe(true);
+    expect(calloutInkWarnings(s, FIVE).filter((w) => w.includes("Median of all"))).toHaveLength(1);
+  });
+});
+
+describe("a waterfall callout moved off a bar", () => {
+  it.each([
+    ["a marker's label", { points: [{ x: "E", y: 7.4, label: "The callout on this" }], yAxis: [{ y: 7.2, label: "Reference line", labelDx: -6 }], xAxis: [{ x: "D", label: "Marker label" }] }, [6.3, 0.3, 0.2, -1.2, 3.6, -1.2]],
+    ["a reference line's label placed by hand", { points: [{ x: "F", y: 7.8, label: "The callout on this" }], yAxis: [{ y: 9.3, label: "Reference line", labelDx: -6 }], xAxis: [{ x: "E", label: "Marker label" }] }, [9.7, 3.7, -2.1, -2.8, -2.4, 3.4]],
+    ["a reference line's label at its usual place", { points: [{ x: "F", y: 3, label: "The callout on this" }], yAxis: [{ y: 5.1, label: "Reference line" }], xAxis: [{ x: "E", label: "Marker label" }] }, [5.4, -3.2, -1.0, 1.9, 1.8, -3.8]],
+  ])("keeps off %s", (_name, annotations, values) => {
+    const svg = renderChart(make("waterfall", annotations), csv("c,v", values.map((v, i) => `${"ABCDEF"[i]},${v}`)), { document, width: 728, height: 380 }).svg;
+    for (const l of ["Reference line", "Marker label"]) expect(overprint(svg, "The callout on this", l), l).toBe(false);
+  });
+});

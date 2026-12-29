@@ -1,5 +1,6 @@
 // The label of a horizontal reference line (`annotations.yAxis`) on a vertical chart with bars: along its line to
 // where it is clear of them, or past the last bar in a right margin that grows for it. Px geometry, no DOM.
+import { labelMovedToLegend } from "./annotation-legend";
 import type { PxBox } from "./axes";
 import { BAR_CLEAR } from "./bar-clear";
 import { TBL_MARGIN_RIGHT } from "./theme";
@@ -32,25 +33,29 @@ export interface LineLabelPlace {
 
 const meets = (a: PxBox, b: PxBox, pad: number): boolean =>
   a.x0 < b.x1 + pad - 1e-6 && b.x0 < a.x1 + pad - 1e-6 && a.y0 < b.y1 + pad - 1e-6 && b.y0 < a.y1 + pad - 1e-6;
-const moved = (b: PxBox, dx: number): PxBox => ({ ...b, x0: b.x0 + dx, x1: b.x1 + dx });
+export const moveAcross = (b: PxBox, dx: number): PxBox => ({ ...b, x0: b.x0 + dx, x1: b.x1 + dx });
+
+/** How far a label moves to stand at the end of its line. */
+export const lineEndShift = (box: PxBox, width: number): number => width - EDGE_AIR - box.x1;
 
 /** Where a label goes whose halo is `box` at its default place: there if that is BAR_CLEAR px off every bar, else at
  *  the end of its line, else the nearest clear place to the left. With none, it stays, and `margin` is the least
- *  right margin up to `limit` that would make room at the end. `others` are the labels already placed. */
-export function placeLineLabel(box: PxBox, o: { width: number; margin: number; limit: number; at: (margin: number) => LineLabelPlot; others: PxBox[] }): LineLabelPlace {
+ *  right margin up to `limit` that would make room at the end. `others` are the labels already placed, where each stands at
+ *  a right margin. */
+export function placeLineLabel(box: PxBox, o: { width: number; margin: number; limit: number; at: (margin: number) => LineLabelPlot; others: Array<(margin: number) => PxBox> }): LineLabelPlace {
   const now = o.at(o.margin);
   const onBar = (b: PxBox, p: LineLabelPlot): boolean => p.bars.some((r) => meets(b, r, BAR_CLEAR));
   if (!onBar(box, now)) return { shift: 0, onBar: false };
-  const clear = (b: PxBox, p: LineLabelPlot): boolean => !onBar(b, p) && !p.texts.some((t) => meets(b, t, 0));
-  const end = o.width - EDGE_AIR - box.x1;
-  if (clear(moved(box, end), now)) return { shift: end, onBar: false };
+  const clear = (b: PxBox, p: LineLabelPlot, margin: number): boolean => !onBar(b, p) && !p.texts.some((t) => meets(b, t, 0)) && !o.others.some((t) => meets(b, t(margin), 0));
+  const end = lineEndShift(box, o.width);
+  if (clear(moveAcross(box, end), now, o.margin)) return { shift: end, onBar: false };
   for (let dx = -STEP; box.x0 + dx >= now.left; dx -= STEP) {
-    const b = moved(box, dx);
-    if (clear(b, now) && !o.others.some((t) => meets(b, t, 0))) return { shift: dx, onBar: false };
+    const b = moveAcross(box, dx);
+    if (clear(b, now, o.margin)) return { shift: dx, onBar: false };
   }
   // The bars' own padding shrinks as the margin grows, so the margin is found by steps.
   for (let margin = Math.floor(o.margin) + 1; margin <= o.limit; margin++) {
-    if (clear(moved(box, end), o.at(margin))) return { shift: 0, onBar: true, margin };
+    if (clear(moveAcross(box, end), o.at(margin), margin)) return { shift: 0, onBar: true, margin };
   }
   return { shift: 0, onBar: true };
 }
@@ -76,7 +81,7 @@ export function withLineLabelRoom<T>(spec: ChartSpec, opts: RenderOptions, rende
   const base = opts.marginRight ?? TBL_MARGIN_RIGHT;
   let own: RenderOptions = { ...opts, lineLabelMargin: base };
   const bars = spec.chartType === "bar" || spec.chartType === "stacked" || spec.chartType === "waterfall" || spec.chartType === "histogram";
-  if (!bars || spec.orientation === "horizontal" || !resolveAnnotations(spec).yAxis.some((m) => m.label && !placedByHand(m))) return render(own);
+  if (!bars || spec.orientation === "horizontal" || !resolveAnnotations(spec).yAxis.some((m) => m.label && !labelMovedToLegend(spec, m) && !placedByHand(m))) return render(own);
   const hooked = Object.values(opts.hooks ?? {}).some((h) => h != null);
   const hooks = keptValueLabels(opts.hooks);
   if (hooked) own = { ...own, hooks };
