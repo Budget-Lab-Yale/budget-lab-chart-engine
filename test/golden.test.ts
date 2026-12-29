@@ -685,7 +685,8 @@ describe("D6: horizontal xAxis marker label sits in the top margin (fig07b regre
   });
 
   it("an explicit labelDy still nudges the label from its (now top-margin) base position", () => {
-    const base = renderChart(SPEC, rows, { width: 520, height: 400, document });
+    // Set to 0, not left out: a label with no labelDy also rises clear of the bars.
+    const base = renderChart({ ...SPEC, annotations: { xAxis: [{ x: "1", label: "All items", labelDy: 0 }] } }, rows, { width: 520, height: 400, document });
     const nudged = renderChart(
       { ...SPEC, annotations: { xAxis: [{ x: "1", label: "All items", labelDy: 5 }] } },
       rows,

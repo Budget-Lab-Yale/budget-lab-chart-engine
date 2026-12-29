@@ -2,9 +2,12 @@
 // another, moved apart. The layout is the vertical chart's (annotation-paint.ts placeLabelCluster)
 // turned over: a vertical chart's labels hang down beside their lines, a horizontal chart's stand
 // above the rows, where the lines do not reach, so the rows count UP from the first bar and each
-// stacked label is joined to its line by carrying the line up beside it. Estimates only, no DOM, so
-// the live chart and the PNG export agree.
-import { annotationLabelWidth, edgeLabelWidth, labelSpan, placeLabelCluster, FRAME_LABEL_EDGE_PAD, type ClusterLabel, type MarkerLabelFit } from "./annotation-paint";
+// stacked label is joined to its line by carrying the line up beside it. A label, or a whole stack, that
+// would come within BAR_CLEAR px of a bar rises until it does not. Estimates only, no DOM, so the live
+// chart and the PNG export agree.
+import { annotationLabelWidth, edgeLabelWidth, labelSpan, placeLabelCluster, FRAME_LABEL_EDGE_PAD, MARKER_LABEL_LINE_GAP, type ClusterLabel, type MarkerLabelFit } from "./annotation-paint";
+import { baselineUnder, type OverBars } from "./bar-clear";
+import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { TBL } from "./theme";
 
 /** Line pitch inside a label, and row pitch between labels (the vertical stagger's 13). */
@@ -12,6 +15,10 @@ const LINE_H = TBL.size.annotation;
 const ROW_H = 13;
 /** Two labels in one row stand at least this far apart (the vertical stagger's). */
 const GAP = 6;
+/** Px kept between a carried line's painted edge and another label's glyphs: the text's halo. */
+const STEM_AIR = CALLOUT_HALO_RIM;
+/** The most labels whose sides are tried in every combination when a line crosses a text. */
+const SIDES_MAX = 6;
 
 export interface StackLabel {
   marker: number;
@@ -28,6 +35,8 @@ export interface StackLabel {
   engineSide: boolean;
   /** The author's own nudge: the label is placed by hand and stays there. */
   labelDy?: number;
+  /** Its line's painted width. Absent: 1px. */
+  stroke?: number;
 }
 
 export interface StackedLabel {
@@ -35,9 +44,23 @@ export interface StackedLabel {
   /** How far (px) its first line, and its last, stand above where a lone label's line does. */
   rise: number;
   foot: number;
+  /** The pieces its line is carried up in, in px above the row's top edge: one, unless it would run through
+   *  another label's text. */
+  stem: Iv[];
 }
 
 type Iv = [number, number];
+/** A label's glyphs, and the line carried up to it: svg x's, and px above the row's top edge. */
+interface Text { x: Iv; up: Iv }
+interface Stem { px: number; half: number; top: number }
+
+/** How far above the row's top edge a stacked label's line is carried: to the label's top, or to the foot of one
+ *  centred on it. */
+const stemTop = (fit: MarkerLabelFit, foot: number, rise: number, topDy: number): number => Math.max(0, fit.anchor === "middle" ? foot + topDy : rise - topDy);
+
+/** Whether a carried line's painted edge comes within STEM_AIR px of a text. */
+const crosses = (s: Stem, t: Text): boolean =>
+  s.top > 0 && s.px + s.half + STEM_AIR > t.x[0] && s.px - s.half - STEM_AIR < t.x[1] && t.up[1] + STEM_AIR > 0 && t.up[0] - STEM_AIR < s.top;
 
 /** A label as it draws alone: its fit, and the px it takes above a lone label's foot. */
 function alone(l: StackLabel): { fit: MarkerLabelFit; up: Iv } {
@@ -50,27 +73,64 @@ function alone(l: StackLabel): { fit: MarkerLabelFit; up: Iv } {
 const meets = (a: Iv, b: Iv, gap = 0): boolean => a[0] < b[1] + gap && b[0] < a[1] + gap;
 
 /**
- * The labels to move, by marker index: empty when no two overlap, so such a chart draws as it always
- * did. Labels that overlap, directly or through one another, are laid out as a set, clear of the
- * labels that stay. `base` is how far above a lone label's place a home's stack starts.
+ * The labels to move, by marker index: empty when no two overlap and none is near a bar, so such a chart
+ * draws as it always did. Labels that overlap, directly or through one another, are laid out as a set,
+ * clear of the labels that stay. `base` is how far above a lone label's place a home's stack starts, and
+ * the least a lone label that rises does. `over` is how far one must rise for the bars; one placed by hand
+ * never does. `topDy` is a lone label's place below the row's top edge.
+ *
+ * A line carried up keeps off the other labels' texts, those placed by hand included: a set whose layout has
+ * one crossing a text is laid out again with every choice of the sides left to the engine, and the fewest texts
+ * crossed wins, then the lowest top. A line that still crosses one is cut round it.
  */
 export function stackMarkerLabels(
   labels: ReadonlyArray<StackLabel>,
-  ctx: { left: number; svgWidth: number; base: (home: string) => number },
+  ctx: { left: number; svgWidth: number; topDy: number; base: (home: string) => number; over?: OverBars | undefined },
 ): Map<number, StackedLabel> {
   const moved = new Map<number, StackedLabel>();
-  const at = labels.map(alone);
-  const ink = labels.map((l, i) => {
-    const f = at[i]!.fit;
-    return labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
+  const over = (l: StackLabel, f: MarkerLabelFit, foot: number): number => {
+    if (!ctx.over) return 0;
+    const [x0, x1] = labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
+    return ctx.over(l.home, x0, x1, foot, foot + (f.lines - 1) * LINE_H);
+  };
+  const halfOf = (l: StackLabel): number => (l.stroke != null && l.stroke > 0 ? l.stroke : 1) / 2;
+  // Plot shifts the line by the same half px as the text.
+  const under = baselineUnder(ctx.topDy) - 0.5;
+  const textOf = (l: StackLabel, f: MarkerLabelFit, foot: number): Text => ({
+    x: labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx),
+    up: [foot - under - DESCENDER_EM * LINE_H, foot - under + (f.lines - 1 + CAP_EM) * LINE_H],
   });
+  const stemOf = (l: StackLabel, f: MarkerLabelFit, foot: number): Stem => ({ px: l.px, half: halfOf(l), top: stemTop(f, foot, foot + (f.lines - 1) * LINE_H, ctx.topDy) });
+  // `place`: where it stands before it rises over the bars.
+  const at = labels.map((l) => {
+    const { fit, up: place } = alone(l);
+    let more = l.labelDy != null ? 0 : over(l, fit, place[0]);
+    // Over any value ticks above the rows too.
+    if (more > 0 && place[0] + more < ctx.base(l.home)) {
+      more = ctx.base(l.home) - place[0];
+      more += over(l, fit, place[0] + more);
+    }
+    return { fit, place, raised: more > 0, up: [place[0] + more, place[1] + more] as Iv };
+  });
+  const ink = labels.map((l, i): Iv => {
+    const f = at[i]!.fit;
+    const [x0, x1] = labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
+    // The line carried up to one that rises must clear its neighbour's text too.
+    const wide = Math.max(0, halfOf(l) - 0.5);
+    return at[i]!.raised ? [Math.min(x0, l.px - wide), Math.max(x1, l.px + wide)] : [x0, x1];
+  });
+  const drawn = labels.map((l, i) => ({ text: textOf(l, at[i]!.fit, at[i]!.up[0]), stem: at[i]!.raised ? stemOf(l, at[i]!.fit, at[i]!.up[0]) : null }));
+  const through = (i: number, j: number): boolean => drawn[i]!.stem != null && crosses(drawn[i]!.stem!, drawn[j]!.text);
   const parent = labels.map((_, i) => i);
   const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
   const hits = new Set<number>();
   labels.forEach((a, i) => {
     for (let j = i + 1; j < labels.length; j++) {
       const b = labels[j]!;
-      if (a.home !== b.home || !meets(ink[i]!, ink[j]!, FRAME_LABEL_EDGE_PAD) || !meets(at[i]!.up, at[j]!.up)) continue;
+      if (a.home !== b.home) continue;
+      // Two that meet before one rises are a set all the same: its line would be carried up through the other.
+      const met = meets(ink[i]!, ink[j]!, FRAME_LABEL_EDGE_PAD) && (meets(at[i]!.up, at[j]!.up) || meets(at[i]!.place, at[j]!.place));
+      if (!met && !through(i, j) && !through(j, i)) continue;
       hits.add(i).add(j);
       // One placed by hand is something to clear, not a link between two others.
       if (a.labelDy == null && b.labelDy == null) parent[root(j)] = root(i);
@@ -82,19 +142,32 @@ export function stackMarkerLabels(
   for (const group of [...groups.values()].sort((a, b) => Math.min(...a) - Math.min(...b))) {
     group.sort((a, b) => labels[a]!.px - labels[b]!.px || a - b);
     const home = labels[group[0]!]!.home;
-    const base = ctx.base(home);
     const others = labels.flatMap((l, i): Array<{ x: Iv; up: Iv }> => {
       if (l.home !== home || group.includes(i)) return [];
       const m = moved.get(l.marker);
       const f = m?.fit ?? at[i]!.fit;
       return [{ x: labelSpan(l.px, f.width, f.anchor, f.dx), up: m ? [m.foot, m.rise + LINE_H - 1] : at[i]!.up }];
     });
-    const place = (held: boolean) =>
+    // The rest of the home's labels as they stand, and the lines carried up to them.
+    const rest = labels.flatMap((l, i) => {
+      if (l.home !== home || group.includes(i)) return [];
+      const m = moved.get(l.marker);
+      if (m) return [{ text: textOf(l, m.fit, m.foot), stem: stemOf(l, m.fit, m.foot) }];
+      return [{ text: drawn[i]!.text, stem: hits.has(i) ? null : drawn[i]!.stem }];
+    });
+    const stems = rest.flatMap((r) => r.stem ?? []);
+    /** `sides`: the side of each label whose side is the engine's, else the usual choice. `clear`: no text on a line
+     *  carried up to a label outside the set. */
+    const place = (held: boolean, base: number, sides: Array<"start" | "end"> | null, clear: boolean) =>
       placeLabelCluster(
         group.map((i): ClusterLabel => {
           const l = labels[i]!;
           // An author's side is kept: as it draws alone when that crosses an edge.
-          const own = held || (!l.engineSide && l.fit) ? { fit: at[i]!.fit } : !l.engineSide ? { anchor: l.anchor, dx: l.dx } : undefined;
+          const side = l.engineSide ? sides?.[free.indexOf(i)] : undefined;
+          const own = held || (!l.engineSide && l.fit) ? { fit: at[i]!.fit }
+            : !l.engineSide ? { anchor: l.anchor, dx: l.dx }
+            : side ? { anchor: side, dx: side === "end" ? -MARKER_LABEL_LINE_GAP : MARKER_LABEL_LINE_GAP }
+            : undefined;
           return { marker: l.marker, px: l.px, text: l.text, ...(own ? { own } : {}) };
         }),
         {
@@ -102,15 +175,66 @@ export function stackMarkerLabels(
           svgWidth: ctx.svgWidth,
           lines: [],
           up: true,
-          free: (row, iv) => !others.some((o) => meets(o.x, iv, GAP) && meets(o.up, [base + row * ROW_H, base + row * ROW_H + LINE_H - 1])),
+          free: (row, iv) => {
+            const foot = base + row * ROW_H;
+            return !others.some((o) => meets(o.x, iv, GAP) && meets(o.up, [foot, foot + LINE_H - 1])) &&
+              !(clear && stems.some((s) => crosses(s, { x: iv, up: [foot - under - DESCENDER_EM * LINE_H, foot - under + CAP_EM * LINE_H] })));
+          },
           hit: (a, b) => meets(a, b, GAP),
         },
       );
-    // No layout inside the edges: every label keeps the text and side it has alone, and only rises.
-    for (const p of place(false) ?? place(true) ?? []) {
-      const foot = base + p.row * ROW_H;
-      moved.set(p.marker, { fit: p.fit, foot, rise: foot + (p.fit.lines - 1) * LINE_H });
+    const free = group.filter((i) => labels[i]!.engineSide);
+    const byMarker = new Map(group.map((i) => [labels[i]!.marker, labels[i]!]));
+    /** The set laid out at the height the bars leave it, and how many texts its lines and the others' cross. */
+    const settle = (sides: Array<"start" | "end"> | null, clear: boolean): { set: Array<{ l: StackLabel; fit: MarkerLabelFit; foot: number }>; crossed: number; top: number } | null => {
+      let base = ctx.base(home);
+      for (;;) {
+        // No layout inside the edges: every label keeps the text and side it has alone, and only rises.
+        const placed = place(false, base, sides, clear) ?? (sides ? null : place(true, base, null, clear) ?? []);
+        if (!placed) return null;
+        const set = placed.map((p) => ({ l: byMarker.get(p.marker)!, fit: p.fit, foot: base + p.row * ROW_H }));
+        // Laid out again wherever the bars push it, since higher up a label can take another row or side.
+        const more = set.reduce((m, p) => Math.max(m, over(p.l, p.fit, p.foot)), 0);
+        if (more > 0) {
+          base += more;
+          continue;
+        }
+        const own = set.map((p) => ({ text: textOf(p.l, p.fit, p.foot), stem: stemOf(p.l, p.fit, p.foot) }));
+        let crossed = 0;
+        own.forEach((a, i) => {
+          own.forEach((b, j) => { if (i !== j && crosses(a.stem, b.text)) crossed++; });
+          for (const r of rest) crossed += (crosses(a.stem, r.text) ? 1 : 0) + (r.stem && crosses(r.stem, a.text) ? 1 : 0);
+        });
+        return { set, crossed, top: Math.max(...set.map((p) => p.foot + p.fit.lines * LINE_H)) };
+      }
+    };
+    let best = settle(null, false)!;
+    if (best.crossed > 0) {
+      const n = free.length;
+      const combos: Array<Array<"start" | "end">> = n === 0 ? [] : n > SIDES_MAX
+        ? [free.map(() => "start" as const), free.map(() => "end" as const)]
+        : Array.from({ length: 1 << n }, (_, mask) => free.map((_, i) => ((mask >> i) & 1 ? "end" as const : "start" as const)));
+      const tried = [null, ...combos].flatMap((sides) => settle(sides, true) ?? []);
+      best = tried.reduce((a, b) => (b.crossed < a.crossed || (b.crossed === a.crossed && b.top < a.top) ? b : a));
     }
+    for (const { l, fit, foot } of best.set) moved.set(l.marker, { fit, foot, rise: foot + (fit.lines - 1) * LINE_H, stem: [] });
+  }
+  labels.forEach((l, i) => {
+    const { fit, raised, up } = at[i]!;
+    if (raised && !moved.has(l.marker)) moved.set(l.marker, { fit, foot: up[0], rise: up[0] + (fit.lines - 1) * LINE_H, stem: [] });
+  });
+  const texts = labels.map((l, i) => ({ l, text: textOf(l, moved.get(l.marker)?.fit ?? at[i]!.fit, moved.get(l.marker)?.foot ?? at[i]!.up[0]) }));
+  for (const l of labels) {
+    const m = moved.get(l.marker);
+    if (!m) continue;
+    const stem = stemOf(l, m.fit, m.foot);
+    const cuts = texts.flatMap((t): Iv[] => (t.l !== l && t.l.home === l.home && crosses(stem, t.text) ? [[t.text.up[0] - STEM_AIR, t.text.up[1] + STEM_AIR]] : []));
+    let from = 0;
+    for (const [lo, hi] of cuts.sort((a, b) => a[0] - b[0])) {
+      if (lo > from) m.stem.push([from, lo]);
+      from = Math.max(from, hi);
+    }
+    if (stem.top > from) m.stem.push([from, stem.top]);
   }
   return moved;
 }

@@ -106,7 +106,7 @@ export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (o
   };
   // Notes are of the layout that is kept.
   let notes: string[] = [];
-  type At = Pick<RenderOptions, "marginLeft" | "labelPlan">;
+  type At = Pick<RenderOptions, "marginLeft" | "labelPlan" | "plotLost">;
   const measure = (at: At): T => {
     const into: string[] = (notes = []);
     const o = { ...own, ...at };
@@ -123,9 +123,11 @@ export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (o
   let at: At = {};
   let drawn = measure(at);
   const first = moves ? roomsOf(drawn).ticks : [];
+  // What the plot gives up on the left, the right margin's own growth cannot have (line-label.ts marginLimit).
+  const leftAt = (left: number): At => ({ marginLeft: left, plotLost: Math.max(0, ...first.map((r) => r.plotAt(r.margin) - r.plotAt(left))) });
   const margin = marginForTicks(first);
   if (margin != null) {
-    at = { marginLeft: margin };
+    at = leftAt(margin);
     drawn = measure(at);
     // Marks a wider margin moved up or down, under other x labels or a callout's axis, may lie under other ticks.
     for (let k = 0, all = first; k < TRIES; k++) {
@@ -134,7 +136,7 @@ export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (o
       all = all.map((r, i) => (now[i]?.covers ? { ...r, covers: true, end: Math.max(r.end, now[i]!.end), firstBar: now[i]!.firstBar } : r));
       const left = marginForTicks(all);
       if (left == null || left <= at.marginLeft!) break;
-      drawn = measure((at = { marginLeft: left }));
+      drawn = measure((at = leftAt(left)));
     }
   }
   const faulty = (d: T): boolean => roomsOf(d).labels.some((l) => l.faults.length > 0);
@@ -149,7 +151,7 @@ export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (o
     const grows = first.length > 0 && left > now && first.every((r) => r.plotAt(left) >= r.plotAt(r.margin) / 2);
     if (most === lines && !grows) break;
     lines = most;
-    if (grows) at = { ...at, marginLeft: left };
+    if (grows) at = { ...at, ...leftAt(left) };
   }
   const { labels } = roomsOf(drawn);
   if (!labels.some((l) => l.faults.length)) return keep(drawn, at);
@@ -161,7 +163,7 @@ export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (o
 }
 
 /** `hooks` with a `valueLabel` that is called once for each label, however often the chart is laid out. */
-function keptValueLabels(hooks: RenderOptions["hooks"]): RenderOptions["hooks"] {
+export function keptValueLabels(hooks: RenderOptions["hooks"]): RenderOptions["hooks"] {
   const hook = hooks?.valueLabel;
   if (!hook) return hooks;
   const kept = new Map<string, string | null>();

@@ -478,7 +478,7 @@ describe("value ticks of several lines on a vertical chart", () => {
 
 describe("callouts on a waterfall that prints its levels", () => {
   const points = (...of: Array<[string, number, string]>) => ({ annotations: { points: of.map(([x, y, label]) => ({ x, y, label })) } });
-  const find = (svg: Element, text: string) => texts(svg, () => true).find((t) => t.text === text)!;
+  const find = (svg: Element, text: string) => texts(svg, () => true).find((t) => t.text.replaceAll("|", " ") === text)!;
   for (const [lines, value_suffix] of [[1, ""], [2, "\nbillion"], [3, "\nbillion\ndollars"], [5, "\nbillion\ndollars\na\nyear"]] as const) {
     it(`levels of ${lines} lines: none is covered, and the callout goes past its own`, () => {
       for (const [medium, svg] of atWidths(waterfall({ value_suffix, ...points(["Up", 8, "Over the peak"], ["Fall", -3, "Under the low"]) }), STEPS)) {

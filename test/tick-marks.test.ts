@@ -218,4 +218,27 @@ describe("value ticks and a chart's marks", () => {
     const margins = renderFigure(s, rows, OPTS(728)).panes.map((p) => marginOf(p.svg!));
     expect(margins).toEqual([Math.ceil(wide("10" + LONG) + 5), Math.ceil(wide("10" + LONG) + 5)]);
   });
+
+  it("beside a reference line's label, the plot keeps half its width, and only bars take a right margin for one", () => {
+    const right = (svg: Element): number => Number((chartOf(svg) as SVGSVGElement).dataset.marginRight);
+    const yAxis = [{ y: 5, label: "The average of them all" }];
+    const usual = right(renderChart(spec("line"), rise(11), OPTS(728)).svg);
+    const bins = rowsOf("x", Array.from({ length: 60 }, (_, i) => String(i % 12)));
+    const hist = (extra: Record<string, unknown>): ChartSpec =>
+      spec("histogram", { columns: { x: "x" }, histogram: { binWidth: 1, domain: [0, 12] }, yAxisPolicy: { min: 0, max: 8 }, annotations: { yAxis: [{ y: 3, label: "Average" }] }, ...extra });
+    for (const w of [728, 430, 300]) {
+      const line = renderChart(spec("line", { annotations: { yAxis } }), rise(11), OPTS(w)).svg;
+      expect(marginOf(line)).toBe(margin(spec("line"), rise(11), w));
+      expect(right(line)).toBe(usual);
+      // Bins with a line over them take the two margins the bins take alone.
+      const both = [{}, { overlays: [{ type: "function", fun: "3 + x / 4", label: "Trend" }] }].map((o) => renderChart(hist(o), bins, OPTS(w)).svg);
+      expect(both.map((s) => [marginOf(s), right(s)])[1]).toEqual([marginOf(both[0]!), right(both[0]!)]);
+      expect(both[1]!.querySelectorAll('[aria-label="line"]').length).toBeGreaterThan(both[0]!.querySelectorAll('[aria-label="line"]').length);
+      for (const s of [line, ...both]) expect(w - marginOf(s) - right(s)).toBeGreaterThanOrEqual((w - 44 - usual) / 2 - 1);
+      if (w === 728) {
+        expect(marginOf(both[1]!)).toBeGreaterThan(44);
+        expect(right(both[1]!)).toBeGreaterThan(usual);
+      }
+    }
+  });
 });

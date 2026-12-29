@@ -53,6 +53,7 @@ import type { BandLabelMode } from "./axes";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
 import type { LabelRoom } from "./label-room";
 import { withTickRoom, type TickRoom } from "./tick-room";
+import { withLineLabelRoom, type LineLabelRoom } from "./line-label";
 import type { SeriesHatch } from "./hatch";
 import type { OverlayTooltipLine } from "./overlays";
 
@@ -546,6 +547,8 @@ export interface FigurePane {
   labelRoom?: LabelRoom;
   /** The room its value ticks need beside its bars (tick-room.ts); unset where it draws none of either. */
   tickRoom?: TickRoom;
+  /** The right margin its horizontal reference lines' labels need beside its bars (line-label.ts). */
+  lineLabelRoom?: LineLabelRoom;
   /** Rows actually rendered in this pane (series-filtered), for the crosshair. */
   dataInScope?: PreparedRow[];
   /** This pane's series → resolved color map. */
@@ -840,10 +843,12 @@ function selectionProbe(spec: ChartSpec, rows: TidyRow[], opts: RenderOptions): 
 
 /** A value axis several charts share (a figure's panes, a chart's selections), made longer until the printed labels past
  *  the bars have their room in every one of them: `drawnOn` lays each out on `domain`, and the axis runs on as far as
- *  the one that needs most. Only a waterfall takes room so, for levels of several lines, levels over the category names and callouts past a level; every other chart keeps `domain`. The page and the
+ *  the one that needs most. A waterfall takes room so for levels of several lines, levels over the category names and callouts
+ *  past a level, and any vertical chart with bars for the marker and band labels its `probes` place at the top; every other chart keeps `domain`. The page and the
  *  PNG both come through here, so their axes cannot differ but by the plot's height. */
-function withLabelRoom(spec: ChartSpec, domain: [number, number], drawnOn: (opts: MeasuringOptions) => Array<PaneResult | undefined>): [number, number] {
-  if (spec.chartType !== "waterfall" || spec.valueLabels?.show !== true || isReversedDomain(domain)) return domain;
+function withLabelRoom(spec: ChartSpec, probes: PaneResult[], domain: [number, number], drawnOn: (opts: MeasuringOptions) => Array<PaneResult | undefined>): [number, number] {
+  const levels = spec.chartType === "waterfall" && spec.valueLabels?.show === true;
+  if (!(levels || probes.some((p) => p.topLabelsPlaced)) || isReversedDomain(domain)) return domain;
   let [lo, hi] = domain;
   let first: [number, number] | undefined;
   for (let k = 0; k < 6; k++) {
@@ -924,7 +929,7 @@ export function selectorFilterOptions(
         (sel) => selectionProbe(spec, filterRowsBySelections(spec, rows, sel), { ...opts, ...xOpts }) ?? [],
       );
       if (!probes.length) return { chart: probe.yDomain, inPx: probe.axisInPx === true };
-      const chart = withLabelRoom(spec, unionValueDomain(probes), (o) =>
+      const chart = withLabelRoom(spec, probes, unionValueDomain(probes), (o) =>
         [...measuredSelections(spec, opts)].map((sel) => selectionProbe(spec, filterRowsBySelections(spec, rows, sel), { ...opts, ...xOpts, ...o })),
       );
       return { chart, inPx: probes.some((p) => p.axisInPx) };
@@ -1002,6 +1007,8 @@ export function renderFigure(
     );
     return labelWarnings.length ? { ...drawn, labelWarnings } : drawn;
   }
+  // Nor do its panes differ in their right margin, which a reference line's label may need more of.
+  if (opts.lineLabelMargin == null) return withLineLabelRoom(spec, opts, (o) => renderFigure(spec, rows, o), (f) => f.panes.map((p) => p.lineLabelRoom));
   const mode = sm.mode ?? "shared";
   const cols = resolveColumns(spec, rows);
   const facetField = cols.facet;
@@ -1325,11 +1332,11 @@ export function renderFigure(
       return byPane;
     };
     const byPane = probesOn({});
-    const roomy: typeof withLabelRoom = (s, domain, drawnOn) => (opts.yDomain != null ? domain : withLabelRoom(s, domain, drawnOn));
+    const roomy: typeof withLabelRoom = (s, probes, domain, drawnOn) => (opts.yDomain != null ? domain : withLabelRoom(s, probes, domain, drawnOn));
     const all = [...byPane.values()].flat();
     const figure = {
-      ...(all.length && mode === "shared" ? { shared: roomy(spec, unionValueDomain(all), (o) => [...probesOn(o).values()].flat()) } : {}),
-      panes: new Map(mode === "shared" ? [] : [...byPane].map(([value, probes]) => [value, roomy(spec, unionValueDomain(probes), (o) => probesOn(o, value).get(value) ?? [])])),
+      ...(all.length && mode === "shared" ? { shared: roomy(spec, all, unionValueDomain(all), (o) => [...probesOn(o).values()].flat()) } : {}),
+      panes: new Map(mode === "shared" ? [] : [...byPane].map(([value, probes]) => [value, roomy(spec, probes, unionValueDomain(probes), (o) => probesOn(o, value).get(value) ?? [])])),
     };
     return { figure, inPx: all.some((p) => p.axisInPx) };
   };
@@ -1413,6 +1420,7 @@ export function renderFigure(
         svg: p.svg,
         ...(p.labelNotes.length ? { labelNotes: p.labelNotes } : {}),
         ...(p.tickRoom ? { tickRoom: p.tickRoom } : {}),
+        ...(p.lineLabelRoom ? { lineLabelRoom: p.lineLabelRoom } : {}),
         ...(p.labelRoom ? { labelRoom: p.labelRoom } : {}),
         dataInScope: p.dataInScope,
         colors: p.colors,
@@ -1590,7 +1598,7 @@ export function renderFigure(
   //    Dropping the pane instead lost such a marker's extent and drew it off the frame. Only when
   //    every pane needs the fallback does the figure take it, as the union of their fallback domains.
   //    Reversed axes are unioned on their numeric bounds (see unionValueDomain).
-  //    Vertical bars, stacks and histograms are probed at the layout they are drawn at: their callouts make the
+  //    Vertical bars, stacks and histograms are probed at the layout they are drawn at: their callouts and marker labels make the
   //    axis longer by px. A waterfall's levels take their room on the shared axis itself, in every pane
   //    (withLabelRoom), so its probes leave their own axes as they are.
   const shared = hp ? undefined : sharedLayout();
@@ -1615,8 +1623,8 @@ export function renderFigure(
   if (shared && !filtering && opts.yDomain == null) {
     // Only `valueLabel` of the hooks prints what is measured here.
     const hooks = opts.hooks?.valueLabel ? { valueLabel: opts.hooks.valueLabel } : undefined;
-    sharedYDomain = withLabelRoom(spec, sharedYDomain, (o) =>
-      allPaneValues.map((value) => renderPane(spec, allPaneRowsOf(value), { ...opts, height: effHeight, pane: true, paneFacetValue: value, hooks, ...layoutOf(value), ...o }, "probe")),
+    sharedYDomain = withLabelRoom(spec, probes, sharedYDomain, (o) =>
+      allPaneValues.map((value) => renderPane(spec, allPaneRowsOf(value), { ...opts, height: effHeight, pane: true, paneFacetValue: value, hooks, ...(binThresholds ? { binThresholds } : {}), ...(sharedX ? { sharedX } : {}), ...layoutOf(value), ...o }, "probe")),
     );
   }
 

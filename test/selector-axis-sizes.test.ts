@@ -42,6 +42,7 @@ beforeEach(() => {
 const CALLOUT = { annotations: { points: [{ x: "x0", y: 23.7, label: "one line" }] } };
 const STACK = { chartType: "stacked", columns: { x: "x", value: "value", series: "s" } };
 const FALL = { chartType: "waterfall", columns: { x: "x", value: "value", kind: "kind" }, valueLabels: { show: true } };
+const BINS = { chartType: "histogram", xAxisType: "numeric", columns: { x: "value" }, histogram: { binWidth: 5, domain: [0, 30] } };
 const one = (s: ChartSpec): TidyRow[] => rowsOf(s.chartType === "waterfall" ? ["5", "-9"] : ["23.7", "9"]).filter((r) => (r as any).pane === "P");
 
 describe("a chart's axis under a filtering selector", () => {
@@ -49,6 +50,10 @@ describe("a chart's axis under a filtering selector", () => {
     ["plain bars", {}, false],
     ["a plain stack", STACK, false],
     ["a stack on its side that prints no totals", { ...STACK, orientation: "horizontal", barStack: { netDisplay: "none" } }, false],
+    ["bars with a marker keyed in the legend alone", { annotations: { xAxis: [{ x: "x1", label: "Keyed", legend: true }] } }, false],
+    ["bars with a marker's label", { annotations: { xAxis: [{ x: "x1", label: "In the plot" }] } }, true],
+    ["bins with a band keyed in the legend alone", { ...BINS, annotations: { bands: [{ start: "4", end: "9", label: "Keyed", legend: true }] } }, false],
+    ["bins with a band's label", { ...BINS, annotations: { bands: [{ start: "4", end: "9", label: "In the plot" }] } }, true],
     ["a waterfall without labels", { ...FALL, valueLabels: { show: false } }, false],
     ["bars with a callout", CALLOUT, true],
     ["a stack on its side with totals", { ...STACK, orientation: "horizontal", barStack: { netDisplay: "text" } }, true],

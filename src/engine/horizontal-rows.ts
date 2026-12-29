@@ -32,15 +32,16 @@ export function drawnSectionGaps(
   };
 }
 
-/** Null on a chart that is not horizontal, and on horizontal grouped bars (several bars to a row). */
+/** Null on a chart that is not horizontal, and, unless `grouped`, on horizontal grouped bars (several bars to a row). */
 export function horizontalRows(
   layers: MarkLayers,
   height: number,
   heightFromModel: boolean | undefined,
   marginBottom: number,
+  grouped = false,
 ): HorizontalRows | null {
   if (!layers.yScaleOpts) return null;
-  if (layers.fyScaleOpts && ((layers.yScaleOpts as { domain?: unknown[] }).domain?.length ?? 0) > 1) return null;
+  if (!grouped && layers.fyScaleOpts && ((layers.yScaleOpts as { domain?: unknown[] }).domain?.length ?? 0) > 1) return null;
   const { axis: _axis, ...opts } = (layers.fyScaleOpts ?? layers.yScaleOpts) as Record<string, unknown>;
   const categories = (opts.domain as string[] | undefined) ?? [];
   if (!categories.length) return null;

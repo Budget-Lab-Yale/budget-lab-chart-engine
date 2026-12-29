@@ -380,7 +380,7 @@ describe("overlay labels keep off point callouts", () => {
     const level = [{ x: "0", y: "7" }, { x: "10", y: "7" }] as unknown as TidyRow[];
     clear(spec([flat()], { annotations: { points: [{ x: "9.4", y: 7, label: "Mid", dx: 0, dy: 8, connector: false }] } }), level, "Mid");
     const bins = Array.from({ length: 60 }, (_, i) => ({ x: `${i % 10}`, y: "1" })) as unknown as TidyRow[];
-    clear(withPoints([flat({ intercept: 18.05 })], [{ x: "8.5", y: 6, label: "On a bin" }], { chartType: "histogram", columns: { x: "x" }, yAxisPolicy: undefined }), bins, "On a bin");
+    clear(withPoints([flat({ intercept: 18.25 })], [{ x: "8.5", y: 6, label: "On a bin" }], { chartType: "histogram", columns: { x: "x" }, yAxisPolicy: undefined }), bins, "On a bin");
 
     const facets = ["East", "West"].flatMap((region) => [{ x: "0", y: "1", region }, { x: "10", y: "1", region }]) as unknown as TidyRow[];
     const panes = (points: unknown[]) =>
