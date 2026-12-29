@@ -1119,7 +1119,17 @@ export function assemblePlot({
       wrapped?: { iv: Iv; fit: MarkerLabelFit; marker: number };
       cluster?: ClusterLabel;
     };
-    const labels: L[] = [];
+    let labels: L[] = [];
+    // The rows a text lies in that has `lines` lines and its last baseline `last` px below the plot's top. A row's text
+    // is LABEL_BASE_DY below the top and 0.71em more to its baseline.
+    const rowsUnder = (last: number, lines: number): number[] => {
+      const size = TBL.size.annotation;
+      const base = LABEL_BASE_DY + 0.71 * size;
+      const [y0, y1] = [last - (lines - 1 + CAP_EM) * size, last + DESCENDER_EM * size];
+      const rows: number[] = [];
+      for (let r = Math.max(0, Math.floor((y0 - base - DESCENDER_EM * size) / LABEL_ROW_H) + 1); base + r * LABEL_ROW_H - CAP_EM * size < y1; r++) rows.push(r);
+      return rows;
+    };
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
       const bx = bandXs(b);
@@ -1159,13 +1169,9 @@ export function assemblePlot({
         const lines = (fit?.text ?? m.label).split("\n");
         const mid = m.labelPosition === "middle";
         const y = (mid ? innerHForRows / 2 : innerHForRows - 6) - (m.labelDy ?? 0);
-        const size = TBL.size.annotation;
-        const last = y + (mid ? 0.32 + (lines.length - 1) / 2 : 0) * size;
+        const last = y + (mid ? 0.32 + (lines.length - 1) / 2 : 0) * TBL.size.annotation;
         const iv = ivOf(fit?.anchor ?? anchor, fit?.dx ?? dx, fit?.width ?? Math.max(...lines.map((s) => s.length)) * LABEL_CHAR_PX);
-        // A row's text, from its capitals to its descenders, `LABEL_BASE_DY` below the plot's top and 0.71em to the baseline.
-        const base = LABEL_BASE_DY + 0.71 * size;
-        const [y0, y1] = [last - (lines.length - 1 + CAP_EM) * size, last + DESCENDER_EM * size];
-        for (let r = Math.max(0, Math.floor((y0 - base - DESCENDER_EM * size) / LABEL_ROW_H) + 1); base + r * LABEL_ROW_H - CAP_EM * size < y1; r++) reserve(r, iv);
+        for (const r of rowsUnder(last, lines.length)) reserve(r, iv);
         return;
       }
       const wrapped = fit ? null : wrappedMarkerLabel(m.label, anchor, dx);
@@ -1250,30 +1256,58 @@ export function assemblePlot({
         landed.set(l.id, { row: r, lines, iv });
       }
     };
-    stagger([]);
-    // xAxis labels close enough to interact form clusters: two labels interact when, on one line
-    // and on the same side of their lines, they would collide, or when they collide as placed
-    // above. Every cluster of two or more is placed again as a set; a label with nothing near it
-    // keeps the placement above.
-    const loose = labels.flatMap((l) => (l.cluster ? [l.cluster] : [])).sort((a, b) => a.px - b.px || a.marker - b.marker);
-    if (loose.length > 1) {
-      const parent = loose.map((_, i) => i);
-      const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
-      const g = MARKER_LABEL_LINE_GAP;
-      for (let i = 0; i < loose.length; i++)
-        for (let j = i + 1; j < loose.length; j++) {
-          const a = loose[i]!;
-          const b = loose[j]!;
-          const wa = annotationLabelWidth(a.text);
-          const wb = annotationLabelWidth(b.text);
-          const sameSide =
-            hit([a.px + g, a.px + g + wa], [b.px + g, b.px + g + wb]) || hit([a.px - g - wa, a.px - g], [b.px - g - wb, b.px - g]);
-          if (sameSide || hit(landed.get(`m${a.marker}`)!.iv, landed.get(`m${b.marker}`)!.iv)) parent[root(j)] = root(i);
-        }
-      const groups = new Map<number, typeof loose>();
-      loose.forEach((m, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), m]));
-      const clusters = [...groups.values()].filter((c) => c.length > 1);
-      if (clusters.length) stagger(clusters);
+    const layOut = (): void => {
+      stagger([]);
+      // xAxis labels close enough to interact form clusters: two labels interact when, on one line
+      // and on the same side of their lines, they would collide, or when they collide as placed
+      // above. Every cluster of two or more is placed again as a set; a label with nothing near it
+      // keeps the placement above.
+      const loose = labels.flatMap((l) => (l.cluster ? [l.cluster] : [])).sort((a, b) => a.px - b.px || a.marker - b.marker);
+      if (loose.length > 1) {
+        const parent = loose.map((_, i) => i);
+        const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
+        const g = MARKER_LABEL_LINE_GAP;
+        for (let i = 0; i < loose.length; i++)
+          for (let j = i + 1; j < loose.length; j++) {
+            const a = loose[i]!;
+            const b = loose[j]!;
+            const wa = annotationLabelWidth(a.text);
+            const wb = annotationLabelWidth(b.text);
+            const sameSide =
+              hit([a.px + g, a.px + g + wa], [b.px + g, b.px + g + wb]) || hit([a.px - g - wa, a.px - g], [b.px - g - wb, b.px - g]);
+            if (sameSide || hit(landed.get(`m${a.marker}`)!.iv, landed.get(`m${b.marker}`)!.iv)) parent[root(j)] = root(i);
+          }
+        const groups = new Map<number, typeof loose>();
+        loose.forEach((m, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), m]));
+        const clusters = [...groups.values()].filter((c) => c.length > 1);
+        if (clusters.length) stagger(clusters);
+      }
+    };
+    layOut();
+    // One its author nudged (`labelDy`) is drawn off the row it took. Where another then stands on it, it stays there
+    // and the others are laid out again round its text.
+    const nudged = xAxisAnn.flatMap((m, i) => {
+      const at = landed.get(`m${i}`);
+      if (!m.labelDy || !at) return [];
+      const dy = staggerDy.get(`m${i}`)!;
+      return [{ id: `m${i}`, i, dy, fit: markerLabelFit.get(i), iv: at.iv, rows: rowsUnder(dy - m.labelDy + (0.71 + at.lines - 1) * TBL.size.annotation, at.lines) }];
+    });
+    const free = labels.filter((l) => !nudged.some((n) => n.id === l.id));
+    if (free.some((l) => {
+      const at = landed.get(l.id)!;
+      return nudged.some((n) => hit(n.iv, at.iv) && n.rows.some((r) => r >= at.row && r < at.row + at.lines));
+    })) {
+      labels = free;
+      for (const n of nudged) for (const r of n.rows) {
+        while (seeds.length <= r) seeds.push([]);
+        seeds[r]!.push(n.iv);
+      }
+      layOut();
+      for (const n of nudged) {
+        staggerDy.set(n.id, n.dy);
+        if (n.fit) markerLabelFit.set(n.i, n.fit);
+        else markerLabelFit.delete(n.i);
+      }
     }
     if (topLabelsOnly) {
       const at = (id: string, text: string, x: number, anchor: "start" | "middle" | "end") => {
