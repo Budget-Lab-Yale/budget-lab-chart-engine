@@ -1144,11 +1144,12 @@ export function assemblePlot({
     // 2. Gridlines + y-tick labels. 3. X-axis. (extend across both label columns so the
     //    chart edges sit flush with the canvas.)
     // Ticks whose lines would touch the ones over them keep every k-th, with its gridline. The lines are the chart's
-    // own (its prefix and suffix), which every pane of a figure prints: `tall`, below.
+    // own (its prefix and suffix), which every pane of a figure prints: `tall`, below. A `tickLabel` hook prints others,
+    // not known here without calling it once more, so its ticks all stay. (A horizontal chart's row has its text.)
     const plotH = (height ?? UNSIZED_HEIGHT) - vMarginTop - xOpts.marginBottom;
     const pitch = Math.abs((yTicks[1]! - yTicks[0]!) / (yDomain[1] - yDomain[0])) * plotH;
     const tickH = valueTickExtraPx(spec) + (CAP_EM + DESCENDER_EM) * TBL.size.axis;
-    const shown = everyKthTick(yTicks, (some) => some.length < 2 || !((some[1]! - some[0]!) * pitch < tickH + MIN_TICK_LINE_GAP));
+    const shown = everyKthTick(yTicks, (some) => hooks?.tickLabel != null || some.length < 2 || !((some[1]! - some[0]!) * pitch < tickH + MIN_TICK_LINE_GAP));
     const gridMarks = gridAndYLabels(shown.length < yTicks.length ? shown.map((i) => yTicks[i]!) : yTicks, {
       yTickFormat: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
         axis: "y",
