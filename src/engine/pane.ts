@@ -320,6 +320,10 @@ export interface PaneResult {
    *  data, so a shared axis (figure.ts unionValueDomain) leaves the pane out, as it does a selection
    *  that draws no row. */
   yNothingVisible?: true;
+  /** Set when the value axis has a callout, net total or level to make room for in px, so that it can be longer at one
+   *  size than at another, whether or not it had to be at this one. An axis measured over several charts is then
+   *  kept per size (figure.ts keptDomains), and else for every size. */
+  axisInPx?: true;
   /** The series list this pane's colours and per-series markers index: `opts.paletteSeries` when
    *  given (or resolved before section scoping), else `seriesNames`. A filtering title selector's
    *  probe reads it, so the filtered chart colours its series as the unfiltered one does. */
@@ -1601,7 +1605,10 @@ function assemblePaneResult(
   const levelCallouts = chartType === "waterfall" ? pointsForPlot.filter((p) => p.dx == null && p.dy == null && p.position == null && Number.isFinite(p.y as number)) : [];
   const grow = (opts as MeasuringOptions).growYDomain;
   const printsLevels = chartType === "waterfall" && !onItsSide;
-  if (labelsPastBars && (opts.width != null || printsLevels) && height != null && (severalLines || onItsSide || printsLevels)) {
+  // Whether anything asks for room on the value axis in px (PaneResult.axisInPx). Without a size it is not known.
+  const asksForRoom = labelsPastBars && (severalLines || onItsSide || printsLevels);
+  let axisInPx = asksForRoom;
+  if (asksForRoom && (opts.width != null || printsLevels) && height != null) {
     let probe = buildLayers(opts.hooks);
     const stacked = (): OuterLabel[] => (probe.outerLabels ?? []).filter((l) => l.lines > 1);
     if (stacked().length && onItsSide) {
@@ -1644,6 +1651,8 @@ function assemblePaneResult(
     const lowLevels = (probe.levels ?? []).flatMap((l): OuterLabel[] =>
       l.side === "below" ? [{ value: l.value, toward: l.toward, lines: 1, reach: l.bottom - LINE_AIR_PX, belowZero: true }] : []);
     runOn([...stacked(), ...pastLevels, ...lowLevels]);
+    // Every callout at a level counts, near it at this size or not, and every total beside a horizontal stack.
+    axisInPx = stacked().length + levelCallouts.length + lowLevels.length > 0 || (onItsSide && (probe.outerLabels?.length ?? 0) > 0);
     // A net total still cut at the image's edge: the axis runs on for it where it may, and the margin holds
     // what is left, at an end the author pinned. For a pinned end alone: `onItsSide && policy.max != null`.
     const keepTotalsInside = onItsSide;
@@ -1657,10 +1666,13 @@ function assemblePaneResult(
   }
   // `room` is what stacked marker labels take above a horizontal chart's rows. Returns that chart's mark
   // layer as probed, or null for a chart that lays no callouts out here.
+  const barCallouts =
+    (((chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) && spec.xAxisType === "categorical") || chartType === "histogram") &&
+    resolvedPoints.length > 0;
+  if (barCallouts) axisInPx = true;
   const layOutBarCallouts = (room: MarkerRoom | undefined): MarkLayers | null => {
     if (
-      !((((chartType === "stacked" || (chartType === "bar" && seriesNames.length <= 1)) && spec.xAxisType === "categorical") || chartType === "histogram") &&
-        resolvedPoints.length > 0) ||
+      !barCallouts ||
       opts.width == null ||
       height == null ||
       yDomain[1] === yDomain[0]
@@ -2350,6 +2362,7 @@ function assemblePaneResult(
       ? { yDomainWithoutFallback: niceDomain(hardDomainWithoutFallback, tickCount) }
       : {}),
     ...(yNothingVisible ? { yNothingVisible: true as const } : {}),
+    ...(axisInPx ? { axisInPx: true as const } : {}),
     // Wrapped with the SAME tickLabel hook + ctx assemblePlot used internally for the in-frame
     // annotation label (yTickFallbackFmt) — this is what buildLegendItems passes through as
     // pane.formatValue for a keyed annotation's LEGEND row token. Left un-wrapped, the two would

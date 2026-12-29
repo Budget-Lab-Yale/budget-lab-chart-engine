@@ -764,42 +764,47 @@ function unionValueDomain(
  *  selection's rows. The union fits every option and does not move between them.
  *
  *  It is measured with one probe render per selection (per selection and pane on small multiples),
- *  which is too costly to repeat on every draw, and it depends only on the spec, the rows and, where
- *  labels past the bars make the axis longer by px, the size (`sizeKey`), never on the active
- *  selection. So it is kept per rows array and spec object (identity) and size: a live mount redraws
- *  and reselects over the same ones, and its PNG export re-renders them, so each measures it once. A render that forces an option the probes inherit
- *  measures afresh and keeps nothing (forcesValueDomain). */
+ *  which is too costly to repeat on every draw, and it depends only on the spec and the rows, never on
+ *  the active selection, and on the size only where a label or callout makes the axis longer by px
+ *  (PaneResult.axisInPx). So it is kept per rows array and spec object (identity), once for every size
+ *  or, there, per size (`sizeKey`): a live mount redraws, resizes and reselects over the same two, and
+ *  its PNG export re-renders them, so each measures it once. A render that forces an option the probes
+ *  inherit measures afresh and keeps nothing (forcesValueDomain). */
 interface SelectionDomains {
   chart?: [number, number];
   figure?: { shared?: [number, number]; panes: Map<string, [number, number]> };
+  /** A probe's `axisInPx`: these are the axes of one size. */
+  inPx: boolean;
 }
-const selectionDomainCache = new WeakMap<TidyRow[], WeakMap<ChartSpec, Map<string, SelectionDomains>>>();
+interface KeptDomains {
+  everySize?: SelectionDomains;
+  bySize: Map<string, SelectionDomains>;
+}
+const selectionDomainCache = new WeakMap<TidyRow[], WeakMap<ChartSpec, Record<"chart" | "figure", KeptDomains>>>();
 /** The sizes one chart's axes are kept at: a page's, its image's two passes, and a few of a resize. */
 const SIZES_KEPT = 8;
-function selectionDomainsFor(rows: TidyRow[], spec: ChartSpec, opts: RenderOptions): SelectionDomains {
+function keptDomains(kind: "chart" | "figure", rows: TidyRow[], spec: ChartSpec, opts: RenderOptions, measure: () => SelectionDomains): SelectionDomains {
   let bySpec = selectionDomainCache.get(rows);
   if (!bySpec) selectionDomainCache.set(rows, (bySpec = new WeakMap()));
-  let bySize = bySpec.get(spec);
-  if (!bySize) bySpec.set(spec, (bySize = new Map()));
-  const key = sizeKey(spec, opts);
-  let entry = bySize.get(key);
-  if (!entry) {
-    if (bySize.size >= SIZES_KEPT) bySize.delete(bySize.keys().next().value!);
-    bySize.set(key, (entry = {}));
-  }
-  return entry;
+  let both = bySpec.get(spec);
+  if (!both) bySpec.set(spec, (both = { chart: { bySize: new Map() }, figure: { bySize: new Map() } }));
+  const kept = both[kind];
+  const key = sizeKey(opts);
+  const found = kept.everySize ?? kept.bySize.get(key);
+  if (found) return found;
+  const measured = measure();
+  if (!measured.inPx) return (kept.everySize = measured);
+  if (kept.bySize.size >= SIZES_KEPT) kept.bySize.delete(kept.bySize.keys().next().value!);
+  kept.bySize.set(key, measured);
+  return measured;
 }
 
-/** The size options a value axis measured in px depends on: a waterfall's, longer for its levels, and that of
- *  bars, longer for their callouts. Every other axis is one at every size. */
-function sizeKey(spec: ChartSpec, o: RenderOptions): string {
-  if (!MEASURED_IN_PX.has(spec.chartType)) return "";
-  return JSON.stringify([
+/** The size options a value axis measured in px depends on. */
+const sizeKey = (o: RenderOptions): string =>
+  JSON.stringify([
     o.width, o.height, o.heightFromModel, o.rowsMaxHeight, o.gridWidth, o.gridGap, o.columns,
     o.marginLeft, o.marginRight, o.marginBottom, o.xLabelMode, o.sectionHeaderWidth, o.categoryGutter,
   ].map((v) => v ?? null));
-}
-const MEASURED_IN_PX: ReadonlySet<string> = new Set(["bar", "stacked", "histogram", "waterfall"]);
 
 /** The caller forced an option the selection probes inherit and that can move a value axis: a
  *  domain (`yDomain`), bins (`binThresholds`), an x range (`sharedX`, which crops a `column`
@@ -914,18 +919,19 @@ export function selectorFilterOptions(
   };
   let yDomain = opts.yDomain;
   if (!yDomain) {
-    const measure = (): [number, number] => {
+    const measure = (): SelectionDomains => {
       const probes = [...measuredSelections(spec, opts)].flatMap(
         (sel) => selectionProbe(spec, filterRowsBySelections(spec, rows, sel), { ...opts, ...xOpts }) ?? [],
       );
-      if (!probes.length) return probe.yDomain;
-      return withLabelRoom(spec, unionValueDomain(probes), (o) =>
+      if (!probes.length) return { chart: probe.yDomain, inPx: probe.axisInPx === true };
+      const chart = withLabelRoom(spec, unionValueDomain(probes), (o) =>
         [...measuredSelections(spec, opts)].map((sel) => selectionProbe(spec, filterRowsBySelections(spec, rows, sel), { ...opts, ...xOpts, ...o })),
       );
+      return { chart, inPx: probes.some((p) => p.axisInPx) };
     };
     // A caller's own bins, x range or pane can move the axis, and so can the selection under
     // `controls`: such a render measures afresh (measuresAfresh).
-    yDomain = measuresAfresh(spec, opts) ? measure() : (selectionDomainsFor(rows, spec, opts).chart ??= measure());
+    yDomain = (measuresAfresh(spec, opts) ? measure() : keptDomains("chart", rows, spec, opts, measure)).chart;
   }
   return {
     rows: kept,
@@ -1289,13 +1295,15 @@ export function renderFigure(
   // Under a filtering selector, the value axes (R15, see SelectionDomains): each pane's is the union
   // of its domains under every selection that draws it, and the shared axis the union over every
   // selection and pane. Each selection's panes are probed with the options they are drawn with
-  // (`filterPaneOpts`, then the mode's x range `xOpts`). Measured once per rows and spec, unless the
+  // (`filterPaneOpts`, then the mode's x range `xOpts`). Measured once per rows and spec (keptDomains), unless the
   // caller forced an option the probes inherit (forcesValueDomain): a forced `yDomain` is then every
   // probe's and so the axis drawn, and is not kept for later renders. A pane no selection could be
   // measured in (past SELECTOR_COMBINATION_LIMIT) is left to its all-rows probe.
   const selectionYDomains = (xOpts: Partial<RenderOptions>): NonNullable<SelectionDomains["figure"]> => {
-    const entry: SelectionDomains = measuresAfresh(spec, opts) ? {} : selectionDomainsFor(inputRows, spec, opts);
-    if (entry.figure) return entry.figure;
+    const measure = (): SelectionDomains => measureSelections(xOpts);
+    return (measuresAfresh(spec, opts) ? measure() : keptDomains("figure", inputRows, spec, opts, measure)).figure!;
+  };
+  const measureSelections = (xOpts: Partial<RenderOptions>): SelectionDomains => {
     // Each pane's probes, one per selection that draws it; of pane `only` alone when it is given.
     const probesOn = (o: MeasuringOptions, only?: string): Map<string, PaneResult[]> => {
       const byPane = new Map<string, PaneResult[]>();
@@ -1319,10 +1327,11 @@ export function renderFigure(
     const byPane = probesOn({});
     const roomy: typeof withLabelRoom = (s, domain, drawnOn) => (opts.yDomain != null ? domain : withLabelRoom(s, domain, drawnOn));
     const all = [...byPane.values()].flat();
-    return (entry.figure = {
+    const figure = {
       ...(all.length && mode === "shared" ? { shared: roomy(spec, unionValueDomain(all), (o) => [...probesOn(o).values()].flat()) } : {}),
       panes: new Map(mode === "shared" ? [] : [...byPane].map(([value, probes]) => [value, roomy(spec, unionValueDomain(probes), (o) => probesOn(o, value).get(value) ?? [])])),
-    });
+    };
+    return { figure, inPx: all.some((p) => p.axisInPx) };
   };
 
   // Both modes render their panes through this ONE loop, so the result collection cannot drift
