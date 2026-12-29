@@ -828,6 +828,18 @@ function seriesRampConflictErrors(spec: ChartSpec): string[] {
   return errors;
 }
 
+/** A 100% stack's axis is in percent, so there is no unit to divide it by: 20% would print as 0.02. */
+function normalizedUnitErrors(spec: ChartSpec): string[] {
+  if (spec.chartType !== "stacked" || spec.barStack?.normalize !== true) return [];
+  const why = "cannot be combined with barStack.normalize: the axis of a 100% stack is in percent, which has no unit to divide by. Remove one of them";
+  return [
+    ...(spec.axis_units !== undefined ? [`axis_units ${why}`] : []),
+    ...Object.entries(spec.small_multiples?.pane_formats ?? {})
+      .filter(([, f]) => f?.axis_units !== undefined)
+      .map(([pane]) => `small_multiples.pane_formats[${JSON.stringify(pane)}].axis_units ${why}`),
+  ];
+}
+
 /** `series_groups` rules the schema cannot state. Groups are drawn by the line and point mark
  *  builders and collapsed by the legend builder for line and scatter charts only. A timeline and a
  *  treemap reject the field through their own field lists, so they are left to those. An explicit
@@ -1406,6 +1418,7 @@ const SPEC_RULES: readonly SpecRule[] = [
   single(highlightSeriesChartTypeError),
   single(boldSeriesChartTypeError),
   seriesRampConflictErrors,
+  normalizedUnitErrors,
   seriesGroupErrors,
   single(smallMultiplesXRangeError),
   paneFormatsErrors,
