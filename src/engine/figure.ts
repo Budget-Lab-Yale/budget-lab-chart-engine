@@ -785,16 +785,16 @@ function selectionDomainsFor(rows: TidyRow[], spec: ChartSpec, opts: RenderOptio
   return entry;
 }
 
-/** The size options a value axis measured in px depends on: a waterfall's, longer for its levels, and that of a
- *  figure's bars, longer for their callouts. Every other axis is one at every size. */
+/** The size options a value axis measured in px depends on: a waterfall's, longer for its levels, and that of
+ *  bars, longer for their callouts. Every other axis is one at every size. */
 function sizeKey(spec: ChartSpec, o: RenderOptions): string {
-  if (!(spec.chartType === "waterfall" || (spec.small_multiples && BARS_WITH_CALLOUTS.has(spec.chartType)))) return "";
+  if (!MEASURED_IN_PX.has(spec.chartType)) return "";
   return JSON.stringify([
     o.width, o.height, o.heightFromModel, o.rowsMaxHeight, o.gridWidth, o.gridGap, o.columns,
     o.marginLeft, o.marginRight, o.marginBottom, o.xLabelMode, o.sectionHeaderWidth, o.categoryGutter,
   ].map((v) => v ?? null));
 }
-const BARS_WITH_CALLOUTS: ReadonlySet<string> = new Set(["bar", "stacked", "histogram"]);
+const MEASURED_IN_PX: ReadonlySet<string> = new Set(["bar", "stacked", "histogram", "waterfall"]);
 
 /** The caller forced an option the selection probes inherit and that can move a value axis: a
  *  domain (`yDomain`), bins (`binThresholds`), an x range (`sharedX`, which crops a `column`

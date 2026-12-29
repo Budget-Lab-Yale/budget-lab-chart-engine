@@ -240,4 +240,14 @@ describe("the axis kept for a filtering selector", () => {
       expect(new Set(axes.flat().map((d) => d.join())).size).toBe(1);
     }
   });
+
+  it("a single bar chart's too, where a callout makes it longer", () => {
+    const s = (): ChartSpec => spec("bar", { ...FILTER, annotations: { points: [{ x: "a", y: 23.7, label: "one line\ntwo\nthree" }] } });
+    const rows = twice("c,v", ["a,23.7", "b,9"]);
+    const at = (sp: ChartSpec, rs: TidyRow[], height: number): number[] => domainOf(renderChart(sp, rs, { document, width: 500, height }).svg);
+    const kept = s();
+    expect(at(kept, rows, 620)).toEqual([0, 30]);
+    expect(at(kept, rows, 140)).toEqual(at(s(), [...rows], 140));
+    expect(at(kept, rows, 140)).toEqual([0, 40]);
+  });
 });
