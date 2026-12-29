@@ -97,12 +97,12 @@ describe("a waterfall's callouts", () => {
 
 describe("a bar chart's callouts", () => {
   const LABEL = "Beside a taller bar at its right";
-  const s = make("bar", { points: [{ x: "West", y: 4, label: LABEL }] });
+  const s = make("bar", { points: [{ x: "West", y: 5, label: LABEL }] });
   // Px across from the label to the bar on its right, and px from the label down to West's end, over a run of widths.
   const across = (rest: number): Array<{ gap: number; rise: number }> => {
     const out: Array<{ gap: number; rise: number }> = [];
     for (let width = 700; width <= 780; width += 2) {
-      const svg = live(s, data({ North: 12, South: 24.6, East: -9.6, West: 4, Rest: rest }), width, 380);
+      const svg = live(s, data({ North: 12, South: 24.6, East: -9.6, West: 5, Rest: rest }), width, 380);
       const [west, last] = bars(svg).sort((a, b) => a.x0 - b.x0).slice(-2) as [Box, Box];
       const l = boxOf(svg, LABEL);
       out.push({ gap: last.x0 - l.x1, rise: west.y0 - l.y1 });
@@ -111,8 +111,8 @@ describe("a bar chart's callouts", () => {
   };
   it("one whose end comes within 4px of a taller bar's side goes past that bar", () => {
     const all = across(9);
-    expect(all.some((a) => a.gap > 0 && a.gap < RIM && a.rise > 20)).toBe(true);
-    // The helper's widths run up to 3% (5px) over the engine's.
+    // The helper's widths run up to 3% (5px) over the engine's, so a gap it puts at 1px is 3 or 4.
+    expect(all.some((a) => a.gap > 1 && a.gap < RIM && a.rise > 20)).toBe(true);
     expect(all.some((a) => a.gap > RIM && a.rise < 7)).toBe(true);
     expect(all.some((a) => a.gap < RIM - 5 && a.rise < 7)).toBe(false);
   });
