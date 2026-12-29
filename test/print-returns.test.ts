@@ -170,7 +170,7 @@ describe("listed ticks whose labels would touch", () => {
     const s = numeric({ x_ticks: [0, 5, 10], columns: { x: "x", value: "v", facet: "p" }, small_multiples: { columns: 2, mode: "shared" } });
     const rows = rowsOf("x,v,p", ["0,1,One", "10,3,One", "0,2,Two", "10,1,Two"]);
     for (let n = 0; n < 40; n += 2) {
-      const [a, b] = renderFigure({ ...s, x_value_suffix: ` ${"m".repeat(n)}` } as ChartSpec, rows, { document, width: 728, gridWidth: 728, gridGap: 28, height: 260 } as never).panes.map((p) => ticksOf(p.svg));
+      const [a, b] = renderFigure({ ...s, x_value_suffix: ` ${"m".repeat(n)}` } as ChartSpec, rows, { document, width: 728, gridWidth: 728, gridGap: 28, height: 260 } as never).panes.map((p) => ticksOf(p.svg!));
       expect(b, String(n)).toEqual(a);
     }
   });
