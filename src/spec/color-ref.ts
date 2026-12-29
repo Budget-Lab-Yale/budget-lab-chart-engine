@@ -111,13 +111,27 @@ function cssColorArgPatterns(): Record<"rgb" | "hsl", RegExp[]> {
   });
 }
 
+/** `css` with each comment as a space. One that is not closed stays as written. In one pass: a regex starts over at
+ *  every `/*` of an unclosed one. */
+export function withoutComments(css: string): string {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = css.indexOf("/*", from);
+    const close = open < 0 ? -1 : css.indexOf("*/", open + 2);
+    if (close < 0) return out + css.slice(from);
+    out += css.slice(from, open) + " ";
+    from = close + 2;
+  }
+}
+
 /** Whether the contents of `rgb(…)` / `hsl(…)` (or their `a` aliases) are a CSS argument list a
  *  browser paints. A nested function (`var()`, `calc()`) or a relative color (`rgb(from …)`) is
  *  passed unchecked: both are valid CSS this grammar does not model, and rejecting them would fail a
  *  spec that renders. */
 function cssColorArgsOk(fn: "rgb" | "hsl", body: string): boolean {
   // A CSS comment separates tokens like whitespace does.
-  const args = body.replace(/\/\*[\s\S]*?\*\//g, " ");
+  const args = withoutComments(body);
   if (args.includes("(") || /^[ \t\n\r\f]*from[ \t\n\r\f]/.test(args)) return true;
   return cssColorArgPatterns()[fn].some((re) => re.test(args));
 }

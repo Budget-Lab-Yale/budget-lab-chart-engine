@@ -1,6 +1,7 @@
 // The CSS Color 4 functions d3.color does not read (hwb, lab, lch, oklab, oklch, color, and the rgb and hsl forms it
 // refuses: `none`, a hue with a unit, fractional or mixed channels) to sRGB, by the
 // specification's own sample code (w3.org/TR/css-color-4, sections 10 and 18). Parsed and computed: no DOM.
+import { withoutComments } from "../spec/color-ref";
 
 type Vec = [number, number, number];
 type Matrix = [Vec, Vec, Vec];
@@ -126,12 +127,13 @@ interface Arg {
 /** The arguments in `body`, which stand apart by whitespace or by where one must end; null for anything else. */
 function argsOf(body: string): Arg[] | null {
   const out: Arg[] = [];
-  const re = /\s*(?:(none)(?![a-z0-9_-])|([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(%|[a-z]*))/y;
+  // A unit runs on through digits and hyphens, as CSS reads it: `120deg20%` is one bad unit, not two channels.
+  const re = /\s*(?:(none)(?![a-z0-9_-])|([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(%|(?:-?[a-z_\u0080-\uffff]|--)[\w\u0080-\uffff-]*)?)/y;
   const s = body.trimEnd();
   while (re.lastIndex < s.length) {
     const m = re.exec(s);
     if (!m) return null;
-    out.push(m[1] ? { v: 0, unit: "", none: true } : { v: Number(m[2]), unit: m[3]! });
+    out.push(m[1] ? { v: 0, unit: "", none: true } : { v: Number(m[2]), unit: m[3] ?? "" });
   }
   return out;
 }
@@ -154,7 +156,7 @@ function commaArgs(name: string, body: string): { channels: Arg[]; alpha: Arg[] 
  *  colour sRGB does not have is cut channel by channel, as a browser paints it on an sRGB screen. Null for any other
  *  value, a relative colour (`from`) and one with a function inside (`var()`, `calc()`) included. */
 export function readCssFunction(color: string): { r: number; g: number; b: number; opacity: number } | null {
-  const v = color.toLowerCase().replace(/\/\*[^]*?\*\//g, " ").trim();
+  const v = withoutComments(color.toLowerCase()).trim();
   const [, name, body] = /^(rgb(?=a?\()|hsl(?=a?\()|(?:hwb|lab|lch|oklab|oklch|color)(?=\())a?\(([^()]*)\)$/.exec(v) ?? [];
   if (name == null || body == null) return null;
   const halves = body.split("/");

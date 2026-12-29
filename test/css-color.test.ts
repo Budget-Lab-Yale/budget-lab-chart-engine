@@ -10,6 +10,7 @@ import { flattenOverWhite } from "../src/engine/annotation-legend";
 import { renderChart } from "../src/engine/index";
 import { labelColor, paints, parseCssColor } from "../src/engine/palette";
 import { luminance } from "../src/engine/treemap-labels";
+import { isColorRef, withoutComments } from "../src/spec/color-ref";
 import type { TidyRow } from "../src/data/index";
 import type { ChartSpec } from "../src/spec/types";
 
@@ -67,6 +68,22 @@ describe("CSS Color 4 functions as sRGB", () => {
       [c.r - r, c.g - g, c.b - b, c.opacity - a].forEach((d) => expect(Math.abs(d), `${v}: ${JSON.stringify(c)}`).toBeLessThan(1e-4));
     }
     for (const v of ["rgb(none, 1, 2)", "rgb(10%, 20, 30)", "rgb(1, 2)", "rgb(1, 2, 3, 4, 5)", "rgb(1, 2, 3 / 0.5)", "rgb(1 2 3deg)", "rgb(1 2, 3)", "hsl(120deg, 100, 25)", "hsl(120% 100% 25%)", "hsl(1px 1% 1%)", "laba(50 0 0)", "hwba(0 0% 0%)"]) expect(parseCssColor(v), v).toBeNull();
+  });
+
+  it("a number and its unit are one token, digits and hyphens in it included", () => {
+    for (const v of ["hwb(120deg20% 30%)", "hsl(120deg100% 25%)", "hsla(120deg100% 25% / 0.5)", "hsl(120deg-5 100% 25%)", "oklch(0.4 0.1e 20)", "oklch(0.4 0.1 20deg_)", "oklch(0.4 0.1--5 20)", "lch(50 30 1turn2)"]) expect(parseCssColor(v), v).toBeNull();
+    // A percentage ends at its sign, and a number at the next one's.
+    expect(parseCssColor("hwb(120deg 20%30%)")).toEqual(parseCssColor("hwb(120 20% 30%)"));
+    expect(parseCssColor("lab(50 10-5)")).toEqual(parseCssColor("lab(50 10 -5)"));
+  });
+
+  it("comments that are not closed take time in step with their length", () => {
+    expect(withoutComments("a/* b */c/**/d/*/e*/f/* g")).toBe("a c d f/* g");
+    const long = `rgb(${"/*x".repeat(200_000)}`;
+    const from = performance.now();
+    for (const read of [parseCssColor, paints, isColorRef]) read(`${long})`);
+    // Some 40 s for each of them with a regex.
+    expect(performance.now() - from).toBeLessThan(2000);
   });
 
   it("a colour sRGB does not have is cut at its range, channel by channel", () => {

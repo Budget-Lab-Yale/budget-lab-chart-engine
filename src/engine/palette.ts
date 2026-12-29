@@ -5,7 +5,7 @@
 // lighter blue, a 10th a lighter amber, etc. The light tier is computed in
 // sync-theme.mjs from each hue's tonal scale — see theme/tokens.ts.
 import { tokens } from "../theme/tokens";
-import { TBL_COLORS, isPaletteName } from "../spec/color-ref";
+import { TBL_COLORS, isPaletteName, withoutComments } from "../spec/color-ref";
 import { resolveActiveOptionColor } from "../spec/title";
 import type { ChartSpec } from "../spec/types";
 import { readCssFunction } from "./css-color";
@@ -58,7 +58,7 @@ function splitTop(body: string, sep: string): string[] {
  *  What only the page can work out (`var()`, `calc()`, `url()`) counts as painting. */
 export function paints(color: string | undefined): boolean {
   if (color == null) return true;
-  const v = color.toLowerCase().replace(/\/\*[\s\S]*?\*\//g, " ").trim();
+  const v = withoutComments(color.toLowerCase()).trim();
   if (v === "none" || v === "transparent") return false;
   if (/^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$/.test(v)) return false;
   const [, name, body] = /^([a-z-]+)\(([^]*)\)$/.exec(v) ?? [];
