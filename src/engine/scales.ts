@@ -4,7 +4,7 @@ import type { ChartSpec, ChartType, ValueAffixes } from "../spec/types";
 import type { PreparedRow } from "./marks/index";
 import { applyValueAffixes, minMax } from "./util";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
-import { tickFractionDigits, valueLabelDecimals } from "./value-decimals";
+import { tickFractionDigits, tokenDecimals, valueLabelDecimals, type PrintedLabelDecimals } from "./value-decimals";
 import type { ValueAxisFormat } from "./number-words";
 
 export interface YAxisResult {
@@ -566,6 +566,26 @@ export function makeTickFormatter(
     if (!Number.isFinite(d)) return "";
     const s = d.toFixed(maxFrac);
     return applyValueAffixes(group ? groupThousands(s) : s, affixes);
+  };
+}
+
+/** What an annotation's `{value}` prints with no `value_format`: the ticks' affixes, unit and grouping, at its own
+ *  decimals (tokenDecimals), so a value finer than the ticks is not rounded to them. */
+export function makeValueTokenFormatter(
+  ticks: number[],
+  affixes: ValueAffixes,
+  group: boolean,
+  axis: ValueAxisFormat | undefined,
+  labels: PrintedLabelDecimals | undefined,
+): (d: number) => string {
+  const scale = axis?.scale ?? ((v: number) => v);
+  const tickDecimals = Math.max(axis?.minDecimals ?? 0, tickFractionDigits(ticks.map(scale)));
+  const grouped = group || axis?.group === true;
+  return (d: number) => {
+    if (!Number.isFinite(d)) return "";
+    const v = scale(d);
+    const s = v.toFixed(tokenDecimals(v, tickDecimals, labels));
+    return applyValueAffixes(grouped ? groupThousands(s) : s, affixes);
   };
 }
 

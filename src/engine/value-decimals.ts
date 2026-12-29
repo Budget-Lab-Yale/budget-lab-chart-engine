@@ -65,3 +65,17 @@ export function valueLabelDecimals(values: readonly number[], explicit?: number)
   if (explicit != null) return explicit;
   return Math.min(VALUE_LABEL_DECIMALS_CAP, fractionDigitsNeeded(values));
 }
+
+/** The value labels a chart prints, as the `{value}` token of an annotation reads them: the author's
+ *  `valueLabels.decimals`, or the places the labels print without it. */
+export type PrintedLabelDecimals = { fixed: number } | { needed: number };
+
+/** Decimal places of an annotation's `{value}` with no `value_format`. `labels`: the chart's value labels, where it
+ *  prints any. The author's `valueLabels.decimals` is taken as it is; else at least the labels' places, or with no
+ *  labels at least the ticks', and as many as `value` needs: it is rounded to VALUE_LABEL_DECIMALS_CAP places and
+ *  its trailing zeros go (8.25 → 2, 16.7 → 1, 5.001 → 0). `value` is in the unit it prints in. */
+export function tokenDecimals(value: number, tickDecimals: number, labels?: PrintedLabelDecimals): number {
+  if (labels && "fixed" in labels) return labels.fixed;
+  const own = (value.toFixed(VALUE_LABEL_DECIMALS_CAP).split(".")[1] ?? "").replace(/0+$/, "").length;
+  return Math.max(labels ? labels.needed : tickDecimals, own);
+}

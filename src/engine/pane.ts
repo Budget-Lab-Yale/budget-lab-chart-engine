@@ -29,6 +29,7 @@ import {
   makeTickFormatter,
   isReversedDomain,
   roomForOuterLabels,
+  waterfallValueDecimals,
 } from "./scales";
 import { barCalloutBlock, calloutDrawnBox } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
@@ -39,7 +40,8 @@ import { d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
 import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
 import { dumbbellDotRadius } from "./marks/dumbbell";
-import { makeValueFormatter } from "./marks/stacked";
+import { makeValueFormatter, stackLabelDecimals } from "./marks/stacked";
+import type { PrintedLabelDecimals } from "./value-decimals";
 import { resolveNetMode } from "../spec/bar-stack";
 import { UNSIZED_WIDTH, bandLabelMode, measuredLabelWidth, valueTickExtraPx, wrapToWidth } from "./axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
@@ -51,7 +53,7 @@ import { binValues, histogramThresholds, normalizeBinned } from "./histogram-bin
 import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
-import { assemblePlot, calloutLabelPrinter, layoutValueMarkers, withMarkerRoom, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
+import { assemblePlot, calloutLabelPrinter, layoutValueMarkers, withMarkerRoom, valueTokenPrinter, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { isHatchChar, resolveHatch, type SeriesHatch } from "./hatch";
@@ -1446,6 +1448,12 @@ function assemblePaneResult(
     const n = mx instanceof Date ? mx.getTime() : NaN;
     return Number.isFinite(n) && xOpts.tooltipXFormat ? xOpts.tooltipXFormat(n) : x;
   };
+  // The value labels this chart prints, whose decimals a `{value}` token follows.
+  const printedLabelDecimals: PrintedLabelDecimals | undefined =
+    chartType === "stacked" ? stackLabelDecimals(dataInScope, spec, opts.pane === true)
+    : chartType !== "waterfall" || spec.valueLabels?.show !== true ? undefined
+    : spec.valueLabels.decimals != null ? { fixed: spec.valueLabels.decimals }
+    : { needed: waterfallValueDecimals(dataInScope, undefined, valueAxisFormat(spec)?.scale) };
   const pointsForPlot: ResolvedPointCallout[] = resolvedPoints.map((p, i) => {
     const row = pointRows[i];
     return {
@@ -1459,7 +1467,7 @@ function assemblePaneResult(
   });
 
   if (labelsOnly) {
-    const printed = calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), undefined);
+    const printed = calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), undefined, printedLabelDecimals);
     const callouts = pointsForPlot.filter((p) => Number.isFinite(p.y as number)).map((point) => ({ point, label: printed(point) }));
     return { callouts, gapLabels };
   }
@@ -1604,7 +1612,7 @@ function assemblePaneResult(
     };
     // The room a callout that goes past its step's level needs (assemblePlot places it). Only its lines count, so
     // `{value}` is read without the `tickLabel` hook, which would be called once more.
-    const printed = levelCallouts.length ? calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), undefined) : null;
+    const printed = levelCallouts.length ? calloutLabelPrinter(spec, yTicks, resolveValueAffixes(spec), undefined, printedLabelDecimals) : null;
     const pastLevels = levelCallouts.flatMap((p): OuterLabel[] => {
       const cat = xOpts.markerToX({ x: p.x! });
       const level = probe.levels?.find((l) => l.cat === cat);
@@ -1774,7 +1782,7 @@ function assemblePaneResult(
       // The width each label wraps at, narrowed below for one that fits nowhere at its own.
       const wraps = entries.map(({ i }) => pointsForPlot[i]!.maxWidth ?? autoWrap);
       const sizeCallouts = (ticks: number[]): BarCalloutIn[] => {
-        const printed = calloutLabelPrinter(spec, ticks, affixes, opts.hooks);
+        const printed = calloutLabelPrinter(spec, ticks, affixes, opts.hooks, printedLabelDecimals);
         return entries.map(({ i, at, cat }, k) => {
           const p = pointsForPlot[i]!;
           const { w, h } = barCalloutBlock(printed(p), wraps[k]!, fs);
@@ -1816,7 +1824,7 @@ function assemblePaneResult(
       const handAt = (domain: [number, number], ticks: number[], leaders: boolean): HandObstacle[] => {
         const f = frameAt(domain);
         const frame: PxBox = rows ? { x0: -f.bottom, x1: -f.top, y0: f.left, y1: f.right } : { x0: f.left, x1: f.right, y0: f.top, y1: f.bottom };
-        const printed = calloutLabelPrinter(spec, ticks, affixes, opts.hooks);
+        const printed = calloutLabelPrinter(spec, ticks, affixes, opts.hooks, printedLabelDecimals);
         const placed = byHand.map(({ p, across }) => {
           const along = ((p.y as number) - domain[0]) / (domain[1] - domain[0]);
           const label = printed(p);
@@ -1958,7 +1966,7 @@ function assemblePaneResult(
         const ink = fills ? calloutInk(fills) : null;
         if (fills && ink!.score < READS_AT && classNameSuffix !== "probe") {
           const p = pointsForPlot[i]!;
-          inkWarnings.push(calloutInkWarning(calloutLabelPrinter(spec, yTicks, affixes, opts.hooks)(p), String(p.x), opts.paneFacetValue, fills, ink!));
+          inkWarnings.push(calloutInkWarning(calloutLabelPrinter(spec, yTicks, affixes, opts.hooks, printedLabelDecimals)(p), String(p.x), opts.paneFacetValue, fills, ink!));
         }
         barSpotFor.set(i, { ...s, wrapPx: wraps[k]!, ...(ink ? { ink: { ink: ink.ink, halo: ink.halo } } : {}) });
       });
@@ -2274,6 +2282,7 @@ function assemblePaneResult(
     document: opts.document,
     classNameSuffix,
     hooks: opts.hooks,
+    ...(printedLabelDecimals ? { printedLabelDecimals } : {}),
     ...(opts.hideYAxisLabels ? { hideYAxisLabels: true } : {}),
     ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
     ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
@@ -2313,15 +2322,11 @@ function assemblePaneResult(
       : {}),
     ...(yNothingVisible ? { yNothingVisible: true as const } : {}),
     // Wrapped with the SAME tickLabel hook + ctx assemblePlot used internally for the in-frame
-    // annotation label (yTickFallbackFmt) — this is what buildLegendItems passes through as
+    // annotation label (valueTokenPrinter) — this is what buildLegendItems passes through as
     // pane.formatValue for a keyed annotation's LEGEND row token. Left un-wrapped, the two would
     // resolve `{value}` differently under a `tickLabel` hook: see annotation-legend.ts's invariant
     // comment on why that can never be allowed to happen.
-    formatValue: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), opts.hooks, {
-      axis: "y",
-      ticks: yTicks,
-      affixes: valueAffixes,
-    }),
+    formatValue: valueTokenPrinter(spec, yTicks, valueAffixes, opts.hooks, printedLabelDecimals),
     dataInScope,
     ...(drawnRoom ? { markerRoom: drawnRoom } : {}),
     ...(gapLabels?.aside ? { gapRowLines: { rows: gapLabels.aside.rows, headerRows: gapLabels.aside.headerRows } } : {}),

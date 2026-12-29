@@ -20,7 +20,8 @@ import {
   X_ANNOTATION_LINE_CLASS,
   X_BAND_CLASS,
 } from "./facet-chrome";
-import { annotationValueGrouping, domainBounds, makeTickFormatter } from "./scales";
+import { annotationValueGrouping, domainBounds, makeTickFormatter, makeValueTokenFormatter } from "./scales";
+import type { PrintedLabelDecimals } from "./value-decimals";
 import {
   LineIndex,
   boxAt,
@@ -395,6 +396,8 @@ export interface AssembleOptions {
    *  carry a `facet` key to this pane only (see `filterAnnotationsByFacet`). Absent (single
    *  chart, or a faceted call that omits it) → every marker renders, unchanged from today. */
   paneFacetValue?: string;
+  /** The decimals of the value labels the chart prints, for a `{value}` token; absent where it prints none. */
+  printedLabelDecimals?: PrintedLabelDecimals;
   /** Programmatic render hooks (see spec/hooks.ts). Only `tickLabel` is consumed here, at every
    *  `makeTickFormatter` call site — wrapped rather than edited into `scales.ts`, so the hook
    *  applies uniformly and the underlying formatter stays a pure function of ticks + affixes.
@@ -460,6 +463,18 @@ export function sidewaysLeaderDx(p: PointCallout): number | null {
   return leaderShaftFits(p.dx, defaultDy(p), 2) ? p.dx : null;
 }
 
+/** How an annotation's `{value}` prints without a `value_format`: one printer for the callouts, the `yAxis` lines
+ *  and those lines' legend rows. A `tickLabel` hook still has the last word, as on the ticks. */
+export function valueTokenPrinter(
+  spec: ChartSpec,
+  ticks: number[],
+  affixes: ValueAffixes,
+  hooks: RenderHooks | undefined,
+  labels: PrintedLabelDecimals | undefined,
+): (v: number) => string {
+  return withTickLabelHook(makeValueTokenFormatter(ticks, affixes, spec.thousands_separator === true, valueAxisFormat(spec), labels), hooks, { axis: "y", ticks, affixes });
+}
+
 /** What each point callout's label prints, its tokens filled in: the one place that is worked out, for the
  *  drawn text and for everything that measures it. */
 export function calloutLabelPrinter(
@@ -467,11 +482,12 @@ export function calloutLabelPrinter(
   yTicks: number[],
   affixes: ValueAffixes,
   hooks: RenderHooks | undefined,
+  labels: PrintedLabelDecimals | undefined,
 ): (p: ResolvedPointCallout) => string {
-  const tickFmt = withTickLabelHook(makeTickFormatter(yTicks, affixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, { axis: "y", ticks: yTicks, affixes });
+  const tokenFmt = valueTokenPrinter(spec, yTicks, affixes, hooks, labels);
   const group = annotationValueGrouping(spec, "y");
   return (p) => {
-    const value = Number.isFinite(p.y as number) && p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tickFmt, group) : undefined;
+    const value = Number.isFinite(p.y as number) && p.label.includes("{value}") ? formatAnnotationValue(p.y as number, p.value_format, tokenFmt, group) : undefined;
     return substituteRowTokens(p.label, { ...p.rowTokens, value });
   };
 }
@@ -628,6 +644,7 @@ export function assemblePlot({
   hideYAxisLabels,
   paneFacetValue,
   hooks,
+  printedLabelDecimals,
   markerRoom,
 }: AssembleOptions): AssembleResult {
   const effMarginRight = marginRight ?? TBL_MARGIN_RIGHT;
@@ -704,11 +721,12 @@ export function assemblePlot({
     ticks: yTicks,
     affixes: valueAffixes,
   });
-  // A `value_format` path groups by `thousands_separator` too; the tick fallback groups itself.
+  const tokenFmt = valueTokenPrinter(spec, yTicks, valueAffixes, hooks, printedLabelDecimals);
+  // A `value_format` path groups by `thousands_separator` too; the token's own format groups itself.
   const groupY = annotationValueGrouping(spec, "y");
   const groupX = annotationValueGrouping(spec, "x");
   const yAxisAnn = ann.yAxis.map((m) =>
-    m.label ? { ...m, label: yMarkerLabel(m, yTickFallbackFmt, groupY) } : m,
+    m.label ? { ...m, label: yMarkerLabel(m, tokenFmt, groupY) } : m,
   );
   const xAxisAnn = ann.xAxis.map((m) => (m.label ? { ...m, label: xMarkerLabel(m, groupX, annotationXValue(spec)) } : m));
   // A horizontal chart's value ticks, printed once. The builders made room for the lines the chart's own prefix
@@ -734,7 +752,7 @@ export function assemblePlot({
   markerRoom = markerLayout?.room;
   ({ layers, height } = withMarkerRoom(layers, height, heightFromModel, markerRoom));
 
-  const printed = calloutLabelPrinter(spec, yTicks, valueAffixes, hooks);
+  const printed = calloutLabelPrinter(spec, yTicks, valueAffixes, hooks, printedLabelDecimals);
   const pointsAnn = (points ?? ann.points).map((p: ResolvedPointCallout) => {
     const label = printed(p);
     return label === p.label ? p : { ...p, label };
