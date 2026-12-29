@@ -435,7 +435,9 @@ export interface AssembleResult {
   /** A segment label was left out for not fitting its segment (label-ink.ts), beyond those its builder left out. */
   segmentLabelsDropped: boolean;
   /** Where the value labels stand, the bars as painted, the plot they stand in and a vertical chart's value ticks that show; unset where the chart draws no net total or level. */
-  labelsAt?: { boxes: LabelBox[]; bars: BarBox[]; frame: { x0: number; x1: number; y0: number; y1: number }; tickValues: number[] };
+  labelsAt?: { boxes: LabelBox[]; bars: BarBox[]; frame: { x0: number; x1: number; y0: number; y1: number } };
+  /** The value ticks drawn, of those given. */
+  tickValues: number[];
   /** Series → the flat colour its marks are actually painted, for FILLED marks. A series is absent
    *  when nothing filled was painted for it (every line chart), in which case the colour map is the
    *  right answer and the key falls back to it. */
@@ -2030,13 +2032,13 @@ export function assemblePlot({
       ...(layers.segmentGap ? { gap: { px: layers.segmentGap, floor: SEGMENT_GAP_FLOOR } } : {}),
     };
     const { changed, dropped, notes, kept, painted } = inkValueLabels(layers.valueLabels, geo, paneFacetValue);
-    if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), bars: painted, frame, tickValues };
+    if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), bars: painted, frame };
     labelNotes = notes;
     segmentLabelsDropped = dropped;
     if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();
   }
 
-  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, tickValues, ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));
@@ -2324,5 +2326,5 @@ export function assemblePlot({
     parseX: (v: string) => xOpts.markerToX({ x: v }),
   });
 
-  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, tickValues, ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
 }

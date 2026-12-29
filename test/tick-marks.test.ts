@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+//
+// A value tick never lies on a line, an area's outline, a dot or a dumbbell: where one would, the plot starts past it.
+import { describe, expect, it } from "vitest";
+import { buildExportSvg } from "../src/embed/export-png";
+import { measuredLabelWidth } from "../src/engine/axes";
+import { renderChart, renderFigure } from "../src/engine/index";
+import { mountChart } from "../src/engine/render-live";
+import type { RenderOptions } from "../src/engine/pane";
+import type { TidyRow } from "../src/data/index";
+import type { ChartSpec } from "../src/spec/types";
+import { chartOf } from "./helpers/callout-geometry";
+
+const rowsOf = (keys: string, lines: string[]): TidyRow[] =>
+  lines.map((l) => Object.fromEntries(keys.split(",").map((k, i) => [k, l.split(",")[i] ?? ""]))) as unknown as TidyRow[];
+const LONG = " billion dollars";
+const spec = (chartType: string, extra: Record<string, unknown> = {}): ChartSpec =>
+  ({ chartType, title: "t", xAxisType: "numeric", data: "d.csv", columns: { x: "x", value: "v", series: "s" }, value_suffix: LONG, yAxisPolicy: { min: 0, max: 40 }, ...extra }) as unknown as ChartSpec;
+/** Values that start at `from` and rise to 40, on x 0 to 10. */
+const rise = (from: number): TidyRow[] => rowsOf("x,v,s", Array.from({ length: 11 }, (_, i) => `${i},${from + ((40 - from) * i) / 10},A`));
+const OPTS = (width: number, more: Partial<RenderOptions> = {}): RenderOptions => ({ document, width, height: 400, ...more });
+const marginOf = (svg: Element): number => Number((chartOf(svg) as SVGSVGElement).dataset.marginLeft);
+const wide = (t: string): number => measuredLabelWidth(t, 10.5);
+const margin = (s: ChartSpec, r: TidyRow[], width = 728, more: Partial<RenderOptions> = {}): number => marginOf(renderChart(s, r, OPTS(width, more)).svg);
+
+describe("value ticks and a chart's marks", () => {
+  it("a line that starts under a tick starts 4px past it, its stroke counted, at each width and in the PNG", () => {
+    // At 400px tall, 11 is some 8px over the 10 gridline: behind that tick's text.
+    const need = Math.ceil(wide("10" + LONG) + 4 + 1);
+    for (const w of [728, 430]) expect(margin(spec("line"), rise(11), w)).toBe(need);
+    expect(marginOf(buildExportSvg(spec("line"), rise(10.6)))).toBe(need);
+  });
+
+  it("only the ticks that cover a mark count: a wider one elsewhere does not", () => {
+    const rows = rowsOf("x,v,s", ["0,120,A", "5,600,A", "10,1000,A"]);
+    const s = spec("line", { yAxisPolicy: { min: 0, max: 1000 }, thousands_separator: true });
+    const ticks = [...renderChart(s, rows, OPTS(728)).svg.querySelectorAll("g.tbl-y-tick-label text")].map((t) => t.textContent!);
+    expect(ticks).toContain("1,000" + LONG);
+    // On 0 to 1000 by 200, 120 is clear of every tick; 210 is under the 200 tick.
+    expect(margin(s, rows)).toBe(44);
+    const hit = rowsOf("x,v,s", ["0,210,A", "5,600,A", "10,1000,A"]);
+    expect(margin(s, hit)).toBe(Math.ceil(wide("200" + LONG) + 5));
+  });
+
+  it("a line that passes under a tick further in counts, one that starts past every tick does not", () => {
+    // From 3 up to 40 within the tick's width.
+    expect(margin(spec("line"), rowsOf("x,v,s", ["0,3,A", "1,40,A", "10,40,A"]))).toBeGreaterThan(44);
+    expect(margin(spec("line", { xAxisPolicy: { min: 0 } }), rowsOf("x,v,s", ["4,11,A", "10,40,A"]))).toBe(44);
+  });
+
+  it("a break in a line is not a line", () => {
+    const rows = rowsOf("x,v,s", ["0,3,A", "1,,A", "2,40,A", "10,40,A"]);
+    expect(margin(spec("line"), rows)).toBe(44);
+  });
+
+  it("a bold line and point markers count with what they paint", () => {
+    const base = margin(spec("line"), rise(11));
+    expect(margin(spec("line", { series_styles: { A: { bold: true } } }), rise(11))).toBeGreaterThanOrEqual(base);
+    expect(margin(spec("line", { points: true }), rise(11))).toBeGreaterThan(base);
+  });
+
+  it("an area counts at its outline, not its fill", () => {
+    expect(margin(spec("area"), rise(11))).toBe(Math.ceil(wide("10" + LONG) + 4));
+    // The 10 and 20 ticks lie on the fill, and no tick on the outline.
+    expect(margin(spec("area"), rise(25))).toBe(44);
+  });
+
+  it("scatter dots, dot plots and vertical dumbbells keep clear of the ticks", () => {
+    expect(margin(spec("scatter"), rise(11))).toBeGreaterThan(Math.ceil(wide("10" + LONG) + 4));
+    const cats = rowsOf("x,v,s", "abcdefghijkl".split("").flatMap((c) => [`${c},11,A`, `${c},31,B`]));
+    for (const type of ["dotplot", "dumbbell"]) {
+      const s = spec(type, { xAxisType: "categorical", orientation: "vertical" });
+      const svg = renderChart(s, cats, OPTS(430)).svg;
+      expect(marginOf(svg), type).toBeGreaterThan(44);
+      expect(margin({ ...s, value_suffix: "" } as ChartSpec, cats, 430), type).toBe(44);
+    }
+  });
+
+  it("the live card counts the plate; its text keeps the same 4px", () => {
+    const c = document.createElement("div");
+    document.body.append(c);
+    Object.defineProperty(c, "clientWidth", { value: 728, configurable: true });
+    const un = mountChart(c, { spec: spec("line"), rows: rise(11) });
+    expect(marginOf(c)).toBe(Math.ceil(4 + wide("10" + LONG) + 4 + 1));
+    (un as unknown as (() => void) | undefined)?.();
+    c.remove();
+  });
+
+  it("ticks clear of the marks change nothing, nor does a tickLabel hook, nor ticks that would take half the plot", () => {
+    expect(margin(spec("line", { value_suffix: "" }), rise(11))).toBe(44);
+    expect(margin(spec("line"), rise(11), 728, { hooks: { tickLabel: (_: unknown, c: { default?: string }) => c?.default ?? "x" } as never })).toBe(44);
+    expect(margin(spec("line"), rise(11), 120)).toBe(44);
+  });
+
+  it("a line cut at a pinned axis starts at the plot's edge, past the ticks it runs under", () => {
+    const s = spec("line", { xAxisPolicy: { min: 5, max: 10 }, yAxisPolicy: { min: 0, max: 40 } });
+    expect(margin(s, rowsOf("x,v,s", ["0,11,A", "10,11,A"]))).toBe(Math.ceil(wide("10" + LONG) + 4));
+    expect(margin({ ...s, value_suffix: "" } as ChartSpec, rowsOf("x,v,s", ["0,11,A", "10,11,A"]))).toBe(44);
+  });
+
+  it("a tick that ends 1px short of a line counts, on a plate or not", () => {
+    // "$4,000B" is 41.6px wide, and the line's stroke starts at 43.
+    const s = spec("line", { value_prefix: "$", value_suffix: "B", thousands_separator: true, yAxisPolicy: { min: 4000, max: 9000 } });
+    const rows = rowsOf("x,v,s", ["0,4074,A", "10,8600,A"]);
+    expect(wide("$4,000B")).toBeLessThan(42);
+    expect(margin(s, rows)).toBe(Math.ceil(wide("$4,000B") + 5));
+    expect(margin(s, rows, 728, { tickPlates: true })).toBe(Math.ceil(wide("$4,000B") + 9));
+  });
+
+  it("dots on an axis of one value count, and overlays do not", () => {
+    const flat = rowsOf("x,v,s", ["0,5,A", "4,5,A", "9,5,A"]);
+    expect(margin(spec("scatter", { yAxisPolicy: { min: 5, max: 5 } }), flat)).toBeGreaterThan(44);
+    const apart = rowsOf("x,v,s", ["5,25,A", "9,35,A"]);
+    const s = spec("scatter", { xAxisPolicy: { min: 0 }, overlays: [{ slope: 0, intercept: 11, domain: "axis" }] });
+    expect(margin(s, apart)).toBe(44);
+  });
+
+  it("panes that draw ticks share the margin any of them needs", () => {
+    const rows = [...rise(11).map((r) => ({ ...r, f: "one" })), ...rise(25).map((r) => ({ ...r, f: "two" }))] as unknown as TidyRow[];
+    const s = spec("line", { columns: { x: "x", value: "v", series: "s", facet: "f" }, small_multiples: { mode: "per-pane", columns: 2 }, yAxisPolicy: { min: 0, max: 40 } });
+    const margins = renderFigure(s, rows, OPTS(728)).panes.map((p) => marginOf(p.svg!));
+    expect(margins).toEqual([Math.ceil(wide("10" + LONG) + 5), Math.ceil(wide("10" + LONG) + 5)]);
+  });
+});

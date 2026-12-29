@@ -76,9 +76,7 @@ describe("value ticks wider than the left margin", () => {
     expect(marginOf(renderChart(s, ROWS, { document, width: 430, height: 400 }).svg)).toBe(44);
     expect(marginOf(renderChart(s, ROWS, { document, width: 920, height: 400 }).svg)).toBeGreaterThan(44);
   });
-  it("lines, horizontal bars and a chart whose ticks a hook writes keep their margin; each hook is called as often as without it", () => {
-    const line = spec("line");
-    expect(marginOf(renderChart(line, ROWS, { document, width: 430, height: 400 }).svg)).toBe(44);
+  it("a chart whose ticks a hook writes keeps its margin; each hook is called as often as without it", () => {
     const calls: string[] = [];
     const tickLabel = (_: unknown, ctx: { default?: string }) => { calls.push("t"); return ctx?.default ?? "x"; };
     expect(marginOf(renderChart(spec("stacked"), ROWS, { document, width: 430, height: 400, hooks: { tickLabel } as never }).svg)).toBe(44);

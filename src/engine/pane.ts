@@ -37,11 +37,11 @@ import { defaultDy, handPlacedOnBars } from "./callout-hand";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, boxesMeet, pxOf, LEADER_DODGE_MAX, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot, type HandObstacle } from "./callout-placement";
 import { d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
-import { pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
+import { pointDodgeOffsets, pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
 import { dumbbellDotRadius } from "./marks/dumbbell";
 import { makeValueFormatter } from "./marks/stacked";
 import { resolveNetMode } from "../spec/bar-stack";
-import { UNSIZED_WIDTH, bandLabelMode, measuredLabelWidth, valueTickExtraPx, wrapToWidth } from "./axes";
+import { UNSIZED_HEIGHT, UNSIZED_WIDTH, bandLabelMode, measuredLabelWidth, valueTickExtraPx, wrapToWidth } from "./axes";
 import { VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { BandLabelMode, PxBox } from "./axes";
 import { makeXAdapter, numericAxisDomain, drawnDateDomain, type SidewaysLeader } from "./x-adapter";
@@ -63,12 +63,13 @@ import {
   overlayTooltipLines,
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
-import { PLATE_PAD_PX, firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
+import { PLATE_PAD_PX, drawsOverTicks, firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
+import { tickMarksRoom, type TickMarks } from "./tick-marks";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { LABEL_AIR_PX, LINE_AIR_PX, labelRoomOf, type LabelPlan, type LabelRoom } from "./label-room";
 import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, wrapLabel, type OuterLabel } from "./marks/outer-label";
-import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
+import { connectorWidth, dotReach, gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
 import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots, type DrawnText } from "./marks/overlay";
 import { lonePoints, lonePointRadius } from "./marks/line";
@@ -2234,11 +2235,46 @@ function assemblePaneResult(
     if (markerReach) pointsForPlot[i] = { ...p, markerReach };
   });
 
+  const xOf = (r: PreparedRow): number | string | null => (adapter.xField === "_xc" ? (r._xc ?? null) : adapter.xField === "_xd" ? (r._xd?.getTime() ?? null) : (r._xn ?? null));
+  /** A line series' unbroken stretches. */
+  const lineRuns = (s: string): Array<Array<[number | string, number]>> => {
+    const runs: Array<Array<[number | string, number]>> = [[]];
+    for (const r of dataInScope) {
+      if (r.series !== s) continue;
+      const x = xOf(r);
+      if (x == null || !Number.isFinite(r._y as number)) runs.push([]);
+      else runs[runs.length - 1]!.push([x, r._y as number]);
+    }
+    return runs.filter((run) => run.length);
+  };
+  // What the value ticks must not cover (tick-marks.ts). An area's bands count at their top outlines, not their fill;
+  // shading, confidence bands and overlays are not the data's own marks.
+  const tickMarks = (): TickMarks => {
+    const paths: TickMarks["paths"] = [];
+    if (chartType === "line") {
+      for (const s of seriesNames) {
+        const half = TBL.strokeWidth[spec.series_styles?.[s]?.bold ? "bold" : spec.series_styles?.[s]?.dashed ? "dashed" : "solid"] / 2;
+        paths.push(...lineRuns(s).map((points) => ({ points, half })));
+      }
+    }
+    if (chartType === "area") paths.push(...(layers.bandRuns ?? []).map((run) => ({ points: run.map((q): [number | string, number] => [q.x, q.y2]), half: 0 })));
+    const dodge = chartType === "dotplot" && seriesNames.length > 1 ? pointDodgeOffsets(seriesNames, !!opts.pane) : null;
+    const at = (x: Date | number | string): number | string => (x instanceof Date ? x.getTime() : x);
+    const dots = (layers.dots ?? []).flatMap((d): TickMarks["dots"] => {
+      const reach = chartType === "dumbbell" ? symbolReach("circle", dotReach(spec)) : d.r != null ? symbolReach("circle", d.r) : markerReachFor(d.row, d.row?.series);
+      return reach ? [{ x: at(d.x), y: d.y, dx: dodge?.get(d.row?.series ?? "") ?? 0, left: reach.left, up: reach.up, down: reach.down }] : [];
+    });
+    if (chartType === "dumbbell") {
+      const stems = new Map<number | string, number[]>();
+      for (const { x, y } of dots) stems.set(x, [...(stems.get(x) ?? []), y]);
+      for (const [x, ys] of stems) if (ys.length > 1) paths.push({ points: [[x, Math.min(...ys)], [x, Math.max(...ys)]], half: connectorWidth(spec) / 2 });
+    }
+    return { paths, dots };
+  };
   // What a callout must not cover, in data coordinates: a line chart's lines, a dumbbell's stems and
   // dots; and the markers that may sit under a callout's own point.
   const calloutMarks = ((): CalloutMarks | undefined => {
     if (!pointsForPlot.length) return undefined;
-    const xOf = (r: PreparedRow): number | string | null => (adapter.xField === "_xc" ? (r._xc ?? null) : adapter.xField === "_xd" ? (r._xd?.getTime() ?? null) : (r._xn ?? null));
     const marks: CalloutMarks = { lines: [], markers: [], bars: [], avoidMarkers: chartType === "dumbbell", overlays: overlayRuns };
     // The filled marks a leader may end on: bars, stacks, a waterfall's steps, bins and areas.
     const spans = new Map<string, Array<[number, number]>>();
@@ -2272,16 +2308,7 @@ function assemblePaneResult(
     for (const d of overlayDots) marks.markers.push({ x: d.x, y: d.y, reach: symbolReach("circle", d.r) });
     if (chartType === "line") {
       marks.lineEnds = { series: seriesNames, r: opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R };
-      for (const s of seriesNames) {
-        const runs: Array<Array<[number | string, number]>> = [[]];
-        for (const r of dataInScope) {
-          if (r.series !== s) continue;
-          const x = xOf(r);
-          if (x == null || !Number.isFinite(r._y as number)) runs.push([]);
-          else runs[runs.length - 1]!.push([x, r._y as number]);
-        }
-        marks.lines.push(runs.filter((run) => run.length));
-      }
+      for (const s of seriesNames) marks.lines.push(lineRuns(s));
     }
     if (chartType === "dumbbell") {
       const stems = new Map<string, Array<[number | string, number]>>();
@@ -2292,7 +2319,7 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, labelsAt, markerRoom: drawnRoom } = assemblePlot({
+  const { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, labelsAt, tickValues, markerRoom: drawnRoom } = assemblePlot({
     layers,
     ...(markerRoom ? { markerRoom } : {}),
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
@@ -2324,21 +2351,32 @@ function assemblePaneResult(
 
   if (segmentLabelsDropped) layers.segmentLabelsDropped = true;
 
-  // Bars start at their band, a histogram's at its first bin.
+  // Bars start at their band, a histogram's at its first bin; lines, areas and dots wherever their data do.
   let ownTickRoom: TickRoom | undefined;
   const plates = opts.tickPlates === true;
   const printedTicks = (): string[] => yTicks.map(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)));
+  const drawnTicks = (): Array<{ value: number; text: string }> => printedTicks().flatMap((text, i) => (tickValues.includes(yTicks[i]!) ? [{ value: yTicks[i]!, text }] : []));
   const labelRoom = labelsAt && labelRoomOf(labelsAt.boxes, {
     horizontal: onItsSide, width: opts.width || UNSIZED_WIDTH, frame: labelsAt.frame, bars: labelsAt.bars, domain: yDomain, wrapped: labelWrapPx != null, pane: opts.paneFacetValue,
-    ticks: opts.hideYAxisLabels || onItsSide ? [] : printedTicks().flatMap((text, i) => (labelsAt.tickValues.includes(yTicks[i]!) ? [{ value: yTicks[i]!, text }] : [])),
+    ticks: opts.hideYAxisLabels || onItsSide ? [] : drawnTicks(),
     plate: plates ? PLATE_PAD_PX : 0,
   });
-  if (!opts.hideYAxisLabels && !valueAxisIsX(spec) && (chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram")) {
+  if (!opts.hideYAxisLabels && drawsOverTicks(spec)) {
     const right = (opts.width || UNSIZED_WIDTH) - (marginRight ?? TBL_MARGIN_RIGHT);
     const margin = opts.marginLeft ?? TBL_MARGIN_LEFT;
+    const bars = chartType === "bar" || chartType === "stacked" || chartType === "waterfall" || chartType === "histogram";
     const bins = dataInScope.flatMap((r) => (Number.isFinite(Number(r._x0)) ? [Number(r._x0)] : []));
-    const firstBar =
-      chartType !== "histogram"
+    const { axis: _axis, label: _label, ...band } = { ...(xOpts.xPlotOpts ?? {}), ...(layers.xScaleOpts ?? {}) } as Record<string, unknown>;
+    const x = adapter.xField === "_xc" ? (Array.isArray(band.domain) ? { band } : null) : xAxisDomain && xAxisDomain[1] > xAxisDomain[0] ? { domain: xAxisDomain } : null;
+    if (!bars && x) {
+      ownTickRoom = tickMarksRoom({
+        marks: tickMarks(), ticks: drawnTicks(), yDomain, x, plates, clipped: clipMarks,
+        frame: { x0: margin, x1: right, y0: layers.marginTop ?? TBL_MARGIN_TOP, y1: (height ?? UNSIZED_HEIGHT) - (layers.marginBottom ?? xOpts.marginBottom) },
+      }) ?? undefined;
+    }
+    const firstBar = !bars
+      ? null
+      : chartType !== "histogram"
         ? firstBarOnBands(layers, (xOpts.xPlotOpts ?? {}) as Record<string, unknown>)
         : bins.length && xAxisDomain && xAxisDomain[1] > xAxisDomain[0]
           ? (from: number, to: number) => from + ((Math.min(...bins) - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (to - from)

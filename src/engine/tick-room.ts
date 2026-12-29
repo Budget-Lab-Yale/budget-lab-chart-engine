@@ -1,5 +1,5 @@
-// The layout of a bar chart whose value ticks or value labels would run into something: the left margin that keeps a
-// vertical chart's bars clear of its ticks, and what becomes of its net totals and levels. The ticks are drawn from the svg's left
+// The layout of a chart whose value ticks or value labels would run into something: the left margin that keeps a
+// vertical chart's bars, lines, areas and dots clear of its ticks, and what becomes of its net totals and levels. The ticks are drawn from the svg's left
 // edge, over the plot where they are wider than its margin.
 import { measuredLabelWidth } from "./axes";
 import { drawnBand } from "./drawn-band";
@@ -7,15 +7,16 @@ import { labelRoomWarning, onNamesWarning, type LabelRoom } from "./label-room";
 import type { MarkLayers } from "./marks/index";
 import { TBL } from "./theme";
 import type { RenderOptions } from "./pane";
+import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import type { ChartSpec } from "../spec/types";
 
 /** Px from the svg's left edge to a tick's text, and past the text to the end of its plate, on a card that draws the
  *  ticks on plates (embed/styles.ts .figure-y-axis-overlay). */
 export const PLATE_PAD_PX = 4;
-/** Px left between a tick and the first bar where the margin grows. */
-const AIR_PX = 4;
+/** Px left between a tick and the first bar or mark where the margin grows. */
+export const AIR_PX = 4;
 
-/** The left edge of the first bar of a plot that runs from `left` to `right`. */
+/** The left edge of the first bar, or of the first mark, of a plot that runs from `left` to `right`. */
 export type FirstBarAt = (left: number, right: number) => number;
 
 /** The first bar's left edge on a band axis, or on the group and series scales of grouped bars; null without one. */
@@ -34,15 +35,17 @@ export function firstBarOnBands(layers: MarkLayers, xOpts: Record<string, unknow
   };
 }
 
-/** What a chart or pane that draws value ticks needs to keep its bars clear of them. */
+/** What a chart or pane that draws value ticks needs to keep its bars or marks clear of them. */
 export interface TickRoom {
-  /** The px from the svg's left edge to the end of the widest tick. */
+  /** The px from the svg's left edge to the end of the widest tick, or of the widest that covers a mark. */
   end: number;
   /** The left margin it was drawn with. */
   margin: number;
   firstBar: FirstBarAt;
   /** Its plot's width at left margin `left`: a figure's columns can share a change of margin out between them. */
   plotAt: (left: number) => number;
+  /** Whether a tick covers a mark (tick-marks.ts). Unset for bars, where the widest one reaching the first bar counts. */
+  covers?: boolean;
 }
 
 /** The room of a chart or pane drawn at `margin` with a plot `plot` px wide, its outer width fixed. */
@@ -51,12 +54,12 @@ export function tickRoomOf(ticks: string[], firstBar: FirstBarAt, margin: number
   return { end: wide + (plates ? PLATE_PAD_PX : 0), margin, firstBar, plotAt: (left) => plot - (left - margin) };
 }
 
-/** The one left margin at which the ticks of every chart or pane in `drawn` stand clear of its first bar. Null where
+/** The one left margin at which the ticks of every chart or pane in `drawn` stand clear of its first bar or mark. Null where
  *  they all do as drawn, or where that would leave any of the plots under half the width it has. */
 function marginForTicks(drawn: TickRoom[]): number | null {
   const barAt = (r: TickRoom, left: number): number => r.firstBar(left, left + r.plotAt(left));
   const rooms = drawn.filter((r) => Number.isFinite(barAt(r, r.margin)));
-  if (!rooms.some((r) => r.end > barAt(r, r.margin))) return null;
+  if (!rooms.some((r) => r.covers ?? r.end > barAt(r, r.margin))) return null;
   // The bars' own padding shrinks as the margin grows, so the margin is found by steps. It ends at the limit: each step
   // is a px or more, and every plot narrows.
   let left = Math.max(...rooms.map((r) => r.margin));
@@ -67,6 +70,10 @@ function marginForTicks(drawn: TickRoom[]): number | null {
   }
   return null;
 }
+
+/** Whether a chart's value ticks stand on its left, where its bars or marks can run under them. */
+export const drawsOverTicks = (spec: ChartSpec): boolean =>
+  !valueAxisIsX(spec) && ["bar", "histogram", "stacked", "waterfall", "line", "area", "scatter", "dotplot", "dumbbell"].includes(spec.chartType);
 
 /** Layouts tried before net totals and levels are given up on. Each one moves the margin or adds a line, so few are. */
 const TRIES = 12;
@@ -87,8 +94,7 @@ export interface DrawnRooms {
 export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (opts: RenderOptions) => T, readRooms: (drawn: T) => DrawnRooms, warn: (w: string) => void): T {
   const horizontal = spec.orientation === "horizontal";
   const labelled = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);
-  const bars = spec.chartType === "bar" || spec.chartType === "histogram" || spec.chartType === "stacked" || spec.chartType === "waterfall";
-  const moves = bars && !horizontal && opts.marginLeft == null && !opts.hooks?.tickLabel;
+  const moves = drawsOverTicks(spec) && opts.marginLeft == null && !opts.hooks?.tickLabel;
   if (opts.measuresTicks || !(moves || labelled)) return render(opts);
   const hooks = labelled ? keptValueLabels(opts.hooks) : opts.hooks;
   const own = { ...opts, measuresTicks: true, ...(hooks ? { hooks } : {}) };
@@ -121,6 +127,15 @@ export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (o
   if (margin != null) {
     at = { marginLeft: margin };
     drawn = measure(at);
+    // Marks a wider margin moved up or down, under other x labels or a callout's axis, may lie under other ticks.
+    for (let k = 0, all = first; k < TRIES; k++) {
+      const now = roomsOf(drawn).ticks;
+      if (!now.some((r) => r.covers)) break;
+      all = all.map((r, i) => (now[i]?.covers ? { ...r, covers: true, end: Math.max(r.end, now[i]!.end), firstBar: now[i]!.firstBar } : r));
+      const left = marginForTicks(all);
+      if (left == null || left <= at.marginLeft!) break;
+      drawn = measure((at = { marginLeft: left }));
+    }
   }
   const faulty = (d: T): boolean => roomsOf(d).labels.some((l) => l.faults.length > 0);
   if (!labelled || !faulty(drawn)) return keep(drawn, at);
