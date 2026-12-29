@@ -170,11 +170,12 @@ export function buildWaterfallMarks(
       if (texts.some((t) => lineCount(t) > 1)) {
         for (const r of rows) outerLabels.push({ value: r.level, toward: rising ? "larger" : "smaller", lines: lineCount(r.text), reach: verticalReach(side, r.text, labelSize, offset) });
       }
-      for (const r of rows) {
+      for (const r of [...rows]) {
         levels.push({ cat: r._xc, value: r.level, side, toward: rising ? "larger" : "smaller", w: Math.max(...r.text.split("\n").map((l) => boldWidth(l, labelSize))), ...verticalInk(r.text, labelSize, offset) });
         valueLabels.push({
           kind: "level", cat: r._xc, value: r.level, text: r.text, whole: r.whole, size: labelSize, bold: BOLD, anchor: "middle", dx: 0,
           baseline: firstBaseline(r.text, labelSize, offset), ink: r.fill, shade: labelColor(r.fill), setInk: (ink) => { r.fill = ink; },
+          omit: () => { rows.splice(rows.indexOf(r), 1); },
         });
       }
       overlay.push(

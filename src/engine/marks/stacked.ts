@@ -441,9 +441,10 @@ export function buildStackedMarks(
     const mark = netMark(common);
     overlay.push(mark);
     uniform = { mark, inked: () => netMark({ ...common, fill: (d: { ink: string }) => d.ink }) };
-    for (const d of totals) {
+    for (const d of [...totals]) {
       valueLabels.push({
         kind: "net", cat: d._xc, value: d.posTop, text: d.text, ...(d.whole != null ? { whole: d.whole } : {}), size, bold: BOLD, ink: d.ink, setInk: (ink) => { d.ink = ink; },
+        omit: () => { totals.splice(totals.indexOf(d), 1); },
         ...(horizontal
           ? { anchor: reversed ? "end" : "start", dx: reversed ? -TBL_VALUE_LABEL.gap : TBL_VALUE_LABEL.gap, baseline: firstBaseline(d.text, size, { dy: 0 }) }
           : { anchor: "middle", dx: 0, baseline: firstBaseline(d.text, size, offset) }),

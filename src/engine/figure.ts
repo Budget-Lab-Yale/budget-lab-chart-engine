@@ -545,6 +545,8 @@ export interface FigurePane {
   labelNotes?: ValueLabelNote[];
   /** What its levels run into (label-room.ts); unset where it draws none. */
   labelRoom?: LabelRoom;
+  /** As PaneResult.labelsPast. */
+  labelsPast?: string[];
   /** The room its value ticks need beside its bars (tick-room.ts); unset where it draws none of either. */
   tickRoom?: TickRoom;
   /** The right margin its horizontal reference lines' labels need beside its bars (line-label.ts). */
@@ -597,7 +599,7 @@ export interface FigurePane {
 export interface FigureRenderResult {
   mode: "shared" | "per-pane";
   panes: FigurePane[];
-  /** The figure left its levels out: why (label-room.ts). */
+  /** What it left out or could not place of its levels: why (label-room.ts). */
   labelWarnings?: string[];
   columns: number;
   rows: number;
@@ -1005,6 +1007,7 @@ export function renderFigure(
       (f) => ({ ticks: f.panes.flatMap((p) => p.tickRoom ?? []), labels: f.panes.flatMap((p) => p.labelRoom ?? []) }),
       (w) => labelWarnings.push(w),
     );
+    labelWarnings.push(...drawn.panes.flatMap((p) => p.labelsPast ?? []));
     return labelWarnings.length ? { ...drawn, labelWarnings } : drawn;
   }
   // Nor do its panes differ in their right margin, which a reference line's label may need more of.
@@ -1422,6 +1425,7 @@ export function renderFigure(
         ...(p.tickRoom ? { tickRoom: p.tickRoom } : {}),
         ...(p.lineLabelRoom ? { lineLabelRoom: p.lineLabelRoom } : {}),
         ...(p.labelRoom ? { labelRoom: p.labelRoom } : {}),
+        ...(p.labelsPast ? { labelsPast: p.labelsPast } : {}),
         dataInScope: p.dataInScope,
         colors: p.colors,
         seriesOrder: p.seriesNames,

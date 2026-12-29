@@ -369,6 +369,8 @@ export interface PaneResult {
   lineLabelRoom?: LineLabelRoom;
   /** What its net totals or levels run into (label-room.ts); unset where it draws none. */
   labelRoom?: LabelRoom;
+  /** The warnings for its net totals and levels left out at a pinned axis end (label-room.ts). */
+  labelsPast?: string[];
   /** Series → the flat colour its FILLED marks were painted. Same purpose as `seriesHatches`: the
    *  render is the only thing that knows what a per-mark override produced. */
   seriesPainted: Map<string, string>;
@@ -2435,7 +2437,7 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, labelsAt, tickValues, lineLabelRoom, markerRoom: drawnRoom } = assemblePlot({
+  const { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, labelsAt, labelsPast, tickValues, lineLabelRoom, markerRoom: drawnRoom } = assemblePlot({
     layers,
     ...(opts.lineLabelMargin != null ? { lineLabelMargin: opts.lineLabelMargin } : {}),
     ...(opts.plotLost != null ? { plotLost: opts.plotLost } : {}),
@@ -2515,6 +2517,7 @@ function assemblePaneResult(
     ...(ownTickRoom ? { tickRoom: ownTickRoom } : {}),
     ...(lineLabelRoom ? { lineLabelRoom } : {}),
     ...(labelRoom ? { labelRoom } : {}),
+    ...(labelsPast ? { labelsPast } : {}),
     seriesNames,
     paletteSeries: opts.paletteSeries ?? seriesNames,
     colors,

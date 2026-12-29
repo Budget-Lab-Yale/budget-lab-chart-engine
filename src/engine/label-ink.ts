@@ -31,6 +31,8 @@ export interface ValueLabel {
   shade?: string;
   /** Leaves the label out. A label that has this has to fit the segment it stands on. */
   drop?: () => void;
+  /** Leaves a net total or level out: one past the chart's edge (label-room.ts `labelsPastEdge`). */
+  omit?: () => void;
   /** A segment label that is not on its own series' segment: the category's rows are out of series order. */
   outOfOrder?: boolean;
 }

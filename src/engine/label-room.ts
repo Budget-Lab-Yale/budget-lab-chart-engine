@@ -3,7 +3,7 @@
 import { categoryText } from "../spec/section-key";
 import { measuredLabelWidth, type PxBox } from "./axes";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
-import type { BarBox, LabelBox, ValueLabelKind } from "./label-ink";
+import { labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabel, type ValueLabelKind } from "./label-ink";
 import { CAT_LABEL_TOP, LEVEL_AIR } from "./marks/outer-label";
 import { TBL } from "./theme";
 
@@ -57,6 +57,45 @@ export interface LabelScene {
   bars: BarBox[];
   /** The pane's facet value, in a figure. */
   pane?: string;
+}
+
+/** A net total or level that does not fit inside the chart at an end of the value axis its author pinned. */
+export interface PastEdge {
+  label: ValueLabel;
+  end: "min" | "max";
+}
+
+/** Those of `labels` that cross the edge of a `width` by `height` svg at a pinned end of the value axis, which would be
+ *  cut there on the page and lie on the title or legend in the PNG. One whose value is on the axis is here only where it
+ *  crosses the top in the lines it was given: the other ways it may not fit are `labelRoomOf`'s. */
+export function labelsPastEdge(
+  labels: ValueLabel[],
+  geo: LabelGeometry,
+  s: { width: number; height: number; domain: [number, number]; pinned: { min?: number; max?: number } },
+): PastEdge[] {
+  const [from, to] = s.domain;
+  return labels.flatMap((label): PastEdge[] => {
+    if (label.kind === "segment") return [];
+    const box = labelBoxes([label], geo)[0]?.box;
+    if (!box) return [];
+    // 0 at the axis' `min` end and 1 at its `max` end, on a reversed axis too.
+    const share = (label.value - from) / (to - from);
+    const onAxis = share >= 0 && share <= 1;
+    const sideways = box.x0 < 0 || box.x1 > s.width;
+    const past = onAxis
+      ? !geo.horizontal && box.y0 < 0 && (label.whole ?? label.text) === label.text
+      : sideways || (!geo.horizontal && (box.y0 < 0 || box.y1 > s.height));
+    const end = share < 0 ? "min" : "max";
+    return past && s.pinned[end] != null ? [{ label, end }] : [];
+  });
+}
+
+/** The warning for one of them. */
+export function pastEdgeWarning({ label, end }: PastEdge, bound: number, pane?: string): string {
+  return (
+    `${label.kind === "net" ? "net total" : "level label"} ${JSON.stringify(label.whole ?? label.text)} of category ${JSON.stringify(categoryText(label.cat))}` +
+    `${pane != null ? ` in pane ${JSON.stringify(pane)}` : ""} does not fit inside the chart at the pinned end of the value axis (yAxisPolicy.${end}: ${bound}): it is not drawn`
+  );
 }
 
 export function labelRoomOf(labels: LabelBox[], s: LabelScene): LabelRoom | null {

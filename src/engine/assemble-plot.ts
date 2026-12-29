@@ -49,6 +49,7 @@ import {
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { inkValueLabels, labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
+import { labelsPastEdge, pastEdgeWarning } from "./label-room";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
@@ -448,6 +449,8 @@ export interface AssembleResult {
   segmentLabelsDropped: boolean;
   /** Where the value labels stand, the bars as painted, the plot they stand in and a vertical chart's value ticks that show; unset where the chart draws no net total or level. */
   labelsAt?: { boxes: LabelBox[]; bars: BarBox[]; frame: { x0: number; x1: number; y0: number; y1: number } };
+  /** The warnings for its net totals and levels left out at a pinned axis end (label-room.ts). */
+  labelsPast?: string[];
   /** The value ticks drawn, of those given. */
   tickValues: number[];
   /** Series → the flat colour its marks are actually painted, for FILLED marks. A series is absent
@@ -2235,6 +2238,7 @@ export function assemblePlot({
   let labelNotes: ValueLabelNote[] = [];
   let segmentLabelsDropped = false;
   let labelsAt: AssembleResult["labelsAt"];
+  const labelsPast: string[] = [];
   const unsizedGaps = height == null ? drawnSectionGaps(layers, height, heightFromModel, xOpts.marginBottom) : undefined;
   const at = !layers.valueLabels
     ? null
@@ -2260,14 +2264,21 @@ export function assemblePlot({
       },
       ...(layers.segmentGap ? { gap: { px: layers.segmentGap, floor: SEGMENT_GAP_FLOOR } } : {}),
     };
-    const { changed, dropped, notes, kept, painted } = inkValueLabels(layers.valueLabels, geo, paneFacetValue);
+    const pinned = spec.yAxisPolicy ?? {};
+    const past = labelsPastEdge(layers.valueLabels.labels, geo, { width: width || UNSIZED_WIDTH, height: height ?? UNSIZED_HEIGHT, domain: yDomain, pinned });
+    for (const p of past) {
+      p.label.omit?.();
+      labelsPast.push(pastEdgeWarning(p, pinned[p.end]!, paneFacetValue));
+    }
+    const labels = past.length ? layers.valueLabels.labels.filter((l) => !past.some((p) => p.label === l)) : layers.valueLabels.labels;
+    const { changed, dropped, notes, kept, painted } = inkValueLabels({ ...layers.valueLabels, labels }, geo, paneFacetValue);
     if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), bars: painted, frame };
     labelNotes = notes;
     segmentLabelsDropped = dropped;
     if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();
   }
 
-  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));
@@ -2555,5 +2566,5 @@ export function assemblePlot({
     parseX: (v: string) => xOpts.markerToX({ x: v }),
   });
 
-  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
 }
