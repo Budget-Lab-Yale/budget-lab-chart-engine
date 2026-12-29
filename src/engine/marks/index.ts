@@ -305,7 +305,7 @@ export interface MarkLayers {
    *  adapter's `xOpts.axisMarks` in assemblePlot. */
   xAxisMarks?: unknown[];
   /** A horizontal stack's category names as drawn. */
-  rowNames?: NameBox[];
+  rowNames?: () => NameBox[];
   /** Optional: extra legend rows beyond the per-series swatches (diverging stacked bars
    *  emit a "Total" row with a dot marker). `series` is the row's selection key — for the
    *  diverging Total it is TOTAL_SERIES_KEY, shared with the net dot/label `data-series` so

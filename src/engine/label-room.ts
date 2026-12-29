@@ -75,18 +75,18 @@ export function labelsPastEdge(
 ): PastEdge[] {
   const [from, to] = s.domain;
   return labels.flatMap((label): PastEdge[] => {
-    if (label.kind === "segment") return [];
-    const box = labelBoxes([label], geo)[0]?.box;
-    if (!box) return [];
     // 0 at the axis' `min` end and 1 at its `max` end, on a reversed axis too.
     const share = (label.value - from) / (to - from);
+    const end = share < 0 ? "min" : "max";
+    if (label.kind === "segment" || s.pinned[end] == null) return [];
+    const box = labelBoxes([label], geo)[0]?.box;
+    if (!box) return [];
     const onAxis = share >= 0 && share <= 1;
     const sideways = box.x0 < 0 || box.x1 > s.width;
     const past = onAxis
       ? !geo.horizontal && box.y0 < 0 && (label.whole ?? label.text) === label.text
       : sideways || (!geo.horizontal && (box.y0 < 0 || box.y1 > s.height));
-    const end = share < 0 ? "min" : "max";
-    return past && s.pinned[end] != null ? [{ label, end }] : [];
+    return past ? [{ label, end }] : [];
   });
 }
 
@@ -101,12 +101,21 @@ export function pastEdgeWarning({ label, end }: PastEdge, bound: number, pane?: 
   );
 }
 
+/** A category name and its origin in the svg's px. */
+export interface PlacedName {
+  name: NameBox;
+  x: number;
+  y: number;
+}
+
 /** Those of `labels` past the axis' `min` end that stand on a category name. They are drawn, as a pinned axis is drawn as
- *  set. `names` are in the svg's px. */
-export function labelsOnNames(labels: ValueLabel[], geo: LabelGeometry, domain: [number, number], names: Array<{ name: NameBox; x: number; y: number }>): ValueLabel[] {
+ *  set. `namesOf` is called only where one is past it. */
+export function labelsOnNames(labels: ValueLabel[], geo: LabelGeometry, domain: [number, number], namesOf: () => PlacedName[]): ValueLabel[] {
   const [from, to] = domain;
-  return labels.filter((l) => {
-    if (l.kind === "segment" || (l.value - from) / (to - from) >= 0) return false;
+  const past = labels.filter((l) => l.kind !== "segment" && (l.value - from) / (to - from) < 0);
+  if (!past.length) return [];
+  const names = namesOf();
+  return past.filter((l) => {
     const box = labelBoxes([l], geo)[0]?.box;
     return box != null && names.some(({ name, x, y }) => nameMeets(name, { x0: box.x0 - x, x1: box.x1 - x, y0: box.y0 - y, y1: box.y1 - y }, LINE_AIR_PX));
   });

@@ -67,6 +67,32 @@ describe("labels past a pinned end of the value axis", () => {
     expect(past(d.labelWarnings ?? [])).toEqual([says('net total "10\\na\\nb\\nc\\nd" of category "Q"', "max: 10")]);
   });
 
+  describe("nothing keeps off a label that is left out", () => {
+    const hooks = { valueLabel: () => Array(60).fill("a wide line of text for a bar").join("\n") };
+    const at = (svg: Element, text: string): [number, number] => {
+      const t = [...svg.querySelectorAll("text")].filter((e) => e.textContent!.replace(/\s+/g, "") === text.replace(/\s+/g, ""));
+      expect(t.length).toBeGreaterThan(0);
+      return translateOf(t[t.length - 1]!);
+    };
+    const same = (s: ChartSpec, bare: ChartSpec, rows: TidyRow[], text: string, out: number): void => {
+      const d = renderChart(s, rows, { document, width: 728, height: 400, hooks });
+      expect(past(d.labelWarnings ?? [])).toHaveLength(out);
+      expect(at(d.svg, text)).toEqual(at(renderChart(bare, rows, { document, width: 728, height: 400 }).svg, text));
+      expect(at(buildExportSvg(s, rows, { hooks }), text)).toEqual(at(buildExportSvg(bare, rows), text));
+    };
+    const pinned = { min: 0, max: 10 };
+
+    it("a callout", () => {
+      const s = LEVELS(pinned, { annotations: { points: [{ x: "Q", y: 8, label: "Here" }] } });
+      same(s, { ...s, valueLabels: { show: false } } as ChartSpec, rowsOf("c,v,k", ["P,3,total", "Q,5,total"]), "Here", 2);
+    });
+
+    it("a reference line's label", () => {
+      const s = spec("stacked", { yAxisPolicy: pinned, annotations: { yAxis: [{ y: 8, label: "Target for the year" }] } });
+      same(s, { ...s, barStack: { netDisplay: "none" } } as ChartSpec, rowsOf("c,v,s", ["P,3,A", "Q,4,A", "R,9.5,A"]), "Target for the year", 3);
+    });
+  });
+
   it("labels left out with their own warning get no second one", () => {
     const nine = rowsOf("c,v,s", Array.from({ length: 20 }, (_, i) => `${2005 + i},${i === 3 ? 9900000 : 2200000},A`));
     const s = spec("stacked", { value_prefix: "$", thousands_separator: true, yAxisPolicy: { min: 0, max: 3000000 } });

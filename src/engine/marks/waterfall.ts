@@ -175,7 +175,7 @@ export function buildWaterfallMarks(
         valueLabels.push({
           kind: "level", cat: r._xc, value: r.level, text: r.text, whole: r.whole, size: labelSize, bold: BOLD, anchor: "middle", dx: 0,
           baseline: firstBaseline(r.text, labelSize, offset), ink: r.fill, shade: labelColor(r.fill), setInk: (ink) => { r.fill = ink; },
-          omit: () => { rows.splice(rows.indexOf(r), 1); },
+          omit: () => { if (rows.includes(r)) rows.splice(rows.indexOf(r), 1); },
         });
       }
       overlay.push(
