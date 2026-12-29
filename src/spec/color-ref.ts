@@ -140,8 +140,19 @@ export function cssTrim(css: string): string {
 /** `css` with A to Z in lower case and nothing else: `toLowerCase` also turns the Kelvin sign into a `k`. */
 export const cssLower = (css: string): string => css.replace(/[A-Z]+/g, (s) => s.toLowerCase());
 
-/** Whether `css` holds white space that CSS does not count as any. */
-export const hasForeignSpace = (css: string): boolean => /[^\S \t\n\r\f]/.test(css);
+/** Whether `css`, in lower case and without comments, holds white space that CSS does not count as any, outside `var()`
+ *  and `url()`: a custom property's name and a url's text may hold any character. */
+export function hasForeignSpace(css: string): boolean {
+  // Parentheses open inside a var() or url(), its own included.
+  let depth = 0;
+  // A quoted string is one token (to the end, when it is not closed), so a bracket in it closes nothing.
+  for (const [token] of css.matchAll(/(?:var|url)\(|[()]|"(?:[^"\\]|\\[^]?)*(?:"|$)|'(?:[^'\\]|\\[^]?)*(?:'|$)|[^\S \t\n\r\f]/g)) {
+    if (token === ")") depth = Math.max(0, depth - 1);
+    else if (token.endsWith("(")) depth += depth > 0 || token !== "(" ? 1 : 0;
+    else if (depth === 0 && !/^["']/.test(token)) return true;
+  }
+  return false;
+}
 
 /** Whether the contents of `rgb(…)` / `hsl(…)` (or their `a` aliases) are a CSS argument list a
  *  browser paints. A nested function (`var()`, `calc()`) or a relative color (`rgb(from …)`) is
@@ -186,8 +197,7 @@ function isCssColor(value: string): boolean {
   if (!fn) return false;
   const name = fn[1] as string;
   const body = fn[2] as string;
-  // A url's text and a custom property's name may hold any character.
-  if (name !== "url" && name !== "var" && hasForeignSpace(withoutComments(body).replace(/(?:url|var)\([^()]*\)/g, ""))) return false;
+  if (hasForeignSpace(withoutComments(v))) return false;
   if (name === "rgb" || name === "rgba") return cssColorArgsOk("rgb", body);
   if (name === "hsl" || name === "hsla") return cssColorArgsOk("hsl", body);
   return true;

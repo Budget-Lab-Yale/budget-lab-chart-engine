@@ -116,6 +116,13 @@ describe("CSS Color 4 functions as sRGB", () => {
       expect(isColorRef(`url("a${sp}b")`)).toBe(true);
     }
     for (const v of ["hwb(\t120\n20%\r30%\f)", " tomato\n"]) expect(parseCssColor(v)).not.toBeNull();
+    // A custom property's name and a url may hold one, however deep; what stands around them may not.
+    const name = "var(--x\u00a0, rgb(1 2 3))";
+    for (const [v, valid, painted] of [
+      [`rgb(from ${name} r g b)`, true, true], [`rgb(from ${name} r g b / 0)`, true, false], ["rgb(from var(--x\u00a0, red) r g b / 0)", true, false], [`color-mix(in srgb, ${name}, red 0%)`, true, true],
+      ["color-mix(in srgb, transparent, rgb(from var(--x\u00a0, red) r g b / 0))", true, false], [name, true, true], ['url("a)\u00a0(b")', true, true], ["var(--x, url('\u00a0)'))", true, true],
+      [`rgb(from\u00a0${name} r g b / 0)`, false, true], [`rgb(from ${name}\u00a0r g b / 0)`, false, true], [`color-mix(in srgb,\u00a0${name}, red)`, false, true], [`${name}\u00a0`, false, true],
+    ] as const) expect([isColorRef(v), paints(v)], v).toEqual([valid, painted]);
     // A Kelvin sign is not a k.
     expect([parseCssColor("blac\u212a"), isColorRef("blac\u212a")]).toEqual([null, false]);
   });
