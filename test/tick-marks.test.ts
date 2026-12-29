@@ -9,6 +9,7 @@ import { tickMarksRoom } from "../src/engine/tick-marks";
 import { mountChart } from "../src/engine/render-live";
 import type { RenderOptions } from "../src/engine/pane";
 import type { TidyRow } from "../src/data/index";
+import { isColorRef } from "../src/spec/color-ref";
 import type { ChartSpec } from "../src/spec/types";
 import { chartOf } from "./helpers/callout-geometry";
 
@@ -120,14 +121,47 @@ describe("value ticks and a chart's marks", () => {
     expect(margin(spec("line", { series_colors: { A: "transparent" } }), rise(11))).toBe(44);
     expect(margin(spec("line", { points: true, series_colors: { A: "transparent" } }), rise(11))).toBe(44);
     expect(margin(spec("area", { series_colors: { A: "transparent" } }), rise(11))).toBe(44);
-    expect(margin(spec("scatter", { series_colors: { A: "#0072B200" } }), rise(11))).toBe(44);
     // Dots at 3 and 25, clear of every tick; the connector crosses the 10 and 20 ticks.
     const cats = rowsOf("x,v,s", "abcdefghijkl".split("").flatMap((c) => [`${c},3,A`, `${c},25,B`]));
     const stem = (connector: Record<string, unknown>): number =>
       margin(spec("dumbbell", { xAxisType: "categorical", orientation: "vertical", connector }), cats, 430);
     expect(stem({})).toBeGreaterThan(44);
     expect(stem({ color: "transparent" })).toBe(44);
+    expect(stem({ color: "none" })).toBe(44);
     expect(stem({ width: 0 })).toBe(44);
+    // A dot in the neutral ink is seen whatever its series' colour is.
+    const low = rowsOf("x,v,s", "abcdefghijkl".split("").map((c) => `${c},11,A`));
+    const ink = (series_marker: Record<string, string>): number =>
+      margin(spec("dumbbell", { xAxisType: "categorical", orientation: "vertical", series_colors: { A: "none" }, series_marker }), low, 430);
+    expect(ink({})).toBe(44);
+    expect(ink({ A: "hollow" })).toBe(44);
+    expect(ink({ A: "ink" })).toBeGreaterThan(44);
+  });
+
+  const UNSEEN = [
+    "none", "NONE", " none ", "transparent", "#0720", "#0072B200",
+    "rgba(0, 114, 178, 0)", "rgba(0,114,178,0%)", "rgba(0,114,178,0.0)", "rgba(0,114,178,-1)", "rgb(0, 114, 178, 0)", "rgba(0%, 50%, 70%, 0)",
+    "rgb(0 114 178 / 0)", "rgb(0 114 178/0%)", "rgb(0 114 178 / none)", "rgb(none 114 178 / 0)", "rgb(0 114 178 /* c */ / 0)", "rgb(from red r g b / 0)",
+    "hsla(200, 100%, 35%, 0)", "hsl(200deg 100% 35% / 0)", "hwb(200 0% 30% / 0)", "lab(45% -8 -40 / 0)", "lch(45% 41 258 / 0%)",
+    "oklab(0.5 -0.05 -0.12 / 0)", "oklch(0.5 0.13 245 / 0)", "color(srgb 0 0.4 0.7 / 0)", "color(display-p3 0 0.4 0.7 / none)",
+    "color-mix(in srgb, transparent, transparent)", "color-mix(in srgb, red 0%, rgb(0% 0% 0% / 0))", "color-mix(in oklch, transparent 100%, red)",
+  ];
+  const SEEN = [
+    "blue", "currentcolor", "teal", "#072", "#0072B2", "#0721", "#0072B201", "rgb(0, 114, 178)", "rgba(0, 114, 178, 0.01)", "rgb(0 114 178)", "rgb(0 114 178 / 1%)",
+    "rgb(none none none)", "hsl(200 100% 35%)", "hsl(0, 0%, 0%)", "hwb(200 0% 30%)", "lab(45% -8 -40)", "lch(45% 41 258 / 0.5)", "oklab(0.5 0 0)", "oklch(0.5 0 0 / 10%)",
+    "color(srgb 0 0 0)", "color-mix(in srgb, transparent, red)", "color-mix(in srgb, red 1%, transparent)", "var(--c)", "url(#p)",
+  ];
+  it("a colour that paints nothing is known in every form a spec may give it", () => {
+    for (const c of [...UNSEEN, ...SEEN]) expect(isColorRef(c), c).toBe(true);
+    for (const c of UNSEEN) expect([c, margin(spec("line", { series_colors: { A: c } }), rise(11))]).toEqual([c, 44]);
+    for (const c of SEEN) expect([c, margin(spec("line", { series_colors: { A: c } }), rise(11))]).toEqual([c, 81]);
+  });
+
+  it("an area's projected stretch faded to nothing does not count", () => {
+    const rows = rise(11).map((r, i) => ({ ...r, p: i < 5 ? "true" : "false" })) as unknown as TidyRow[];
+    const at = (fillOpacity: number): number => margin(spec("area", { projected_field: "p", projected_style: { fillOpacity } }), rows);
+    expect(at(0.2)).toBeGreaterThan(44);
+    expect(at(0)).toBe(44);
   });
 
   it("a mark cut at a pinned axis counts by the part that shows", () => {
@@ -147,17 +181,11 @@ describe("value ticks and a chart's marks", () => {
     expect(margin(s, rows, 728, { stackOrder: ["B", "A"] })).toBe(usual);
   });
 
-  it("a title selector's options all take the margin any of them needs", () => {
+  it("a title selector's option takes the margin its own marks need", () => {
     const rows = [...rise(11).map((r) => ({ ...r, m: "Low" })), ...rise(25).map((r) => ({ ...r, m: "High" }))] as unknown as TidyRow[];
     const s = spec("line", { title: "Rate, {m}", title_selectors: { m: { column: "m", default: "Low", options: [{ id: "Low", label: "Low" }, { id: "High", label: "High" }] } } });
-    const at = (m: string): number => margin(s, rows, 728, { selections: { m } });
-    expect(at("Low")).toBe(Math.ceil(wide("10" + LONG) + 5));
-    expect(at("High")).toBe(at("Low"));
-    const f = [{ f: "one" }, { f: "two" }].flatMap((x) => rows.map((r) => ({ ...r, ...x }))) as unknown as TidyRow[];
-    const fig = { ...s, columns: { ...s.columns, facet: "f" }, small_multiples: { columns: 2, mode: "per-pane" } } as unknown as ChartSpec;
-    const figAt = (m: string): number[] => renderFigure(fig, f, OPTS(728, { selections: { m } })).panes.map((p) => marginOf(p.svg!));
-    expect(figAt("High")).toEqual(figAt("Low"));
-    expect(figAt("High")[0]).toBeGreaterThan(44);
+    expect(margin(s, rows, 728, { selections: { m: "Low" } })).toBe(Math.ceil(wide("10" + LONG) + 5));
+    expect(margin(s, rows, 728, { selections: { m: "High" } })).toBe(44);
   });
 
   it("a hook is called as often as without wide ticks", () => {

@@ -255,6 +255,8 @@ export interface MarkLayers {
   dots?: DrawnDot[];
   /** The pieces of band an area draws, for callouts: what a leader may end on. */
   bandRuns?: BandRun[];
+  /** The x of each projected stretch of an area whose fade leaves nothing to see (`projected_style.fillOpacity: 0`). */
+  unseen?: Array<Array<number | string>>;
   /** Optional: faceted-group band scale options (vertical grouped bars use `fx`). */
   fxScaleOpts?: Record<string, unknown>;
   /** Optional: faceted-group band scale options for HORIZONTAL grouped bars, which facet

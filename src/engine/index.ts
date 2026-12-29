@@ -108,7 +108,6 @@ export function renderChart(
     (o) => renderPane(spec, rows, filtered && o.labelPlan ? { ...o, yDomain: selectorFilterOptions(spec, allRows, { ...given, labelPlan: o.labelPlan, ...(o.marginLeft != null ? { marginLeft: o.marginLeft } : {}) })!.opts.yDomain } : o),
     (p) => ({ ticks: p.tickRoom ? [p.tickRoom] : [], labels: p.labelRoom ? [p.labelRoom] : [] }),
     (w) => roomWarnings.push(w),
-    filtered ? (o) => selectionTickRooms(spec, allRows, o) : undefined,
   );
   const { svg, seriesNames, colors, valueAffixes, dataInScope, layers } = pane;
 
@@ -164,7 +163,7 @@ export function renderChart(
 // Figure orchestrator (small multiples), re-exported for library consumers. figure.ts imports the
 // pane pipeline and legend builders from pane.ts / legend-items.ts, not from this module.
 export { renderFigure } from "./figure";
-import { selectionTickRooms, selectorFilterOptions } from "./figure";
+import { selectorFilterOptions } from "./figure";
 import { valueLabelWarnings } from "./label-ink";
 import { withTickRoom } from "./tick-room";
 export type { FigureRenderResult, FigurePane } from "./figure";

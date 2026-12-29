@@ -2,7 +2,6 @@
 // dumbbell's dots and stem. tick-room.ts moves the plot right of the ticks that do. A bar chart asks for its first bar
 // instead (firstBarOnBands).
 import { drawnBand } from "./drawn-band";
-import { parseCssColor } from "./palette";
 import type { FirstBarAt, TickRoom } from "./tick-room";
 import { AIR_PX, tickRoomOf } from "./tick-room";
 import { TBL } from "./theme";
@@ -13,9 +12,6 @@ import { minMax } from "./util";
 export const TICK_BOX_PX = 12.6;
 
 const TOUCH_PX = 1e-6;
-
-/** Whether a mark of this colour paints anything. A colour it cannot read counts as one that does. */
-export const paints = (color: string | undefined): boolean => color == null || (parseCssColor(color)?.opacity ?? 1) > 0;
 
 type At = number | string;
 
@@ -124,8 +120,6 @@ export function tickMarksRoom(s: TickScene): TickRoom | null {
     const [at] = minMax([...lefts.values()].map(({ at: { a, b, t }, reach }) => px(a) + (px(b) - px(a)) * t - reach));
     return s.clipped ? Math.max(left, at) : at;
   };
-  // What a mark reaches left of its place, for whether the ticks of a chart with other data could cover one at all.
-  const near = Math.max(0, ...s.ticks.map((t) => tickRoomOf([t.text], () => 0, 0, 0, s.plates).end)) + AIR_PX > x0 - Math.max(minMax(segments.map((g) => g.half))[1], minMax(dots.map((d) => d.left - d.dx))[1]);
-  if (!covered.length) return { end: 0, margin: x0, firstBar: (left) => left, plotAt: (left) => x1 - x0 - (left - x0), covers: false, near };
-  return { ...tickRoomOf(covered.map((t) => t.text), firstMark, x0, x1 - x0, s.plates), covers: true, near };
+  if (!covered.length) return { end: 0, margin: x0, firstBar: (left) => left, plotAt: (left) => x1 - x0 - (left - x0), covers: false };
+  return { ...tickRoomOf(covered.map((t) => t.text), firstMark, x0, x1 - x0, s.plates), covers: true };
 }

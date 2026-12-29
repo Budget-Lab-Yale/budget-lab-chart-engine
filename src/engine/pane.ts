@@ -64,8 +64,8 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { PLATE_PAD_PX, drawsOverTicks, firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
-import { resolveColor } from "./palette";
-import { paints, tickMarksRoom, type TickMarks } from "./tick-marks";
+import { paints, resolveColor } from "./palette";
+import { tickMarksRoom, type TickMarks } from "./tick-marks";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { LABEL_AIR_PX, LINE_AIR_PX, labelRoomOf, type LabelPlan, type LabelRoom } from "./label-room";
@@ -2261,15 +2261,29 @@ function assemblePaneResult(
       }
     }
     if (chartType === "area") {
+      // A projected stretch faded to nothing.
+      const unseen = (layers.unseen ?? []).map((xs) => new Set(xs));
       const layout = areaLayout(dataInScope, stackSequence(seriesNames, undefined), adapter.xField);
       const rows = layout.rows.filter((r) => shows(r.series) || ownValue(spec.series_patterns ?? {}, r.series) != null);
-      for (const run of areaBandRuns({ ...layout, rows }, adapter.xField)) paths.push({ points: run.map((q) => [q.x, q.y2]), half: 0 });
+      for (const run of areaBandRuns({ ...layout, rows }, adapter.xField)) {
+        let points: Array<[number | string, number]> = [];
+        run.forEach((q, i) => {
+          if (i && unseen.some((xs) => xs.has(q.x) && xs.has(run[i - 1]!.x))) {
+            paths.push({ points, half: 0 });
+            points = [];
+          }
+          points.push([q.x, q.y2]);
+        });
+        paths.push({ points, half: 0 });
+      }
     }
     const dodge = chartType === "dotplot" && seriesNames.length > 1 ? pointDodgeOffsets(seriesNames, !!opts.pane) : null;
     const at = (x: Date | number | string): number | string => (x instanceof Date ? x.getTime() : x);
     const dots = (layers.dots ?? []).flatMap((d): TickMarks["dots"] => {
       const reach = chartType === "dumbbell" ? symbolReach("circle", dotReach(spec)) : d.r != null ? symbolReach("circle", d.r) : markerReachFor(d.row, d.row?.series);
-      return reach && (d.row == null || shows(d.row.series)) ? [{ x: at(d.x), y: d.y, dx: dodge?.get(d.row?.series ?? "") ?? 0, left: reach.left, right: reach.right, up: reach.up, down: reach.down }] : [];
+      // An "ink" dot is not painted in its series' colour. The white rim of a dot on the white card is no mark.
+      const seen = d.row == null || shows(d.row.series) || (chartType === "dumbbell" && ownValue(spec.series_marker ?? {}, d.row.series) === "ink");
+      return reach && seen ? [{ x: at(d.x), y: d.y, dx: dodge?.get(d.row?.series ?? "") ?? 0, left: reach.left, right: reach.right, up: reach.up, down: reach.down }] : [];
     });
     if (chartType === "dumbbell" && connectorWidth(spec) > 0 && paints(spec.connector?.color && resolveColor(spec.connector.color))) {
       const stems = new Map<number | string, number[]>();

@@ -36,6 +36,49 @@ export function parseCssColor(color: string): { r: number; g: number; b: number;
   return { r, g, b, opacity };
 }
 
+/** `body` cut at each `sep` that stands outside parentheses. */
+function splitTop(body: string, sep: string): string[] {
+  const out = [""];
+  let depth = 0;
+  for (const ch of body) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (ch === sep && depth === 0) out.push("");
+    else out[out.length - 1] += ch;
+  }
+  return out.map((s) => s.trim());
+}
+
+/** Whether a mark given this colour as its stroke or fill paints anything: not for `none`, `transparent` or an alpha of
+ *  0, in every syntax the validator takes (spec/color-ref.ts isColorRef), which is more than `parseCssColor` reads.
+ *  What only the page can work out (`var()`, `calc()`, `url()`) counts as painting. */
+export function paints(color: string | undefined): boolean {
+  if (color == null) return true;
+  const v = color.toLowerCase().replace(/\/\*[\s\S]*?\*\//g, " ").trim();
+  if (v === "none" || v === "transparent") return false;
+  if (/^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$/.test(v)) return false;
+  const [, name, body] = /^([a-z-]+)\(([^]*)\)$/.exec(v) ?? [];
+  if (name == null || body == null) return true;
+  const parts = splitTop(body, ",");
+  if (name === "color-mix") {
+    // `in <space>`, then two colours, each with a share or the rest of the other's. A share of 0 leaves a colour out.
+    const mixed = parts.slice(1).map((p) => {
+      const m = /^([+-]?[\d.]+)%\s+|\s+([+-]?[\d.]+)%$/.exec(p);
+      return { share: m?.[1] ?? m?.[2], color: m ? p.replace(m[0], "") : p };
+    });
+    const left = (i: number): boolean => {
+      const [own, other] = [mixed[i]!.share, mixed[1 - i]?.share];
+      return own != null ? Number(own) > 0 : other == null || Number(other) < 100;
+    };
+    return mixed.length !== 2 || mixed.some((m, i) => left(i) && paints(m.color));
+  }
+  if (!/^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)$/.test(name)) return true;
+  // The alpha is the fourth of a comma list, or stands after a slash.
+  const alpha = parts.length > 1 ? parts[3] : splitTop(body, "/")[1];
+  if (alpha == null) return true;
+  return alpha !== "none" && !(Number(alpha.replace(/%$/, "")) <= 0);
+}
+
 const BASE = tokens.categorical.map((c) => c.base);
 const LIGHT = tokens.categorical.map((c) => c.light);
 

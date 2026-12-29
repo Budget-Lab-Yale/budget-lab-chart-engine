@@ -100,6 +100,7 @@ export function buildAreaMarks(
   // hollow instead (below). (A veil at one x has no width, and Plot spans the whole frame with a rect
   // on an axis of one value.)
   const veil: unknown[] = [];
+  let unseen: MarkLayers["unseen"];
   if (spec.projected_field && ctx.yDomain && !oneX) {
     const [y1, y2] = ctx.yDomain;
     const entries = Array.from(byX.values());
@@ -128,6 +129,7 @@ export function buildAreaMarks(
       else bySeg.set(seg, [r]);
     }
     const fillOpacity = spec.projected_style?.fillOpacity ?? 0.2;
+    if (fillOpacity <= 0) unseen = Array.from(bySeg.values(), (rows) => rows.map((r) => xKey(r) as number | string));
     const veilRects = Array.from(bySeg.values()).flatMap((rows) => {
       const x1 = (rows[0] as unknown as Record<string, unknown>)[xField];
       const x2 = (rows[rows.length - 1] as unknown as Record<string, unknown>)[xField];
@@ -202,6 +204,7 @@ export function buildAreaMarks(
     dashedNames: new Set<string>(),
     bandRuns: areaBandRuns(layout, xField),
     ...(veil.length ? { veil } : {}),
+    ...(unseen ? { unseen } : {}),
     ...(dots.length ? { dots } : {}),
     ...(xScaleOpts ? { xScaleOpts } : {}),
   };

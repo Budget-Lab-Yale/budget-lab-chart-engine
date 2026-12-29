@@ -838,22 +838,6 @@ function selectionProbe(spec: ChartSpec, rows: TidyRow[], opts: RenderOptions): 
   }
 }
 
-/** The value ticks' room in each option of the title selectors, for withTickRoom, on the axes `opts` holds for them
- *  all. None under explorer `controls`: the axis follows the selection there, and the plot with it. */
-export function selectionTickRooms(spec: ChartSpec, rows: TidyRow[], opts: RenderOptions): TickRoom[] {
-  if (spec.controls?.length || !hasRowFilter(spec)) return [];
-  const quiet = { ...opts, hooks: undefined, measureOnly: () => {} };
-  return [...measuredSelections(spec, opts)].flatMap((selections) => {
-    if (!spec.small_multiples) return selectionProbe(spec, filterRowsBySelections(spec, rows, selections), quiet)?.tickRoom ?? [];
-    try {
-      return renderFigure(spec, rows, { ...quiet, selections }).panes.flatMap((p) => p.tickRoom ?? []);
-    } catch (e) {
-      if (e instanceof Error && e.message === "No data.") return [];
-      throw e;
-    }
-  }).filter((r) => r.covers);
-}
-
 /** A value axis several charts share (a figure's panes, a chart's selections), made longer until the printed labels past
  *  the bars have their room in every one of them: `drawnOn` lays each out on `domain`, and the axis runs on as far as
  *  the one that needs most. Only a waterfall takes room so, for levels of several lines, levels over the category names and callouts past a level; every other chart keeps `domain`. The page and the
@@ -1015,7 +999,6 @@ export function renderFigure(
       (o) => renderFigure(spec, rows, { ...o, measuresTicks: true }),
       (f) => ({ ticks: f.panes.flatMap((p) => p.tickRoom ?? []), labels: f.panes.flatMap((p) => p.labelRoom ?? []) }),
       (w) => labelWarnings.push(w),
-      (o) => selectionTickRooms(spec, rows, o),
     );
     return labelWarnings.length ? { ...drawn, labelWarnings } : drawn;
   }
