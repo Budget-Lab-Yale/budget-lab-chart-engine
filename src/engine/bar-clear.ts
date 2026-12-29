@@ -41,7 +41,7 @@ export type OverBars = (home: string, x0: number, x1: number, foot: number, rise
 
 /** A lone top label's baseline below its row's top edge (px): Plot's first line, 0.71em below its anchor, at
  *  `topDy`, and the half px Plot shifts text by. */
-const baselineUnder = (topDy: number): number => topDy + 0.71 * TBL.size.annotation + 0.5;
+export const baselineUnder = (topDy: number): number => topDy + 0.71 * TBL.size.annotation + 0.5;
 
 /** `OverBars` for the rows as drawn at this size, or undefined on a chart whose rows have no px geometry. */
 export function overHorizontalBars(o: {

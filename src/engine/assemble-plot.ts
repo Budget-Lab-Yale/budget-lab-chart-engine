@@ -601,6 +601,7 @@ export function layoutValueMarkers({
         ...(fit ? { fit } : {}),
         engineSide: m.labelSide == null && m.labelDx == null,
         ...(m.labelDy != null ? { labelDy: m.labelDy } : {}),
+        ...(m.strokeWidth != null ? { stroke: m.strokeWidth } : {}),
       });
     });
     const topTicks = spec.x_axis_ticks === "top" || spec.x_axis_ticks === "both";
@@ -617,6 +618,7 @@ export function layoutValueMarkers({
           : undefined;
       const before = { ...room };
       stacked = stackMarkerLabels(tops, {
+        topDy: HORIZONTAL_MARKER_TOP_DY,
         left: frameLeft,
         // A dumbbell's gap column has its header in the right margin.
         svgWidth: effMarginRight > TBL_MARGIN_RIGHT ? width - effMarginRight + FRAME_LABEL_EDGE_PAD : width,
@@ -1516,8 +1518,8 @@ export function assemblePlot({
         fyOpts = { ruleClassName, labelFy };
       }
       if (stack) {
-        // The line carried up from the first row to the label's top, or to the foot of one centred on it.
-        const up = stack.fit.anchor === "middle" ? stack.foot - 6 : stack.rise - HORIZONTAL_MARKER_TOP_DY;
+        // The line carried up from the first row to the label, in pieces where it passes another label's text.
+        const up = stack.stem.at(-1)?.[1] ?? 0;
         if (up > 0) {
           marks.push(
             Plot.vector([{ x: vx, ...(fyOpts?.labelFy != null ? { fy: fyOpts.labelFy } : {}) }], {
@@ -1526,7 +1528,7 @@ export function assemblePlot({
               frameAnchor: "top",
               anchor: "start",
               length: up,
-              shape: { draw: (c: { moveTo: (x: number, y: number) => void; lineTo: (x: number, y: number) => void }, l: number) => { c.moveTo(0, 0); c.lineTo(0, -l); } },
+              shape: { draw: (c: { moveTo: (x: number, y: number) => void; lineTo: (x: number, y: number) => void }) => { for (const [a, z] of stack.stem) { c.moveTo(0, -a); c.lineTo(0, -z); } } },
               stroke: resolveColorOr(m.color, TBL.color.annotationDim),
               strokeWidth: m.strokeWidth || 1,
               strokeLinecap: "butt",

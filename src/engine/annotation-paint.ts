@@ -259,51 +259,57 @@ export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: Clus
   type Side = "start" | "end";
   const ownAnchor = labels.map((l) => (l.own ? ("fit" in l.own ? l.own.fit.anchor : l.own.anchor) : null));
   type Layout = { cost: number; depth: number; out: ClusterLabelPlacement[] };
-  const evaluate = (sides: Side[], pick: number[]): Layout | null => {
-    const placed: Array<{ iv: [number, number]; row: number; lines: number }> = [];
-    const out: ClusterLabelPlacement[] = [];
+  /** One label in one form on one side: its ink, its stagger span, and the rows free for it, looked up once. */
+  type Spot = { fits: boolean; el: number; er: number; iv: [number, number]; dx: number; free: boolean[] };
+  const spots = labels.map((l, i) => forms[i]!.map((f) => {
+    const on = new Map<string, Spot>();
+    return (a: "start" | "middle" | "end"): Spot => {
+      let s = on.get(a);
+      if (!s) {
+        const kept = l.own ? ("fit" in l.own ? l.own.fit : l.own) : null;
+        const dx = kept ? kept.dx : a === "end" ? -MARKER_LABEL_LINE_GAP : MARKER_LABEL_LINE_GAP;
+        const [el, er] = labelSpan(l.px, f.edge, a, dx);
+        s = { fits: (l.own != null && "fit" in l.own) || (el >= leftLimit && er <= rightLimit), el, er, iv: labelSpan(l.px, f.box, a, dx), dx, free: [] };
+        on.set(a, s);
+      }
+      return s;
+    };
+  }));
+  const index = labels.map((_, i) => i);
+  /** Null for a layout that does not fit, or is sure to cost more than `most`: rows and wraps only add up. */
+  const evaluate = (sides: Side[], order: number[], anchors: Array<"start" | "middle" | "end">, pick: number[], most: number): Layout | null => {
+    const wraps = pick.reduce((k, p) => k + (p > 0 ? 1 : 0), 0);
+    const at: Array<{ i: number; s: Spot; row: number; lines: number }> = [];
     let bottom = 0;
-    let wraps = 0;
-    let crossings = 0;
     let depth = 0;
-    const spans: Array<{ px: number; el: number; er: number; row: number }> = [];
-    const anchorOf = (i: number): "start" | "middle" | "end" => ownAnchor[i] ?? sides[i]!;
-    const index = labels.map((_, i) => i);
-    const order = ctx.up
-      ? [...index.filter((i) => anchorOf(i) === "end"), ...index.filter((i) => anchorOf(i) === "start").reverse(), ...index.filter((i) => anchorOf(i) === "middle")]
-      : index;
     for (const i of order) {
-      const l = labels[i]!;
-      const f = forms[i]![pick[i]!]!;
-      const a = anchorOf(i);
-      const kept = l.own ? ("fit" in l.own ? l.own.fit : l.own) : null;
-      const d = kept ? kept.dx : a === "end" ? -MARKER_LABEL_LINE_GAP : MARKER_LABEL_LINE_GAP;
-      const [el, er] = labelSpan(l.px, f.edge, a, d);
-      if (!(l.own && "fit" in l.own) && (el < leftLimit || er > rightLimit)) return null;
-      const iv = labelSpan(l.px, f.box, a, d);
+      const s = spots[i]![pick[i]!]!(anchors[i]!);
+      if (!s.fits) return null;
+      const lines = forms[i]![pick[i]!]!.lines.length;
       let row = 0;
-      for (const p of placed) if (ctx.hit(p.iv, iv)) row = Math.max(row, p.row + p.lines);
-      const lines = f.lines.length;
+      for (const p of at) if (ctx.hit(p.s.iv, s.iv)) row = Math.max(row, p.row + p.lines);
       const rowsFree = (r: number): boolean => {
-        for (let k = 0; k < lines; k++) if (!ctx.free(r + k, iv)) return false;
+        for (let k = r; k < r + lines; k++) if (!(s.free[k] ??= ctx.free(k, s.iv))) return false;
         return true;
       };
       while (!rowsFree(row)) row++;
-      placed.push({ iv, row, lines });
+      at.push({ i, s, row, lines });
       bottom = Math.max(bottom, row + lines);
-      if (pick[i]! > 0) wraps++;
       depth += row;
-      for (const m of ctx.lines) if (m.marker !== l.marker && m.px > el && m.px < er) crossings++;
-      if (ctx.up) spans.push({ px: l.px, el, er, row });
-      const text = f.lines.join("\n");
-      out.push({ marker: l.marker, row, fit: { text, lines, anchor: a, dx: d, width: f.box } });
+      if (COST_ROW * bottom + COST_WRAP * wraps > most) return null;
     }
-    for (const a of spans) for (const b of spans) if (b.row > a.row && b.px > a.el && b.px < a.er) crossings++;
+    let crossings = 0;
+    for (const { i, s } of at) for (const m of ctx.lines) if (m.marker !== labels[i]!.marker && m.px > s.el && m.px < s.er) crossings++;
+    if (ctx.up) for (const a of at) for (const b of at) if (b.row > a.row && labels[b.i]!.px > a.s.el && labels[b.i]!.px < a.s.er) crossings++;
     let switches = 0;
     const chosen = sides.filter((_, i) => !labels[i]!.own);
     for (let i = 1; i < chosen.length; i++) if (chosen[i] !== chosen[i - 1]) switches++;
     const lefts = chosen.length > 0 && chosen.every((s) => s === "end") ? 1 : 0;
     const cost = COST_ROW * bottom + COST_WRAP * wraps + COST_CROSS * crossings + COST_LEFT * lefts + COST_SWITCH * switches;
+    const out = at.map(({ i, s, row }): ClusterLabelPlacement => {
+      const f = forms[i]![pick[i]!]!;
+      return { marker: labels[i]!.marker, row, fit: { text: f.lines.join("\n"), lines: f.lines.length, anchor: anchors[i]!, dx: s.dx, width: f.box } };
+    });
     return { cost, depth, out };
   };
 
@@ -325,11 +331,16 @@ export function placeLabelCluster(labels: ReadonlyArray<ClusterLabel>, ctx: Clus
 
   const best = (sideSets: Side[][]): Layout | null => {
     let win: Layout | null = null;
-    for (const sides of sideSets)
+    for (const sides of sideSets) {
+      const anchors = labels.map((_, i) => ownAnchor[i] ?? sides[i]!);
+      const order = ctx.up
+        ? [...index.filter((i) => anchors[i] === "end"), ...index.filter((i) => anchors[i] === "start").reverse(), ...index.filter((i) => anchors[i] === "middle")]
+        : index;
       for (const pick of picks) {
-        const lay = evaluate(sides, pick);
+        const lay = evaluate(sides, order, anchors, pick, win?.cost ?? Infinity);
         if (lay && (!win || lay.cost < win.cost || (lay.cost === win.cost && lay.depth < win.depth))) win = lay;
       }
+    }
     return win;
   };
 

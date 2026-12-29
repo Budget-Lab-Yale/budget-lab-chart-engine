@@ -219,7 +219,7 @@ describe("a horizontal chart's marker labels", () => {
     let level = 0;
     for (let px = 150; px <= 230; px += 0.5) {
       const moved = stackMarkerLabels([at(0, 100, "Median household"), at(1, px, "Late")], {
-        left: 100, svgWidth: 400, base: () => 0, over: (_home, _x0, _x1, foot) => Math.max(0, 8 - foot),
+        left: 100, svgWidth: 400, topDy: -6, base: () => 0, over: (_home, _x0, _x1, foot) => Math.max(0, 8 - foot),
       });
       if (moved.get(0)!.foot !== moved.get(1)!.foot) continue;
       level++;
