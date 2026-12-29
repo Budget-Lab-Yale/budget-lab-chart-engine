@@ -168,10 +168,11 @@ export function niceDomain(domain: [number, number], tickCount: number): [number
 
 /** A value axis with room inside the plot for labels past the bars' ends (marks/outer-label.ts), or null when it
  *  has it already or neither end may move. Only a free end moves (`can`), and the low one only below zero:
- *  raising the axis' foot off its zero baseline would lift every bar. A label takes at most half the axis. */
+ *  running on under its zero baseline lifts every bar, which only a label marked `belowZero`, that would stand on the
+ *  category names, is worth. A label takes at most half the axis. */
 export function roomForOuterLabels(
   domain: [number, number],
-  labels: ReadonlyArray<{ value: number; toward: "larger" | "smaller"; reach: number }>,
+  labels: ReadonlyArray<{ value: number; toward: "larger" | "smaller"; reach: number; belowZero?: boolean }>,
   spanPx: number,
   can: { raise: boolean; lower: boolean },
   tickCount: number,
@@ -180,10 +181,10 @@ export function roomForOuterLabels(
   let [lo, hi] = domain;
   for (let k = 0; k < 6; k++) {
     let [needLo, needHi] = [lo, hi];
-    for (const { value, toward, reach } of labels) {
+    for (const { value, toward, reach, belowZero } of labels) {
       const share = Math.min(reach / spanPx, 0.5);
       if (toward === "larger" && can.raise) needHi = Math.max(needHi, (value - lo * share) / (1 - share));
-      if (toward === "smaller" && can.lower && lo < 0) needLo = Math.min(needLo, (value - hi * share) / (1 - share));
+      if (toward === "smaller" && can.lower && (lo < 0 || belowZero)) needLo = Math.min(needLo, (value - hi * share) / (1 - share));
     }
     const eps = (hi - lo) * 1e-9;
     if (needHi <= hi + eps && needLo >= lo - eps) break;

@@ -111,6 +111,9 @@ export interface LabelBox {
   box: PxBox;
 }
 
+/** A bar or segment as painted. */
+export type BarBox = PaintedBox & { cat: string };
+
 /** Where each label that is drawn stands. */
 export function labelBoxes(labels: ValueLabel[], geo: LabelGeometry): LabelBox[] {
   return labels.flatMap((l): LabelBox[] => {
@@ -139,7 +142,7 @@ const FIT_SLACK_PX = 0.5;
 /** Leave out each segment label that does not fit its segment, give the others the ink that reads best on every
  *  colour under it, and report those on which none reads. A label's own ink stays where it reads on them all, or no
  *  other does better. */
-export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: LabelGeometry, pane?: string): { changed: boolean; dropped: boolean; notes: ValueLabelNote[]; kept: ValueLabel[] } {
+export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: LabelGeometry, pane?: string): { changed: boolean; dropped: boolean; notes: ValueLabelNote[]; kept: ValueLabel[]; painted: BarBox[] } {
   const ends = clip ? [geo.along(clip[0]), geo.along(clip[1])].sort((a, b) => a - b) : null;
   const cut = (v: number): number => (ends ? Math.min(Math.max(v, ends[0]!), ends[1]!) : v);
   type Drawn = { from: number; to: number; wasTo: number; bar: ValueBar };
@@ -163,7 +166,7 @@ export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: Lab
     if (!at || !(v1 > v0)) return null;
     return { ...(geo.horizontal ? { x0: v0, x1: v1, y0: at[0], y1: at[1] } : { x0: at[0], x1: at[1], y0: v0, y1: v1 }), fills: bar.fills };
   };
-  const painted = drawn.flatMap((d) => boxOf(d) ?? []);
+  const painted = drawn.flatMap((d): BarBox[] => { const box = boxOf(d); return box ? [{ ...box, cat: d.bar.cat }] : []; });
   let changed = false;
   let dropped = false;
   const notes: ValueLabelNote[] = [];
@@ -205,7 +208,7 @@ export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: Lab
       notes.push({ kind: l.kind, text: l.whole ?? l.text, category: categoryText(l.cat), ...(pane != null ? { pane } : {}), fills, ink, score, outOfOrder: l.outOfOrder === true });
     }
   }
-  return { changed, dropped, notes, kept: labels.filter((l) => !out.has(l)) };
+  return { changed, dropped, notes, kept: labels.filter((l) => !out.has(l)), painted };
 }
 
 const KINDS: ReadonlyArray<{ kind: ValueLabelKind; one: string; off: string }> = [

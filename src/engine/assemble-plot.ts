@@ -45,7 +45,7 @@ import {
 } from "./callout-placement";
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
-import { inkValueLabels, labelBoxes, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
+import { inkValueLabels, labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
@@ -425,8 +425,8 @@ export interface AssembleResult {
   labelNotes: ValueLabelNote[];
   /** A segment label was left out for not fitting its segment (label-ink.ts), beyond those its builder left out. */
   segmentLabelsDropped: boolean;
-  /** Where the value labels stand, and the plot they stand in; unset where the chart draws no net total or level. */
-  labelsAt?: { boxes: LabelBox[]; frame: { x0: number; x1: number; y0: number; y1: number } };
+  /** Where the value labels stand, the bars as painted, and the plot they stand in; unset where the chart draws no net total or level. */
+  labelsAt?: { boxes: LabelBox[]; bars: BarBox[]; frame: { x0: number; x1: number; y0: number; y1: number } };
   /** Series → the flat colour its marks are actually painted, for FILLED marks. A series is absent
    *  when nothing filled was painted for it (every line chart), in which case the colour map is the
    *  right answer and the key falls back to it. */
@@ -1998,8 +1998,8 @@ export function assemblePlot({
       },
       ...(layers.segmentGap ? { gap: { px: layers.segmentGap, floor: SEGMENT_GAP_FLOOR } } : {}),
     };
-    const { changed, dropped, notes, kept } = inkValueLabels(layers.valueLabels, geo, paneFacetValue);
-    if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), frame };
+    const { changed, dropped, notes, kept, painted } = inkValueLabels(layers.valueLabels, geo, paneFacetValue);
+    if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), bars: painted, frame };
     labelNotes = notes;
     segmentLabelsDropped = dropped;
     if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();

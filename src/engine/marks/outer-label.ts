@@ -21,6 +21,8 @@ export interface OuterLabel {
   reach: number;
   /** Its lines, before any join. */
   lines: number;
+  /** The axis may run on below zero for it (scales.ts roomForOuterLabels). */
+  belowZero?: boolean;
 }
 
 export const lineCount = (text: string): number => text.split("\n").length;

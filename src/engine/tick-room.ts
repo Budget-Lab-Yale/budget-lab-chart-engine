@@ -3,7 +3,7 @@
 // edge, over the plot where they are wider than its margin.
 import { measuredLabelWidth } from "./axes";
 import { drawnBand } from "./drawn-band";
-import { labelRoomWarning, type LabelRoom } from "./label-room";
+import { labelRoomWarning, onNamesWarning, type LabelRoom } from "./label-room";
 import type { MarkLayers } from "./marks/index";
 import { TBL } from "./theme";
 import type { RenderOptions } from "./pane";
@@ -79,7 +79,7 @@ export interface DrawnRooms {
 
 /** `render` at the left margin its value ticks need, and with its net totals or levels in a form that runs into
  *  nothing (label-room.ts): drawn once, and again only where the `roomsOf` what it drew ask for more. A label that
- *  touches another, a tick or the chart's edge has every one broken to its band step, the margin then growing until
+ *  touches another, a bar beside its own, a tick or the chart's edge has every one broken to its band step, the margin then growing until
  *  they clear the ticks; where that is not enough they are all left out and `warn` is told. Totals asked for by name
  *  stay as broken. A hook may be called once for each thing it names, so a chart with hooks is measured first in
  *  layouts that draw nothing and call none but `valueLabel`, whose answers are kept; one with a `tickLabel` hook,
@@ -103,6 +103,8 @@ export function withTickRoom<T>(spec: ChartSpec, opts: RenderOptions, render: (o
     return render(opts.measureOnly ? { ...o, measureOnly: (w) => into.push(w) } : o);
   };
   const keep = (drawn: T, at: At): T => {
+    const low = labelled ? onNamesWarning(roomsOf(drawn).labels) : null;
+    if (low) warn(low);
     if (hooked) return render({ ...own, ...at });
     for (const w of notes) opts.measureOnly?.(w);
     return drawn;

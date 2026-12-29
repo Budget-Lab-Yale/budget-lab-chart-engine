@@ -11,7 +11,7 @@ import { buildExportSvg } from "../src/embed/export-png";
 import { READS_AT, inkOver, scoreOver } from "../src/engine/callout-ink";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { horizontalBarChartHeight } from "../src/engine/figure";
-import { renderChart, renderFigure } from "../src/engine/index";
+import { renderChart } from "../src/engine/index";
 import { inkValueLabels, valueLabelWarnings, type ValueBar, type ValueLabel, type ValueLabelNote } from "../src/engine/label-ink";
 import { labelColor } from "../src/engine/palette";
 import { d3 } from "../src/engine/vendor";
@@ -28,9 +28,10 @@ const spec = (chartType: string, extra: Record<string, unknown>): ChartSpec =>
   ({ chartType, title: "t", xAxisType: "categorical", data: "d.csv", columns: { x: "c", value: "v", series: "s" }, ...extra }) as unknown as ChartSpec;
 const [WHITE, NAVY, BLACK] = ["#FFFFFF", "#1A1A2E", "#000000"];
 
-/** Net totals wider than their bars, low and high by turns: a low one runs onto the bars beside it. */
+/** Net totals wider than their bars, low and high by turns: a low one runs onto the bars beside it. No line breaks in
+ *  them, and asked for by name, so they stay there. */
 const NET = (high: string, extra: Record<string, unknown> = {}): ChartSpec =>
-  spec("stacked", { series_colors: { A: high }, value_suffix: " billion dollars", barStack: { netDisplay: "text" }, ...extra });
+  spec("stacked", { series_colors: { A: high }, value_suffix: "\u00a0billion\u00a0dollars", barStack: { netDisplay: "text" }, ...extra });
 const NET_ROWS = rowsOf("c,v,s", Array.from({ length: 12 }, (_, i) => `${2015 + i},${i % 2 ? 43 : 23},A`));
 /** A segment label of three lines, taller than its segment. */
 const SEGMENTS = (extra: Record<string, unknown> = {}): ChartSpec =>
@@ -39,7 +40,7 @@ const SEGMENTS = (extra: Record<string, unknown> = {}): ChartSpec =>
     barStack: { netDisplay: "none" }, valueLabels: { show: true }, value_suffix: "\nbn\nUSD\na year", ...extra,
   });
 const SEGMENT_ROWS = rowsOf("c,v,s", ["Thin,3.4,Low", "Tall,18,Low", "Tall,16,High"]);
-/** Levels wider than their steps: "Low" runs onto the taller step beside it. None touches another level. */
+/** Levels wider than their steps, beside taller ones. */
 const LEVELS = (extra: Record<string, unknown> = {}): ChartSpec =>
   spec("waterfall", {
     columns: { x: "c", value: "v", kind: "k" }, waterfall: { colors: { total: "navy", increase: "blue", decrease: "blue" } },
@@ -144,26 +145,30 @@ describe("a value label over other colours", () => {
       }
     }
   });
-  it("levels: their bar's colour where it reads, black over a taller step beside them", () => {
-    // The image is wider: a longer label runs as far there.
-    const [wide, narrow] = drawn(LEVELS(), LEVEL_ROWS);
-    for (const [where, chart] of [wide!, narrow!, drawn(LEVELS({ value_suffix: " percentage points in all" }), LEVEL_ROWS)[2]!]) {
+  it("levels: broken to their step, they stand on the card alone, each in its bar's colour", () => {
+    for (const [where, chart] of drawn(LEVELS(), LEVEL_ROWS)) {
       const found = labelsOf(chart);
-      expect(found.at(-1), where).toMatchObject({ text: where === "png" ? "4 percentage points in all" : where === "live 430" ? "4\npercentage\npoints" : "4 percentage points", ink: BLACK });
-      // Over the card alone, and over a blue step beside it.
-      if (where !== "live 430") expect(found.map((l) => l.ink), where).toContain("#101F5B");
-      expect(found[0]!.ink, where).toBe(BLACK);
-      expect(heldToTheRule(where, chart, ["#101F5B", "#0072B2"]), where).toBeGreaterThan(0);
+      // On a phone "percentage" is wider than its step, and they are left out.
+      expect(found.length, where).toBe(where === "live 430" ? 0 : 7);
+      for (const l of found) expect([under(chart, l, -2), ["#101F5B", "#0072B2"].includes(l.ink)], `${where} ${l.text}`).toEqual([[WHITE], true]);
     }
   });
+  it("a level over a taller step beside it is black, and named with its pane", () => {
+    const inks: string[] = [];
+    const { notes } = inkValueLabels(
+      { labels: [{ kind: "level", cat: "a", value: 0, dx: 0, baseline: 4, text: "4\npoints", whole: "4 points", size: 10, bold: 1, anchor: "middle", ink: "#101F5B", setInk: (i) => inks.push(i) }], bars: [{ cat: "b", lo: -20, hi: 20, fills: ["#101F5B"] }] },
+      { horizontal: false, across: (c) => (c === "a" ? [0, 20] : [12, 40]), along: (v) => v }, "Two");
+    expect(inks).toEqual([BLACK]);
+    expect(valueLabelWarnings(notes, false)[0]).toContain('"4 points" of category "a", pane "Two" (over #101F5B, #FFFFFF; drawn in #000000, which reaches 13)');
+  });
   it("a chart given no width or height takes the inks of the size it is drawn at", () => {
-    for (const [name, s, r] of [["net", NET("blue", { value_suffix: " billion US" }), NET_ROWS], ["level", LEVELS(), LEVEL_ROWS]] as const) {
+    for (const [name, s, r] of [["net", NET("blue"), NET_ROWS]] as const) {
       const bare = renderChart(s, r, { document });
       const [width, height] = ["width", "height"].map((a) => Number(bare.svg.getAttribute(a)));
       expect(width, name).toBe(640);
       const inks = labelsOf(chartOf(bare.svg)).map((l) => l.ink);
       expect(inks, name).toContain(BLACK);
-      expect(bare.labelWarnings, name).toHaveLength(1);
+      expect(bare.labelWarnings, name).toHaveLength(2);
       for (const opts of [{ width, height }, { width }, { height }]) {
         const sized = renderChart(s, r, { document, ...opts, ...("height" in opts ? { heightFromModel: true } : {}) });
         expect(labelsOf(chartOf(sized.svg)).map((l) => l.ink), `${name} ${JSON.stringify(opts)}`).toEqual(inks);
@@ -245,7 +250,7 @@ describe("the colours under a label are those of the bars as drawn", () => {
 });
 
 const NONE = "on which no text colour reads (a lightness difference of 42 on every one)";
-const net = (year: number): string => `"23 billion dollars" of category "${year}" (over #0072B2, #FFFFFF; drawn in #000000, which reaches 39)`;
+const net = (year: number): string => `"23\u00a0billion\u00a0dollars" of category "${year}" (over #0072B2, #FFFFFF; drawn in #000000, which reaches 39)`;
 const NET_WARNING =
   `6 net totals lie over colours ${NONE}: ${[2015, 2017, 2019, 2021, 2023, 2025].map(net).join(", ")}. To fix it, ` +
   "show fewer decimals (valueLabels.decimals), shorten the value prefix or suffix, draw fewer categories, or set barStack.netDisplay to none";
@@ -267,7 +272,7 @@ describe("the warning where no ink reads", () => {
     }
   });
   it("none where an ink reads", () => {
-    expect(calloutInkWarnings(NET("amber"), NET_ROWS)).toEqual([]);
+    expect(calloutInkWarnings(NET("amber"), NET_ROWS).filter((w) => w.includes("on which no text colour reads"))).toEqual([]);
     expect(calloutInkWarnings(NET("blue", { value_suffix: "" }), NET_ROWS)).toEqual([]);
     expect(calloutInkWarnings(LEVELS({ value_suffix: "" }), LEVEL_ROWS)).toEqual([]);
     expect(calloutInkWarnings(LEVELS({ valueLabels: { show: false } }), LEVEL_ROWS)).toEqual([]);
@@ -294,19 +299,6 @@ describe("the warning where no ink reads", () => {
       lie(`"3.4" of category "Thin" (${over}; the category's rows are out of series order).`, "order the category's rows by series (or set barStack.stackOrder to the rows' order), or turn valueLabels.show off"),
     ]);
   });
-  it("names the pane, in shared and per-pane panes, live and in validate", () => {
-    const r = ["One", "Two", "Three"].flatMap((g) => LEVEL_ROWS.map((x) => ({ ...x, g }))) as unknown as TidyRow[];
-    for (const mode of ["shared", "per-pane"]) {
-      const s = LEVELS({ value_suffix: " thousand", columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode, columns: 3 } });
-      const [warning, ...more] = calloutInkWarnings(s, r);
-      expect(more, mode).toEqual([]);
-      expect(warning, mode).toContain('"4 thousand" of category "Low", pane "One" (over #101F5B, #FFFFFF; drawn in #000000, which reaches 13)');
-      expect(warning, mode).toContain('of category "Low", pane "Two" (');
-      for (const pane of renderFigure(s, r, { document, gridWidth: 920, gridGap: 20, width: 293, height: 320 }).panes) {
-        expect(labelsOf(chartOf(pane.svg!)).at(-1), mode).toMatchObject({ ink: BLACK });
-      }
-    }
-  });
   it("the live chart prints it in the console once for each mount", () => {
     const said = vi.spyOn(console, "warn").mockImplementation(() => {});
     for (let i = 1; i <= 2; i++) {
@@ -314,9 +306,9 @@ describe("the warning where no ink reads", () => {
       expect(said.mock.calls.filter(([w]) => w === NET_WARNING)).toHaveLength(i);
     }
     said.mockClear();
-    const grid = LEVELS({ value_suffix: " thousand", columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode: "shared", columns: 3 } });
+    const grid = LEVELS({ columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode: "shared", columns: 3 } });
     mountChart(document.createElement("div"), { spec: grid, rows: ["One", "Two", "Three"].flatMap((g) => LEVEL_ROWS.map((x) => ({ ...x, g }))) as unknown as TidyRow[] });
-    expect(said.mock.calls.filter(([w]) => /level labels lie over .*pane "Two"/.test(String(w)))).toHaveLength(1);
+    expect(said.mock.calls.filter(([w]) => /^the level labels .* leaves all of them out/.test(String(w)))).toHaveLength(1);
     said.mockClear();
     const once = createWarnOnce();
     for (const w of [["a"], ["a", "b"], [], ["a"]]) once(w);

@@ -66,7 +66,7 @@ import type { OverlayTooltipLine } from "./overlays";
 import { PLATE_PAD_PX, firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
-import { LABEL_AIR_PX, labelRoomOf, type LabelPlan, type LabelRoom } from "./label-room";
+import { LABEL_AIR_PX, LINE_AIR_PX, labelRoomOf, type LabelPlan, type LabelRoom } from "./label-room";
 import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, wrapLabel, type OuterLabel } from "./marks/outer-label";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
@@ -1589,7 +1589,7 @@ function assemblePaneResult(
   let joinNetLines = false;
   const severalLines = affixLines(spec) > 1 || opts.hooks?.valueLabel != null || labelWrapPx != null;
   const levelCallouts = chartType === "waterfall" ? pointsForPlot.filter((p) => p.dx == null && p.dy == null && p.position == null && Number.isFinite(p.y as number)) : [];
-  if (labelsPastBars && opts.width != null && height != null && (severalLines || onItsSide || levelCallouts.length)) {
+  if (labelsPastBars && opts.width != null && height != null && (severalLines || onItsSide || chartType === "waterfall")) {
     let probe = buildLayers(opts.hooks);
     const stacked = (): OuterLabel[] => (probe.outerLabels ?? []).filter((l) => l.lines > 1);
     if (stacked().length && onItsSide) {
@@ -1628,7 +1628,10 @@ function assemblePaneResult(
       const dy = pastLevelDy(level, -g.y0 - CALLOUT_HALO_RIM, g.y1 - CALLOUT_HALO_RIM);
       return [{ value: level.value, toward: level.toward, lines: lines.length, reach: level.side === "above" ? -(dy + g.y0) : dy + g.y1 }];
     });
-    runOn([...stacked(), ...pastLevels]);
+    // A level under its bar that would stand on the category names, by more than the px label-room.ts lets one.
+    const lowLevels = (probe.levels ?? []).flatMap((l): OuterLabel[] =>
+      l.side === "below" ? [{ value: l.value, toward: l.toward, lines: 1, reach: l.bottom - LINE_AIR_PX, belowZero: true }] : []);
+    runOn([...stacked(), ...pastLevels, ...lowLevels]);
     // A net total still cut at the image's edge: the axis runs on for it where it may, and the margin holds
     // what is left, at an end the author pinned. For a pinned end alone: `onItsSide && policy.max != null`.
     const keepTotalsInside = onItsSide;
@@ -2301,7 +2304,7 @@ function assemblePaneResult(
   // A `tickLabel` hook's ticks are not known here.
   const printedTicks = (): string[] => yTicks.map(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)));
   const labelRoom = labelsAt && labelRoomOf(labelsAt.boxes, {
-    horizontal: onItsSide, width: opts.width || UNSIZED_WIDTH, frame: labelsAt.frame, domain: yDomain, wrapped: labelWrapPx != null,
+    horizontal: onItsSide, width: opts.width || UNSIZED_WIDTH, frame: labelsAt.frame, bars: labelsAt.bars, domain: yDomain, wrapped: labelWrapPx != null,
     ticks: opts.hideYAxisLabels || onItsSide || opts.hooks?.tickLabel ? [] : printedTicks().map((text, i) => ({ value: yTicks[i]!, text })),
     plate: plates ? PLATE_PAD_PX : 0,
   });

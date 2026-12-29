@@ -93,10 +93,10 @@ describe("labels wider than their bars' step", () => {
       expect(labels(svg).every((l) => l.lines.length === 1), where).toBe(true);
       expect(warned).toEqual([]);
     }
-    // Wider than its step, but the labels level with it are two bars away.
-    const far = rowsOf("c,v,s", Array.from({ length: 6 }, (_, i) => `k${i},${i % 2 ? 20 : 90},A`));
+    // Wider than its step, but the labels level with it are two bars away and the bars beside it end below it.
+    const far = rowsOf("c,v,s", Array.from({ length: 3 }, (_, i) => `k${i},${i % 2 ? 90 : 20},A`));
     const svg = renderChart(NET({ value_suffix: " billion US dollars" }), far, { document, width: 728, height: 400 }).svg;
-    expect(labels(svg).map((l) => l.lines.length)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(labels(svg).map((l) => l.lines.length)).toEqual([1, 1, 1]);
   });
 });
 
@@ -138,6 +138,74 @@ describe("labels no layout has room for", () => {
     expect(chartOf(at(430).svg).querySelectorAll('g[aria-label="text"][font-weight="700"] text')).toHaveLength(0);
     expect(at(430).labelWarnings![0]).toMatch(/^the net totals do not fit inside the chart \(/);
     expect(chartOf(at(1100).svg).querySelectorAll('g[aria-label="text"][font-weight="700"] text')).toHaveLength(9);
+  });
+});
+
+describe("a label and the bars beside its own", () => {
+  const TURNS = rowsOf("c,v,s", Array.from({ length: 8 }, (_, i) => `${2016 + i},${i % 2 ? 55 : 28},A`));
+  /** Each label's least px to a bar other than its own, sideways, among those it is level with. */
+  const gaps = (svg: Element): number[] => {
+    const bars = barRects(chartOf(svg));
+    return labels(svg).map((l) => {
+      const mid = (l.x0 + l.x1) / 2;
+      return Math.min(...bars.filter((b) => !(b.x0 < mid && mid < b.x1) && b.y0 < l.y1 + 4 && l.y0 < b.y1 + 4).map((b) => Math.max(b.x0 - l.x1, l.x0 - b.x1)));
+    });
+  };
+  it("a total that would touch only the taller bars beside it is broken, and stands 4px clear of them", () => {
+    const at = (value_suffix: string) => renderChart(NET({ value_suffix }), TURNS, { document, width: 728, height: 400 });
+    const broken = at(" billion dollars");
+    expect(labels(broken.svg)[0]!.lines.length).toBeGreaterThan(1);
+    expect(Math.min(...gaps(broken.svg))).toBeGreaterThanOrEqual(3.9);
+    expect(broken.labelWarnings).toEqual([]);
+    // One that is already as far away is left alone.
+    expect(labels(at(" billion").svg).every((l) => l.lines.length === 1)).toBe(true);
+    // No line break in it: left out.
+    const whole = at("\u00a0billion\u00a0dollars");
+    expect(labels(whole.svg)).toEqual([]);
+    expect(whole.labelWarnings![0]).toMatch(/^the net totals lie on or against the bars beside them, even broken/);
+  });
+});
+
+describe("a level that falls to near zero", () => {
+  const NEAR = rowsOf("c,v,k", ["Start,30,total", "Cuts,-20,", "More,-9.8,", "Up,5,", "Last,-5,"]);
+  const S = (extra: Record<string, unknown> = {}): ChartSpec => LEVELS({ value_suffix: " bn", ...extra });
+  const least = (svg: Element): number => Math.min(...ticks(svg).map((t) => parseFloat(t.lines[0]!)));
+  /** The px from the lowest level's foot to the highest category name's cap height; the names are the lowest texts. */
+  const overNames = (svg: Element): number => {
+    const names = [...chartOf(svg).querySelectorAll("text")].filter((t) => ["Start", "Cuts", "More", "Up", "Last"].includes(t.textContent!));
+    expect(names).toHaveLength(5);
+    return Math.min(...names.map((t) => read(t, 10.5, (s) => s.length, "start").y0)) - Math.max(...labels(svg).map((l) => l.y1));
+  };
+  it("has the axis run on below zero for it, on the page and in the PNG", () => {
+    for (const [where, svg, warned] of draw(S(), NEAR)) {
+      expect(least(svg), where).toBeLessThan(0);
+      expect(overNames(svg), where).toBeGreaterThan(0);
+      expect(warned).toEqual([]);
+    }
+    // Levels that stay clear of the names leave the axis at zero.
+    for (const [where, svg] of draw(S(), NEAR.slice(0, 2))) expect(least(svg), where).toBe(0);
+  });
+  it("under an end the author pinned, it is drawn there, and the warning names it, live and in validate", () => {
+    const s = S({ yAxisPolicy: { min: 0 } });
+    const d = renderChart(s, NEAR, { document, width: 728, height: 400 });
+    expect([least(d.svg), labels(d.svg).length]).toEqual([0, 5]);
+    expect(overNames(d.svg)).toBeLessThan(0);
+    const said = /^the value axis ends too close to the bars for these level labels, which lie on the category names: "0\.2 bn" of category "More", "0\.2 bn" of category "Last"\. To fix it, .*yAxisPolicy/;
+    expect(d.labelWarnings).toEqual([expect.stringMatching(said)]);
+    expect(calloutInkWarnings(s, NEAR)).toEqual([expect.stringMatching(said)]);
+  });
+  it("in panes with their own axes, each has the room it needs", () => {
+    const r = [...NEAR.map((x) => ({ ...x, g: "Low" })), ...NEAR.slice(0, 2).map((x) => ({ ...x, g: "High" }))] as unknown as TidyRow[];
+    const f = renderFigure(S({ columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode: "per-pane" } }), r, { document, width: 450, height: 320 });
+    expect(f.panes.map((p) => least(p.svg!) < 0)).toEqual([true, false]);
+  });
+  it("in panes that share an axis, all of them run on together", () => {
+    const r = [...NEAR.map((x) => ({ ...x, g: "Low" })), ...NEAR.slice(0, 2).map((x) => ({ ...x, g: "High" }))] as unknown as TidyRow[];
+    const f = renderFigure(S({ columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode: "shared" } }), r, { document, width: 728, height: 320 });
+    expect(least(f.panes[0]!.svg!)).toBeLessThan(0);
+    expect(overNames(f.panes[0]!.svg!)).toBeGreaterThan(0);
+    const start = f.panes.map((p) => barRects(p.svg!)[0]!);
+    expect(start[1]).toMatchObject({ y0: start[0]!.y0, y1: start[0]!.y1 });
   });
 });
 
