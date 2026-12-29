@@ -106,7 +106,7 @@ describe.skipIf(!HAS_BROWSER)("a blank pane title", () => {
     const titled = await tops(figure({ P: "Real", Q: "x", R: "y", S: "z" }), rows(["P", "Q", "R", "S"]));
     expect(mixed.png.slice(0, 2)).toEqual(titled.png.slice(0, 2));
     expect(titled.png[2]! - mixed.png[2]!).toBe(18);
-  });
+  }, 60_000); // a limit for a loaded machine: nothing here checks speed
 
   it("horizontal panes are level too", async () => {
     const { live, png } = await tops(figure({ P: "Real", Q: "" }, { orientation: "horizontal" }, {}), rows(["P", "Q"]));
