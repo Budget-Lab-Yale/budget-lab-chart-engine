@@ -23,7 +23,7 @@ import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { categoryLegendTagging } from "../category-legend";
 import type { ChartSpec } from "../../spec/types";
-import { BOLD, boldWidth, centredBelowOffset, firstBaseline, lineCount, verticalInk, verticalOffset, verticalReach, type LevelLabel, type OuterLabel } from "./outer-label";
+import { BOLD, boldWidth, centredBelowOffset, firstBaseline, lineCount, verticalInk, verticalOffset, verticalReach, wrapLabel, type LevelLabel, type OuterLabel } from "./outer-label";
 import type { ValueLabel } from "../label-ink";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 
@@ -142,7 +142,7 @@ export function buildWaterfallMarks(
   const outerLabels: OuterLabel[] = [];
   const levels: LevelLabel[] = [];
   const valueLabels: ValueLabel[] = [];
-  if (spec.valueLabels?.show === true) {
+  if (spec.valueLabels?.show === true && !ctx.labelsOut) {
     const axisFmt = valueAxisFormat(spec);
     const fmt = makeLevelFormatter(
       resolveValueAffixes(spec),
@@ -158,17 +158,10 @@ export function buildWaterfallMarks(
     const pushLabels = (rising: boolean): void => {
       const rows = barSteps
         .filter((s) => s.rise === rising)
-        .map((s) => ({
-          _xc: s.cat,
-          level: s.level,
-          fill: fillFor(s),
-          text: applyValueLabelHook(fmt(s.level), ctx.hooks, {
-            series: s.row.series,
-            category: s.cat,
-            value: s.level,
-            facet: ctx.facet,
-          }),
-        }));
+        .map((s) => {
+          const whole = applyValueLabelHook(fmt(s.level), ctx.hooks, { series: s.row.series, category: s.cat, value: s.level, facet: ctx.facet });
+          return { _xc: s.cat, level: s.level, fill: fillFor(s), whole, text: wrapLabel(whole, ctx.labelWrapPx, labelSize) };
+        });
       if (!rows.length) return;
       const texts = rows.map((r) => r.text);
       // Above a bar the lines past the first grow away from it; below one, three lines clear it as they are.
@@ -180,7 +173,7 @@ export function buildWaterfallMarks(
       for (const r of rows) {
         levels.push({ cat: r._xc, value: r.level, side, toward: rising ? "larger" : "smaller", w: Math.max(...r.text.split("\n").map((l) => boldWidth(l, labelSize))), ...verticalInk(r.text, labelSize, offset) });
         valueLabels.push({
-          kind: "level", cat: r._xc, value: r.level, text: r.text, size: labelSize, bold: BOLD, anchor: "middle", dx: 0,
+          kind: "level", cat: r._xc, value: r.level, text: r.text, whole: r.whole, size: labelSize, bold: BOLD, anchor: "middle", dx: 0,
           baseline: firstBaseline(r.text, labelSize, offset), ink: r.fill, shade: labelColor(r.fill), setInk: (ink) => { r.fill = ink; },
         });
       }

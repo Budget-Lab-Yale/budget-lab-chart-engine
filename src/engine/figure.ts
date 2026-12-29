@@ -51,6 +51,7 @@ import type { ValueLabelNote } from "./label-ink";
 import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
+import type { LabelRoom } from "./label-room";
 import { withTickRoom, type TickRoom } from "./tick-room";
 import type { SeriesHatch } from "./hatch";
 import type { OverlayTooltipLine } from "./overlays";
@@ -541,6 +542,8 @@ export interface FigurePane {
   svg?: SVGSVGElement;
   /** Its value labels no ink reads under (label-ink.ts valueLabelWarnings); unset for none. */
   labelNotes?: ValueLabelNote[];
+  /** What its levels run into (label-room.ts); unset where it draws none. */
+  labelRoom?: LabelRoom;
   /** The room its value ticks need beside its bars (tick-room.ts); unset where it draws none of either. */
   tickRoom?: TickRoom;
   /** Rows actually rendered in this pane (series-filtered), for the crosshair. */
@@ -591,6 +594,8 @@ export interface FigurePane {
 export interface FigureRenderResult {
   mode: "shared" | "per-pane";
   panes: FigurePane[];
+  /** The figure left its levels out: why (label-room.ts). */
+  labelWarnings?: string[];
   columns: number;
   rows: number;
   /** The per-column OUTER pixel widths (length === `columns`) the panes were rendered at. SHARED
@@ -822,7 +827,7 @@ function measuredSelections(spec: ChartSpec, opts: RenderOptions): Iterable<Reco
  *  per rows-and-spec cache (SelectionDomains): when it forces an option the probes inherit, and
  *  under explorer `controls`, whose axis follows the active selection (measuredSelections). */
 function measuresAfresh(spec: ChartSpec, opts: RenderOptions): boolean {
-  return forcesValueDomain(spec, opts) || !!spec.controls?.length;
+  return forcesValueDomain(spec, opts) || !!spec.controls?.length || opts.labelPlan != null;
 }
 
 /**
@@ -940,7 +945,16 @@ export function renderFigure(
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
   // The panes that draw value ticks take one left margin, at which each one's bars are clear of its ticks.
-  if (!opts.measuresTicks) return withTickRoom(spec, opts, (o) => renderFigure(spec, rows, { ...o, measuresTicks: true }), (f) => f.panes.map((p) => p.tickRoom));
+  if (!opts.measuresTicks) {
+    const labelWarnings: string[] = [];
+    const drawn = withTickRoom(
+      spec, opts,
+      (o) => renderFigure(spec, rows, { ...o, measuresTicks: true }),
+      (f) => ({ ticks: f.panes.flatMap((p) => p.tickRoom ?? []), labels: f.panes.flatMap((p) => p.labelRoom ?? []) }),
+      (w) => labelWarnings.push(w),
+    );
+    return labelWarnings.length ? { ...drawn, labelWarnings } : drawn;
+  }
   const mode = sm.mode ?? "shared";
   const cols = resolveColumns(spec, rows);
   const facetField = cols.facet;
@@ -1324,6 +1338,7 @@ export function renderFigure(
         svg: p.svg,
         ...(p.labelNotes.length ? { labelNotes: p.labelNotes } : {}),
         ...(p.tickRoom ? { tickRoom: p.tickRoom } : {}),
+        ...(p.labelRoom ? { labelRoom: p.labelRoom } : {}),
         dataInScope: p.dataInScope,
         colors: p.colors,
         seriesOrder: p.seriesNames,

@@ -98,9 +98,17 @@ export function renderChart(
   if (spec.chartType === "treemap") return renderTreemap(spec, rows, opts);
   // A filtering title selector draws the rows it keeps, with its x-axis and colours from every row
   // and its value axis from every selection.
+  const [allRows, given] = [rows, opts];
   const filtered = selectorFilterOptions(spec, rows, opts);
   if (filtered) ({ rows, opts } = filtered);
-  const pane = withTickRoom(spec, opts, (o) => renderPane(spec, rows, o), (p) => [p.tickRoom]);
+  const roomWarnings: string[] = [];
+  const pane = withTickRoom(
+    spec, opts,
+    // Labels broken into lines take room on the value axis, which every selection shares.
+    (o) => renderPane(spec, rows, filtered && o.labelPlan ? { ...o, yDomain: selectorFilterOptions(spec, allRows, { ...given, labelPlan: o.labelPlan, ...(o.marginLeft != null ? { marginLeft: o.marginLeft } : {}) })!.opts.yDomain } : o),
+    (p) => ({ ticks: p.tickRoom ? [p.tickRoom] : [], labels: p.labelRoom ? [p.labelRoom] : [] }),
+    (w) => roomWarnings.push(w),
+  );
   const { svg, seriesNames, colors, valueAffixes, dataInScope, layers } = pane;
 
   const seriesLabels = spec.series_labels ?? {};
@@ -148,7 +156,7 @@ export function renderChart(
     legendVisualOrder: layers.legendVisualOrder,
     netMode: layers.netMode,
     segmentLabelsDropped: layers.segmentLabelsDropped,
-    labelWarnings: valueLabelWarnings(pane.labelNotes, layers.yScaleOpts != null),
+    labelWarnings: [...valueLabelWarnings(pane.labelNotes, layers.yScaleOpts != null), ...roomWarnings],
   };
 }
 

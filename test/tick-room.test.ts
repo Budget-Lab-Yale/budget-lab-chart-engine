@@ -41,7 +41,8 @@ describe("value ticks wider than the left margin", () => {
         const { tick, bar } = edges(svg);
         expect(marginOf(svg), where).toBeGreaterThan(44);
         expect(bar - tick, where).toBeGreaterThanOrEqual(3.9);
-        expect(bar - tick, where).toBeLessThan(9);
+        // The totals and levels keep clear of the ticks too, and are wider than their bars.
+        expect(bar - tick, where).toBeLessThan(name === "stacked" ? 12 : 9);
       }
     });
     it(`${name}: ticks that clear the first bar change nothing`, () => {

@@ -4,6 +4,7 @@
 import { measuredLabelWidth } from "../axes";
 import { BAR_CALLOUT_GAP, CAP_EM, DESCENDER_EM } from "../callout-placement";
 import { TBL_VALUE_LABEL } from "../theme";
+import { breakLines } from "../title-lines";
 
 /** Where Plot puts the one baseline of a label centred on its anchor, in em below it. */
 const MIDDLE_EM = 0.32;
@@ -27,6 +28,10 @@ const mostLines = (texts: string[]): number => Math.max(1, ...texts.map(lineCoun
 
 /** A label's lines on one line, for a row too thin to stack them. */
 export const joinLines = (text: string): string => text.split("\n").map((l) => l.trim()).filter(Boolean).join(" ");
+
+/** A label broken where its text may break, so that no line is wider than `px`; a longer word stays whole. */
+export const wrapLabel = (text: string, px: number | undefined, size: number): string =>
+  px == null ? text : text.split("\n").flatMap((l) => (boldWidth(l, size) <= px ? [l] : breakLines(l, px, (s) => boldWidth(s, size)))).join("\n");
 
 /** Plot's `dy` (and `lineAnchor`) for labels above or below a bar's end. A chart whose labels all have one line
  *  gets the plain offset. */

@@ -45,7 +45,7 @@ import {
 } from "./callout-placement";
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
-import { inkValueLabels, type ValueLabelNote } from "./label-ink";
+import { inkValueLabels, labelBoxes, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
@@ -425,6 +425,8 @@ export interface AssembleResult {
   labelNotes: ValueLabelNote[];
   /** A segment label was left out for not fitting its segment (label-ink.ts), beyond those its builder left out. */
   segmentLabelsDropped: boolean;
+  /** Where the value labels stand, and the plot they stand in; unset where the chart draws no net total or level. */
+  labelsAt?: { boxes: LabelBox[]; frame: { x0: number; x1: number; y0: number; y1: number } };
   /** Series → the flat colour its marks are actually painted, for FILLED marks. A series is absent
    *  when nothing filled was painted for it (every line chart), in which case the colour map is the
    *  right answer and the key falls back to it. */
@@ -1970,6 +1972,7 @@ export function assemblePlot({
   // A chart given no width or height is drawn at the defaults, its section gaps added to the height.
   let labelNotes: ValueLabelNote[] = [];
   let segmentLabelsDropped = false;
+  let labelsAt: AssembleResult["labelsAt"];
   const unsizedGaps = height == null ? drawnSectionGaps(layers, height, heightFromModel, xOpts.marginBottom) : undefined;
   const at = !layers.valueLabels
     ? null
@@ -1982,7 +1985,7 @@ export function assemblePlot({
   if (layers.valueLabels && at?.frame && yDomain[1] !== yDomain[0]) {
     const { rows, frame, categories } = at;
     const { uniform } = layers.valueLabels;
-    const { changed, dropped, notes } = inkValueLabels(layers.valueLabels, {
+    const geo: LabelGeometry = {
       horizontal,
       across: (cat) => {
         if (horizontal) return rows?.row(cat) ?? null;
@@ -1994,13 +1997,15 @@ export function assemblePlot({
         return horizontal ? frame.x0 + share * (frame.x1 - frame.x0) : frame.y1 - share * (frame.y1 - frame.y0);
       },
       ...(layers.segmentGap ? { gap: { px: layers.segmentGap, floor: SEGMENT_GAP_FLOOR } } : {}),
-    }, paneFacetValue);
+    };
+    const { changed, dropped, notes, kept } = inkValueLabels(layers.valueLabels, geo, paneFacetValue);
+    if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), frame };
     labelNotes = notes;
     segmentLabelsDropped = dropped;
     if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();
   }
 
-  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, ...(markerRoom ? { markerRoom } : {}) };
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));
@@ -2288,5 +2293,5 @@ export function assemblePlot({
     parseX: (v: string) => xOpts.markerToX({ x: v }),
   });
 
-  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, ...(markerRoom ? { markerRoom } : {}) };
+  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, ...(labelsAt ? { labelsAt } : {}), ...(markerRoom ? { markerRoom } : {}) };
 }

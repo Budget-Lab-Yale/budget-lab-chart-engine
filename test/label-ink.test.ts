@@ -39,11 +39,11 @@ const SEGMENTS = (extra: Record<string, unknown> = {}): ChartSpec =>
     barStack: { netDisplay: "none" }, valueLabels: { show: true }, value_suffix: "\nbn\nUSD\na year", ...extra,
   });
 const SEGMENT_ROWS = rowsOf("c,v,s", ["Thin,3.4,Low", "Tall,18,Low", "Tall,16,High"]);
-/** Levels wider than their steps: "Low" runs onto the taller step beside it. */
+/** Levels wider than their steps: "Low" runs onto the taller step beside it. None touches another level. */
 const LEVELS = (extra: Record<string, unknown> = {}): ChartSpec =>
   spec("waterfall", {
     columns: { x: "c", value: "v", kind: "k" }, waterfall: { colors: { total: "navy", increase: "blue", decrease: "blue" } },
-    valueLabels: { show: true }, value_suffix: " percentage points of the whole", ...extra,
+    valueLabels: { show: true }, value_suffix: " percentage points", ...extra,
   });
 const LEVEL_ROWS = rowsOf("c,v,k", ["Start,5,total", "Up,30,", "End,5,total", "Again,20,", "Then,5,total", "Last,24,total", "Low,4,total"]);
 
@@ -145,9 +145,11 @@ describe("a value label over other colours", () => {
     }
   });
   it("levels: their bar's colour where it reads, black over a taller step beside them", () => {
-    for (const [where, chart] of drawn(LEVELS(), LEVEL_ROWS)) {
+    // The image is wider: a longer label runs as far there.
+    const [wide, narrow] = drawn(LEVELS(), LEVEL_ROWS);
+    for (const [where, chart] of [wide!, narrow!, drawn(LEVELS({ value_suffix: " percentage points in all" }), LEVEL_ROWS)[2]!]) {
       const found = labelsOf(chart);
-      expect(found.at(-1), where).toMatchObject({ text: "4 percentage points of the whole", ink: BLACK });
+      expect(found.at(-1), where).toMatchObject({ text: where === "png" ? "4 percentage points in all" : where === "live 430" ? "4\npercentage\npoints" : "4 percentage points", ink: BLACK });
       // Over the card alone, and over a blue step beside it.
       if (where !== "live 430") expect(found.map((l) => l.ink), where).toContain("#101F5B");
       expect(found[0]!.ink, where).toBe(BLACK);
@@ -155,7 +157,7 @@ describe("a value label over other colours", () => {
     }
   });
   it("a chart given no width or height takes the inks of the size it is drawn at", () => {
-    for (const [name, s, r] of [["net", NET("blue"), NET_ROWS], ["level", LEVELS(), LEVEL_ROWS]] as const) {
+    for (const [name, s, r] of [["net", NET("blue", { value_suffix: " billion US" }), NET_ROWS], ["level", LEVELS(), LEVEL_ROWS]] as const) {
       const bare = renderChart(s, r, { document });
       const [width, height] = ["width", "height"].map((a) => Number(bare.svg.getAttribute(a)));
       expect(width, name).toBe(640);
@@ -293,14 +295,14 @@ describe("the warning where no ink reads", () => {
     ]);
   });
   it("names the pane, in shared and per-pane panes, live and in validate", () => {
-    const r = ["One", "Two"].flatMap((g) => LEVEL_ROWS.map((x) => ({ ...x, g }))) as unknown as TidyRow[];
+    const r = ["One", "Two", "Three"].flatMap((g) => LEVEL_ROWS.map((x) => ({ ...x, g }))) as unknown as TidyRow[];
     for (const mode of ["shared", "per-pane"]) {
-      const s = LEVELS({ columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode } });
+      const s = LEVELS({ value_suffix: " thousand", columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode, columns: 3 } });
       const [warning, ...more] = calloutInkWarnings(s, r);
       expect(more, mode).toEqual([]);
-      expect(warning, mode).toContain('"4 percentage points of the whole" of category "Low", pane "One" (over #101F5B, #FFFFFF; drawn in #000000, which reaches 13)');
+      expect(warning, mode).toContain('"4 thousand" of category "Low", pane "One" (over #101F5B, #FFFFFF; drawn in #000000, which reaches 13)');
       expect(warning, mode).toContain('of category "Low", pane "Two" (');
-      for (const pane of renderFigure(s, r, { document, gridWidth: 920, gridGap: 20, width: 450, height: 320 }).panes) {
+      for (const pane of renderFigure(s, r, { document, gridWidth: 920, gridGap: 20, width: 293, height: 320 }).panes) {
         expect(labelsOf(chartOf(pane.svg!)).at(-1), mode).toMatchObject({ ink: BLACK });
       }
     }
@@ -312,8 +314,8 @@ describe("the warning where no ink reads", () => {
       expect(said.mock.calls.filter(([w]) => w === NET_WARNING)).toHaveLength(i);
     }
     said.mockClear();
-    const grid = LEVELS({ columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode: "shared" } });
-    mountChart(document.createElement("div"), { spec: grid, rows: ["One", "Two"].flatMap((g) => LEVEL_ROWS.map((x) => ({ ...x, g }))) as unknown as TidyRow[] });
+    const grid = LEVELS({ value_suffix: " thousand", columns: { x: "c", value: "v", kind: "k", facet: "g" }, small_multiples: { mode: "shared", columns: 3 } });
+    mountChart(document.createElement("div"), { spec: grid, rows: ["One", "Two", "Three"].flatMap((g) => LEVEL_ROWS.map((x) => ({ ...x, g }))) as unknown as TidyRow[] });
     expect(said.mock.calls.filter(([w]) => /level labels lie over .*pane "Two"/.test(String(w)))).toHaveLength(1);
     said.mockClear();
     const once = createWarnOnce();

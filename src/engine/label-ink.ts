@@ -18,6 +18,8 @@ export interface ValueLabel {
   dx: number;
   baseline: number;
   text: string;
+  /** Its text before the engine broke it into lines, which warnings name. */
+  whole?: string;
   size: number;
   /** Its weight's width over measuredLabelWidth's medium. */
   bold: number;
@@ -98,6 +100,32 @@ function glyphBoxes(l: ValueLabel, x: number, y: number): PxBox[] {
   });
 }
 
+/** A value label as laid out: the px its lines cover, from the first one's cap height to the last one's descender. */
+export interface LabelBox {
+  kind: ValueLabelKind;
+  cat: string;
+  value: number;
+  text: string;
+  /** As ValueLabel.whole, or `text`. */
+  whole: string;
+  box: PxBox;
+}
+
+/** Where each label that is drawn stands. */
+export function labelBoxes(labels: ValueLabel[], geo: LabelGeometry): LabelBox[] {
+  return labels.flatMap((l): LabelBox[] => {
+    const at = geo.across(l.cat);
+    const v = geo.along(l.value);
+    const lines = l.text.split("\n");
+    const w = Math.max(...lines.map((s) => measuredLabelWidth(s, l.size))) * l.bold;
+    if (!at || !Number.isFinite(v) || !l.text.trim()) return [];
+    const mid = (at[0] + at[1]) / 2;
+    const x = (geo.horizontal ? v : mid) + l.dx - (l.anchor === "middle" ? w / 2 : l.anchor === "end" ? w : 0);
+    const y = (geo.horizontal ? mid : v) + l.baseline;
+    return [{ kind: l.kind, cat: l.cat, value: l.value, text: l.text, whole: l.whole ?? l.text, box: { x0: x, x1: x + w, y0: y - CAP_EM * l.size, y1: y + (lines.length - 1 + DESCENDER_EM) * l.size } }];
+  });
+}
+
 /** `color` as #RRGGBB, or as written where it is not a colour that has one. */
 function hexOf(color: string): string {
   const c = parseCssColor(color);
@@ -111,7 +139,7 @@ const FIT_SLACK_PX = 0.5;
 /** Leave out each segment label that does not fit its segment, give the others the ink that reads best on every
  *  colour under it, and report those on which none reads. A label's own ink stays where it reads on them all, or no
  *  other does better. */
-export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: LabelGeometry, pane?: string): { changed: boolean; dropped: boolean; notes: ValueLabelNote[] } {
+export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: LabelGeometry, pane?: string): { changed: boolean; dropped: boolean; notes: ValueLabelNote[]; kept: ValueLabel[] } {
   const ends = clip ? [geo.along(clip[0]), geo.along(clip[1])].sort((a, b) => a - b) : null;
   const cut = (v: number): number => (ends ? Math.min(Math.max(v, ends[0]!), ends[1]!) : v);
   type Drawn = { from: number; to: number; wasTo: number; bar: ValueBar };
@@ -139,6 +167,7 @@ export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: Lab
   let changed = false;
   let dropped = false;
   const notes: ValueLabelNote[] = [];
+  const out = new Set<ValueLabel>();
   for (const l of labels) {
     const at = geo.across(l.cat);
     let v = geo.along(l.value);
@@ -155,6 +184,7 @@ export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: Lab
         b.x0 >= seg.x0 - FIT_SLACK_PX && b.x1 <= seg.x1 + FIT_SLACK_PX && b.y0 >= seg.y0 - FIT_SLACK_PX && b.y1 <= seg.y1 + FIT_SLACK_PX);
       if (!fits) {
         l.drop();
+        out.add(l);
         dropped = true;
         continue;
       }
@@ -172,10 +202,10 @@ export function inkValueLabels({ labels, bars, clip }: ValueLabelLayer, geo: Lab
       changed = true;
     }
     if (score < READS_AT) {
-      notes.push({ kind: l.kind, text: l.text, category: categoryText(l.cat), ...(pane != null ? { pane } : {}), fills, ink, score, outOfOrder: l.outOfOrder === true });
+      notes.push({ kind: l.kind, text: l.whole ?? l.text, category: categoryText(l.cat), ...(pane != null ? { pane } : {}), fills, ink, score, outOfOrder: l.outOfOrder === true });
     }
   }
-  return { changed, dropped, notes };
+  return { changed, dropped, notes, kept: labels.filter((l) => !out.has(l)) };
 }
 
 const KINDS: ReadonlyArray<{ kind: ValueLabelKind; one: string; off: string }> = [
