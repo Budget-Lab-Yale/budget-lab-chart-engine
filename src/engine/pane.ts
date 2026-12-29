@@ -66,7 +66,7 @@ import type { OverlayTooltipLine } from "./overlays";
 import { firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
-import { AT_LEVEL_PX, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
+import { AT_LEVEL_PX, CAT_LABEL_TOP, LEVEL_AIR, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
 import { gapAsideRoom, gapLabelChart, gapRowTop, type GapLabelChart, type GapRowLines } from "./marks/dumbbell-gap";
 import { encounterCategories } from "./marks/category-band";
 import { buildOverlayMarks, buildOverlayLabelMarks, overlayLoneDots, type DrawnText } from "./marks/overlay";
@@ -276,6 +276,11 @@ export interface RenderOptions {
    *  by the live narrow fallback only. Absent → over the whole chart. */
   stackPaneOf?: (section: string) => string;
 }
+
+/** What renderFigure's and selectorFilterOptions' measuring passes add (figure.ts `withLabelRoom`). Not an option of a
+ *  chart: with `yDomain`, the axis starts there and is made longer for the labels past the bars, as an axis of the
+ *  chart's own is (`true`), or a chart's own axis is left as it is without them (`false`). */
+export type MeasuringOptions = RenderOptions & { growYDomain?: boolean };
 
 function uniqueSeries(rows: PreparedRow[]): string[] {
   const seen = new Set<string>();
@@ -1397,23 +1402,23 @@ function assemblePaneResult(
   // adapter as a bottom GUTTER, which it adds to both its marginBottom and its tick-label dy — so
   // the room made and the offset taken are one number applied in one place. assemblePlot draws the
   // strip into that gap and must NOT re-add it. 0 when the chart has no rug tracks.
+  // The labels of ticks along x may run into the gap left of a pane that has another there. A figure drawn without its
+  // gap leaves them be.
+  const rowGap = opts.gridGap ?? Infinity;
+  const besidePane = opts.hideCategoryLabels || opts.hideYAxisLabels ? { paneGap: rowGap } : {};
   const xOpts = adapter.buildXOpts(dataInScope, {
     labelMode: xLabelMode,
     tagCategoryLabels: chartType === "bar" || chartType === "stacked",
     bottomGutter: rugAllowance(spec),
     dataWidth: dataWidthForX,
-  // The labels of ticks along x may run into the gap left of a pane that has another there. A figure drawn without its
-  // gap leaves them be.
-  const rowGap = opts.gridGap ?? Infinity;
-  const besidePane = opts.hideCategoryLabels || opts.hideYAxisLabels ? { paneGap: rowGap } : {};
     sideMargins,
     ...(opts.xTickWidth != null ? { tickWidth: opts.xTickWidth } : {}),
+    ...besidePane,
     ...(xTickCandidates(spec, adapter, dataInScope, opts.xTickValues) ?? {}),
     ...(sharedX ? { sharedX } : {}),
   });
   // Faceted vertical bars: the figure forces a shared bottom margin (the max across panes) so every
   // pane's baseline lines up regardless of its own label length. Flows to plotHeight + assemblePlot.
-    ...besidePane,
   if (opts.marginBottom != null) xOpts.marginBottom = opts.marginBottom;
 
   // `min_plot_height`, on a height the engine picked (a host's is never raised). Raised here, before
@@ -1579,11 +1584,13 @@ function assemblePaneResult(
   let joinNetLines = false;
   const severalLines = affixLines(spec) > 1 || opts.hooks?.valueLabel != null;
   const levelCallouts = chartType === "waterfall" ? pointsForPlot.filter((p) => p.dx == null && p.dy == null && p.position == null && Number.isFinite(p.y as number)) : [];
-  if (labelsPastBars && opts.width != null && height != null && (severalLines || onItsSide || levelCallouts.length)) {
+  const grow = (opts as MeasuringOptions).growYDomain;
+  const printsLevels = chartType === "waterfall" && !onItsSide;
+  if (labelsPastBars && (opts.width != null || printsLevels) && height != null && (severalLines || onItsSide || levelCallouts.length || (printsLevels && policy.min != null))) {
     let probe = buildLayers(opts.hooks);
     const stacked = (): OuterLabel[] => (probe.outerLabels ?? []).filter((l) => l.lines > 1);
     if (stacked().length && onItsSide) {
-      const { room } = layoutValueMarkers({ spec, layers: probe, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom: opts.markerRoom });
+      const { room } = layoutValueMarkers({ spec, layers: probe, yDomain, width: opts.width!, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom: opts.markerRoom });
       const roomy = withMarkerRoom(probe, height, opts.heightFromModel, room);
       const rows = horizontalRows(roomy.layers, roomy.height, opts.heightFromModel, xOpts.marginBottom);
       const tops = (rows?.categories ?? []).flatMap((c) => rows!.row(c)?.[0] ?? []);
@@ -1596,11 +1603,11 @@ function assemblePaneResult(
       }
     }
     const span = onItsSide
-      ? opts.width - (opts.marginLeft ?? probe.marginLeft ?? TBL_MARGIN_LEFT) - (marginRight ?? TBL_MARGIN_RIGHT)
+      ? opts.width! - (opts.marginLeft ?? probe.marginLeft ?? TBL_MARGIN_LEFT) - (marginRight ?? TBL_MARGIN_RIGHT)
       : height - marginTop - xOpts.marginBottom;
     const free = { raise: policy.max == null, lower: policy.min == null };
     const runOn = (labels: OuterLabel[]): void => {
-      const roomy = opts.yDomain == null && labels.length ? roomForOuterLabels(yDomain, labels, span, free, tickCount) : null;
+      const roomy = (grow ?? opts.yDomain == null) && labels.length ? roomForOuterLabels(yDomain, labels, span, free, tickCount) : null;
       if (roomy) ({ domain: yDomain, ticks: yTicks } = roomy);
     };
     // The room a callout that goes past its step's level needs (assemblePlot places it). Only its lines count, so
@@ -1619,6 +1626,18 @@ function assemblePaneResult(
       return [{ value: level.value, toward: level.toward, lines: lines.length, reach: level.side === "above" ? -(dy + g.y0) : dy + g.y1 }];
     });
     runOn([...stacked(), ...pastLevels]);
+    // The levels an author's own foot of the axis leaves on the category names. Only said: the foot stays.
+    if (printsLevels && policy.min != null && classNameSuffix !== "probe") {
+      const names = (probe.levels ?? []).flatMap((l) => {
+        const over = ((l.value - yDomain[0]) / (yDomain[1] - yDomain[0])) * span;
+        return l.side === "below" && l.bottom - over > CAT_LABEL_TOP - LEVEL_AIR && l.top - over < xOpts.marginBottom ? [`"${l.cat}"`] : [];
+      });
+      if (names.length) {
+        opts.measureOnly?.(
+          `valueLabels: the level of ${names.join(", ")}${opts.paneFacetValue != null ? ` in pane "${opts.paneFacetValue}"` : ""} lies on the category names: yAxisPolicy.min (${policy.min}) leaves no room for it. Move yAxisPolicy.min further out, or leave it out`,
+        );
+      }
+    }
     // A net total still cut at the image's edge: the axis runs on for it where it may, and the margin holds
     // what is left, at an end the author pinned. For a pinned end alone: `onItsSide && policy.max != null`.
     const keepTotalsInside = onItsSide;
@@ -2278,6 +2297,8 @@ function assemblePaneResult(
     ...(opts.hideYAxisLabels ? { hideYAxisLabels: true } : {}),
     ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
     ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
+    ...besidePane,
+    ...(opts.pane && valueAxisIsX(spec) ? { rowGap } : {}),
   });
 
   if (segmentLabelsDropped) layers.segmentLabelsDropped = true;
@@ -2297,8 +2318,6 @@ function assemblePaneResult(
     if (firstBar) {
       const ticks = yTicks.map(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)));
       ownTickRoom = tickRoomOf(ticks, firstBar, margin, right - margin, opts.tickPlates === true);
-    ...besidePane,
-    ...(opts.pane && valueAxisIsX(spec) ? { rowGap } : {}),
     }
   }
 
