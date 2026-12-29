@@ -261,7 +261,7 @@ describe("axis_units: the value axis's scale", () => {
     }
   });
 
-  it("a dumbbell's gap_annotation keeps its own format", () => {
+  it("a dumbbell's gap labels, in the unit of the axis beside them", () => {
     const s = spec({
       chartType: "dumbbell", xAxisType: "categorical", columns: { x: "cat", value: "value", series: "series" },
       gap_annotation: true, axis_units: "thousand",
@@ -271,7 +271,7 @@ describe("axis_units: the value axis's scale", () => {
       { cat: "B", series: "Lo", value: "1000" }, { cat: "B", series: "Hi", value: "3000" },
     ]);
     const t = live(s, r);
-    expect(t).toContain("Δ3500.0");
+    expect(t).toContain("Δ3.5");
     // The axis is in thousands all the same.
     expect(t).toContain("6");
     expect(t).not.toContain("6000");

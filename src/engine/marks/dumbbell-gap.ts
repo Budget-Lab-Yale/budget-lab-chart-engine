@@ -9,6 +9,7 @@
 // default spot would cover. That is for two series. With three or more a label among the dots does not
 // say which two it measures, so the labels stand outside the plot under a header that does (GapAside).
 
+import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import { domainBounds, groupThousands } from "../scales";
 import { TBL, TBL_MARGIN_TOP } from "../theme";
 import { measuredLabelWidth, wrapToWidth } from "../axes";
@@ -204,11 +205,12 @@ const LEVEL_AIR = 6;
 const MAX_LEVELS = 3;
 
 /** `{value}`-style number formatter for gap labels (pure: no locale, so goldens stay byte-stable).
- *  `group` (`thousands_separator`) commas the integer digits. */
-function fmtValue(v: number, f: ValueFormat | undefined, group: boolean): string {
+ *  `group` (`thousands_separator`) commas the integer digits. Under `axis_units` (`axis`) the gap is in
+ *  the axis' unit, grouped, as the ticks it is read against are. */
+function fmtValue(v: number, f: ValueFormat | undefined, group: boolean, axis: ValueAxisFormat | undefined): string {
   const decimals = f?.decimals ?? 1;
-  const s = v.toFixed(decimals);
-  return `${f?.prefix ?? ""}${group ? groupThousands(s) : s}${f?.suffix ?? ""}`;
+  const s = (axis ? axis.scale(v) : v).toFixed(decimals);
+  return `${f?.prefix ?? ""}${group || axis?.group ? groupThousands(s) : s}${f?.suffix ?? ""}`;
 }
 
 /** The gap labels a dumbbell draws over its prepared rows, or null when it draws none.
@@ -229,6 +231,7 @@ export function gapLabelChart(
   const seriesB = gap === true ? seriesNames[1] : gap.series_b;
   if (!seriesA || !seriesB) return null;
   const format = (gap === true ? undefined : gap.format) ?? spec.value_format;
+  const axisFormat = valueAxisFormat(spec);
   const valueAt = (cat: string, s: string): number | undefined => {
     const row = data.find((d) => catOf(d) === cat && d.series === s);
     return Number.isFinite(row?._y as number) ? (row!._y as number) : undefined;
@@ -249,7 +252,7 @@ export function gapLabelChart(
       if (a == null || b == null || !onAxis(a) || !onAxis(b)) return null;
       // In a column a blank reads as a gap that cannot be shown, so two equal values print their zero.
       if (a === b && !isAside) return null;
-      return { cat, a, b, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), format, spec.thousands_separator === true)}` };
+      return { cat, a, b, mid: (a + b) / 2, text: `Δ${fmtValue(Math.abs(a - b), format, spec.thousands_separator === true, axisFormat)}` };
     })
     .filter((g): g is GapLabel => g != null);
   if (!labels.length) return null;
