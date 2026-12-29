@@ -258,7 +258,43 @@ Timelines, markers and state maps:
 - **Callouts on a waterfall keep clear of its level labels.** A callout the engine places that
   would touch a level label moves past it; callouts with `dx`, `dy` or `position` stay.
 
+Labels, ticks and bars keep clear of each other:
+- **Value ticks keep 8 px between neighbours.** Closer than that, every second (third, and so on)
+  tick is kept, zero always, and the dropped ticks' gridlines go. Vertical ticks of several lines
+  under 4 px apart are thinned the same way. A tick label that would cross the chart's edge is
+  moved in. A value axis that panes share is measured at the size it is drawn. With a `tickLabel`
+  hook a vertical axis is not thinned.
+- **A wrapped label in the legend above the chart** has its later lines left-aligned under the
+  first, not centred.
+- **Net totals and waterfall levels never print on another value label, on a tick, within 4 px of
+  another category's bar, or past the edge.** They wrap to their band by one shared rule, and the
+  axis or left margin makes room, up to half the plot. If that is not enough all of them are left
+  out with a warning; `barStack.netDisplay: text` keeps them and warns. A level that would print
+  on the category names makes a free low end of the axis run below zero.
+- **A label the engine places keeps 4 px between its halo and every painted bar,** and its leader
+  crosses no bar. This holds for marker and band labels above horizontal rows (they rise) and at
+  the top of a vertical plot (the value axis runs on), for waterfall callouts, for callouts on bar,
+  stacked and histogram charts, and for overlay-line labels over bins. A label placed by hand
+  (`dx`, `dy`, `labelDy`, `position`) stays. A pinned axis is drawn as set and `tbl-chart validate`
+  warns when a label is left on a bar.
+- **A value-axis reference line's label on a vertical chart with bars** slides along its line to a
+  clear stretch; with none, the right margin grows for it, up to half the plot and for the whole
+  row in panes; else it stays and warns.
+- **Value ticks keep clear of lines and dots.** On line, area, scatter, dot-plot and dumbbell
+  charts, when a painted mark comes within 4 px of a value tick's text the plot starts 4 px past
+  the widest such tick, up to half the plot; panes that draw ticks share the margin. Not with a
+  `tickLabel` hook. Each option of a selector takes its own margin, as bars do.
+
 ### Upgrading
+- **Ticks, totals, labels on bars** (97 published charts and 22 tables of `budget-lab-charts`,
+  rendered before and after at 728 px, 430 px and as the PNG). Two published figures move, on the
+  page at 430 px only, both in `revenue-potential-top-taxes/`: `effective-tax-rates-top-groups`
+  loses the ticks 5%, 15%, 25% and 35%, which stood about 3.5 px apart, and
+  `revenue-by-tax-step-up` loses -$500, $500 and $1500, about 1 px apart. Nothing else published
+  moves. State of Tariffs injects its own total lines, which the archive scan does not see: its
+  phone fallback chart grows 10 px taller (1030 to 1040), because "Pre-substitution: Total 0.79%"
+  stood within 4 px of the first bar. One golden is re-recorded for that,
+  `hpanes-fallback-grouped`.
 - **Callouts** (`budget-lab-charts` at main 16ff2fc: every spec with point callouts found by
   reading the specs, then rendered by main and by this branch, live at 728 px and 430 px and as the
   PNG export's SVG). Four published figures move:
