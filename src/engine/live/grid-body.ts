@@ -364,7 +364,7 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
     }
     grid.style.setProperty("--figure-cols", String(fig.columns));
     grid.replaceChildren();
-    warnOnce(valueLabelWarnings(fig.panes.flatMap((p) => p.labelNotes ?? []), hpanes));
+    warnOnce([...valueLabelWarnings(fig.panes.flatMap((p) => p.labelNotes ?? []), hpanes), ...(fig.labelWarnings ?? [])]);
     const titles: HTMLElement[] = [];
     for (const pane of fig.panes) {
       const cell = doc.createElement("div");

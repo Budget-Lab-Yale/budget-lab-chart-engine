@@ -45,7 +45,7 @@ import { resolveNetMode, drawsNetDots, stackedSegmentLabelsShown } from "../../s
 import type { DrawnDot } from "./drawn-dots";
 import type { ValueBar, ValueLabel, ValueLabelLayer } from "../label-ink";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
-import { BOLD, firstBaseline, joinLines, lineCount, sidewaysReach, verticalOffset, verticalReach, type OuterLabel } from "./outer-label";
+import { BOLD, firstBaseline, joinLines, lineCount, sidewaysReach, verticalOffset, verticalReach, wrapLabel, type OuterLabel } from "./outer-label";
 import { TOTAL_SERIES_KEY } from "../series-keys";
 import { categoryBand, encounterCategories, fyCategoryBandLayer, bandGutter, HSTACK_BAND_PADDING, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./category-band";
 import { rowEmissionOrder } from "./emission-order";
@@ -403,22 +403,21 @@ export function buildStackedMarks(
       return [{ cat, lo: Math.min(from, at[side]), hi: Math.max(from, at[side]), fills: paintOf(r), row: data[i]! }];
     });
   };
-  if (netMode === "text" && !pane) {
+  if (netMode === "text" && !pane && !ctx.labelsOut) {
     // Text above the stack top (= positive sum, since no negatives in this branch). 14pt
     // 700 text_heading, baseline 6px above the top.
     // Shared callout style (matches the per-bar value labels — see theme.ts TBL_VALUE_LABEL).
-    const totals = netRows.map((d) => ({
-      ...d,
-      ink: TBL.color.heading as string,
+    const totals = netRows.map((d) => {
       // The net callout's series identity is the Total pseudo-series (TOTAL_SERIES_KEY), matching
       // the legendExtras/net-dot tagging below — it names the aggregate row, not a real series.
-      text: applyValueLabelHook(netFmt(d.net), ctx.hooks, {
-        series: TOTAL_SERIES_KEY,
-        category: d._xc,
-        value: d.net,
-        facet: ctx.facet,
-      }),
-    }));
+      const whole = applyValueLabelHook(netFmt(d.net), ctx.hooks, { series: TOTAL_SERIES_KEY, category: d._xc, value: d.net, facet: ctx.facet });
+      return {
+        ...d,
+        ink: TBL.color.heading as string,
+        whole: horizontal ? undefined : whole,
+        text: horizontal ? whole : wrapLabel(whole, ctx.labelWrapPx, TBL_VALUE_LABEL.fontSize),
+      };
+    });
     const lines = Math.max(1, ...totals.map((d) => lineCount(d.text)));
     if (horizontal && ctx.joinNetLines) for (const d of totals) d.text = joinLines(d.text);
     const texts = totals.map((d) => d.text);
@@ -464,7 +463,7 @@ export function buildStackedMarks(
     uniform = { mark, inked: () => netMark({ ...common, fill: (d: { ink: string }) => d.ink }) };
     for (const d of totals) {
       valueLabels.push({
-        kind: "net", cat: d._xc, value: d.posTop, text: d.text, size, bold: BOLD, ink: d.ink, setInk: (ink) => { d.ink = ink; },
+        kind: "net", cat: d._xc, value: d.posTop, text: d.text, ...(d.whole != null ? { whole: d.whole } : {}), size, bold: BOLD, ink: d.ink, setInk: (ink) => { d.ink = ink; },
         ...(horizontal
           ? { anchor: reversed ? "end" : "start", dx: reversed ? -TBL_VALUE_LABEL.gap : TBL_VALUE_LABEL.gap, baseline: firstBaseline(d.text, size, { dy: 0 }) }
           : { anchor: "middle", dx: 0, baseline: firstBaseline(d.text, size, offset) }),

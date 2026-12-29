@@ -67,6 +67,8 @@ export interface BuildXOptsOptions {
    *  data's x values or the listed ones. Values outside the drawn range are dropped and the rest
    *  thinned to every k-th until the labels clear. Absent → the axis picks its own ticks. */
   tickValues?: number[];
+  /** A pane right of another: the px between them, into which its numeric tick labels may run (axes.ts `tickSpill`). */
+  paneGap?: number;
 }
 
 /** One x range for every pane of a small-multiples figure, or a single date-axis chart's own
@@ -259,14 +261,14 @@ export function makeXAdapter(
       parseX: (v) => parseXValue("numeric", v),
       xField: "_xn",
       validate: (r) => Number.isFinite(r._xn),
-      buildXOpts(data, { bottomGutter = 0, dataWidth, tickWidth = dataWidth, sharedX, tickValues } = {}) {
+      buildXOpts(data, { bottomGutter = 0, dataWidth, tickWidth = dataWidth, sharedX, tickValues, paneGap } = {}) {
         // Histogram: the domain is the caller-supplied bin-edge span, not the data range (the
         // "data" here is already-binned counts, which must NOT drive the x domain).
         if (histogramDomain) {
           return {
             marginBottom: 22 + bottomGutter,
             xPlotOpts: { type: "linear", label: null, axis: null, domain: histogramDomain },
-            axisMarks: tblXAxis({ xTickFormat }, bottomGutter),
+            axisMarks: tblXAxis({ xTickFormat }, bottomGutter, paneGap),
             markerToX: (m) => +m.x,
             tooltipXParse: (v) => +v,
             tooltipXFormat: (v) => formatNumericX(+v, xAffixes),
@@ -333,6 +335,7 @@ export function makeXAdapter(
               ...(ticks ? { ticks } : xAxisPolicy?.tickCount != null ? { ticks: xAxisPolicy.tickCount } : {}),
             },
             bottomGutter,
+            paneGap,
           ),
           markerToX: (m) => +m.x,
           tooltipXParse: (v) => +v,

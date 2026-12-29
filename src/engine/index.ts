@@ -98,9 +98,28 @@ export function renderChart(
   if (spec.chartType === "treemap") return renderTreemap(spec, rows, opts);
   // A filtering title selector draws the rows it keeps, with its x-axis and colours from every row
   // and its value axis from every selection.
+  const [allRows, given] = [rows, opts];
   const filtered = selectorFilterOptions(spec, rows, opts);
   if (filtered) ({ rows, opts } = filtered);
-  const pane = withTickRoom(spec, opts, (o) => renderPane(spec, rows, o), (p) => [p.tickRoom]);
+  const roomWarnings: string[] = [];
+  // Labels broken into lines take room on the value axis, which every selection shares, and so may a label over bars
+  // that another margin moves: the axis is measured at the layout it is drawn at.
+  const onItsAxis = (o: RenderOptions): RenderOptions => {
+    if (!filtered || given.yDomain != null || (!o.labelPlan && o.marginLeft === opts.marginLeft && o.marginRight === opts.marginRight)) return o;
+    const at = {
+      ...given,
+      ...(o.labelPlan ? { labelPlan: o.labelPlan } : {}),
+      ...(o.marginLeft != null ? { marginLeft: o.marginLeft } : {}),
+      ...(o.marginRight != null ? { marginRight: o.marginRight } : {}),
+    };
+    return { ...o, yDomain: selectorFilterOptions(spec, allRows, at)!.opts.yDomain };
+  };
+  const pane = withTickRoom(
+    spec, opts,
+    (o) => withLineLabelRoom(spec, o, (p) => renderPane(spec, rows, onItsAxis(p)), (p) => [p.lineLabelRoom]),
+    (p) => ({ ticks: p.tickRoom ? [p.tickRoom] : [], labels: p.labelRoom ? [p.labelRoom] : [] }),
+    (w) => roomWarnings.push(w),
+  );
   const { svg, seriesNames, colors, valueAffixes, dataInScope, layers } = pane;
 
   const seriesLabels = spec.series_labels ?? {};
@@ -148,7 +167,7 @@ export function renderChart(
     legendVisualOrder: layers.legendVisualOrder,
     netMode: layers.netMode,
     segmentLabelsDropped: layers.segmentLabelsDropped,
-    labelWarnings: valueLabelWarnings(pane.labelNotes, layers.yScaleOpts != null),
+    labelWarnings: [...valueLabelWarnings(pane.labelNotes, layers.yScaleOpts != null), ...roomWarnings],
   };
 }
 
@@ -158,6 +177,7 @@ export { renderFigure } from "./figure";
 import { selectorFilterOptions } from "./figure";
 import { valueLabelWarnings } from "./label-ink";
 import { withTickRoom } from "./tick-room";
+import { withLineLabelRoom } from "./line-label";
 export type { FigureRenderResult, FigurePane } from "./figure";
 // Timeline and treemap renderers draw their own SVG; both take buildColorMap from color-map.ts.
 import { renderTimeline } from "./marks/timeline";

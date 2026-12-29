@@ -197,8 +197,8 @@ describe("top labels that would overlap on a horizontal chart are stacked above 
     expect(e!).toBeGreaterThan(f!);
   });
 
-  it("labels that do not overlap draw no stem and take no room", () => {
-    const svg = draw(bar([m(5, "Low"), m(40, "High")]));
+  it("labels that overlap neither one another nor a bar draw no stem and take no room", () => {
+    const svg = draw(bar([m(25, "Low"), m(40, "High")]));
     expect(stems(svg)).toHaveLength(0);
     expect(H(svg)).toBe(200);
     expect(label(svg, "Low").y).toBe(label(svg, "High").y);

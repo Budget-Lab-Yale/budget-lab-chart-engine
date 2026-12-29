@@ -1,4 +1,5 @@
-// `tbl-chart validate`'s warnings for callouts and value labels printed over bars in an ink that does not read there. The
+// `tbl-chart validate`'s warnings for callouts and value labels printed over bars in an ink that does not read there,
+// and for labels no place clears of the bars (bar-clear.ts). The
 // chart is laid out as it would be drawn, and nothing is drawn, so no DOM is needed (pane.ts measureOnly).
 import { INNER_W } from "../embed/figure-chrome";
 import { LEGEND_COLUMN_WIDTH, LEGEND_GAP, legendInRightColumn } from "./legend-layout";
@@ -26,7 +27,8 @@ export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
   // A stack prints its net totals unless told not to; a waterfall its levels only when told to.
   const valueLabels = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);
-  if ((!valueLabels && !resolveAnnotations(spec).points.length) || emptyPickerMessage(spec)) return [];
+  const { points, xAxis, yAxis, bands } = resolveAnnotations(spec);
+  if ((!valueLabels && !points.length && ![...xAxis, ...yAxis, ...bands, ...(spec.overlays ?? [])].some((a) => a.label)) || emptyPickerMessage(spec)) return [];
   const selections = resolveSelections(spec);
   const accentColor = resolveAccentColor(spec, selections);
   const found: string[] = [];
@@ -40,8 +42,8 @@ export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
     // A per-pane figure's panes are each given their width, which its number of columns decides.
     const equal = !horizontalPanes(spec) && spec.small_multiples.mode === "per-pane";
     const cols = equal ? figure(INNER_W).columns : 1;
-    const { panes } = figure(equal ? Math.floor((INNER_W - PANE_GAP * (cols - 1)) / cols) : undefined, (w) => found.push(w));
-    onLabels = valueLabelWarnings(panes.flatMap((p) => p.labelNotes ?? []), horizontalPanes(spec));
+    const { panes, labelWarnings = [] } = figure(equal ? Math.floor((INNER_W - PANE_GAP * (cols - 1)) / cols) : undefined, (w) => found.push(w));
+    onLabels = valueLabelWarnings(panes.flatMap((p) => p.labelNotes ?? []), horizontalPanes(spec)).concat(labelWarnings);
   } else {
     const drawn = filterRowsBySelections(spec, rows, selections);
     const height = growsWithRows(spec) ? horizontalBarChartHeight(spec, drawn) : FIXED_CHART_HEIGHT;

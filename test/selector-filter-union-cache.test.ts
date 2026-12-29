@@ -51,6 +51,20 @@ describe("the R15 value axis is measured once per rows and spec", () => {
     expect(probes()).toBe(3);
   });
 
+  it("a line chart with long ticks that cover no line costs what it did before ticks were kept off lines", () => {
+    // Long ticks, every line well over the one below it: no layout is tried again, and no other option is looked at.
+    const long = OPTIONS.flatMap((g, i) => ["2020", "2021"].map((time) => ({ time, series: "S", g, value: String(25 + i) }))) as unknown as TidyRow[];
+    const s = spec({ chartType: "line", xAxisType: "numeric", value_suffix: " billion dollars", yAxisPolicy: { min: 0, max: 40 } });
+    const panes = (): number => vi.mocked(renderPane).mock.calls.length;
+    renderChart(s, long, { width: 600, height: 400, selections: { g: "a" } });
+    // The probe of all rows, one a selection, and the chart.
+    expect(panes()).toBe(1 + OPTIONS.length + 1);
+    vi.mocked(renderPane).mockClear();
+    renderChart(s, long, { width: 600, height: 400, selections: { g: "b" } });
+    renderChart(s, long, { width: 400, height: 400, selections: { g: "a" } });
+    expect(panes()).toBe(4);
+  });
+
   it("a different rows array or spec object is measured afresh", () => {
     const s = spec();
     renderChart(s, rows);

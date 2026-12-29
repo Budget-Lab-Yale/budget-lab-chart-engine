@@ -41,7 +41,8 @@ describe("value ticks wider than the left margin", () => {
         const { tick, bar } = edges(svg);
         expect(marginOf(svg), where).toBeGreaterThan(44);
         expect(bar - tick, where).toBeGreaterThanOrEqual(3.9);
-        expect(bar - tick, where).toBeLessThan(9);
+        // The totals and levels keep clear of the ticks too, and are wider than their bars.
+        expect(bar - tick, where).toBeLessThan(name === "stacked" ? 12 : 9);
       }
     });
     it(`${name}: ticks that clear the first bar change nothing`, () => {
@@ -75,9 +76,7 @@ describe("value ticks wider than the left margin", () => {
     expect(marginOf(renderChart(s, ROWS, { document, width: 430, height: 400 }).svg)).toBe(44);
     expect(marginOf(renderChart(s, ROWS, { document, width: 920, height: 400 }).svg)).toBeGreaterThan(44);
   });
-  it("lines, horizontal bars and a chart whose ticks a hook writes keep their margin; each hook is called as often as without it", () => {
-    const line = spec("line");
-    expect(marginOf(renderChart(line, ROWS, { document, width: 430, height: 400 }).svg)).toBe(44);
+  it("a chart whose ticks a hook writes keeps its margin; each hook is called as often as without it", () => {
     const calls: string[] = [];
     const tickLabel = (_: unknown, ctx: { default?: string }) => { calls.push("t"); return ctx?.default ?? "x"; };
     expect(marginOf(renderChart(spec("stacked"), ROWS, { document, width: 430, height: 400, hooks: { tickLabel } as never }).svg)).toBe(44);

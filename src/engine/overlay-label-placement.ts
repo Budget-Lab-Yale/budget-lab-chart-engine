@@ -3,10 +3,11 @@
 // re-renders from the spec) each place their labels on the frame they actually draw.
 //
 // A label moves only when, at its default place, it leaves the frame or covers another label, a dot,
-// the text or leader of a point callout, or the label of a reference line or band. Every other label keeps its default place exactly: a
+// the text or leader of a point callout, or the label of a reference line or band, or is too near a histogram's bin. Every other label keeps its default place exactly: a
 // figure whose labels were already clear renders byte-identically.
 
-import { segMeetsBox, type Seg } from "./callout-placement";
+import { CALLOUT_HALO_RIM, segMeetsBox, type Seg } from "./callout-placement";
+import { BAR_CLEAR } from "./bar-clear";
 
 export interface PxPoint { x: number; y: number }
 export interface PxRect { x0: number; x1: number; y0: number; y1: number }
@@ -46,6 +47,8 @@ const FRAME_SLACK = 0.5;
 /** A default label this close to another label or a dot counts as covering it: with less than a pixel
  *  of white between them the two read as touching. */
 const TOUCH = 1;
+/** Clear space any label keeps from a histogram's bins, its halo on its own side. */
+export const BIN_PAD = CALLOUT_HALO_RIM + BAR_CLEAR;
 /** Clear space a MOVED label keeps from every other label and dot. */
 const PAD = 2;
 /** Space between a moved label and its own line, above or below it. */
@@ -127,8 +130,8 @@ function crosses(line: OverlayLine, b: PxRect): boolean {
 const onLeader = (b: PxRect, c: OverlayText): boolean =>
   (c.leader != null && segMeetsBox(c.leader, { x0: b.x0 + EDGE, x1: b.x1 - EDGE, y0: b.y0 + EDGE, y1: b.y1 - EDGE })) || (c.end != null && coversDot(b, c.end, 0));
 
-/** What a box covers, worst first: labels, annotations' texts, dots, callouts' leaders. */
-type Covered = [number, number, number, number];
+/** What a box covers, worst first: labels, annotations' texts, bins, dots, callouts' leaders. */
+type Covered = [number, number, number, number, number];
 /** Below 0 when `a` covers less than `b`, by the first kind they differ in. */
 const compare = (a: readonly number[], b: readonly number[]): number => {
   const i = a.findIndex((v, k) => v !== b[k]);
@@ -208,17 +211,18 @@ function boxesAt(place: Place, isAnchor: boolean, label: OverlayLabel, line: Ove
  *
  *  1. Pinned labels stay, whatever they cover.
  *  2. In draw order, a label that at its default place is inside the frame, is TOUCH clear of
- *     every dot and of every label settled before it, and meets no annotation's text and no leader, stays.
+ *     every dot and of every label settled before it and BIN_PAD clear of every bin, and meets no
+ *     annotation's text and no leader, stays.
  *  3. In draw order, each remaining label takes the best box inside the frame out of those its line
  *     offers (`placesAlong` x `boxesAt`): the fewest settled labels overlapped, then the fewest
- *     annotation texts met, then the fewest dots covered, then the fewest leaders met, then the fewest
+ *     annotation texts met, then the fewest bins, then the fewest dots covered, then the fewest leaders met, then the fewest
  *     other overlay lines crossed, then the first in order. PAD is kept from labels and dots; a
  *     text's box has its halo in it, and is only not to be met. When that is no
  *     improvement on a default place inside the frame, the label stays; when no box lies inside the
  *     frame, the default box is pushed inside it.
  */
 export function placeOverlayLabels(
-  labels: OverlayLabel[], lines: OverlayLine[], chartDots: PxDot[], frame: PxRect, texts: OverlayText[] = [],
+  labels: OverlayLabel[], lines: OverlayLine[], chartDots: PxDot[], frame: PxRect, texts: OverlayText[] = [], bins: PxRect[] = [],
 ): Array<{ dx: number; dy: number }> {
   const inFrame = (d: PxDot): boolean => d.x >= frame.x0 && d.x <= frame.x1 && d.y >= frame.y0 && d.y <= frame.y1;
   const dots = [...chartDots, ...lines.flatMap((l) => l.dots)].filter(inFrame);
@@ -226,6 +230,7 @@ export function placeOverlayLabels(
   const count = (box: PxRect, pad: number): Covered => [
     settled.reduce((n, s) => n + (s && overlap(box, s, pad) ? 1 : 0), 0),
     texts.reduce((n, c) => n + (overlap(box, c.box, 0) ? 1 : 0), 0),
+    bins.reduce((n, b) => n + (overlap(box, b, BIN_PAD - EDGE) ? 1 : 0), 0),
     dots.reduce((n, d) => n + (coversDot(box, d, pad) ? 1 : 0), 0),
     texts.reduce((n, c) => n + (onLeader(box, c) ? 1 : 0), 0),
   ];
