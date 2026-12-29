@@ -276,7 +276,7 @@ describe("a horizontal reference line's label", () => {
 
   it("on a waterfall and on a histogram", () => {
     const steps = data({ Start: 12, Up: 3, Down: -2, More: 3, End: 2 });
-    const hist = make("histogram", line(2), { xAxisType: "numeric", columns: { x: "v" }, histogram: { thresholds: [0, 1, 2, 3, 4] } });
+    const hist = make("histogram", line(2), { xAxisType: "numeric", columns: { x: "v" }, histogram: { binWidth: 1, domain: [0, 4] } });
     const values = [0.5, 0.6, 0.7, 1.5, 1.6, 1.7, 1.8, 2.2, 2.3, 2.4, 2.5, 3.2, 3.3, 3.4].map((v) => ({ v: String(v) })) as unknown as TidyRow[];
     for (const [s, rows] of [[make("waterfall", line(13)), steps], [hist, values]] as const) {
       for (const [at, svg] of everywhere(s, rows)) expect(onBar(svg, LINE), `${s.chartType} ${at}`).toBe(false);
@@ -328,7 +328,7 @@ describe("a horizontal reference line's label", () => {
 
 describe("labels on a histogram", () => {
   const hist = (extra: Record<string, unknown>): ChartSpec =>
-    make("histogram", {}, { xAxisType: "numeric", columns: { x: "v" }, histogram: { thresholds: [0, 1, 2, 3, 4, 5, 6, 7, 8] }, ...extra });
+    make("histogram", {}, { xAxisType: "numeric", columns: { x: "v" }, histogram: { binWidth: 1, domain: [0, 8] }, ...extra });
   const COUNTS = [1, 3, 8, 14, 20, 9, 4, 2];
   const VALUES = COUNTS.flatMap((n, bin) => Array.from({ length: n }, () => ({ v: String(bin + 0.5) }))) as unknown as TidyRow[];
 
@@ -344,14 +344,14 @@ describe("labels on a histogram", () => {
     }
   });
 
-  // Straight from the first bin's foot to over the last: its right end is clear, its middle in the bins.
   const overlay = (extra: object, y: [number, number] = [2, 20]): ChartSpec =>
     hist({ overlays: [{ label: "The trend", slope: (y[1] - y[0]) / 8, intercept: y[0], ...extra }] });
 
   it("an overlay line's label moves along its line to where it is clear of the bins", () => {
-    for (const labelPosition of ["left", "middle", "right"]) {
-      const s = overlay({ labelPosition });
-      for (const [at, svg] of everywhere(s, VALUES)) expect(onBar(svg, "The trend"), `${labelPosition} ${at}`).toBe(false);
+    // The second line ends inside the tallest bin, so its label has far to go.
+    for (const how of [{ labelPosition: "left" }, { slope: 1, intercept: 4, domain: [0, 5] }]) {
+      const s = overlay(how);
+      for (const [at, svg] of everywhere(s, VALUES)) expect(onBar(svg, "The trend"), `${JSON.stringify(how)} ${at}`).toBe(false);
       expect(calloutInkWarnings(s, VALUES)).toEqual([]);
     }
   });
