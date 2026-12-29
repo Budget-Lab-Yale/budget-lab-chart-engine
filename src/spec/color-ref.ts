@@ -89,8 +89,8 @@ const CSS_FUNCTION_RE =
 let cssColorArgs: Record<"rgb" | "hsl", RegExp[]> | undefined;
 function cssColorArgPatterns(): Record<"rgb" | "hsl", RegExp[]> {
   if (cssColorArgs) return cssColorArgs;
-  const ws = "[ \\t\\n\\r\\f]*";
-  const gap = "[ \\t\\n\\r\\f]+";
+  const ws = `[${CSS_WS}]*`;
+  const gap = `[${CSS_WS}]+`;
   const num = "[+-]?(?:\\d+|\\d*\\.\\d+)(?:e[+-]?\\d+)?";
   const pct = `${num}%`;
   const hue = `${num}(?:deg|grad|rad|turn)?`;
@@ -123,6 +123,35 @@ export function withoutComments(css: string): string {
     out += css.slice(from, open) + " ";
     from = close + 2;
   }
+}
+
+/** CSS white space: these five and no other. JavaScript's `\s` and `trim` also take the no-break space and the rest of
+ *  Unicode's, over which a browser drops the colour. */
+const CSS_WS = " \\t\\n\\r\\f";
+
+/** `css` without the CSS white space at its ends. */
+export function cssTrim(css: string): string {
+  let [from, to] = [0, css.length];
+  while (from < to && " \t\n\r\f".includes(css[from]!)) from++;
+  while (to > from && " \t\n\r\f".includes(css[to - 1]!)) to--;
+  return css.slice(from, to);
+}
+
+/** `css` with A to Z in lower case and nothing else: `toLowerCase` also turns the Kelvin sign into a `k`. */
+export const cssLower = (css: string): string => css.replace(/[A-Z]+/g, (s) => s.toLowerCase());
+
+/** Whether `css`, in lower case and without comments, holds white space that CSS does not count as any, outside `var()`
+ *  and `url()`: a custom property's name and a url's text may hold any character. */
+export function hasForeignSpace(css: string): boolean {
+  // Parentheses open inside a var() or url(), its own included.
+  let depth = 0;
+  // A quoted string is one token (to the end, when it is not closed), so a bracket in it closes nothing.
+  for (const [token] of css.matchAll(/(?:var|url)\(|[()]|"(?:[^"\\]|\\[^]?)*(?:"|$)|'(?:[^'\\]|\\[^]?)*(?:'|$)|[^\S \t\n\r\f]/g)) {
+    if (token === ")") depth = Math.max(0, depth - 1);
+    else if (token.endsWith("(")) depth += depth > 0 || token !== "(" ? 1 : 0;
+    else if (depth === 0 && !/^["']/.test(token)) return true;
+  }
+  return false;
 }
 
 /** Whether the contents of `rgb(…)` / `hsl(…)` (or their `a` aliases) are a CSS argument list a
@@ -162,12 +191,13 @@ const CSS_NAMED = /* @__PURE__ */ new Set(
 /** True when the value is a CSS color Plot will paint as a constant (rather than read as a column
  *  name). Palette names are NOT included — resolve those first. */
 function isCssColor(value: string): boolean {
-  const v = value.toLowerCase().trim();
+  const v = cssTrim(cssLower(value));
   if (CSS_HEX_RE.test(v) || CSS_NAMED.has(v)) return true;
   const fn = CSS_FUNCTION_RE.exec(v);
   if (!fn) return false;
   const name = fn[1] as string;
   const body = fn[2] as string;
+  if (hasForeignSpace(withoutComments(v))) return false;
   if (name === "rgb" || name === "rgba") return cssColorArgsOk("rgb", body);
   if (name === "hsl" || name === "hsla") return cssColorArgsOk("hsl", body);
   return true;

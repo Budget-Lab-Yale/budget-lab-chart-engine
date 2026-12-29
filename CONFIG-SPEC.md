@@ -3091,6 +3091,9 @@ forms, ignoring case and surrounding spaces:
 - **CSS keywords:** the names Observable Plot recognises, such as `steelblue`, `transparent`, `none`
   and `currentColor`. Plot's list omits `yellowgreen`, so that one is rejected.
 
+A no-break space or any other Unicode space, in or around one of these, is rejected, because browsers
+drop such a color. The contents of `url()` and `var()` are exempt.
+
 Where the engine picks a color by the one beneath or beside it (the ink of a value label, a treemap
 label or a callout over bars, the darker shade of a level's label, a flattened legend swatch), it reads
 every `rgb()` and `hsl()` a browser paints (`none`, a hue in `deg`, `rad`, `grad` or `turn` and fractional

@@ -5,7 +5,7 @@
 // lighter blue, a 10th a lighter amber, etc. The light tier is computed in
 // sync-theme.mjs from each hue's tonal scale — see theme/tokens.ts.
 import { tokens } from "../theme/tokens";
-import { TBL_COLORS, isPaletteName, withoutComments } from "../spec/color-ref";
+import { TBL_COLORS, cssLower, cssTrim, hasForeignSpace, isPaletteName, withoutComments } from "../spec/color-ref";
 import { resolveActiveOptionColor } from "../spec/title";
 import type { ChartSpec } from "../spec/types";
 import { readCssFunction } from "./css-color";
@@ -30,14 +30,20 @@ function commaColor(color: string): string {
  *  forms included: hex of 3, 4, 6 or 8 digits, rgb()/rgba(), hsl()/hsla() and the named colours; and
  *  every other rgb() and hsl() a browser paints, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` (css-color.ts). Null for the rest
  *  (`currentColor`, `var()`, `url()`, `color-mix()`, a relative colour or a `calc()` in any of them, a
- *  palette name). `transparent` has NaN channels at alpha 0. */
+ *  palette name). Every channel is a finite number: `transparent`, and a hex at alpha 0, are 0, 0, 0. */
 export function parseCssColor(color: string): { r: number; g: number; b: number; opacity: number } | null {
-  const c = d3.color(commaColor(color));
-  if (!c) return readCssFunction(color);
-  const { r, g, b, opacity } = c.rgb();
-  // d3 leaves channels past sRGB's range (`rgb(300, 0, 0)`, `hsl(0, 130%, 50%)`), which a browser cuts.
-  if ([r, g, b].some((v) => v < 0 || v > 255)) return readCssFunction(color) ?? { r, g, b, opacity };
-  return { r, g, b, opacity };
+  const css = cssTrim(cssLower(withoutComments(color)));
+  const d = d3.color(commaColor(css))?.rgb();
+  if (!css.includes("(")) {
+    // d3 would also take one beside white space that CSS does not know, or with a Kelvin sign for a k.
+    if (!d || /[^\x20-\x7e]/.test(css)) return null;
+    return d.opacity > 0 ? { r: d.r, g: d.g, b: d.b, opacity: d.opacity } : { r: 0, g: 0, b: 0, opacity: 0 };
+  }
+  const own = readCssFunction(color);
+  // d3's own channels where it reads the same colour, so that a drawing keeps its last digit. It does not cut a
+  // channel, nor read an infinite hue.
+  const same = own && d && (["r", "g", "b"] as const).every((k) => Math.abs(d[k] - own[k]) < 1e-4);
+  return same ? { r: d.r, g: d.g, b: d.b, opacity: own.opacity } : own;
 }
 
 /** `body` cut at each `sep` that stands outside parentheses. */
@@ -58,7 +64,9 @@ function splitTop(body: string, sep: string): string[] {
  *  What only the page can work out (`var()`, `calc()`, `url()`) counts as painting. */
 export function paints(color: string | undefined): boolean {
   if (color == null) return true;
-  const v = withoutComments(color.toLowerCase()).trim();
+  const v = cssTrim(cssLower(withoutComments(color)));
+  // A browser drops it, as it does any other value that is not a colour.
+  if (hasForeignSpace(v)) return true;
   if (v === "none" || v === "transparent") return false;
   if (/^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$/.test(v)) return false;
   const [, name, body] = /^([a-z-]+)\(([^]*)\)$/.exec(v) ?? [];

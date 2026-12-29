@@ -297,8 +297,9 @@ Labels, ticks and bars keep clear of each other:
   own:** `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()`, and `rgb()`/`hsl()` with
   `none`, a hue unit or fractional channels. A label on a dark `oklch()` fill took dark ink.
   Channels past their range (`rgb(300, 0, 0)`) are cut as a browser cuts them. `var()`, `calc()`,
-  `color-mix()` and relative colours are still drawn as written and not read. No published spec
-  uses any of these forms.
+  `color-mix()` and relative colours are still drawn as written and not read. A colour with a
+  no-break or other Unicode space in it, which no browser paints, now fails validation (not inside
+  `var()` or `url()`). No published spec uses any of these forms.
 - **A net total or waterfall level cut at a pinned axis end is left out, with a warning.** Past a
   pinned `yAxisPolicy.max` or `min` such a label crossed the chart's edge: the page cut it and the
   PNG painted it above the plot. It is now drawn in neither, and `tbl-chart validate` and the

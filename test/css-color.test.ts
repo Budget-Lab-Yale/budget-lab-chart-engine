@@ -10,7 +10,7 @@ import { flattenOverWhite } from "../src/engine/annotation-legend";
 import { renderChart } from "../src/engine/index";
 import { labelColor, paints, parseCssColor } from "../src/engine/palette";
 import { luminance } from "../src/engine/treemap-labels";
-import { isColorRef, withoutComments } from "../src/spec/color-ref";
+import { colorRefError, isColorRef, withoutComments } from "../src/spec/color-ref";
 import type { TidyRow } from "../src/data/index";
 import type { ChartSpec } from "../src/spec/types";
 
@@ -59,7 +59,7 @@ describe("CSS Color 4 functions as sRGB", () => {
   it("rgb() and hsl() with none, a unit, or fractional, mixed or percentage channels", () => {
     for (const [v, r, g, b, a] of [
       ["rgb(none 114 178)", 0, 114, 178, 1], ["rgb(0.5 114.25 178.75)", 0.5, 114.25, 178.75, 1], ["rgb(0.5, 114.25, 178.75)", 0.5, 114.25, 178.75, 1], ["rgba(12.5, 20, 30, 40%)", 12.5, 20, 30, 0.4],
-      ["rgb(20% 51 40%)", 51, 51, 102, 1], ["rgb(10 20 30 / none)", 10, 20, 30, 0], ["RGB(10/**/20/**/30)", 10, 20, 30, 1], ["rgb(300.5 -20 30)", 255, 0, 30, 1], ["rgb(300, -20, 30)", 255, 0, 30, 1], ["hsl(120, 130%, 60%)", 51, 255, 51, 1], ["hsl(120 130 60)", 51, 255, 51, 1], ["hsl(none 120% 30%)", 168.3, 0, 0, 1],
+      ["rgb(20% 51 40%)", 51, 51, 102, 1], ["rgb(10 20 30 / none)", 10, 20, 30, 0], ["RGB(10/**/20/**/30)", 10, 20, 30, 1], ["rgb(300.5 -20 30)", 255, 0, 30, 1], ["rgb(300, -20, 30)", 255, 0, 30, 1], ["hsl(120, 130%, 60%)", 51, 255, 51, 1], ["hsl(120 130 60)", 20.4, 255, 20.4, 1], ["hsl(none 120% 30%)", 168.3, 0, 0, 1],
       ["hsl(120deg 100% 25%)", 0, 127.5, 0, 1], ["hsl(120deg, 100%, 25%)", 0, 127.5, 0, 1], ["hsla(133.3333333333grad, 100%, 25%, 0.5)", 0, 127.5, 0, 0.5], ["hsl(2.0943951024rad 100 25)", 0, 127.5, 0, 1],
       ["hsl(0.3333333333turn 100% 25% / 50%)", 0, 127.5, 0, 0.5], ["hsl(none 100% 50%)", 255, 0, 0, 1], ["hsl(120 none 50%)", 127.5, 127.5, 127.5, 1],
     ] as const) {
@@ -84,6 +84,68 @@ describe("CSS Color 4 functions as sRGB", () => {
     for (const read of [parseCssColor, paints, isColorRef]) read(`${long})`);
     // Some 40 s for each of them with a regex.
     expect(performance.now() - from).toBeLessThan(2000);
+  });
+
+  it("a saturation or lightness past 100% is held to it only where Chromium holds it", () => {
+    const [cut, held] = [[255, 102, 0], [204, 102, 0]];
+    for (const [want, list] of [
+      [held, ["hsl(30 200% 40%)", "hsla( 30 200%\t40% )", " hsl(30 200% 40%) ", "hsl(30DEG 200% 40%)", "hsl(-330 200% 40%)", "hsl(30 200% 40%/1)", "hsl(30, 2e2%, 40%)", "HSL(+30, 200%, 40%)"]],
+      [cut, ["hsl(30 200 40)", "hsl(30 200% 40)", "hsl(30 200 40%)", "HSL(30 200% 40%)", "hsl(+30 200% 40%)", "hsl(3e1 200% 40%)", "hsl(30 200%40%)", "hsl(30/**/200% 40%)", "hsl(30 200% 40% / 1 )", "hsl(30 200% 40% / 100%)"]],
+    ] as const) {
+      for (const v of list) {
+        const c = parseCssColor(v)!;
+        expect([c.r, c.g, c.b].map(Math.round), v).toEqual(want);
+      }
+    }
+    // hwb, lab and lch read a bare number as they read the percentage.
+    for (const f of ["hwb(40 130# 20#)", "hwb(40 20# 130#)", "lab(130# 20 30)"]) expect(parseCssColor(f.replaceAll("#", "")), f).toEqual(parseCssColor(f.replaceAll("#", "%")));
+  });
+
+  it("only CSS white space separates: any other drops the colour, in the reader, in paints and in validation", () => {
+    for (const sp of ["\u00a0", "\u3000", "\u2003", "\u2028", "\ufeff", "\v"]) {
+      for (const f of ["hwb(~120 20% 30%)", "hwb(120~20% 30%)", "hwb(120 20% 30%~)", "~hwb(120 20% 30%)", "rgb(1,~2, 3)", "rgb(1.5,~2, 3)", "rgb(1~2 3)", "hsl(30deg~50% 40%)", "color(srgb~1 0 0)", "~#0072b2", "tomato~", "color-mix(in srgb,~red, blue)"]) {
+        const v = f.replace("~", sp);
+        expect([parseCssColor(v), isColorRef(v), colorRefError("c", v) === null], JSON.stringify(v)).toEqual([null, false, false]);
+      }
+      // Alpha 0, but the browser never reads it.
+      for (const f of ["hwb(0 0% 0% / 0~)", "rgb(1 2 3~/ 0)", "~transparent", "#0072b200~"]) expect(paints(f.replace("~", sp)), JSON.stringify(f)).toBe(true);
+      expect(parseCssColor(`lab(50 20 /*${sp}*/ 30)`)).toEqual(parseCssColor("lab(50 20 30)"));
+      // Plot reads no function with a line separator in it.
+      if (sp === "\u2028") continue;
+      expect(isColorRef(`rgb(1 2 3 /*${sp}*/)`)).toBe(true);
+      expect(isColorRef(`url("a${sp}b")`)).toBe(true);
+    }
+    for (const v of ["hwb(\t120\n20%\r30%\f)", " tomato\n"]) expect(parseCssColor(v)).not.toBeNull();
+    // A custom property's name and a url may hold one, however deep; what stands around them may not.
+    const name = "var(--x\u00a0, rgb(1 2 3))";
+    for (const [v, valid, painted] of [
+      [`rgb(from ${name} r g b)`, true, true], [`rgb(from ${name} r g b / 0)`, true, false], ["rgb(from var(--x\u00a0, red) r g b / 0)", true, false], [`color-mix(in srgb, ${name}, red 0%)`, true, true],
+      ["color-mix(in srgb, transparent, rgb(from var(--x\u00a0, red) r g b / 0))", true, false], [name, true, true], ['url("a)\u00a0(b")', true, true], ["var(--x, url('\u00a0)'))", true, true],
+      [`rgb(from\u00a0${name} r g b / 0)`, false, true], [`rgb(from ${name}\u00a0r g b / 0)`, false, true], [`color-mix(in srgb,\u00a0${name}, red)`, false, true], [`${name}\u00a0`, false, true],
+    ] as const) expect([isColorRef(v), paints(v)], v).toEqual([valid, painted]);
+    // A Kelvin sign is not a k.
+    expect([parseCssColor("blac\u212a"), isColorRef("blac\u212a")]).toEqual([null, false]);
+  });
+
+  it("numbers past what CSS holds are cut to it, and no channel is ever infinite or NaN", () => {
+    // As Chromium 149 paints them.
+    for (const [v, ...rgb] of [
+      ["hsl(1e999 100% 70%)", 255, 102, 102], ["hsl(-1e999, 100%, 70%)", 255, 102, 102], ["hsl(3.4e38 100% 70%)", 255, 122, 102], ["hsl(1000000030 200% 40%)", 204, 0, 170],
+      ["hsl(30 1e999% 40%)", 255, 102, 0], ["hsl(30, 1e999%, 40%)", 204, 102, 0], ["rgb(1e999 20 30)", 255, 20, 30], ["rgb(-1e999, 20, 30)", 0, 20, 30],
+      ["hwb(120 1e999% 1e999%)", 128, 128, 128], ["lab(50 1e999 30)", 255, 0, 255], ["lch(50 30 1e999)", 166, 98, 120], ["oklab(0.5 1e999 0.1)", 255, 255, 255], ["oklab(0.5 1e13 0.1)", 255, 0, 0],
+      ["oklch(0.5 0.1 1e30)", 147, 73, 80], ["color(srgb 1e999 0.2 0.3)", 255, 51, 77], ["color(rec2020 0.2 1e999 0.3)", 255, 255, 255], ["color(xyz -1e999 0.2 0.3)", 0, 255, 0],
+    ] as const) {
+      const c = parseCssColor(v)!;
+      expect([c.r, c.g, c.b].map(Math.round), v).toEqual(rgb);
+    }
+    expect([parseCssColor("rgba(20, 30, 40, 1e999)")!.opacity, parseCssColor("rgb(20 30 40 / -1e999%)")!.opacity]).toEqual([1, 0]);
+    const nums = ["1e999", "-1e999", "3.4e38", "1e13", "0", "50"];
+    for (const x of nums) for (const y of nums) for (const z of nums) for (const f of ["rgb(", "hsl(", "hwb(", "lab(", "lch(", "oklab(", "oklch(", "color(display-p3 ", "color(prophoto-rgb ", "color(xyz-d50 "]) {
+      const v = `${f}${x} ${y} ${z})`;
+      const c = parseCssColor(v)!;
+      expect(Object.values(c).every((n) => Number.isFinite(n) && n >= 0 && n <= 255), v).toBe(true);
+    }
+    for (const v of ["transparent", "#0072b200", "rgba(1, 2, 3, 0)", "hsla(1, 2%, 3%, 0)"]) expect(Object.values(parseCssColor(v)!).every(Number.isFinite), v).toBe(true);
   });
 
   it("a colour sRGB does not have is cut at its range, channel by channel", () => {
