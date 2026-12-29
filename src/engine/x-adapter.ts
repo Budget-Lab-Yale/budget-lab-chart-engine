@@ -6,7 +6,7 @@ import { numericXPolicy } from "../spec/x-bounds";
 import { d3 } from "./vendor";
 import {
   tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, binEdgeTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth,
-  tblBandXAxis, bandLabelMarginBottom, type BandLabelMode,
+  tblBandXAxis, bandXNames, bandLabelMarginBottom, type BandLabelMode, type NameBox,
 } from "./axes";
 import { parseXValue, parseDate, parseQuarter, formatQuarter } from "../spec/parse-time";
 import { formatNumericX, formatNumericTick, isAnnualSeries } from "./util";
@@ -19,6 +19,8 @@ type Mark = unknown;
 export interface XOpts {
   marginBottom: number;
   axisMarks: Mark[];
+  /** A categorical axis' names as drawn at a band step of `pitch` px. */
+  names?: (pitch: number) => NameBox[];
   /** Maps a marker spec's `x` string onto the adapter's x value (for reference lines / point
    *  callouts). Categorical: returns the category string itself (Plot's band scale places it at the
    *  band center) when it's a real category, else null. */
@@ -417,6 +419,7 @@ export function makeXAdapter(
             tagCategoryLabels,
             room,
           ),
+          names: (pitch) => bandXNames(categories, labelMode, room, pitch),
           // Categorical: a marker/point `x` resolves to the category string itself, which Plot's
           // band scale positions at the band (bar) center; unknown categories → null (dropped).
           markerToX: (m) => (seen.has(m.x) ? m.x : null),

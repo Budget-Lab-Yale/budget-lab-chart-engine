@@ -1,7 +1,7 @@
 // Room for the labels that stand past a vertical bar's end or beside a horizontal one: a stack's net totals and a
 // waterfall's levels. Here is what is wrong with them as drawn; tick-room.ts lays the chart out again for it.
 import { categoryText } from "../spec/section-key";
-import { measuredLabelWidth, type PxBox } from "./axes";
+import { measuredLabelWidth, nameMeets, type NameBox, type PxBox } from "./axes";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabel, type ValueLabelKind } from "./label-ink";
 import { CAT_LABEL_TOP, LEVEL_AIR } from "./marks/outer-label";
@@ -90,13 +90,31 @@ export function labelsPastEdge(
   });
 }
 
+const oneLabel = (l: ValueLabel, pane?: string): string =>
+  `${l.kind === "net" ? "net total" : "level label"} ${JSON.stringify(l.whole ?? l.text)} of category ${JSON.stringify(categoryText(l.cat))}` +
+  `${pane != null ? ` in pane ${JSON.stringify(pane)}` : ""}`;
+
 /** The warning for one of them. */
 export function pastEdgeWarning({ label, end }: PastEdge, bound: number, pane?: string): string {
   return (
-    `${label.kind === "net" ? "net total" : "level label"} ${JSON.stringify(label.whole ?? label.text)} of category ${JSON.stringify(categoryText(label.cat))}` +
-    `${pane != null ? ` in pane ${JSON.stringify(pane)}` : ""} does not fit inside the chart at the pinned end of the value axis (yAxisPolicy.${end}: ${bound}): it is not drawn`
+    `${oneLabel(label, pane)} does not fit inside the chart at the pinned end of the value axis (yAxisPolicy.${end}: ${bound}): it is not drawn`
   );
 }
+
+/** Those of `labels` past the axis' `min` end that stand on a category name. They are drawn, as a pinned axis is drawn as
+ *  set. `names` are in the svg's px. */
+export function labelsOnNames(labels: ValueLabel[], geo: LabelGeometry, domain: [number, number], names: Array<{ name: NameBox; x: number; y: number }>): ValueLabel[] {
+  const [from, to] = domain;
+  return labels.filter((l) => {
+    if (l.kind === "segment" || (l.value - from) / (to - from) >= 0) return false;
+    const box = labelBoxes([l], geo)[0]?.box;
+    return box != null && names.some(({ name, x, y }) => nameMeets(name, { x0: box.x0 - x, x1: box.x1 - x, y0: box.y0 - y, y1: box.y1 - y }, LINE_AIR_PX));
+  });
+}
+
+/** The warning for one of them. */
+export const pastOnNameWarning = (label: ValueLabel, bound: number, pane?: string): string =>
+  `${oneLabel(label, pane)} lies on the category names, past the pinned end of the value axis (yAxisPolicy.min: ${bound})`;
 
 export function labelRoomOf(labels: LabelBox[], s: LabelScene): LabelRoom | null {
   const [lo, hi] = [Math.min(...s.domain), Math.max(...s.domain)];

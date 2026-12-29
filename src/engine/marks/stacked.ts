@@ -28,6 +28,8 @@ import { valueLabelDecimals } from "../value-decimals";
 import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import {
   tblBandYAxis,
+  rowNames,
+  SECTION_LABEL_INDENT,
   horizontalValueAxisMargins,
   measuredLabelWidth,
   valueTickExtraPx,
@@ -581,6 +583,7 @@ export function buildStackedMarks(
     return {
       underlay: [],
       overlay,
+      ...(hideLabels ? {} : { rowNames: rowNames(categories, gutter, catFont, sectioned ? SECTION_LABEL_INDENT : 0) }),
       rectFill,
       dots,
       tagging: [

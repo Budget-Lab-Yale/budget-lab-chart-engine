@@ -8,7 +8,7 @@ import type { ValueLabelLayer } from "../label-ink";
 import type { BandRun } from "./stack-order";
 import type { ChartSpec, ChartType } from "../../spec/types";
 import type { NetMode } from "../../spec/bar-stack";
-import type { BandLabelMode, BandRoom } from "../axes";
+import type { BandLabelMode, BandRoom, NameBox } from "../axes";
 import type { RenderHooks } from "../../spec/hooks";
 import { buildLineMarks } from "./line";
 import { buildAreaMarks } from "./area";
@@ -304,6 +304,8 @@ export interface MarkLayers {
    *  group scale, not the adapter's `x` scale). When present, used INSTEAD of the
    *  adapter's `xOpts.axisMarks` in assemblePlot. */
   xAxisMarks?: unknown[];
+  /** A horizontal stack's category names as drawn. */
+  rowNames?: NameBox[];
   /** Optional: extra legend rows beyond the per-series swatches (diverging stacked bars
    *  emit a "Total" row with a dot marker). `series` is the row's selection key — for the
    *  diverging Total it is TOTAL_SERIES_KEY, shared with the net dot/label `data-series` so

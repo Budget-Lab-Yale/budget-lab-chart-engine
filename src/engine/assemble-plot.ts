@@ -49,7 +49,7 @@ import {
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
 import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
 import { inkValueLabels, labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
-import { labelsPastEdge, pastEdgeWarning } from "./label-room";
+import { labelsOnNames, labelsPastEdge, pastEdgeWarning, pastOnNameWarning } from "./label-room";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
@@ -449,7 +449,7 @@ export interface AssembleResult {
   segmentLabelsDropped: boolean;
   /** Where the value labels stand, the bars as painted, the plot they stand in and a vertical chart's value ticks that show; unset where the chart draws no net total or level. */
   labelsAt?: { boxes: LabelBox[]; bars: BarBox[]; frame: { x0: number; x1: number; y0: number; y1: number } };
-  /** The warnings for its net totals and levels left out at a pinned axis end (label-room.ts). */
+  /** The warnings for its net totals and levels left out, or on a category name, at a pinned axis end (label-room.ts). */
   labelsPast?: string[];
   /** The value ticks drawn, of those given. */
   tickValues: number[];
@@ -2271,6 +2271,16 @@ export function assemblePlot({
       labelsPast.push(pastEdgeWarning(p, pinned[p.end]!, paneFacetValue));
     }
     const labels = past.length ? layers.valueLabels.labels.filter((l) => !past.some((p) => p.label === l)) : layers.valueLabels.labels;
+    if (pinned.min != null) {
+      const names = (horizontal ? layers.rowNames : xOpts.names?.(categories?.step ?? NaN)) ?? [];
+      const placed = names.flatMap((name) => {
+        const row = horizontal ? rows?.row(name.cat) : null;
+        const x = horizontal ? frame.x0 : categories?.px(name.cat);
+        const y = horizontal ? (row ? (row[0] + row[1]) / 2 : null) : frame.y1;
+        return x == null || y == null ? [] : [{ name, x, y }];
+      });
+      for (const l of labelsOnNames(labels, geo, yDomain, placed)) labelsPast.push(pastOnNameWarning(l, pinned.min, paneFacetValue));
+    }
     const { changed, dropped, notes, kept, painted } = inkValueLabels({ ...layers.valueLabels, labels }, geo, paneFacetValue);
     if (kept.some((l) => l.kind !== "segment")) labelsAt = { boxes: labelBoxes(kept, geo), bars: painted, frame };
     labelNotes = notes;

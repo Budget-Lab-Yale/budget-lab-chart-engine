@@ -369,7 +369,7 @@ export interface PaneResult {
   lineLabelRoom?: LineLabelRoom;
   /** What its net totals or levels run into (label-room.ts); unset where it draws none. */
   labelRoom?: LabelRoom;
-  /** The warnings for its net totals and levels left out at a pinned axis end (label-room.ts). */
+  /** The warnings for its net totals and levels left out, or on a category name, at a pinned axis end (label-room.ts). */
   labelsPast?: string[];
   /** Series → the flat colour its FILLED marks were painted. Same purpose as `seriesHatches`: the
    *  render is the only thing that knows what a per-mark override produced. */
