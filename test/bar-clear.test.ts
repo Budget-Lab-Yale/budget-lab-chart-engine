@@ -6,6 +6,8 @@ import { renderChart } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { BAR_CLEAR } from "../src/engine/bar-clear";
+import { FRAME_LABEL_EDGE_PAD, edgeLabelWidth } from "../src/engine/annotation-paint";
+import { stackMarkerLabels } from "../src/engine/marker-stack";
 import { CALLOUT_HALO_RIM } from "../src/engine/callout-placement";
 import { barRects, boxesMeet, labelBox, leaders, segMeetsBox, type Box } from "./helpers/callout-geometry";
 import type { ChartSpec } from "../src/spec/types";
@@ -175,6 +177,21 @@ describe("a horizontal chart's marker labels", () => {
       expect(boxOf(svg, "Average").y0, at).toBeGreaterThan(0);
       expect(svg.querySelectorAll("g.tbl-marker-stem path"), at).toHaveLength(1);
     }
+  });
+
+  it("the line carried up to one that rises keeps off its neighbour's text", () => {
+    const end = 104 + edgeLabelWidth("Median household");
+    const at = (marker: number, px: number, text: string) => ({ marker, home: "", px, text, anchor: "start" as const, dx: 4, engineSide: true });
+    let level = 0;
+    for (let px = 150; px <= 230; px += 0.5) {
+      const moved = stackMarkerLabels([at(0, 100, "Median household"), at(1, px, "Late")], {
+        left: 100, svgWidth: 400, base: () => 0, over: (_home, _x0, _x1, foot) => Math.max(0, 8 - foot),
+      });
+      if (moved.get(0)!.foot !== moved.get(1)!.foot) continue;
+      level++;
+      expect(px).toBeGreaterThanOrEqual(end + FRAME_LABEL_EDGE_PAD);
+    }
+    expect(level).toBeGreaterThan(0);
   });
 
   it("so does a stack, and one past the first bar's end stays", () => {

@@ -79,9 +79,11 @@ export function stackMarkerLabels(
     }
     return { fit, place, raised: more > 0, up: [place[0] + more, place[1] + more] as Iv };
   });
-  const ink = labels.map((l, i) => {
+  const ink = labels.map((l, i): Iv => {
     const f = at[i]!.fit;
-    return labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
+    const [x0, x1] = labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
+    // The line carried up to one that rises must clear its neighbour's text too.
+    return at[i]!.raised ? [Math.min(x0, l.px), Math.max(x1, l.px)] : [x0, x1];
   });
   const parent = labels.map((_, i) => i);
   const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
