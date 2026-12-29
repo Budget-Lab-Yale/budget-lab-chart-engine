@@ -72,7 +72,7 @@ import { resolveRugTracks, rugHeight } from "../spec/rug";
 import type { MarkerReach } from "./marks/point";
 import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { stackMarkerLabels, type StackedLabel, type StackLabel } from "./marker-stack";
-import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
+import { labelMovedToLegend, annotationKey, xMarkerRowKey, yMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
 import { annotationXValue, valueAxisFormat } from "./number-words";
@@ -1376,7 +1376,7 @@ export function assemblePlot({
     if (keyedInLegend(m)) {
       annotationGroups.push({
         className: `${ANNOTATION_LINE_CLASS}-${i}`,
-        key: annotationKey(m.label as string),
+        key: yMarkerRowKey(spec, ann.yAxis[i]!, m.label as string),
       });
     }
     marks.push(

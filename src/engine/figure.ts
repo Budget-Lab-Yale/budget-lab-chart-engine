@@ -58,6 +58,21 @@ import type { SeriesHatch } from "./hatch";
 import type { OverlayTooltipLine } from "./overlays";
 
 
+type PaneValueFormat = { spec: ChartSpec; format: (v: number) => string };
+/** How `panes` print a value on their axes, one entry per distinct format, each its first pane's: two panes of one
+ *  format can print other decimals (their ticks'), and that is no other value. */
+function valueFormats(panes: readonly string[], of: ReadonlyMap<string, PaneValueFormat>): PaneValueFormat[] {
+  const first = new Map<string, PaneValueFormat>();
+  for (const pane of panes) {
+    const f = of.get(pane);
+    if (!f) continue;
+    const s = f.spec;
+    const key = JSON.stringify([s.value_prefix ?? "", s.value_suffix ?? "", s.thousands_separator === true, s.axis_units ?? null, s.axis_decimals ?? null]);
+    if (!first.has(key)) first.set(key, f);
+  }
+  return [...first.values()];
+}
+
 /** The figure legend's `series_patterns` textures: for each series, the hatch the FIRST pane that
  *  paints it was painted with.
  *
@@ -1385,7 +1400,7 @@ export function renderFigure(
       drawnKeyRows(buildSeriesKeyRows(spec, figureSeries, figureColors, figureLayers, figureSeriesHatches(panePainted), firstPainted(paneFills))),
       firstFormatValue,
       panes.flatMap((p) => p.dataInScope ?? []),
-      hasPaneFormats(spec) ? (facet) => paneFormat.get(facet ?? (paneValues[0] as string)) : undefined,
+      hasPaneFormats(spec) ? (facet) => valueFormats(facet != null ? [facet] : paneValues, paneFormat) : undefined,
     );
 
     return {

@@ -122,11 +122,36 @@ describe("pane_formats: drawn values", () => {
     expect(a).toContain("2.0");
     expect(b).toContain("2,000");
   });
-  it("a keyed reference line takes its own pane's format in the legend; one on every pane, the first's", () => {
-    const s = spec("line", { annotations: { yAxis: [{ y: 2.5, label: "Goal {value}", facet: "Percent", legend: true }, { y: 3, label: "All {value}", legend: true }] } });
+  const keyed = (yAxis: Extra[], paneFormats: Extra = FORMATS): [string[], string[]] => {
+    const s = spec("line", { annotations: { yAxis: yAxis.map((m) => ({ legend: true, ...m })) } }, { pane_formats: paneFormats });
     const labels = renderFigure(s, ROWS, { document, width: 340, height: 320 }).legendItems!.map((l) => l.label);
-    expect(labels).toEqual(expect.arrayContaining(["Goal 2.5%", expect.stringMatching(/^All \$3/)]));
-    expect(texts(buildExportSvg(s, ROWS))).toContain("Goal 2.5%");
+    return [labels.filter((l) => l !== "A" && l !== "B"), texts(buildExportSvg(s, ROWS))];
+  };
+  it("a keyed line's legend row, live and in the PNG: its own pane's format, or each different one in pane order", () => {
+    const cases: Array<[Extra[], Extra, string[]]> = [
+      [[{ y: 2.5, label: "Goal {value}", facet: "Percent" }, { y: 3000, label: "Cap {value}", facet: "Dollars" }], FORMATS, ["Goal 2.5%", "Cap $3,000"]],
+      [[{ y: 3, label: "All {value}" }], FORMATS, ["All $3 / 3.0%"]],
+      // One format in both panes prints once, though the panes' ticks have different decimals.
+      [[{ y: 3, label: "All {value}" }], { Dollars: { value_prefix: "$" }, Percent: { value_prefix: "$" } }, ["All $3"]],
+      // Its own format is one text in every pane.
+      [[{ y: 3, label: "All {value}", value_format: { decimals: 1, suffix: " pts" } }], FORMATS, ["All 3.0 pts"]],
+      [[{ y: 3, label: "Plain" }], FORMATS, ["Plain"]],
+    ];
+    for (const [marks, formats, want] of cases) {
+      const [live, png] = keyed(marks, formats);
+      expect(live).toEqual(want);
+      for (const w of want) expect(png, w).toContain(w);
+    }
+  });
+  it("a keyed line's legend row lights the line in every pane it is drawn in", () => {
+    const s = spec("line", { annotations: { yAxis: [{ y: 3, label: "All {value}", legend: true }, { y: 2.5, label: "Goal {value}", facet: "Percent", legend: true }] } });
+    const { container, svgs } = mountHover(s, ROWS, true);
+    const keys = [...container.querySelectorAll<HTMLElement>(".tbl-legend-item[data-annotation]")].map((e) => e.dataset.annotation ?? "");
+    expect(keys).toHaveLength(2);
+    const drawn = svgs.map((v) => [...v.querySelectorAll("[data-annotation]")].map((g) => g.getAttribute("data-annotation")));
+    expect(drawn[0]).toEqual([keys[0]]);
+    expect(drawn[1]!.sort()).toEqual([...keys].sort());
+    container.remove();
   });
   it("affixes of several lines in one pane: both plots keep one height", () => {
     const s = spec("bar", {}, { pane_formats: { Dollars: { value_suffix: "\nbillion\ndollars" }, Percent: { value_suffix: "%" } } });

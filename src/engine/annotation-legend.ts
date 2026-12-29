@@ -9,7 +9,8 @@
 // here is declared in the spec, so renderChart and renderFigure both get the same rows.
 import { TBL } from "./theme";
 import { resolveColor, resolveColorOr, parseCssColor } from "./palette";
-import { resolveAnnotations, xMarkerLabel, yMarkerLabel } from "../spec/annotations";
+import { hasPaneFormats } from "../spec/pane-formats";
+import { formatAnnotationValue, resolveAnnotations, xMarkerLabel, yMarkerLabel } from "../spec/annotations";
 import { clampSpanToPinnedX, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks } from "../spec/rug";
 import { valueAxisIsX } from "../spec/dumbbell-orientation";
@@ -19,7 +20,7 @@ import { overlayDashed, overlayKind, overlayPerSeries } from "../spec/overlays";
 import { overlayLineColor } from "./overlays";
 import { BAND_FILL_OPACITY, SHADE_FILL_OPACITY, rugBlockColor } from "./annotation-paint";
 import type { LegendItem } from "./index";
-import type { ChartSpec, ColorRef, Overlay, ShadeRegion, XAxisBand, XAxisMarker } from "../spec/types";
+import type { ChartSpec, ColorRef, Overlay, ShadeRegion, XAxisBand, XAxisMarker, YAxisMarker } from "../spec/types";
 
 /**
  * The selection key shared by a legend row and every chart element it names — the annotation
@@ -65,6 +66,14 @@ function inLegendGroup(spec: ChartSpec, m: XAxisMarker): m is XAxisMarker & { le
 export function xMarkerRowKey(spec: ChartSpec, m: XAxisMarker): string | undefined {
   if (inLegendGroup(spec, m)) return annotationKey(m.legend_group);
   return labelMovedToLegend(spec, m) ? annotationKey(m.label as string) : undefined;
+}
+
+/** The key of a keyed yAxis marker `m` (as the spec has it) and of its row, whose label prints as `printed`. Under
+ *  `pane_formats` a line on every pane prints its value differently in each, and its one row names them all, so
+ *  there the key has the plain number. */
+export function yMarkerRowKey(spec: ChartSpec, m: YAxisMarker, printed: string): string {
+  const manyFormats = hasPaneFormats(spec) && m.facet == null && !m.value_format;
+  return annotationKey(manyFormats ? yMarkerLabel(m, String) : printed);
 }
 
 /** Flatten `color` at `opacity` over white, so a swatch shows the tint the reader will actually
@@ -189,9 +198,9 @@ export function buildAnnotationLegendItems(
      *  `value_format` — the chart's value-axis tick formatter, so the legend row reads exactly as
      *  the in-frame label would have. Omitted ⇒ a bare number. */
     formatValue?: (v: number) => string;
-    /** Under `pane_formats`: how the pane a marker is scoped to prints a value, or the first pane for a marker on
-     *  them all. */
-    paneValue?: (facet: string | undefined) => { spec: ChartSpec; format: (v: number) => string } | undefined;
+    /** Under `pane_formats`: how each pane that draws a marker prints a value, in pane order, one entry per distinct
+     *  format: the pane it is scoped to, or every pane. */
+    paneValue?: (facet: string | undefined) => Array<{ spec: ChartSpec; format: (v: number) => string }>;
   } = {},
 ): LegendItem[] {
   if (spec.legend === false) return [];
@@ -270,8 +279,13 @@ export function buildAnnotationLegendItems(
   // — only unvalidated renderChart callers can get here with one.
   if (!valueAxisIsX(spec)) {
     ann.yAxis.forEach((m) => {
-      const at = paneValue?.(m.facet);
-      if (wantsRow(m)) rows.push(ruleRow(m, yMarkerLabel(m, at?.format ?? fallbackFormat, annotationValueGrouping(at?.spec ?? spec, "y"))));
+      if (!wantsRow(m)) return;
+      const at = paneValue?.(m.facet) ?? [];
+      // Panes that print the value differently each have it in the one row: "Target: $2 / 2.0%".
+      const each = (): string =>
+        [...new Set(at.map((p) => formatAnnotationValue(m.y, m.value_format, p.format, annotationValueGrouping(p.spec, "y"))))].join(" / ");
+      const label = at.length ? yMarkerLabel({ ...m, value_format: undefined }, each) : yMarkerLabel(m, fallbackFormat, annotationValueGrouping(spec, "y"));
+      rows.push({ ...ruleRow(m, label), series: yMarkerRowKey(spec, m, label) });
     });
   }
 
