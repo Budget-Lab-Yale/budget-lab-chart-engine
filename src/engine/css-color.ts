@@ -1,7 +1,7 @@
 // The CSS Color 4 functions d3.color does not read (hwb, lab, lch, oklab, oklch, color, and the rgb and hsl forms it
 // refuses: `none`, a hue with a unit, fractional or mixed channels) to sRGB, by the
 // specification's own sample code (w3.org/TR/css-color-4, sections 10 and 18). Parsed and computed: no DOM.
-import { withoutComments } from "../spec/color-ref";
+import { cssLower, cssTrim, withoutComments } from "../spec/color-ref";
 
 type Vec = [number, number, number];
 type Matrix = [Vec, Vec, Vec];
@@ -31,6 +31,9 @@ const LMS_TO_XYZ: Matrix = [
   [-0.0763729366746601, -0.4214933324022432, 1.5869240198367816],
 ];
 const D50: Vec = [0.3457 / 0.3585, 1, (1 - 0.3457 - 0.3585) / 0.3585];
+
+/** `v` as the single-precision number a browser holds it in: infinite where that is too large for one. */
+const single = Math.fround;
 
 const srgbToLinear = signed((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
 const linearToSrgb = signed((v) => (v > 0.0031308 ? 1.055 * v ** (1 / 2.4) - 0.055 : 12.92 * v));
@@ -87,7 +90,7 @@ function fromLab(L: number, a: number, b: number): Vec {
 }
 
 const fromOklab = (L: number, a: number, b: number): Vec =>
-  fromXyz(mul(LMS_TO_XYZ, mul(OKLAB_TO_LMS, [L, a, b]).map((v) => v ** 3) as Vec));
+  fromXyz(mul(LMS_TO_XYZ, mul(OKLAB_TO_LMS, [L, a, b]).map((v) => single(v ** 3)) as Vec));
 
 function fromHwb(h: number, w: number, b: number): Vec {
   if (w + b >= 1) return [w / (w + b), w / (w + b), w / (w + b)];
@@ -112,7 +115,7 @@ function fromSpace(space: string, v: Vec): Vec | null {
   if (space === "xyz" || space === "xyz-d65") return fromXyz(v);
   if (space === "xyz-d50") return fromXyz50(v);
   const s = Object.hasOwn(RGB_SPACES, space) ? RGB_SPACES[space]! : null;
-  return s && (s.d50 ? fromXyz50 : fromXyz)(mul(s.toXyz, v.map(s.linear) as Vec));
+  return s && (s.d50 ? fromXyz50 : fromXyz)(mul(s.toXyz, v.map((c) => single(s.linear(c))) as Vec));
 }
 
 const TURN: Record<string, number> = { "": 1, deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
@@ -124,21 +127,24 @@ interface Arg {
   none?: true;
 }
 
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+
+/** The most a CSS number holds. A larger one (`1e999`) is cut to it, as a browser cuts it. */
+const MOST = 3.4028234663852886e38;
+
 /** The arguments in `body`, which stand apart by whitespace or by where one must end; null for anything else. */
 function argsOf(body: string): Arg[] | null {
   const out: Arg[] = [];
   // A unit runs on through digits and hyphens, as CSS reads it: `120deg20%` is one bad unit, not two channels.
-  const re = /\s*(?:(none)(?![a-z0-9_-])|([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(%|(?:-?[a-z_\u0080-\uffff]|--)[\w\u0080-\uffff-]*)?)/y;
-  const s = body.trimEnd();
+  const re = /[ \t\n\r\f]*(?:(none)(?![a-z0-9_-])|([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(%|(?:-?[a-z_\u0080-\uffff]|--)[\w\u0080-\uffff-]*)?)/y;
+  const s = cssTrim(body);
   while (re.lastIndex < s.length) {
     const m = re.exec(s);
     if (!m) return null;
-    out.push(m[1] ? { v: 0, unit: "", none: true } : { v: Number(m[2]), unit: m[3] ?? "" });
+    out.push(m[1] ? { v: 0, unit: "", none: true } : { v: clamp(Number(m[2]), -MOST, MOST), unit: m[3] ?? "" });
   }
   return out;
 }
-
-const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 /** The channels and alpha of an `rgb()` or `hsl()` in the comma form: no `none`, rgb channels all numbers or all
  *  percentages, hsl's last two percentages. Null for anything else. */
@@ -152,11 +158,16 @@ function commaArgs(name: string, body: string): { channels: Arg[]; alpha: Arg[] 
   return { channels, alpha: all.length > 3 ? [all[3]!] : [{ v: 1, unit: "" }] };
 }
 
+/** The hsl() Chromium holds to 100%, as it does every comma form: its name in lower case, numbers with no `+` and no exponent,
+ *  percentages, the alpha a plain number right before the bracket, no comment. Any other keeps a saturation or
+ *  lightness past 100, and its channels are cut instead. */
+const PLAIN_HSL = /^[ \t\n\r\f]*hsla?\([ \t\n\r\f]*-?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|grad|rad|turn)?(?:[ \t\n\r\f]+-?(?:\d+(?:\.\d+)?|\.\d+)%){2}[ \t\n\r\f]*(?:\/[ \t\n\r\f]*-?(?:\d+(?:\.\d+)?|\.\d+))?\)[ \t\n\r\f]*$/;
+
 /** `color`, an `rgb()`, `hsl()` (or their `a` names), `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` or `color()`, as sRGB channels (0 to 255) and alpha. A
  *  colour sRGB does not have is cut channel by channel, as a browser paints it on an sRGB screen. Null for any other
  *  value, a relative colour (`from`) and one with a function inside (`var()`, `calc()`) included. */
 export function readCssFunction(color: string): { r: number; g: number; b: number; opacity: number } | null {
-  const v = withoutComments(color.toLowerCase()).trim();
+  const v = cssTrim(cssLower(withoutComments(color)));
   const [, name, body] = /^(rgb(?=a?\()|hsl(?=a?\()|(?:hwb|lab|lch|oklab|oklch|color)(?=\())a?\(([^()]*)\)$/.exec(v) ?? [];
   if (name == null || body == null) return null;
   const halves = body.split("/");
@@ -164,7 +175,7 @@ export function readCssFunction(color: string): { r: number; g: number; b: numbe
   let space = "";
   const legacy = (name === "rgb" || name === "hsl") && body.includes(",") ? commaArgs(name, body) : undefined;
   if (legacy === null) return null;
-  const channels = legacy ? legacy.channels : argsOf(name === "color" ? halves[0]!.replace(/^\s*([a-z][a-z0-9-]*)(?=\s)/, (_m, s: string) => ((space = s), "")) : halves[0]!);
+  const channels = legacy ? legacy.channels : argsOf(name === "color" ? halves[0]!.replace(/^[ \t\n\r\f]*([a-z][a-z0-9-]*)(?=[ \t\n\r\f])/, (_m, s: string) => ((space = s), "")) : halves[0]!);
   const alpha = legacy ? legacy.alpha : halves.length > 1 ? argsOf(halves[1]!) : [{ v: 1, unit: "" }];
   if (channels?.length !== 3 || alpha?.length !== 1) return null;
 
@@ -183,8 +194,7 @@ export function readCssFunction(color: string): { r: number; g: number; b: numbe
   let rgb: Vec | null;
   if (name === "rgb") rgb = [num(x, 255) / 255, num(y, 255) / 255, num(z, 255) / 255];
   else if (name === "hsl") {
-    // Chromium does not hold these to 100% beside a `none`; the channels are cut all the same.
-    const most = channels.some((a) => a.none) ? Infinity : 100;
+    const most = legacy || (/^[^(A-Z]*[(]/.test(color) && PLAIN_HSL.test(cssLower(color))) ? 100 : Infinity;
     rgb = fromHsl(angle(x), clamp(num(y, 100), 0, most) / 100, clamp(num(z, 100), 0, most) / 100);
   }
   else if (name === "hwb") rgb = fromHwb(angle(x), Math.max(0, num(y, 100)) / 100, Math.max(0, num(z, 100)) / 100);
@@ -194,7 +204,8 @@ export function readCssFunction(color: string): { r: number; g: number; b: numbe
   else if (name === "oklch") rgb = fromOklab(clamp(num(x, 1), 0, 1), ...polar(Math.max(0, num(y, 0.4)), angle(z)));
   else rgb = fromSpace(space, [num(x, 1), num(y, 1), num(z, 1)]);
   const opacity = clamp(num(alpha[0]!, 1), 0, 1);
-  if (!ok || !rgb || !rgb.every(Number.isFinite)) return null;
-  const [r, g, b] = rgb.map((c) => clamp(c * 255, 0, 255)) as Vec;
+  if (!ok || !rgb) return null;
+  // Past single precision Chromium paints white.
+  const [r, g, b] = (rgb.every(Number.isFinite) ? rgb : [1, 1, 1]).map((c) => clamp(c * 255, 0, 255)) as Vec;
   return { r, g, b, opacity };
 }

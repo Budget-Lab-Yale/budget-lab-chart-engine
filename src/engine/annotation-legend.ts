@@ -81,7 +81,7 @@ export function flattenOverWhite(color: string, opacity: number): string {
   if (!c) return color;
   const alpha = Number.isFinite(c.opacity) ? Math.min(1, Math.max(0, c.opacity)) : 1;
   const t = Math.max(opacity, 0) * alpha;
-  // Nothing painted: the white card itself (`transparent` parses with NaN channels at alpha 0).
+  // Nothing painted: the white card itself.
   if (t === 0) return "#ffffff";
   const channel = (v: number): number => Math.round(255 + (Math.min(255, Math.max(0, v)) - 255) * t);
   const out = [c.r, c.g, c.b].map((v) => channel(v).toString(16).padStart(2, "0")).join("");
