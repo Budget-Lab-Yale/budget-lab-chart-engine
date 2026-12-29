@@ -3,6 +3,7 @@
 // PNG export: marker and band labels, and callouts with their leaders.
 import { describe, it, expect } from "vitest";
 import { renderChart } from "../src/engine/index";
+import { renderFigure } from "../src/engine/figure";
 import { buildExportSvg } from "../src/embed/export-png";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { BAR_CLEAR, paintedBar } from "../src/engine/bar-clear";
@@ -232,5 +233,95 @@ describe("a horizontal chart's marker labels", () => {
     for (const [at, svg] of everywhere(close, ROWS, 200)) for (const l of ["Median household", "National average"]) expect(onBar(svg, l), `${at}: ${l}`).toBe(false);
     const past = make("bar", { xAxis: [{ x: 33, label: "Past" }] }, H);
     expect(live(past, ROWS, 728, 200).querySelectorAll("g.tbl-marker-stem path")).toHaveLength(0);
+  });
+});
+
+describe("a horizontal reference line's label", () => {
+  const LINE = "Average of the last ten years";
+  const frameRight = (svg: Element): number => Number(svg.getAttribute("width")) - Number((svg as SVGSVGElement).dataset.marginRight);
+  const line = (y: number, extra: object = {}) => ({ yAxis: [{ y, label: LINE, ...extra }] });
+  // The last bars are tall, those in the middle low.
+  const ROWS = data({ A: 3, B: 4, C: 3, D: 4, E: 3, F: 4, G: 12, H: 14 });
+
+  it("slides left to where it is clear, on its own side of the line", () => {
+    const grouped = ROWS.flatMap((r) => ["One", "Two"].map((s) => ({ ...r, s }))) as unknown as TidyRow[];
+    for (const [type, rows, extra] of [
+      ["bar", ROWS, {}], ["stacked", ROWS, {}], ["bar", grouped, { columns: { x: "c", value: "v", series: "s" } }],
+    ] as Array<[string, TidyRow[], Record<string, unknown>]>) {
+      for (const labelSide of ["top", "bottom"]) {
+        const s = make(type, line(labelSide === "top" ? 7 : 9, { labelSide }), extra);
+        for (const [at, svg] of everywhere(s, rows)) {
+          expect(onBar(svg, LINE), `${type} ${labelSide} ${at}`).toBe(false);
+          const b = boxOf(svg, LINE);
+          const y = Number(svg.querySelector('g[class^="tbl-annotation-line-"] line')!.getAttribute("y1"));
+          expect(labelSide === "top" ? b.y1 < y : b.y0 > y, at).toBe(true);
+          expect((svg as SVGSVGElement).dataset.marginRight, at).toBe("16");
+        }
+        expect(calloutInkWarnings(s, rows)).toEqual([]);
+      }
+    }
+  });
+
+  it("stands past the last bar where the line has no clear stretch, in a right margin that grows for it", () => {
+    const tall = data({ A: 12, B: 14, C: 13, D: 12, E: 14 });
+    const s = make("bar", line(5));
+    for (const [at, svg] of everywhere(s, tall)) {
+      expect(onBar(svg, LINE), at).toBe(false);
+      expect(boxOf(svg, LINE).x0, at).toBeGreaterThan(Math.max(...bars(svg).map((b) => b.x1)));
+      expect(boxOf(svg, LINE).x1, at).toBeLessThanOrEqual(Number(svg.getAttribute("width")) + 5);
+      expect(frameRight(svg), at).toBeLessThan(Number(svg.getAttribute("width")) - 100);
+    }
+    expect(calloutInkWarnings(s, tall)).toEqual([]);
+  });
+
+  it("on a waterfall and on a histogram", () => {
+    const steps = data({ Start: 12, Up: 3, Down: -2, More: 3, End: 2 });
+    const hist = make("histogram", line(2), { xAxisType: "numeric", columns: { x: "v" }, histogram: { thresholds: [0, 1, 2, 3, 4] } });
+    const values = [0.5, 0.6, 0.7, 1.5, 1.6, 1.7, 1.8, 2.2, 2.3, 2.4, 2.5, 3.2, 3.3, 3.4].map((v) => ({ v: String(v) })) as unknown as TidyRow[];
+    for (const [s, rows] of [[make("waterfall", line(13)), steps], [hist, values]] as const) {
+      for (const [at, svg] of everywhere(s, rows)) expect(onBar(svg, LINE), `${s.chartType} ${at}`).toBe(false);
+    }
+  });
+
+  it("past half the plot the margin stays, and validate says the label is on a bar", () => {
+    const long = `${LINE} with a good deal more to say about what it is an average of and where it comes from`;
+    const tall = data({ A: 12, B: 14, C: 13, D: 12, E: 14 });
+    const s = make("bar", { yAxis: [{ y: 5, label: long }] });
+    expect((live(s, tall, 430) as SVGSVGElement).dataset.marginRight).toBe("16");
+    expect(onBar(live(s, tall, 430), long)).toBe(true);
+    const w = calloutInkWarnings(s, tall);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain("annotations.yAxis");
+  });
+
+  it("stays where its author put it, and nothing warns", () => {
+    const tall = data({ A: 12, B: 14, C: 13, D: 12, E: 14 });
+    for (const by of [{ labelPosition: "right" }, { labelDx: -6 }, { labelDy: 2 }]) {
+      const svg = live(make("bar", line(5, by)), tall, 728);
+      expect(onBar(svg, LINE), JSON.stringify(by)).toBe(true);
+      expect((svg as SVGSVGElement).dataset.marginRight).toBe("16");
+      expect(calloutInkWarnings(make("bar", line(5, by)), tall)).toEqual([]);
+    }
+  });
+
+  it("panes of a figure take one right margin", () => {
+    const rows = [["P", 12], ["Q", 3]].flatMap(([p, v]) => ["A", "B", "C", "D"].map((c) => ({ p, c, v: String(v) }))) as unknown as TidyRow[];
+    for (const mode of ["shared", "per-pane"]) {
+      const s = make("bar", { yAxis: [{ y: 5, label: "Average" }] }, { columns: { x: "c", value: "v", facet: "p" }, small_multiples: { mode, columns: 2 } });
+      const { panes } = renderFigure(s, rows, { gridWidth: 728, gridGap: 20, width: mode === "per-pane" ? 354 : undefined, height: 240, document });
+      const right = panes.map((p) => Number(p.svg!.dataset.marginRight));
+      expect(right[0], mode).toBeGreaterThan(16);
+      expect(right[1], mode).toBe(right[0]);
+      for (const p of panes) expect(onBar(p.svg!, "Average"), mode).toBe(false);
+    }
+  });
+
+  it("two lines' labels keep off each other as they slide, and a hook is called once", () => {
+    const calls: string[] = [];
+    const s = make("bar", { yAxis: [{ y: 7, label: LINE }, { y: 7.4, label: "The other line" }] });
+    const svg = renderChart(s, ROWS, { width: 728, height: 420, document, hooks: { afterRender: () => { calls.push("x"); } } }).svg;
+    expect(calls).toEqual(["x"]);
+    expect(onBar(svg, LINE) || onBar(svg, "The other line")).toBe(false);
+    expect(boxesMeet(boxOf(svg, LINE), boxOf(svg, "The other line"))).toBe(false);
   });
 });

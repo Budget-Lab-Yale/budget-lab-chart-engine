@@ -27,8 +27,8 @@ export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
   // A stack prints its net totals unless told not to; a waterfall its levels only when told to.
   const valueLabels = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);
-  const { points, xAxis, bands } = resolveAnnotations(spec);
-  if ((!valueLabels && !points.length && ![...xAxis, ...bands].some((a) => a.label)) || emptyPickerMessage(spec)) return [];
+  const { points, xAxis, yAxis, bands } = resolveAnnotations(spec);
+  if ((!valueLabels && !points.length && ![...xAxis, ...yAxis, ...bands].some((a) => a.label)) || emptyPickerMessage(spec)) return [];
   const selections = resolveSelections(spec);
   const accentColor = resolveAccentColor(spec, selections);
   const found: string[] = [];

@@ -52,6 +52,7 @@ import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FAC
 import type { BandLabelMode } from "./axes";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
 import { withTickRoom, type TickRoom } from "./tick-room";
+import { withLineLabelRoom, type LineLabelRoom } from "./line-label";
 import type { SeriesHatch } from "./hatch";
 import type { OverlayTooltipLine } from "./overlays";
 
@@ -543,6 +544,8 @@ export interface FigurePane {
   labelNotes?: ValueLabelNote[];
   /** The room its value ticks need beside its bars (tick-room.ts); unset where it draws none of either. */
   tickRoom?: TickRoom;
+  /** The right margin its horizontal reference lines' labels need beside its bars (line-label.ts). */
+  lineLabelRoom?: LineLabelRoom;
   /** Rows actually rendered in this pane (series-filtered), for the crosshair. */
   dataInScope?: PreparedRow[];
   /** This pane's series → resolved color map. */
@@ -941,6 +944,8 @@ export function renderFigure(
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
   // The panes that draw value ticks take one left margin, at which each one's bars are clear of its ticks.
   if (!opts.measuresTicks) return withTickRoom(spec, opts, (o) => renderFigure(spec, rows, { ...o, measuresTicks: true }), (f) => f.panes.map((p) => p.tickRoom));
+  // Nor do its panes differ in their right margin, which a reference line's label may need more of.
+  if (opts.lineLabelMargin == null) return withLineLabelRoom(spec, opts, (o) => renderFigure(spec, rows, o), (f) => f.panes.map((p) => p.lineLabelRoom));
   const mode = sm.mode ?? "shared";
   const cols = resolveColumns(spec, rows);
   const facetField = cols.facet;
@@ -1324,6 +1329,7 @@ export function renderFigure(
         svg: p.svg,
         ...(p.labelNotes.length ? { labelNotes: p.labelNotes } : {}),
         ...(p.tickRoom ? { tickRoom: p.tickRoom } : {}),
+        ...(p.lineLabelRoom ? { lineLabelRoom: p.lineLabelRoom } : {}),
         dataInScope: p.dataInScope,
         colors: p.colors,
         seriesOrder: p.seriesNames,

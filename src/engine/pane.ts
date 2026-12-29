@@ -66,6 +66,7 @@ import {
 } from "./overlays";
 import type { OverlayTooltipLine } from "./overlays";
 import { firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
+import type { LineLabelRoom } from "./line-label";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { AT_LEVEL_PX, joinLines, lineCount, marginForTotals, pastLevelDy, type OuterLabel } from "./marks/outer-label";
@@ -134,6 +135,8 @@ export interface RenderOptions {
   tickPlates?: boolean;
   /** Set by tick-room.ts withTickRoom on the layouts it asks for, which ask for no other. */
   measuresTicks?: boolean;
+  /** Set by line-label.ts withLineLabelRoom on the layouts it asks for: the right margin before it grew. */
+  lineLabelMargin?: number;
   /** Small multiples (figure orchestrator only): the TOTAL inner width the row of panes spans.
    *  renderFigure uses it (with `gridGap`) to compute the per-column OUTER widths: in shared mode
    *  always (sharedColumnWidths), in per-pane mode only with a non-"equal" `pane_widths`
@@ -343,6 +346,8 @@ export interface PaneResult {
   labelNotes: ValueLabelNote[];
   /** The room its value ticks need beside its bars (tick-room.ts); unset where it draws none of either. */
   tickRoom?: TickRoom;
+  /** The right margin its horizontal reference lines' labels need beside its bars (line-label.ts). */
+  lineLabelRoom?: LineLabelRoom;
   /** Series → the flat colour its FILLED marks were painted. Same purpose as `seriesHatches`: the
    *  render is the only thing that knows what a per-mark override produced. */
   seriesPainted: Map<string, string>;
@@ -2325,8 +2330,9 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, markerRoom: drawnRoom } = assemblePlot({
+  const { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, markerRoom: drawnRoom, lineLabelRoom } = assemblePlot({
     layers,
+    ...(opts.lineLabelMargin != null ? { lineLabelMargin: opts.lineLabelMargin } : {}),
     ...(markerRoom ? { markerRoom } : {}),
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
     ...(paintedPx ? { paintedPx } : {}),
@@ -2377,6 +2383,7 @@ function assemblePaneResult(
   return {
     svg,
     ...(ownTickRoom ? { tickRoom: ownTickRoom } : {}),
+    ...(lineLabelRoom ? { lineLabelRoom } : {}),
     seriesNames,
     paletteSeries: opts.paletteSeries ?? seriesNames,
     colors,
