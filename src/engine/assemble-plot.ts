@@ -438,9 +438,9 @@ export interface AssembleResult {
   seriesPainted: Map<string, string>;
   /** The room a horizontal chart's stacked marker labels took above the rows (MarkerRoom). */
   markerRoom?: MarkerRoom;
-  /** With `topLabelsOnly`: each label the engine places at the top of the plot, the svg y its halo ends at, and
+  /** With `topLabelsOnly`: each label the engine places at the top of the plot, the svg y's its halo starts and ends at, and
    *  the bars under it or within BAR_CLEAR px beside it. */
-  topLabels?: Array<{ of: "xAxis" | "bands"; text: string; y1: number; bars: ChartBar[] }>;
+  topLabels?: Array<{ of: "xAxis" | "bands"; text: string; y0: number; y1: number; bars: ChartBar[] }>;
 }
 
 /** What a horizontal chart adds above its rows so stacked marker labels (marker-stack.ts) stand clear
@@ -1052,7 +1052,7 @@ export function assemblePlot({
           const s = across(b);
           return s != null && s[0] < box.x1 + BAR_CLEAR && s[1] > box.x0 - BAR_CLEAR;
         });
-        return { of: id[0] === "b" ? "bands" as const : "xAxis" as const, text: text.replace(/\n/g, " "), y1: box.y1, bars };
+        return { of: id[0] === "b" ? "bands" as const : "xAxis" as const, text: text.replace(/\n/g, " "), y0: box.y0, y1: box.y1, bars };
       };
       const topLabels = labels.flatMap(({ id }) => {
         const i = Number(id.slice(1));
@@ -1789,8 +1789,14 @@ export function assemblePlot({
             end: Math.abs(up - down) < 1e-6 ? (levelEnd ?? "top") : up < down ? "top" : "bottom",
             pastLevel: (end, form) => (level && end === levelEnd ? pastLevelDy(level.level, form.up, form.down) + level.at[1] - (end === "top" ? own.box.y0 : own.box.y1) : null),
           }, forms, p.connector === true ? "always" : p.connector === false ? "never" : "far", frame),
-          // On its own bar rather than on another, where no place is clear.
-          ...forms.map((form): CalloutSpot => ({ ...home, dx: own.box.x0 + (own.box.x1 - own.box.x0) / 2 - px, dy: -BAR_CALLOUT_GAP - form.down, anchor: "middle", leader: false, form, soft: 2 * (form.rows - forms[0]!.rows) }))];
+          // On its own bar rather than on another, where no place is clear: moved into the frame, or left out where it is
+          // larger than that. The unmoved place always stands, so the callout is drawn whatever is left out.
+          ...forms.flatMap((form): CalloutSpot[] => {
+            const s: CalloutSpot = { ...home, dx: (own.box.x0 + own.box.x1) / 2 - px, dy: -BAR_CALLOUT_GAP - form.down, anchor: "middle", leader: false, form, soft: 2 * (form.rows - forms[0]!.rows) };
+            const b = boxAt({ ...base, pinned: false, spots: [] }, s);
+            if (b.x1 - b.x0 > frame.x1 - frame.x0 || b.y1 - b.y0 > frame.y1 - frame.y0) return [];
+            return [{ ...s, dx: s.dx + Math.max(0, frame.x0 - b.x0) - Math.max(0, b.x1 - frame.x1), dy: s.dy + Math.max(0, frame.y0 - b.y0) - Math.max(0, b.y1 - frame.y1) }];
+          })];
         } else {
           free = [home, ...forms.flatMap((form) =>
             calloutSpots({ ...base, ...form, pinned: false }, { home, leader, sideways: false, beside: false, frame }).slice(1).map((s) => ({ ...s, form, soft: s.soft + 2 * (form.rows - forms[0]!.rows) })),

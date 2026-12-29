@@ -5,7 +5,7 @@ import { describe, it, expect } from "vitest";
 import { renderChart } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
-import { BAR_CLEAR } from "../src/engine/bar-clear";
+import { BAR_CLEAR, paintedBar } from "../src/engine/bar-clear";
 import { FRAME_LABEL_EDGE_PAD, edgeLabelWidth } from "../src/engine/annotation-paint";
 import { stackMarkerLabels } from "../src/engine/marker-stack";
 import { CALLOUT_HALO_RIM } from "../src/engine/callout-placement";
@@ -88,6 +88,21 @@ describe("a waterfall's callouts", () => {
     }
   });
 
+  it("with no clear place it stays inside the frame, and one no wrapping fits keeps its own place", () => {
+    const LONG = "A long label with many words to explain this particular step of the waterfall at the edge";
+    const rows = data(Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`C${i}`, i % 2 ? -10 : 10])));
+    const s = make("waterfall", { points: [{ x: "C0", y: 5, label: LONG }] }, { yAxisPolicy: { min: 0, max: 10 } });
+    for (const [at, svg, height] of [["live", live(s, rows, 430, 200), 200], ["png", exported(s, rows), 0]] as const) {
+      const l = boxOf(svg, LONG);
+      const inner = svg as SVGSVGElement;
+      expect(l.y0, at).toBeGreaterThanOrEqual(Number(inner.dataset.marginTop));
+      expect(l.y1, at).toBeLessThanOrEqual((height || Number(svg.getAttribute("height"))) - Number(inner.dataset.marginBottom));
+    }
+    expect(calloutInkWarnings(s, rows)).toHaveLength(1);
+    // Too low a frame for either wrapping: drawn all the same, on one line at its point.
+    expect(boxOf(live(s, rows, 430, 90), LONG).y1 - boxOf(live(s, rows, 430, 90), LONG).y0).toBeLessThan(12);
+  });
+
   it("one placed by hand stays on its bar, and nothing warns", () => {
     const s = make("waterfall", { points: [{ x: "Fall", y: 1, label: "Placed", dx: 0, dy: 0, color: "#ffffff" }] });
     expect(onBar(live(s, ROWS, 728), "Placed")).toBe(true);
@@ -159,6 +174,24 @@ describe("a vertical chart's marker labels", () => {
     const h = { ...make("histogram", { bands: [{ start: 1.1, end: 1.9, label: "Band" }] }, { xAxisType: "numeric", yAxisPolicy: { max: 2 }, histogram: { binWidth: 1, domain: [0, 4] } }), columns: { x: "v" } } as unknown as ChartSpec;
     expect(calloutInkWarnings(h, rows)).toEqual(['annotations.bands "Band" is on a bar or within 4px of one: no place for it is clear']);
     expect(calloutInkWarnings(make("bar", { bands: [{ start: "A", end: "B", label: "Band" }] }), TALL)).toEqual([]);
+  });
+
+  it("only what is painted of a bar counts: not one of no height or cut off whole", () => {
+    const over = (x: string, label: string) => ({ xAxis: [{ x, label }] });
+    const same = (type: string, x: string, rows: TidyRow[], extra: Record<string, unknown> = {}) => {
+      expect(bars(live(make(type, over(x, "Zero"), extra), rows, 728))).toEqual(bars(live(make(type, {}, extra), rows, 728)));
+      expect(bars(exported(make(type, over(x, "Zero"), extra), rows))).toEqual(bars(exported(make(type, {}, extra), rows)));
+      expect(calloutInkWarnings(make(type, over(x, "Zero"), extra), rows)).toEqual([]);
+    };
+    for (const type of ["bar", "stacked"]) {
+      same(type, "A", data({ A: 0, B: -10 }));
+      same(type, "A", data({ A: 0, B: -10 }), { yAxisPolicy: { min: -10, max: 0 } });
+    }
+    same("waterfall", "B", data({ A: 10, B: 5 }), { yAxisPolicy: { min: 0, max: 5 } });
+    // The bars a label is really on still count.
+    expect(calloutInkWarnings(make("bar", over("A", "On it"), { yAxisPolicy: { max: 5 } }), data({ A: 9, B: 3 }))).toHaveLength(1);
+    expect(paintedBar({ lo: 8, hi: 9 }, [0, 10], 0, 100)).toEqual([10, 20]);
+    expect(paintedBar({ lo: 11, hi: 12 }, [0, 10], 0, 100)).toBeNull();
   });
 
   it("one with its own labelDy stays, and the axis with it", () => {

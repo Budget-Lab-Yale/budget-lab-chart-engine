@@ -34,7 +34,7 @@ import { barCalloutBlock } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
 import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
 import { handPlacedOnBars } from "./callout-hand";
-import { BAR_CLEAR, labelOnBarWarning, type ChartBar } from "./bar-clear";
+import { BAR_CLEAR, labelOnBarWarning, paintedBar, type ChartBar } from "./bar-clear";
 import { calloutForm } from "./callout-bars";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, boxesMeet, pxOf, LEADER_DODGE_MAX, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot, type HandObstacle } from "./callout-placement";
 import { d3 } from "./vendor";
@@ -1642,9 +1642,10 @@ function assemblePaneResult(
         const [x, y, half] = [levelBand.apply(level.cat) ?? NaN, px(level.value), form.w / 2 + CALLOUT_HALO_RIM + BAR_CLEAR];
         const near = chartBars.some((b) => {
           const x0 = levelBand.apply(b.cat) ?? NaN;
-          return b.cat !== level.cat && boxesMeet(
+          const bar = paintedBar(b, yDomain, marginTop, span);
+          return bar != null && b.cat !== level.cat && boxesMeet(
             { x0: x + bandPx / 2 - half, x1: x + bandPx / 2 + half, y0: y + y0 - BAR_CLEAR, y1: y + y1 + BAR_CLEAR },
-            { x0, x1: x0 + bandPx, y0: Math.min(px(b.lo), px(b.hi)), y1: Math.max(px(b.lo), px(b.hi)) },
+            { x0, x1: x0 + bandPx, y0: bar[0], y1: bar[1] },
           );
         });
         return { near, lines: form.rows, reach: level.side === "above" ? -y0 : y1 };
@@ -1682,8 +1683,8 @@ function assemblePaneResult(
       });
       const over = topLabels.flatMap((l) =>
         l.bars.flatMap((b): Array<OuterLabel & { of: string; text: string }> => {
-          const top = marginTop + ((yDomain[1] - (isReversedDomain(yDomain) ? b.lo : b.hi)) / (yDomain[1] - yDomain[0])) * span;
-          return top < l.y1 + BAR_CLEAR - 1e-6 ? [{ of: l.of, text: l.text, value: b.hi, toward: "larger", lines: 1, reach: l.y1 + BAR_CLEAR - marginTop }] : [];
+          const bar = paintedBar(b, yDomain, marginTop, span);
+          return bar && bar[0] < l.y1 + BAR_CLEAR - 1e-6 && bar[1] > l.y0 - BAR_CLEAR + 1e-6 ? [{ of: l.of, text: l.text, value: b.hi, toward: "larger", lines: 1, reach: l.y1 + BAR_CLEAR - marginTop }] : [];
         }),
       );
       const roomy = opts.yDomain == null && over.length ? roomForOuterLabels(yDomain, over, span, { raise: policy.max == null, lower: false }, tickCount) : null;

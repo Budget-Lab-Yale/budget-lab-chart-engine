@@ -25,6 +25,15 @@ export interface ChartBar {
   hi: number;
 }
 
+/** The part of a vertical chart's bar painted in a frame from `top` to `top` + `span`: its svg y's, or null where
+ *  none is (no height, or wholly past an end of the axis). */
+export function paintedBar(b: ChartBar, domain: [number, number], top: number, span: number): [number, number] | null {
+  const px = (v: number): number => top + ((domain[1] - v) / (domain[1] - domain[0])) * span;
+  const y0 = Math.max(top, Math.min(px(b.lo), px(b.hi)));
+  const y1 = Math.min(top + span, Math.max(px(b.lo), px(b.hi)));
+  return y1 > y0 ? [y0, y1] : null;
+}
+
 /** How far (whole px, 0 for none) a horizontal chart's top marker label must rise to stand BAR_CLEAR off every
  *  bar: `home` the row it stands over ("" for the first), its text from `x0` to `x1`, its last baseline `foot`
  *  px and its first `rise` px above where a lone label's stands. */
