@@ -11,6 +11,7 @@ import { buildExportSvg } from "../src/embed/export-png";
 import { runValidate } from "../src/cli/index";
 import { calloutColorWarning, calloutInk, fillsUnder, inkOver, seenLightness } from "../src/engine/callout-ink";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
+import { labelOnBarWarning } from "../src/engine/bar-clear";
 import { computeChartHeight } from "../src/engine/live/chart-body";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -154,16 +155,18 @@ describe("a callout held at the frame's edge over its bar", () => {
       expect(box.x0 > r!.x0 && box.x1 < r!.x1 && box.y0 > r!.y0 && box.y1 < r!.y1, where).toBe(true);
       expect(print(chart, "Note"), where).toEqual({ ink: WHITE, halo: null });
     }
-    expect(calloutInkWarnings(held as unknown as ChartSpec, ONE)).toEqual([]);
+    expect(calloutInkWarnings(held as unknown as ChartSpec, ONE)).toEqual([labelOnBarWarning("annotations.points", "Note", "A")]);
   });
 
   it("part over the bar and part over the card: no halo where an ink reads on both", () => {
     const wide = (color: string): Spec => stack([{ x: "B", y: 10, label: "A block wider than its bar" }], { ...PINNED, series_colors: { S: color } });
     for (const [where, chart] of both(wide("amber"), TWELVE)) expect(print(chart, "A block wider than its bar"), where).toEqual({ ink: NAVY, halo: null });
-    expect(calloutInkWarnings(wide("amber") as unknown as ChartSpec, TWELVE)).toEqual([]);
+    const onBar = labelOnBarWarning("annotations.points", "A block wider than its bar", "B");
+    expect(calloutInkWarnings(wide("amber") as unknown as ChartSpec, TWELVE)).toEqual([onBar]);
     // On the default blue none does: black, with the halo, and a warning.
     for (const [where, chart] of both(wide("blue"), TWELVE)) expect(print(chart, "A block wider than its bar"), where).toEqual({ ink: BLACK, halo: WHITE });
     expect(calloutInkWarnings(wide("blue") as unknown as ChartSpec, TWELVE)).toEqual([
+      onBar,
       'callout "A block wider than its bar" (x "B") lies over #0072B2, #FFFFFF: no text colour reaches a lightness difference of 42 on both (the best, #000000, reaches 39)',
     ]);
   });
@@ -319,7 +322,7 @@ describe("tbl-chart validate", () => {
       const doc = globalThis.document;
       delete (globalThis as { document?: Document }).document;
       try {
-        expect(calloutInkWarnings(spec, rows), mode).toEqual([warning]);
+        expect(calloutInkWarnings(spec, rows), mode).toEqual([labelOnBarWarning("annotations.points", "Unbreakablelongword", "B", "Two"), warning]);
       } finally {
         globalThis.document = doc;
       }

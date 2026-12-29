@@ -366,3 +366,15 @@ describe("labels on a histogram", () => {
     expect(calloutInkWarnings(overlay({ labelDx: 0 }, [4, 4]), flat)).toEqual([]);
   });
 });
+
+it("validate says a callout is held over a bar, and nothing of one inside its own bar", () => {
+  const LONG = "A long note on the South that wants a good deal more room than its row has past the bar";
+  const rows = data({ North: 9.8, South: 9.6, East: 9.9 });
+  const s = make("bar", { points: [{ x: "South", y: 9.6, label: LONG }] }, { orientation: "horizontal", yAxisPolicy: { min: 0, max: 10 } });
+  const w = calloutInkWarnings(s, rows).filter((x) => x.includes("within 4px"));
+  const drawn = exported(s, rows);
+  expect(bars(drawn).some((b) => boxesMeet(boxOf(drawn, LONG), b))).toBe(true);
+  expect(w).toEqual([expect.stringContaining(`annotations.points ${JSON.stringify(LONG)} at x "South"`)]);
+  const short = make("bar", { points: [{ x: "South", y: 9.6, label: "A note" }] }, { orientation: "horizontal", yAxisPolicy: { min: 0, max: 10 } });
+  expect(calloutInkWarnings(short, rows).filter((x) => x.includes("within 4px"))).toEqual([]);
+});
