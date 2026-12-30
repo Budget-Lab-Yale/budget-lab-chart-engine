@@ -21,7 +21,7 @@ import { LABEL_HALO } from "../assemble-plot";
 import { TBL, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
 import { labelOnBarWarning, type ChartBar } from "../bar-clear";
 import { boxesMeet, inflate } from "../callout-placement";
-import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
+import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD, annotationDrawnBox } from "../annotation-paint";
 import { BIN_PAD, placeOverlayLabels, type OverlayText, type OverlayLabel, type OverlayLine, type PxDot, type PxPoint, type PxRect } from "../overlay-label-placement";
 import type { MarkLayers } from "./index";
 import type { ResolvedOverlay } from "../overlays";
@@ -386,6 +386,8 @@ function clipRunToFrame(
 
 export interface OverlayLabelMarks {
   marks: unknown[];
+  /** Settle around ordinary reference positions; commit if a moved reference must search again. */
+  reserve: (frame: PxRect) => { boxes: PxRect[]; commit: () => void };
   /** `validate`'s warnings for the labels no place clears of the bins, the plot's frame at `frame`. */
   onBins: (frame: PxRect, pane?: string) => string[];
 }
@@ -414,7 +416,7 @@ export function buildOverlayLabelMarks(
 ): OverlayLabelMarks {
   const marks: unknown[] = [];
   /** What placement needs of each label, in data units; `offset` is its ink relative to its anchor. */
-  const placed: Array<{ anchor: DataPoint; offset: PxRect; pinned: boolean; side: ResolvedOverlay["labelSide"]; line: number; label: string; entry: number }> = [];
+  const placed: Array<{ anchor: DataPoint; offset: PxRect; drawn: PxRect; pinned: boolean; side: ResolvedOverlay["labelSide"]; line: number; label: string; entry: number }> = [];
   const lineRuns = resolved.map((o) => dataRuns(o).flatMap((r) => clipRunToFrame(r, ctx.xDomain, ctx.yDomain)));
   const lineDots = resolved.map((o) =>
     lonePointsOf(o, entries[o.entryIndex], ctx).map((p) => ({ ...p, r: loneDotRadius(o, ctx.pane) })),
@@ -466,7 +468,9 @@ export function buildOverlayLabelMarks(
   };
   // Every label's initializer asks, and Plot hands them all the same scales object: place them once.
   let last: { scales: Scales; moves: Array<{ dx: number; dy: number }> } | undefined;
+  let reserved: Array<{ dx: number; dy: number }> | undefined;
   const shifts = (scales: Scales): Array<{ dx: number; dy: number }> => {
+    if (reserved) return reserved;
     if (last?.scales !== scales) last = { scales, moves: place(scales) };
     return last.moves;
   };
@@ -597,6 +601,7 @@ export function buildOverlayLabelMarks(
     const y0 = dy - (lineAnchor === "top" ? 0 : h / 2);
     const index = placed.length;
     placed.push({
+      drawn: annotationDrawnBox(o.label.split("\n"), dx, dy, textAnchor, lineAnchor ?? "middle", TBL.size.annotation),
       anchor, offset: { x0, x1: x0 + w, y0, y1: y0 + h }, side: o.labelSide, line,
       pinned: o.labelDx != null || o.labelDy != null, label: o.label, entry: o.entryIndex,
     });
@@ -637,5 +642,17 @@ export function buildOverlayLabelMarks(
     const at = place({ x: linear<number | Date>(ctx.xDomain, frame.x0, frame.x1), y: linear<number>(ctx.yDomain, frame.y1, frame.y0) });
     return placed.flatMap((l, i) => (at[i]!.onBin && !l.pinned ? [labelOnBarWarning(`overlays[${l.entry}].label`, l.label.replace(/\n/g, " "), undefined, pane)] : []));
   };
-  return { marks, onBins };
+  const reserve: OverlayLabelMarks["reserve"] = (frame) => {
+    if (!ctx.xDomain || !ctx.yDomain) return { boxes: [], commit: () => {} };
+    const linear = <V,>([a, z]: [number, number], from: number, to: number): Scale<V> =>
+      Object.assign((v: V) => z === a ? (from + to) / 2 : from + ((Number(v) - a) / (z - a)) * (to - from), { range: () => [from, to] });
+    const scales = { x: linear<number | Date>(ctx.xDomain, frame.x0, frame.x1), y: linear<number>(ctx.yDomain, frame.y1, frame.y0) };
+    const moves = place(scales);
+    const boxes = placed.map((l, i) => {
+      const x = scales.x(l.anchor.x) + moves[i]!.dx, y = scales.y(l.anchor.y) + moves[i]!.dy;
+      return { x0: x + l.drawn.x0, x1: x + l.drawn.x1, y0: y + l.drawn.y0, y1: y + l.drawn.y1 };
+    });
+    return { boxes, commit: () => { reserved = moves; } };
+  };
+  return { marks, onBins, reserve };
 }

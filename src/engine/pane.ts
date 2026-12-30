@@ -70,7 +70,7 @@ import type { OverlayTooltipLine } from "./overlays";
 import { PLATE_PAD_PX, drawsOverTicks, firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
 import type { LineLabelRoom } from "./line-label";
 import { paints, resolveColor } from "./palette";
-import { marksUnderLabel, tickMarksRoom, type TickMarks } from "./tick-marks";
+import { marksUnderLabel, tickMarksRoom, type TickMarks, type TickScene } from "./tick-marks";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { LABEL_AIR_PX, LINE_AIR_PX, labelRoomOf, type LabelPlan, type LabelRoom } from "./label-room";
@@ -1807,8 +1807,9 @@ function assemblePaneResult(
   };
   // What the value ticks and the marker labels at the top of the plot must not cover (tick-marks.ts). An area's bands count at their top outlines, not their fill;
   // shading, confidence bands and overlays are not the data's own marks. A mark that paints nothing covers nothing. An
-  // area is taken in its own order, so that a reader's restacking does not move the plot.
-  const tickMarks = (layers: MarkLayers): TickMarks => {
+  // area defaults to its canonical order so restacking does not move the plot. Horizontal-reference
+  // placement supplies the drawn stack order: its labels must avoid the edges actually on screen.
+  const tickMarks = (layers: MarkLayers, stackOrder?: string[]): TickMarks => {
     const paths: TickMarks["paths"] = [];
     const shows = (s: string): boolean => paints(colors.get(s));
     if (chartType === "line") {
@@ -1820,7 +1821,7 @@ function assemblePaneResult(
     if (chartType === "area") {
       // A projected stretch faded to nothing.
       const unseen = (layers.unseen ?? []).map((xs) => new Set(xs));
-      const layout = areaLayout(dataInScope, stackSequence(seriesNames, undefined), adapter.xField);
+      const layout = areaLayout(dataInScope, stackSequence(seriesNames, stackOrder), adapter.xField);
       const rows = layout.rows.filter((r) => shows(r.series) || ownValue(spec.series_patterns ?? {}, r.series) != null);
       for (const run of areaBandRuns({ ...layout, rows }, adapter.xField)) {
         let points: Array<[number | string, number]> = [];
@@ -2510,6 +2511,7 @@ function assemblePaneResult(
   // Filled by assemblePlot, read by the overlay labels when Plot renders.
   const drawnTexts: DrawnText[] = [];
   let overlayLabelsOnBins: OverlayLabelMarks["onBins"] | undefined;
+  let reserveOverlayLabels: OverlayLabelMarks["reserve"] | undefined;
   if (spec.overlays?.length && adapter.xField !== "_xc") {
     // `domain: "axis"` means the drawn x-scale domain. See `xAxisDomain` above.
     const resolvedOverlays = resolveOverlays(spec, dataInScope, {
@@ -2572,8 +2574,9 @@ function assemblePaneResult(
     // projected fade, which covers that layer, they go in the layer above it. Either way they sit
     // BELOW assemblePlot's annotation labels (pushed at its step 8) — correct precedence: an
     // `annotations` placement is the more deliberate one, and both are nudgeable.
-    const { marks: overlayLabels, onBins } = buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots, texts: drawnTexts, ...(chartType === "histogram" ? { bins: chartBars } : {}) }, spec.overlays ?? []);
+    const { marks: overlayLabels, onBins, reserve } = buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots, texts: drawnTexts, ...(chartType === "histogram" ? { bins: chartBars } : {}) }, spec.overlays ?? []);
     overlayLabelsOnBins = onBins;
+    reserveOverlayLabels = reserve;
     if (layers.veil?.length) (layers.overVeil ??= []).push(...overlayLabels);
     else layers.overlay.push(...overlayLabels);
     layers.tagging.push(...om.tagging);
@@ -2644,6 +2647,12 @@ function assemblePaneResult(
     return marks;
   })();
 
+  const marksScale = ((): TickScene["x"] | null => {
+    if (onItsSide || !drawsLinesOrDots(chartType) || !ann.yAxis.some((m) => m.label)) return null;
+    const band = plainBand({ ...(xOpts.xPlotOpts ?? {}), ...(layers.xScaleOpts ?? {}) });
+    return adapter.xField === "_xc" ? (Array.isArray(band.domain) ? { band } : null) : xAxisDomain && xAxisDomain[1] > xAxisDomain[0] ? { domain: xAxisDomain } : null;
+  })();
+
   // The bars, segments or bins as painted, or a waterfall's steps, in the order drawn: what lies under the text over them.
   const paintedMarks = (): PaintedMark[] => {
     const { rectFill, painted } = layers;
@@ -2666,9 +2675,12 @@ function assemblePaneResult(
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
     ...(paintedPx ? { paintedPx } : {}),
     ...(layers.rectFill || layers.painted ? { paintedMarks } : {}),
+    ...(marksScale ? { dataMarks: { marks: tickMarks(layers, opts.stackOrder), x: marksScale, clipped: clipMarks } } : {}),
     ...(chartBars.length ? { chartBars } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
     ...(spec.overlays?.length ? { drawnTexts } : {}),
+    ...(reserveOverlayLabels ? { reserveOverlayLabels } : {}),
+    ...(gapLabels ? { referenceGapLabels: gapLabels } : {}),
     yDomain,
     yTicks,
     valueAffixes,

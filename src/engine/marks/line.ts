@@ -18,7 +18,7 @@ import { groupEmissionOrder } from "./emission-order";
 import { resolveSeriesGroups } from "../../spec/series-groups";
 import { seriesBeneath } from "../../spec/controls";
 import { ownValue } from "../../spec/own-key";
-import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD } from "../annotation-paint";
+import { edgeLabelWidth, FRAME_LABEL_EDGE_PAD, annotationDrawnBox } from "../annotation-paint";
 import { LABEL_HALO } from "../assemble-plot";
 import { pinnedXBounds } from "../../spec/x-bounds";
 import { drawsEndLabels } from "../../spec/end-labels";
@@ -198,7 +198,7 @@ function visibleLineEnds(data: PreparedRow[], seriesNames: readonly string[], b:
  *  whose ends sit closer than END_LABEL_MIN_GAP are nudged apart vertically (spreadLabels), in px
  *  measured on the frame the builder is told about (`yDomain`, `plotHeight`); without both, each
  *  name sits at its end. Never clipped, like every other in-frame label. */
-function endLabelMarks(data: PreparedRow[], spec: ChartSpec, ctx: MarkContext): unknown[] {
+function endLabelMarks(data: PreparedRow[], spec: ChartSpec, ctx: MarkContext, texts: NonNullable<MarkLayers["seriesTexts"]>): unknown[] {
   const names = ctx.seriesNames ?? Array.from(new Set(data.map((r) => r.series)));
   const ends = lineEnds(data, endLabelledSeries(spec, names), ctx.xField, pinnedXBounds(spec));
   if (!ends.length) return [];
@@ -214,6 +214,11 @@ function endLabelMarks(data: PreparedRow[], spec: ChartSpec, ctx: MarkContext): 
   // it is named from the frame's right edge (no x channel, frameAnchor "right"), in the gutter as on
   // a numeric or temporal x. The band domain is the categories in data order (x-adapter.ts).
   const lastCategory = ctx.xField === "_xc" ? [...new Set(data.map((r) => r._xc).filter((c) => c))].pop() : undefined;
+  ends.forEach((r, i) => texts.push({
+    x: lastCategory != null && r._xc === lastCategory ? null : ctx.xField === "_xc" ? r._xc! : ctx.xField === "_xd" ? +r._xd! : r._xn!,
+    y: r._y!,
+    box: annotationDrawnBox(endLabelText(spec, r.series).split("\n"), END_LABEL_GAP, placed[i]! - at[i]!, "start", "middle", TBL.size.annotation),
+  }));
   return ends.map((r, i) =>
     Plot.text([{ ...r, _endLabel: endLabelText(spec, r.series) }], {
       ...(lastCategory != null && r._xc === lastCategory ? { frameAnchor: "right" as const } : { x: ctx.xField }),
@@ -523,7 +528,8 @@ export function buildLineMarks(
   }
 
   // Line-end names last, so they paint over every line they sit beside.
-  if (drawsEndLabels(spec)) overlay.push(...endLabelMarks(data, spec, ctx));
+  const seriesTexts: NonNullable<MarkLayers["seriesTexts"]> = [];
+  if (drawsEndLabels(spec)) overlay.push(...endLabelMarks(data, spec, ctx, seriesTexts));
 
   // Categorical x (xField "_xc"): a line connects category points, so use a POINT scale (points
   // span the axis with only a small edge inset) instead of the bar BAND scale (whose outer
@@ -566,6 +572,7 @@ export function buildLineMarks(
   }
 
   return {
+    seriesTexts,
     underlay,
     overlay,
     tagging,
