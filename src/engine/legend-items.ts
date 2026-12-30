@@ -15,9 +15,6 @@ import { groupKey, resolveSeriesGroups } from "../spec/series-groups";
 import type { PaintedBar, SeriesPaint } from "./series-key";
 import { d3 } from "./vendor";
 
-/** Review-build choice. A: one multicolour chip; B: separate, non-interactive painted-colour rows. */
-export const BAR_LEGEND_OPTION: "A" | "B" = "A";
-
 export interface LegendItem {
   series: string;
   label: string;
@@ -56,8 +53,6 @@ export interface LegendItem {
   outlined?: boolean;
   /** True for synthetic rows (e.g. Total) that are not interactive series. */
   nonInteractive?: boolean;
-  /** A painted-series row that cannot be selected but still counts when dimming other series. */
-  unselectableSeries?: boolean;
   /** True for a row that keys an ANNOTATION (a band, a `shading` fill, a reference line, a rug
    *  track) rather than a series. Interactive, but in its own selection dimension: `series` holds
    *  the annotation key and the chart elements it names carry it as `data-annotation`. Separate
@@ -293,7 +288,7 @@ export function buildLegendItems(
 ): LegendItem[] | null {
   if (spec.legend === false) return null;
   let baseItems = legendShowsSeriesRows(spec, seriesNames, layers) ? collapseGroups(spec, seriesNames, keyRows) : null;
-  if (baseItems && panePaints) baseItems = paintedBarLegend(baseItems, panePaints, BAR_LEGEND_OPTION, keyRows);
+  if (baseItems && panePaints) baseItems = paintedBarLegend(baseItems, panePaints, keyRows);
   // `end_labels` names each ungrouped line at its end, which is its key, so only the `series_groups`
   // rows (whose members it does not name) stay.
   if (baseItems && drawsEndLabels(spec)) {
@@ -343,12 +338,10 @@ export function buildLegendItems(
 }
 
 /** Apply only to bar-backed rows. Uniform series keys retain their exact historical
- *  objects and markup. The optional argument lets tests exercise both review builds without a
- *  mutable global switch or a new author-facing configuration field. */
+ *  objects and markup. Mixed keys show up to four adjacent painted tiles. */
 export function paintedBarLegend(
   items: LegendItem[],
   panes: readonly Map<string, SeriesPaint>[],
-  option: "A" | "B" = BAR_LEGEND_OPTION,
   originalRows: LegendItem[] = items,
 ): LegendItem[] {
   return items.flatMap((item): LegendItem[] => {
@@ -383,20 +376,15 @@ export function paintedBarLegend(
     if (paints.length === 1 && paints[0]!.color === item.color &&
         paints[0]!.hatch === item.hatch && !paints[0]!.stroke) return [item];
     const { hatch: _hatch, colors: _colors, paints: _paints, ...base } = item;
-    if (paints.length > (option === "A" ? 4 : 8)) {
+    if (paints.length > 4) {
       return [{ ...base, color: undefined, noSwatch: true,
-        label: `${item.label} (varied fills)`, ...(option === "B" ? { nonInteractive: true, unselectableSeries: true, annotation: false } : {}) }];
+        label: `${item.label} (varied fills)` }];
     }
     if (paints.length === 1) {
       const paint = paints[0]!;
       return [{ ...base, color: paint.color, ...(paint.hatch ? { hatch: paint.hatch } : {}) }];
     }
-    if (option === "A") return [{ ...base, color: paints[0]!.color, paints }];
-    return paints.map((paint) => ({ ...base, color: paint.color,
-      label: `${item.label} (${paint.color})`, nonInteractive: true, unselectableSeries: true, ...(item.annotation ? { annotation: false } : {}),
-      ...(paint.hatch ? { hatch: paint.hatch } : {}),
-      ...(paint.stroke || paint.fillOpacity != null ? { paints: [paint] } : {}),
-    }));
+    return [{ ...base, color: paints[0]!.color, paints }];
   });
 }
 
