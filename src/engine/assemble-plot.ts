@@ -2942,13 +2942,47 @@ export function assemblePlot({
       // A texture covers the fill, so a mark with none of its own is painted in the texture's ground.
       const color = painted ?? hatch?.ground ?? (fill && inheritsPageInk(el, svg) ? PAGE_INK : null);
       if (color && series !== undefined) {
-        const paint = seriesPaints.get(series) ?? { own: new Map(), category: new Map() };
+        const paint: SeriesPaint = seriesPaints.get(series) ?? { own: new Map(), category: new Map() };
         seriesPaints.set(series, paint);
         const of = categoryPainted?.[i] ? paint.category : paint.own;
         if (!of.has(color)) of.set(color, hatch);
       }
+      // Keep the complete bar palette separately from the legacy tooltip key. An empty fill is
+      // meaningful here; excluding it would invent a coloured legend chip for an unfilled bar.
+      if (fill && series !== undefined && el.tagName.toLowerCase() === "rect" &&
+          Number(el.getAttribute("width")) > 0 && Number(el.getAttribute("height")) > 0) {
+        const inherited = (attr: string): string | undefined => {
+          for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+            const value = n.getAttribute(attr);
+            if (value != null) return value;
+          }
+          return undefined;
+        };
+        const raw = inherited("fill");
+        const actual = hatch?.ground ?? (raw == null || raw === "currentColor" ? PAGE_INK : raw);
+        const stroke = inherited("stroke");
+        const fillOpacity = Number(inherited("fill-opacity") ?? 1);
+        const paint: SeriesPaint = seriesPaints.get(series) ?? { own: new Map(), category: new Map() };
+        seriesPaints.set(series, paint);
+        let position = Number(el.getAttribute(horizontal ? "y" : "x"));
+        // Sectioned horizontal bars can share a local y in different translated facet groups.
+        for (let n: Element | null = el; n && n !== svg; n = n.parentElement) {
+          const translate = /translate\(\s*([-+\d.e]+)(?:[ ,]+([-+\d.e]+))?\s*\)/i.exec(n.getAttribute("transform") ?? "");
+          if (translate) position += Number(translate[horizontal ? 2 : 1] ?? 0);
+        }
+        (paint.bars ??= []).push({
+          color: actual,
+          ...(fillOpacity !== 1 ? { fillOpacity } : {}),
+          ...(ann ? { categoryKey: ann } : {}),
+          ...(hatch ? { hatch } : {}),
+          ...(actual === "none" && stroke && stroke !== "none" ? { stroke: stroke === "currentColor" ? PAGE_INK : stroke } : {}),
+          position,
+        });
+      }
     });
   }
+
+  for (const paint of seriesPaints.values()) paint.bars?.sort((a, b) => a.position - b.position);
 
   const { colors: seriesPainted, hatches: seriesHatches } = seriesKeys([seriesPaints], (s) => seriesColorMap.get(s));
 

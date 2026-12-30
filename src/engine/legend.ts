@@ -148,6 +148,9 @@ export function renderLegend(
   // Two independent selection dimensions: COLOR (series) and SHAPE. Point charts with dual
   // encoding use both; every other chart uses only color (shape sets stay empty → no-op).
   const allSeries = safeItems.filter((i) => !i.nonInteractive && !i.annotation).map((i) => i.series);
+  // Expanded paint rows cannot be selected, but their series still belongs to the plot.
+  const unselectableSeries = new Set(safeItems.filter((i) => i.unselectableSeries &&
+    !i.annotation && !allSeries.includes(i.series)).map((i) => i.series));
   const allShapes = safeShapeItems.map((i) => i.shape);
   const pinned = new Set<string>();
   let hovered: string | null = null;
@@ -204,7 +207,7 @@ export function renderLegend(
     const selected = rows.size + activeAnn.size;
     const dimColor =
       selected > 0 &&
-      (selected < allSeries.length + allAnnotations.length || [...activeAnn].some((k) => categoryKeys.has(k)));
+      (selected < allSeries.length + unselectableSeries.size + allAnnotations.length || [...activeAnn].some((k) => categoryKeys.has(k)));
     const dimShape = activeShape.size > 0 && activeShape.size < allShapes.length;
     if (svg) {
       // An element stays bright when EITHER of its keys is selected: a keyed `shading` fill carries
@@ -270,7 +273,7 @@ export function renderLegend(
     applyHighlight();
   };
 
-  for (const { series, label: displayLabel, color, colors: swatchColors, dashed = false, vertical = false, bold = false, markerShape, markerSymbol, hollow = false, nonInteractive, annotation = false, outlined = false, hatch } of safeItems) {
+  for (const { series, label: displayLabel, color, colors: swatchColors, paints, noSwatch, dashed = false, vertical = false, bold = false, markerShape, markerSymbol, hollow = false, nonInteractive, annotation = false, outlined = false, hatch } of safeItems) {
     // Non-interactive rows (e.g. Total) are plain spans — they don't participate in
     // hover-dim / click-to-pin and carry no data-series attribute.
     const btn: HTMLElement = nonInteractive
@@ -290,6 +293,8 @@ export function renderLegend(
     if (color) btn.style.setProperty("--legend-color", color);
 
     const icon = iconFromLegendItem({
+      ...(paints ? { paints } : {}),
+      ...(noSwatch ? { noSwatch } : {}),
       color,
       dashed,
       ...(vertical ? { vertical } : {}),

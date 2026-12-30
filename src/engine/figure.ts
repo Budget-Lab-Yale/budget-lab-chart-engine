@@ -1528,6 +1528,7 @@ export function renderFigure(
       drawnKeyRows(buildSeriesKeyRows(spec, figureSeries, figureColors, figureLayers, keys.hatches, keys.colors)),
       firstFormatValue,
       panes.flatMap((p) => p.dataInScope ?? []),
+      panePaints,
     );
 
     return {

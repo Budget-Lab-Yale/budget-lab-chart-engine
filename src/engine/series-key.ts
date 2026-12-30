@@ -10,6 +10,17 @@ export const PAGE_INK: string = tokens.structural.text_body;
 export interface SeriesPaint {
   own: Map<string, SeriesHatch | undefined>;
   category: Map<string, SeriesHatch | undefined>;
+  /** All visible bar fills, including category overrides and empty fills, in category order. */
+  bars?: PaintedBar[];
+}
+
+export interface PaintedBar {
+  color: string;
+  fillOpacity?: number;
+  hatch?: SeriesHatch;
+  stroke?: string;
+  categoryKey?: string;
+  position: number;
 }
 
 /** Each series' key, in one chart or over a figure's panes, whose one legend stands for them all: the one colour its marks

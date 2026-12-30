@@ -91,6 +91,8 @@ async function extents(markup: string[]): Promise<number[]> {
 /** Serialise one primitive, so the test measures what the emitter would actually draw. */
 function primMarkup(s: IconPrimitive): string {
   switch (s.kind) {
+    case "g":
+      return `<g>${s.children.map(primMarkup).join("")}</g>`;
     case "rect":
       return `<rect x="${s.x}" y="${s.y}" width="${s.width}" height="${s.height}" stroke-width="${s.strokeWidth ?? 0}"/>`;
     case "circle":
@@ -113,6 +115,9 @@ const CASES: Array<[string, IconSpec]> = [
   ["rounded chip", { shape: "rect", color: "#0072B2", rounded: true }],
   ["OUTLINED chip", { shape: "rect", color: "#EAF3FB", outlined: true }],
   ["textured square", { shape: "rect", color: "#58A3E7", hatch: resolveHatch("x", "#58A3E7") }],
+  ["translucent textured tile", { shape: "rect", paints: [
+    { color: "#58A3E7", hatch: resolveHatch("x", "#58A3E7"), fillOpacity: 0.5, position: 0 },
+  ] }],
   ["banded chip", { shape: "rect", colors: ["#0072B2", "#E69F00", "#2A8B3A"] }],
   ["filled dot", { shape: "dot", color: "#0072B2" }],
   ["HOLLOW ring", { shape: "dot", color: "#0072B2", marker: "hollow" as const }],
