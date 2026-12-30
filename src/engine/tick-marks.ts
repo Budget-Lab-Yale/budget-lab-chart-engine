@@ -1,6 +1,7 @@
 // Where a chart's value ticks cover or touch its data marks: a line's stroke, a dot, the top outline of an area's bands, a
 // dumbbell's dots and stem. tick-room.ts moves the plot right of the ticks that do. A bar chart asks for its first bar
-// instead (firstBarOnBands).
+// instead (firstBarOnBands). And where a marker or band label at the top of the plot covers one (`marksUnderLabel`).
+import type { PxBox } from "./axes";
 import { drawnBand } from "./drawn-band";
 import type { FirstBarAt, TickRoom } from "./tick-room";
 import { AIR_PX, tickRoomOf } from "./tick-room";
@@ -53,9 +54,8 @@ function within(from: number, to: number, lo: number, hi: number, span: [number,
   return s <= e ? [s, e] : null;
 }
 
-/** The room a chart or pane that draws value ticks over a plot of marks needs: that of the ticks which cover a mark,
- *  none (`end` 0) where none does. The mark it has to clear is its leftmost. Null where it draws no marks. */
-export function tickMarksRoom(s: TickScene): TickRoom | null {
+/** Where a scene's marks are drawn, in px. */
+function placesOf(s: Omit<TickScene, "ticks" | "plates">) {
   const { x0, x1, y0, y1 } = s.frame;
   if (!(x1 > x0) || !(y1 > y0)) return null;
   // An axis of one value stands at mid-height, as Plot draws it.
@@ -77,15 +77,51 @@ export function tickMarksRoom(s: TickScene): TickRoom | null {
       // Cut at the plot's edge, a line still shows the part of its stroke that is inside.
       if (s.clipped) span = within(ya, yb, y0 - half, y1 + half, span);
       if (s.clipped && fa != null && fb != null) span = within(fa, fb, -half / (x1 - x0), 1 + half / (x1 - x0), span);
-      return span && Number.isFinite(drawn(p[0])) && Number.isFinite(drawn(q[0])) ? [{ a: p[0], b: q[0], ya, yb, span, half }] : [];
+      return span && Number.isFinite(drawn(p[0])) && Number.isFinite(drawn(q[0])) ? [{ a: p[0], b: q[0], va: p[1], vb: q[1], ya, yb, span, half }] : [];
     }),
   );
   const dots = s.marks.dots.flatMap((d) => {
     const [x, y] = [drawn(d.x), yAt(d.y)];
     if (!Number.isFinite(x) || (s.clipped && (x + d.dx + d.right <= x0 || x + d.dx - d.left >= x1 || y + d.down <= y0 || y - d.up >= y1))) return [];
-    return [{ ...d, y }];
+    return [{ ...d, v: d.y, y }];
   });
-  if (!segments.length && !dots.length) return null;
+  return segments.length || dots.length ? { yAt, share, scaleOn, drawn, segments, dots } : null;
+}
+
+/** What a label at the top of the plot asks of the value axis where a line or a dot runs under its letters: for each mark
+ *  within `air` px of its halo across, a value and how far below the plot's top it has to stand for the label to be `air` px
+ *  clear of it. Null where its letters cover none. */
+export function marksUnderLabel(label: PxBox & { letters: PxBox[] }, s: Omit<TickScene, "ticks" | "plates">, air: number): Array<{ value: number; reach: number }> | null {
+  const at = placesOf(s);
+  if (!at) return null;
+  const { drawn, segments, dots } = at;
+  /** The part of a segment within `half` px of the svg x's `x0` to `x1`. */
+  const over = ({ a, b, span, half }: (typeof segments)[number], x0: number, x1: number): [number, number] | null =>
+    within(drawn(a), drawn(b), x0 - half + TOUCH_PX, x1 + half - TOUCH_PX, span);
+  const covered = label.letters.some((l) =>
+    segments.some((g) => within(g.ya, g.yb, l.y0 - g.half + TOUCH_PX, l.y1 + g.half - TOUCH_PX, over(g, l.x0, l.x1)) != null) ||
+    dots.some((d) => {
+      const x = drawn(d.x) + d.dx;
+      const [ex, ey] = [Math.max(l.x0 - x, 0, x - l.x1), Math.max(l.y0 - d.y, 0, d.y - l.y1)];
+      return Math.hypot(ex / (l.x0 > x ? d.right : d.left), ey / (l.y0 > d.y ? d.down : d.up)) < 1 - TOUCH_PX;
+    }),
+  );
+  if (!covered) return null;
+  const reach = label.y1 + air - s.frame.y0;
+  const [x0, x1] = [label.x0 - air, label.x1 + air];
+  return [
+    ...segments.flatMap((g) => (over(g, x0, x1) ?? []).map((t) => ({ value: g.va + (g.vb - g.va) * t, reach: reach + g.half }))),
+    ...dots.flatMap((d) => { const x = drawn(d.x) + d.dx; return x + d.right > x0 && x - d.left < x1 ? [{ value: d.v, reach: reach + d.up }] : []; }),
+  ];
+}
+
+/** The room a chart or pane that draws value ticks over a plot of marks needs: that of the ticks which cover a mark,
+ *  none (`end` 0) where none does. The mark it has to clear is its leftmost. Null where it draws no marks. */
+export function tickMarksRoom(s: TickScene): TickRoom | null {
+  const places = placesOf(s);
+  if (!places) return null;
+  const { x0, x1, y0, y1 } = s.frame;
+  const { yAt, share, scaleOn, drawn, segments, dots } = places;
 
   const covered = s.ticks.filter(({ value, text }) => {
     const base = yAt(value);

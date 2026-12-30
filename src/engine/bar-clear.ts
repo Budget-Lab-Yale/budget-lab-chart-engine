@@ -8,6 +8,7 @@ import { horizontalRows } from "./horizontal-rows";
 import type { MarkLayers } from "./marks/index";
 import { TBL } from "./theme";
 import { resolveAnnotations } from "../spec/annotations";
+import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import type { ChartSpec } from "../spec/types";
 
 /** Px kept clear between a label's halo and any bar as painted, for a label its author did not place. */
@@ -17,14 +18,27 @@ export const BAR_CLEAR = 4;
 export const labelOnBarWarning = (at: string, label: string, x?: string, pane?: string): string =>
   `${at} ${JSON.stringify(label)}${x != null ? ` at x ${JSON.stringify(x)}` : ""}${pane ? ` in pane ${JSON.stringify(pane)}` : ""} is on a bar or within ${BAR_CLEAR}px of one: no place for it is clear`;
 
-/** Whether a vertical chart with bars may have a marker or band label the engine places at the top of its plot, where its
- *  value axis may run on for it: for a chart with no size, which is not laid out (pane.ts). */
-export function topLabelsOverBars(spec: ChartSpec): boolean {
-  if (spec.orientation === "horizontal" || spec.yAxisPolicy?.max != null) return false;
-  if (spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "waterfall" && spec.chartType !== "histogram") return false;
+/** The same for a marker or band label whose letters are on a line or dot of the data. */
+export const labelOnMarkWarning = (at: string, label: string, pane?: string): string =>
+  `${at} ${JSON.stringify(label)}${pane ? ` in pane ${JSON.stringify(pane)}` : ""} is on a line or dot of the data: no place for it is clear`;
+
+/** Whether a chart type draws lines or dots that a label at the top of a vertical plot may cover. */
+export const drawsLinesOrDots = (type: ChartSpec["chartType"]): boolean =>
+  type === "line" || type === "area" || type === "scatter" || type === "dotplot" || type === "dumbbell";
+
+/** Whether a chart has a marker or band label the engine places at the top. */
+export function hasTopLabels(spec: ChartSpec): boolean {
   const { xAxis, bands } = resolveAnnotations(spec);
   const drawn = (e: Parameters<typeof labelMovedToLegend>[1]): boolean => !!e.label && !labelMovedToLegend(spec, e);
   return xAxis.some((m) => drawn(m) && m.labelDy == null && (m.labelPosition ?? "top") === "top") || bands.some(drawn);
+}
+
+/** Whether a vertical chart with bars, lines or dots may have a marker or band label the engine places at the top of its plot, where its
+ *  value axis may run on for it: for a chart with no size, which is not laid out (pane.ts). */
+export function topLabelsOverMarks(spec: ChartSpec): boolean {
+  if (valueAxisIsX(spec) || spec.yAxisPolicy?.max != null) return false;
+  if (!drawsLinesOrDots(spec.chartType) && spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "waterfall" && spec.chartType !== "histogram") return false;
+  return hasTopLabels(spec);
 }
 
 /** A bar as the chart draws it: its category, its slot in a group, and the values it spans (a stack's whole

@@ -75,7 +75,7 @@ import {
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import type { MarkerReach } from "./marks/point";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, letterBoxes, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { BAR_CLEAR, baselineUnder, labelOnBarWarning, netDotBars, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
 import { calloutForm, ownBarSpots } from "./callout-bars";
 import { lineEndShift, marginLimit, moveAcross, placeLineLabel, placedByHand, type LineLabelPlace, type LineLabelPlot, type LineLabelRoom } from "./line-label";
@@ -463,9 +463,9 @@ export interface AssembleResult {
   markerRoom?: MarkerRoom;
   /** What a vertical chart with bars says of its right margin (line-label.ts). */
   lineLabelRoom?: LineLabelRoom;
-  /** With `topLabelsOnly`: each label the engine places at the top of the plot, the svg y's its halo starts and ends at, and
-   *  the bars under it or within BAR_CLEAR px beside it. */
-  topLabels?: Array<{ of: "xAxis" | "bands"; text: string; y0: number; y1: number; bars: ChartBar[] }>;
+  /** With `topLabelsOnly`: each label the engine places at the top of the plot, the svg px its halo starts and ends at, the
+   *  bars under it or within BAR_CLEAR px beside it, and the box of each of its lines' letters. */
+  topLabels?: Array<{ of: "xAxis" | "bands"; text: string; x0: number; x1: number; y0: number; y1: number; bars: ChartBar[]; letters: PxBox[] }>;
   /** With `topLabelsOnly`: every marker and band label drawn in the plot, its halo included across and not up and down. */
   markerLabels?: PxBox[];
 }
@@ -1103,7 +1103,7 @@ export function assemblePlot({
     }
     boxes.forEach((box, i) => { if (box && !lineLabels.get(i)?.shift) usualLabels.push(box); });
   }
-  if (width != null && (numericX || (categoryPx != null && xAxisAnn.length > 0))) {
+  if (width != null && (numericX || (categoryPx != null && (xAxisAnn.length > 0 || ann.bands.some((b) => b.label && !keyedInLegend(b)))))) {
     const innerW = width - effMarginLeft - effMarginRight;
     const toPx = (v: number | Date | string | null): number | null => {
       if (v == null || typeof v === "string" || !numericX) return null;
@@ -1112,6 +1112,11 @@ export function assemblePlot({
     };
     const markerPx = (v: number | Date | string | null): number | null =>
       typeof v === "string" ? (categoryPx?.(v) ?? null) : toPx(v);
+    /** Where a band's label starts from, less its dx: the band's `start`, a category's at its centre. Null for a band that is not drawn. */
+    const bandPx = (b: { start: string; end: string }): number | null => {
+      const bx = bandXs(b);
+      return !bx || bx[0] == null || bx[1] == null ? null : markerPx(bx[0]);
+    };
     type Iv = [number, number];
     // Two labels in the same stagger row collide when their px spans come within LABEL_GAP.
     const hit = (a: Iv, b: Iv): boolean => a[0] < b[1] + LABEL_GAP && b[0] < a[1] + LABEL_GAP;
@@ -1175,9 +1180,7 @@ export function assemblePlot({
     };
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
-      const bx = bandXs(b);
-      if (!bx) return;
-      const px = toPx(bx[0]);
+      const px = bandPx(b);
       if (px == null) return;
       // A label that would run past the svg's right edge moves inward (D4).
       const inward = bandLabelInwardDx(b.label, px, width);
@@ -1359,11 +1362,11 @@ export function assemblePlot({
           const s = barAcross(b);
           return s != null && s[0] < box.x1 + BAR_CLEAR && s[1] > box.x0 - BAR_CLEAR;
         });
-        return { of: id[0] === "b" ? "bands" as const : "xAxis" as const, text: text.replace(/\n/g, " "), y0: box.y0, y1: box.y1, bars };
+        return { of: id[0] === "b" ? "bands" as const : "xAxis" as const, text: text.replace(/\n/g, " "), ...box, bars, letters: letterBoxes(text.split("\n"), x, vMarginTop + staggerDy.get(id)! + 0.71 * TBL.size.annotation, anchor, TBL.size.annotation) };
       };
       const topLabels = labels.flatMap(({ id }) => {
         const i = Number(id.slice(1));
-        if (id[0] === "b") return [at(id, ann.bands[i]!.label!, toPx(bandXs(ann.bands[i]!)![0])! + (bandLabelDx.get(i) ?? 6), "start")];
+        if (id[0] === "b") return [at(id, ann.bands[i]!.label!, bandPx(ann.bands[i]!)! + (bandLabelDx.get(i) ?? 6), "start")];
         const m = xAxisAnn[i]!;
         // One its author nudged stays where that puts it.
         if (m.labelDy != null) return [];
@@ -1384,7 +1387,7 @@ export function assemblePlot({
         ...ann.bands.flatMap((b, i) => {
           if (!staggerDy.has(`b${i}`)) return [];
           const lines = b.label!.split("\n");
-          return [boxOf(lines, toPx(bandXs(b)![0])! + (bandLabelDx.get(i) ?? 6), lastOfTop(`b${i}`, lines), "start")];
+          return [boxOf(lines, bandPx(b)! + (bandLabelDx.get(i) ?? 6), lastOfTop(`b${i}`, lines), "start")];
         }),
         ...xAxisAnn.flatMap((m, i) => {
           const px = !m.label || keyedInLegend(m) || xPastPinnedBound(spec, m.x) ? null : markerPx(xOpts.markerToX(m));
@@ -1430,6 +1433,8 @@ export function assemblePlot({
       if (drawnTexts && !horizontal && typeof x1 !== "string") {
         drawnTexts.push({ x: x1, y: yDomain[1], box: annotationDrawnBox(band.label.split("\n"), dx, dy, "start", "top", TBL.size.annotation) });
       }
+      const labelPx = typeof x1 === "string" ? (categoryPx?.(x1) ?? null) : null;
+      if (labelPx != null) usualLabels.push(annotationDrawnBox(band.label.split("\n"), labelPx + dx, vMarginTop + dy, "start", "top", TBL.size.annotation));
       labelMarks.push(
         Plot.text([{ x: x1, y: yDomain[1], t: band.label }], {
           x: "x",

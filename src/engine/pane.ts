@@ -34,7 +34,7 @@ import { barCalloutBlock } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
 import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
 import { handPlacedOnBars } from "./callout-hand";
-import { BAR_CLEAR, labelOnBarWarning, paintedBar, topLabelsOverBars, type ChartBar } from "./bar-clear";
+import { BAR_CLEAR, drawsLinesOrDots, labelOnBarWarning, labelOnMarkWarning, paintedBar, topLabelsOverMarks, type ChartBar } from "./bar-clear";
 import { calloutForm } from "./callout-bars";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, boxesMeet, inflate, pxOf, LEADER_DODGE_MAX, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot, type HandObstacle } from "./callout-placement";
 import { d3 } from "./vendor";
@@ -69,7 +69,7 @@ import type { OverlayTooltipLine } from "./overlays";
 import { PLATE_PAD_PX, drawsOverTicks, firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
 import type { LineLabelRoom } from "./line-label";
 import { paints, resolveColor } from "./palette";
-import { tickMarksRoom, type TickMarks } from "./tick-marks";
+import { marksUnderLabel, tickMarksRoom, type TickMarks } from "./tick-marks";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { LABEL_AIR_PX, LINE_AIR_PX, labelRoomOf, type LabelPlan, type LabelRoom } from "./label-room";
@@ -1667,6 +1667,12 @@ function assemblePaneResult(
     return Math.max(1, (band.step ?? 0) - LABEL_AIR_PX);
   })();
   const labelForm = { ...(labelWrapPx != null ? { labelWrapPx } : {}), ...(opts.labelPlan?.kind === "out" ? { labelsOut: true } : {}) };
+  // Point charts: the shape-encoding channel (resolveShapeNames); `shapeIsSeries` flags the
+  // redundant case (shape column == series column) so the symbol scale + legend collapse to a
+  // single combined group.
+  const hasShape = cols.shape != null;
+  const shapeNames = hasShape ? resolveShapeNames(spec, dataInScope) : undefined;
+  const shapeIsSeries = hasShape && cols.shape === cols.series;
   // The mark layer alone, for what it says of the chart: its rows and margins, its net dots and labels.
   const buildLayers = (hooks?: RenderHooks): MarkLayers =>
     markBuilderFor(chartType)(dataInScope, spec, {
@@ -1687,6 +1693,8 @@ function assemblePaneResult(
       ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
       ...(joinNetLines ? { joinNetLines } : {}),
       ...labelForm,
+      ...(hasShape ? { shapeField: "_shape", shapeNames, shapeIsSeries } : {}),
+      ...(opts.paletteShapes ? { paletteShapes: opts.paletteShapes } : {}),
       ...(hooks ? { hooks } : {}),
     });
   // A horizontal stack whose rows are too thin for its net totals' lines prints each on one line.
@@ -1768,16 +1776,92 @@ function assemblePaneResult(
       if (margin > (marginRight ?? TBL_MARGIN_RIGHT)) marginRight = margin;
     }
   }
+  // How far the marker drawn at a row reaches on each side (its symbol, at the radius this chart or
+  // pane draws it), so labels clear a triangle's or star's tips and not only a circle.
+  const markerReachOn = (layers: MarkLayers, row: PreparedRow | undefined, series: string | undefined): MarkerReach | undefined => {
+    if (chartType === "scatter" || chartType === "dotplot") {
+      const key = row == null || !hasShape ? undefined : shapeIsSeries ? row.series : (row._shape ?? "");
+      return pointMarkerReach(layers.symbolScaleOpts, key, opts.pane ? MARK_POINT_PANE_R : MARK_POINT_R);
+    }
+    if (chartType === "line" && spec.points) {
+      return pointMarkerReach(layers.symbolScaleOpts, row?.series ?? series, opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R);
+    }
+    if (chartType === "dumbbell") return symbolReach("circle", dumbbellDotRadius(spec));
+    return undefined;
+  };
+
+  const xOf = (r: PreparedRow): number | string | null => (adapter.xField === "_xc" ? (r._xc ?? null) : adapter.xField === "_xd" ? (r._xd?.getTime() ?? null) : (r._xn ?? null));
+  /** A line series' unbroken stretches. */
+  const lineRuns = (s: string): Array<Array<[number | string, number]>> => {
+    const runs: Array<Array<[number | string, number]>> = [[]];
+    for (const r of dataInScope) {
+      if (r.series !== s) continue;
+      const x = xOf(r);
+      if (x == null || !Number.isFinite(r._y as number)) runs.push([]);
+      else runs[runs.length - 1]!.push([x, r._y as number]);
+    }
+    return runs.filter((run) => run.length);
+  };
+  // What the value ticks and the marker labels at the top of the plot must not cover (tick-marks.ts). An area's bands count at their top outlines, not their fill;
+  // shading, confidence bands and overlays are not the data's own marks. A mark that paints nothing covers nothing. An
+  // area is taken in its own order, so that a reader's restacking does not move the plot.
+  const tickMarks = (layers: MarkLayers): TickMarks => {
+    const paths: TickMarks["paths"] = [];
+    const shows = (s: string): boolean => paints(colors.get(s));
+    if (chartType === "line") {
+      for (const s of seriesNames.filter(shows)) {
+        const half = TBL.strokeWidth[spec.series_styles?.[s]?.bold ? "bold" : spec.series_styles?.[s]?.dashed ? "dashed" : "solid"] / 2;
+        for (const points of lineRuns(s)) paths.push({ points, half });
+      }
+    }
+    if (chartType === "area") {
+      // A projected stretch faded to nothing.
+      const unseen = (layers.unseen ?? []).map((xs) => new Set(xs));
+      const layout = areaLayout(dataInScope, stackSequence(seriesNames, undefined), adapter.xField);
+      const rows = layout.rows.filter((r) => shows(r.series) || ownValue(spec.series_patterns ?? {}, r.series) != null);
+      for (const run of areaBandRuns({ ...layout, rows }, adapter.xField)) {
+        let points: Array<[number | string, number]> = [];
+        run.forEach((q, i) => {
+          if (i && unseen.some((xs) => xs.has(q.x) && xs.has(run[i - 1]!.x))) {
+            paths.push({ points, half: 0 });
+            points = [];
+          }
+          points.push([q.x, q.y2]);
+        });
+        paths.push({ points, half: 0 });
+      }
+    }
+    const dodge = chartType === "dotplot" && seriesNames.length > 1 ? pointDodgeOffsets(seriesNames, !!opts.pane) : null;
+    const at = (x: Date | number | string): number | string => (x instanceof Date ? x.getTime() : x);
+    const dots = (layers.dots ?? []).flatMap((d): TickMarks["dots"] => {
+      const reach = chartType === "dumbbell" ? symbolReach("circle", dotReach(spec)) : d.r != null ? symbolReach("circle", d.r) : markerReachOn(layers, d.row, d.row?.series);
+      // An "ink" dot is not painted in its series' colour. The white rim of a dot on the white card is no mark.
+      const seen = d.row == null || shows(d.row.series) || (chartType === "dumbbell" && ownValue(spec.series_marker ?? {}, d.row.series) === "ink");
+      return reach && seen ? [{ x: at(d.x), y: d.y, dx: dodge?.get(d.row?.series ?? "") ?? 0, left: reach.left, right: reach.right, up: reach.up, down: reach.down }] : [];
+    });
+    if (chartType === "dumbbell" && connectorWidth(spec) > 0 && paints(spec.connector?.color && resolveColor(spec.connector.color))) {
+      const stems = new Map<number | string, number[]>();
+      for (const { x, y } of layers.dots ?? []) stems.set(at(x), [...(stems.get(at(x)) ?? []), y]);
+      for (const [x, ys] of stems) if (ys.length > 1) paths.push({ points: [[x, Math.min(...ys)], [x, Math.max(...ys)]], half: connectorWidth(spec) / 2 });
+    }
+    return { paths, dots };
+  };
   // A vertical chart's top marker and band labels stand in the plot, where a tall bar reaches them. The value axis
-  // runs on until every bar under or beside one ends BAR_CLEAR px below it, where its high end may move.
+  // runs on until every bar under or beside one ends BAR_CLEAR px below it, where its high end may move. So it does for a
+  // line or dot, but only where the label's letters cover one.
   let labelsOnBars: Array<[at: string, label: string]> = [];
   let topLabelsPlaced = false;
-  if (chartBars.length && (opts.width == null || height == null) && topLabelsOverBars(spec)) axisInPx = true;
-  if (!onItsSide && chartBars.length && opts.width != null && height != null && (ann.xAxis.length || ann.bands.length)) {
+  const underLabels = chartBars.length > 0 || drawsLinesOrDots(chartType);
+  if (underLabels && (opts.width == null || height == null) && topLabelsOverMarks(spec)) axisInPx = true;
+  if (!onItsSide && underLabels && opts.width != null && height != null && (ann.xAxis.length || ann.bands.length)) {
     const probe = buildLayers();
     if (marginTop !== TBL_MARGIN_TOP) probe.marginTop = marginTop;
     const span = height - marginTop - xOpts.marginBottom;
     const xDomain = numericAxisDomain(xOpts.xPlotOpts?.domain) ?? xExtent;
+    const lines = chartBars.length ? null : tickMarks(probe);
+    const band = plainBand({ ...(xOpts.xPlotOpts ?? {}), ...(probe.xScaleOpts ?? {}) });
+    const x = adapter.xField === "_xc" ? (Array.isArray(band.domain) ? { band } : null) : xDomain && xDomain[1] > xDomain[0] ? { domain: xDomain } : null;
+    const plot = { x0: opts.marginLeft ?? TBL_MARGIN_LEFT, x1: opts.width - (marginRight ?? TBL_MARGIN_RIGHT), y0: marginTop, y1: height - xOpts.marginBottom };
     for (let k = 0; k < 4; k++) {
       const { topLabels = [] } = assemblePlot({
         layers: probe, yDomain, yTicks, valueAffixes: resolveValueAffixes(spec), xOpts, seriesNames, colors, spec, points: [],
@@ -1788,10 +1872,10 @@ function assemblePaneResult(
       });
       if (topLabels.length && policy.max == null) topLabelsPlaced = axisInPx = true;
       const near = topLabels.flatMap((l) =>
-        l.bars.flatMap((b): Array<OuterLabel & { of: string; text: string; dot?: true }> => {
+        (lines && x ? (marksUnderLabel(l, { marks: lines, yDomain, frame: plot, x, clipped: true }, BAR_CLEAR) ?? []).map((m): OuterLabel & { of: string; text: string; dot?: true } => ({ of: l.of, text: l.text, toward: "larger", lines: 1, ...m })) : []).concat(l.bars.flatMap((b): Array<OuterLabel & { of: string; text: string; dot?: true }> => {
           const bar = paintedBar(b, yDomain, marginTop, span);
           return bar && bar[0] < l.y1 + BAR_CLEAR - 1e-6 && bar[1] > l.y0 - BAR_CLEAR + 1e-6 ? [{ of: l.of, text: l.text, value: b.hi, toward: "larger", lines: 1, reach: l.y1 + BAR_CLEAR - marginTop + (b.r ?? 0), ...(b.r != null ? { dot: true } : {}) }] : [];
-        }),
+        })),
       );
       // The bars first: with room for those, a net dot may be clear too.
       const over = near.some((l) => !l.dot) ? near.filter((l) => !l.dot) : near;
@@ -1801,7 +1885,7 @@ function assemblePaneResult(
       ({ domain: yDomain, ticks: yTicks } = roomy);
     }
   }
-  if (classNameSuffix !== "probe") for (const [at, text] of labelsOnBars) opts.measureOnly?.(labelOnBarWarning(at, text, undefined, opts.paneFacetValue));
+  if (classNameSuffix !== "probe") for (const [at, text] of labelsOnBars) opts.measureOnly?.(chartBars.length ? labelOnBarWarning(at, text, undefined, opts.paneFacetValue) : labelOnMarkWarning(at, text, opts.paneFacetValue));
   // `room` is what stacked marker labels take above a horizontal chart's rows. Returns that chart's mark
   // layer as probed, or null for a chart that lays no callouts out here.
   const barCallouts =
@@ -2324,12 +2408,6 @@ function assemblePaneResult(
   const plotWidth = effWidth - TBL_MARGIN_LEFT - TBL_MARGIN_RIGHT;
   const plotHeight = effHeight - marginTop - xOpts.marginBottom;
 
-  // Point charts: the shape-encoding channel (resolveShapeNames); `shapeIsSeries` flags the
-  // redundant case (shape column == series column) so the symbol scale + legend collapse to a
-  // single combined group.
-  const hasShape = cols.shape != null;
-  const shapeNames = hasShape ? resolveShapeNames(spec, dataInScope) : undefined;
-  const shapeIsSeries = hasShape && cols.shape === cols.series;
 
   // Truncated value axis (a hard yAxisPolicy.min/max, or a shared-mode figure domain, narrower than
   // the data): clip the data marks so they stop at the frame instead of spilling over the title and
@@ -2414,19 +2492,7 @@ function assemblePaneResult(
   // A vertical chart's builders that size no top margin of their own take the ticks' room here.
   if (tickRoom && layers.marginTop == null) layers.marginTop = marginTop;
 
-  // How far the marker drawn at a row reaches on each side (its symbol, at the radius this chart or
-  // pane draws it), so labels clear a triangle's or star's tips and not only a circle.
-  const markerReachFor = (row: PreparedRow | undefined, series: string | undefined): MarkerReach | undefined => {
-    if (chartType === "scatter" || chartType === "dotplot") {
-      const key = row == null || !hasShape ? undefined : shapeIsSeries ? row.series : (row._shape ?? "");
-      return pointMarkerReach(layers.symbolScaleOpts, key, opts.pane ? MARK_POINT_PANE_R : MARK_POINT_R);
-    }
-    if (chartType === "line" && spec.points) {
-      return pointMarkerReach(layers.symbolScaleOpts, row?.series ?? series, opts.pane ? MARK_LINE_POINT_PANE_R : MARK_LINE_POINT_R);
-    }
-    if (chartType === "dumbbell") return symbolReach("circle", dumbbellDotRadius(spec));
-    return undefined;
-  };
+  const markerReachFor = (row: PreparedRow | undefined, series: string | undefined): MarkerReach | undefined => markerReachOn(layers, row, series);
 
   // Overlay lines — fits, equations, stated slopes, precomputed columns. Built HERE rather than in a
   // mark builder because they apply to every numeric/temporal-x chart type, and this is the one site
@@ -2518,62 +2584,6 @@ function assemblePaneResult(
     if (markerReach) pointsForPlot[i] = { ...p, markerReach };
   });
 
-  const xOf = (r: PreparedRow): number | string | null => (adapter.xField === "_xc" ? (r._xc ?? null) : adapter.xField === "_xd" ? (r._xd?.getTime() ?? null) : (r._xn ?? null));
-  /** A line series' unbroken stretches. */
-  const lineRuns = (s: string): Array<Array<[number | string, number]>> => {
-    const runs: Array<Array<[number | string, number]>> = [[]];
-    for (const r of dataInScope) {
-      if (r.series !== s) continue;
-      const x = xOf(r);
-      if (x == null || !Number.isFinite(r._y as number)) runs.push([]);
-      else runs[runs.length - 1]!.push([x, r._y as number]);
-    }
-    return runs.filter((run) => run.length);
-  };
-  // What the value ticks must not cover (tick-marks.ts). An area's bands count at their top outlines, not their fill;
-  // shading, confidence bands and overlays are not the data's own marks. A mark that paints nothing covers nothing. An
-  // area is taken in its own order, so that a reader's restacking does not move the plot.
-  const tickMarks = (): TickMarks => {
-    const paths: TickMarks["paths"] = [];
-    const shows = (s: string): boolean => paints(colors.get(s));
-    if (chartType === "line") {
-      for (const s of seriesNames.filter(shows)) {
-        const half = TBL.strokeWidth[spec.series_styles?.[s]?.bold ? "bold" : spec.series_styles?.[s]?.dashed ? "dashed" : "solid"] / 2;
-        for (const points of lineRuns(s)) paths.push({ points, half });
-      }
-    }
-    if (chartType === "area") {
-      // A projected stretch faded to nothing.
-      const unseen = (layers.unseen ?? []).map((xs) => new Set(xs));
-      const layout = areaLayout(dataInScope, stackSequence(seriesNames, undefined), adapter.xField);
-      const rows = layout.rows.filter((r) => shows(r.series) || ownValue(spec.series_patterns ?? {}, r.series) != null);
-      for (const run of areaBandRuns({ ...layout, rows }, adapter.xField)) {
-        let points: Array<[number | string, number]> = [];
-        run.forEach((q, i) => {
-          if (i && unseen.some((xs) => xs.has(q.x) && xs.has(run[i - 1]!.x))) {
-            paths.push({ points, half: 0 });
-            points = [];
-          }
-          points.push([q.x, q.y2]);
-        });
-        paths.push({ points, half: 0 });
-      }
-    }
-    const dodge = chartType === "dotplot" && seriesNames.length > 1 ? pointDodgeOffsets(seriesNames, !!opts.pane) : null;
-    const at = (x: Date | number | string): number | string => (x instanceof Date ? x.getTime() : x);
-    const dots = (layers.dots ?? []).flatMap((d): TickMarks["dots"] => {
-      const reach = chartType === "dumbbell" ? symbolReach("circle", dotReach(spec)) : d.r != null ? symbolReach("circle", d.r) : markerReachFor(d.row, d.row?.series);
-      // An "ink" dot is not painted in its series' colour. The white rim of a dot on the white card is no mark.
-      const seen = d.row == null || shows(d.row.series) || (chartType === "dumbbell" && ownValue(spec.series_marker ?? {}, d.row.series) === "ink");
-      return reach && seen ? [{ x: at(d.x), y: d.y, dx: dodge?.get(d.row?.series ?? "") ?? 0, left: reach.left, right: reach.right, up: reach.up, down: reach.down }] : [];
-    });
-    if (chartType === "dumbbell" && connectorWidth(spec) > 0 && paints(spec.connector?.color && resolveColor(spec.connector.color))) {
-      const stems = new Map<number | string, number[]>();
-      for (const { x, y } of layers.dots ?? []) stems.set(at(x), [...(stems.get(at(x)) ?? []), y]);
-      for (const [x, ys] of stems) if (ys.length > 1) paths.push({ points: [[x, Math.min(...ys)], [x, Math.max(...ys)]], half: connectorWidth(spec) / 2 });
-    }
-    return { paths, dots };
-  };
   // What a callout must not cover, in data coordinates: a line chart's lines, a dumbbell's stems and
   // dots; and the markers that may sit under a callout's own point.
   const calloutMarks = ((): CalloutMarks | undefined => {
@@ -2690,7 +2700,7 @@ function assemblePaneResult(
     const x = adapter.xField === "_xc" ? (Array.isArray(band.domain) ? { band } : null) : xAxisDomain && xAxisDomain[1] > xAxisDomain[0] ? { domain: xAxisDomain } : null;
     if (!bars && x) {
       ownTickRoom = tickMarksRoom({
-        marks: tickMarks(), ticks: drawnTicks(), yDomain, x, plates, clipped: clipMarks,
+        marks: tickMarks(layers), ticks: drawnTicks(), yDomain, x, plates, clipped: clipMarks,
         frame: { x0: margin, x1: right, y0: layers.marginTop ?? TBL_MARGIN_TOP, y1: (height ?? UNSIZED_HEIGHT) - (layers.marginBottom ?? xOpts.marginBottom) },
       }) ?? undefined;
     }

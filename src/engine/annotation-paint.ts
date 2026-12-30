@@ -453,3 +453,16 @@ export function calloutGlyphBox(lines: string[], x: number, y: number, textAncho
   const x0 = textAnchor === "start" ? x : textAnchor === "end" ? x - w : x - w / 2;
   return { x0, x1: x0 + w, y0: y + (first - CAP_EM) * fontSize, y1: y + (first + n - 1 + DESCENDER_EM) * fontSize };
 }
+
+/** Characters whose ink goes below the baseline. */
+export const DESCENDS = /[gjpqyQ,;()[\]{}|@$_]/;
+
+/** The box of each line's letters, no halo: from its cap height to its baseline, or below it where a letter goes lower. `y` is
+ *  the first line's baseline. A blank line has none. */
+export function letterBoxes(lines: string[], x: number, y: number, textAnchor: "start" | "middle" | "end", fontSize: number): PxBox[] {
+  return lines.flatMap((line, i): PxBox[] => {
+    if (!line.trim()) return [];
+    const base = y + i * fontSize;
+    return [{ ...calloutGlyphBox([line], x, 0, textAnchor, fontSize), y0: base - CAP_EM * fontSize, y1: base + (DESCENDS.test(line) ? DESCENDER_EM * fontSize : 0) }];
+  });
+}
