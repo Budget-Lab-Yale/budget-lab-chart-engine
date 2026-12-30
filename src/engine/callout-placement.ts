@@ -600,7 +600,7 @@ export const DESCENDER_EM = 0.21;
 /** One category's bar: its px extent across, and the value range it covers (`lo` <= `hi`; a
  *  positive bar is [0, v], a stack is [negative sum, positive sum]). A label drawn past a bar's end
  *  (a stack's net total) is a slot of its own: `lo` = `hi` = the end it labels, reaching `pad` px
- *  past it in svg direction `padDir`. */
+ *  past it in svg direction `padDir`. A stack's net dot (`dot`) is two such slots, one each way. */
 export interface BarSlot {
   x0: number;
   x1: number;
@@ -608,6 +608,7 @@ export interface BarSlot {
   hi: number;
   pad?: number;
   padDir?: 1 | -1;
+  dot?: true;
 }
 
 /** A bar callout to place: `cx` is its bar's centre (px), `y` its point's value, `w`/`h` its
@@ -714,7 +715,7 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
     let pad = 0;
     for (const b of bars) {
       // A bar too near the block (its halo is in `w`) counts as under it; a printed total does not.
-      const near = f.beside && b.pad == null ? KEEP_OFF : 0;
+      const near = f.beside && (b.pad == null || b.dot) ? KEEP_OFF : 0;
       if (!(b.x0 < x1 + near && b.x1 > x0 - near)) continue;
       const extra = b.pad != null && b.padDir === dir ? b.pad : 0;
       for (const v of [b.lo, b.hi]) {
@@ -984,7 +985,7 @@ const INSIDE_NEAR = 2;
  * bars and its value, its radius in px), and BAR_CALLOUT_STACK_GAP px past a hand-placed label or leader
  * (`hand`) in its way. Null when it does not fit.
  */
-export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean, past = 0, dots: Array<{ across: number; value: number; r: number }> = [], hand: HandObstacle[] = []): BarCalloutSpot | null {
+export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean, past = 0, dots: Array<{ across: number; value: number; r: number }> = [], hand: HandObstacle[] = [], dotAir = INSIDE_NEAR): BarCalloutSpot | null {
   const near = pxOf(segment[0], f);
   const end = pxOf(segment[1], f);
   const dir: 1 | -1 = end < near ? 1 : -1; // back from the end, toward the baseline
@@ -1000,8 +1001,8 @@ export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, n
   });
   const inWay = [
     ...dots
-      .filter((d) => Math.abs(d.across - mid) < across / 2 + d.r + INSIDE_NEAR)
-      .map((d) => ({ from: dir * (pxOf(d.value, f) - end) - d.r - INSIDE_NEAR, to: dir * (pxOf(d.value, f) - end) + d.r + INSIDE_NEAR })),
+      .filter((d) => Math.abs(d.across - mid) < across / 2 + d.r + dotAir)
+      .map((d) => ({ from: dir * (pxOf(d.value, f) - end) - d.r - dotAir, to: dir * (pxOf(d.value, f) - end) + d.r + dotAir })),
     ...spans.map(([a, b]) => ({ from: Math.min(dir * (a - end), dir * (b - end)) - BAR_CALLOUT_STACK_GAP, to: Math.max(dir * (a - end), dir * (b - end)) + BAR_CALLOUT_STACK_GAP })),
   ].sort((a, b) => a.from - b.from || a.to - b.to);
   for (const d of inWay) if (d.from < BAR_CALLOUT_GAP + past + c.h && d.to > BAR_CALLOUT_GAP + past) past = d.to - BAR_CALLOUT_GAP;

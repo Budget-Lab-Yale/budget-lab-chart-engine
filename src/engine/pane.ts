@@ -1773,7 +1773,7 @@ function assemblePaneResult(
       const over = topLabels.flatMap((l) =>
         l.bars.flatMap((b): Array<OuterLabel & { of: string; text: string }> => {
           const bar = paintedBar(b, yDomain, marginTop, span);
-          return bar && bar[0] < l.y1 + BAR_CLEAR - 1e-6 && bar[1] > l.y0 - BAR_CLEAR + 1e-6 ? [{ of: l.of, text: l.text, value: b.hi, toward: "larger", lines: 1, reach: l.y1 + BAR_CLEAR - marginTop }] : [];
+          return bar && bar[0] < l.y1 + BAR_CLEAR - 1e-6 && bar[1] > l.y0 - BAR_CLEAR + 1e-6 ? [{ of: l.of, text: l.text, value: b.hi, toward: "larger", lines: 1, reach: l.y1 + BAR_CLEAR - marginTop + (b.r ?? 0) }] : [];
         }),
       );
       const roomy = (grow ?? opts.yDomain == null) && over.length ? roomForOuterLabels(yDomain, over, span, { raise: policy.max == null, lower: false }, tickCount) : null;
@@ -1956,6 +1956,12 @@ function assemblePaneResult(
           if (own) ownEnd.set(c, { ...own, pad: reach, padDir: ascending ? -1 : 1 });
         }
       }
+      // A stack's net dots, as painted: a callout keeps its gap from one as from a bar's end, above it and below.
+      const netDots = (chartType === "stacked" ? (probe?.dots ?? []) : []).flatMap((d) => {
+        const at = d.r == null ? null : acrossOf(d.x as string, undefined);
+        return at ? [{ cat: d.x as string, across: (at[0] + at[1]) / 2, value: d.y, r: d.r! }] : [];
+      });
+      for (const { across, value, r } of netDots) for (const padDir of [-1, 1] as const) bars.push({ x0: across - r, x1: across + r, lo: value, hi: value, pad: r, padDir, dot: true });
       // Each block is measured from the label as drawn, `{value}` included, which formats through
       // the value-axis ticks when it has no `value_format`, so it is measured again when they change.
       const affixes = resolveValueAffixes(spec);
@@ -2106,10 +2112,6 @@ function assemblePaneResult(
       if (!binSpan) {
         const fits = (k: number, sizes: BarCalloutIn[], laid: Map<number, BarCalloutSpot>): boolean => barCalloutFits(sizes[k]!, laid.get(k)!, f);
         const segmentOf = barEndSegments();
-        const netDots = (probe?.dots ?? []).flatMap((d) => {
-          const at = d.r == null ? null : acrossOf(d.x as string, undefined);
-          return at ? [{ across: (at[0] + at[1]) / 2, value: d.y, r: d.r! }] : [];
-        });
         const within = (k: number, size: BarCalloutIn): BarCalloutSpot | null => {
           const own = ownEnd.get(entries[k]!.key);
           const seg = segmentOf(entries[k]!.key, callouts[k]!.y >= 0);
@@ -2117,7 +2119,11 @@ function assemblePaneResult(
           // Past the callouts already inside this end of the bar.
           const past = [...insideSpots.keys()].filter((j) => entries[j]!.key === entries[k]!.key && callouts[j]!.y >= 0 === callouts[k]!.y >= 0);
           const taken = past.map((j) => Math.abs(insideSpots.get(j)!.off) - BAR_CALLOUT_GAP + callouts[j]!.h + BAR_CALLOUT_STACK_GAP);
-          const inside = (o: HandObstacle[]): BarCalloutSpot | null => insideBarSpot(size, own, seg, f, onItsSide, Math.max(0, ...taken), netDots, [...o, ...(f.labels ?? []).map((box) => ({ anchor: 0, box }))]);
+          // The full gap from a net dot, or, in a bar without the room, just clear of it.
+          const inside = (o: HandObstacle[]): BarCalloutSpot | null => {
+            const at = (air?: number) => insideBarSpot(size, own, seg, f, onItsSide, Math.max(0, ...taken), netDots, [...o, ...(f.labels ?? []).map((box) => ({ anchor: 0, box }))], air);
+            return at(BAR_CALLOUT_GAP) ?? at();
+          };
           return inside(hand) ?? (hand.some((o) => o.leader) ? inside(hand.map(({ anchor, box }) => ({ anchor, box }))) : null);
         };
         for (let k = 0; k < entries.length; k++) {
@@ -2163,7 +2169,14 @@ function assemblePaneResult(
       }
       if (onItsSide) {
         const wanted = (k: number): boolean => pointsForPlot[entries[k]!.i]!.connector !== false && !insideSpots.has(k);
-        const ends = entries.map(({ key, at }, k): BarSlot => ownEnd.get(key) ?? { x0: at[0], x1: at[1], lo: callouts[k]!.y, hi: callouts[k]!.y });
+        const ends = entries.map(({ key, at }, k): BarSlot => {
+          const own = ownEnd.get(key) ?? { x0: at[0], x1: at[1], lo: callouts[k]!.y, hi: callouts[k]!.y };
+          // From the edge of its bar's net dot, where that is past the bar's end.
+          const { dir } = spots[k]!;
+          const dot = netDots.find((d) => d.cat === key);
+          const past = dot ? dir * pxOf(dot.value, f) + dot.r - Math.max(dir * pxOf(own.lo, f), dir * pxOf(own.hi, f)) : 0;
+          return past > 0 ? { ...own, pad: past, padDir: dir } : own;
+        });
         spots = barCalloutLeaders(callouts, spots, ends, bars, frameAt(yDomain), hand.map((o) => o.box)).map((s, k) => (wanted(k) ? s : spots[k]!));
       }
       if (GROUPED_VALUES.leaveOut && inGroup) {
@@ -2194,10 +2207,11 @@ function assemblePaneResult(
         const near = pxOf(s.anchor, f) + s.off;
         const half = c.w / 2 - rimOf(c);
         const glyphs: PxBox = { x0: c.cx + s.dx - half, x1: c.cx + s.dx + half, y0: Math.min(near, near + s.dir * c.h), y1: Math.max(near, near + s.dir * c.h) };
-        const onBar = s.inside || bars.some((b) => boxesMeet(glyphs, { x0: b.x0, x1: b.x1, y0: Math.min(pxOf(b.lo, f), pxOf(b.hi, f)), y1: Math.max(pxOf(b.lo, f), pxOf(b.hi, f)) }));
+        const onBar = s.inside || bars.some((b) => !b.dot && boxesMeet(glyphs, { x0: b.x0, x1: b.x1, y0: Math.min(pxOf(b.lo, f), pxOf(b.hi, f)), y1: Math.max(pxOf(b.lo, f), pxOf(b.hi, f)) }));
         const said = (): string => calloutLabelPrinter(spec, yTicks, affixes, opts.hooks)(pointsForPlot[i]!);
-        // Held over a bar for want of any other place.
-        if (onBar && !s.inside && opts.measureOnly && classNameSuffix !== "probe") inkWarnings.push(labelOnBarWarning("annotations.points", said(), String(pointsForPlot[i]!.x), opts.paneFacetValue));
+        // Held over a bar, or its net dot, for want of any other place.
+        const onDot = netDots.some((d) => boxesMeet(glyphs, { x0: d.across - d.r, x1: d.across + d.r, y0: pxOf(d.value, f) - d.r, y1: pxOf(d.value, f) + d.r }));
+        if ((onBar || onDot) && !s.inside && opts.measureOnly && classNameSuffix !== "probe") inkWarnings.push(labelOnBarWarning("annotations.points", said(), String(pointsForPlot[i]!.x), opts.paneFacetValue));
         const fills = onBar ? fillsUnder(glyphs, paintedBars()) : null;
         const ink = fills ? calloutInk(fills) : null;
         if (fills && ink!.score < READS_AT && classNameSuffix !== "probe") {

@@ -75,7 +75,7 @@ import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-b
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import type { MarkerReach } from "./marks/point";
 import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
-import { BAR_CLEAR, baselineUnder, labelOnBarWarning, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
+import { BAR_CLEAR, baselineUnder, labelOnBarWarning, netDotBars, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
 import { calloutForm, ownBarSpots } from "./callout-bars";
 import { lineEndShift, marginLimit, moveAcross, placeLineLabel, placedByHand, type LineLabelPlace, type LineLabelPlot, type LineLabelRoom } from "./line-label";
 import { reachesStack, stackMarkerLabels, type StackedLabel, type StackLabel } from "./marker-stack";
@@ -641,7 +641,7 @@ export function layoutValueMarkers({
       const over =
         chartBars?.length && tops.length && sized.height != null
           ? overHorizontalBars({
-              layers: sized.layers, height: sized.height, heightFromModel, marginBottom, bars: chartBars,
+              layers: sized.layers, height: sized.height, heightFromModel, marginBottom, bars: [...chartBars, ...netDotBars(spec, layers)],
               valuePx: (v) => valueScale.apply(v), frame: [frameLeft, width - effMarginRight], topDy: HORIZONTAL_MARKER_TOP_DY,
             })
           : undefined;
@@ -1001,6 +1001,7 @@ export function assemblePlot({
     }
     const mid = b.cat == null ? null : cats?.px(b.cat);
     if (mid == null) return null;
+    if (b.r != null) return [mid - b.r, mid + b.r];
     const left = mid - cats!.band / 2;
     if (!faceted) return [left, left + cats!.band];
     const inner = drawnBand(layers.xScaleOpts as Record<string, unknown>, [0, cats!.band]);
@@ -1044,7 +1045,7 @@ export function assemblePlot({
     if (yAxisAnn.some((m, i) => boxes[i] && !placedByHand(m))) {
       const at = (right: number): LineLabelPlot => {
         const cats = right === margin ? drawnCategories : categoriesAt(width, right);
-        const bars = chartBars.flatMap((b): PxBox[] => {
+        const bars = [...chartBars, ...netDotBars(spec, layers)].flatMap((b): PxBox[] => {
           const x = barAcross(b, right, cats);
           const y = paintedBar(b, yDomain, vMarginTop, span);
           return x && y ? [{ x0: x[0], x1: x[1], y0: y[0], y1: y[1] }] : [];
@@ -1354,7 +1355,7 @@ export function assemblePlot({
     if (topLabelsOnly) {
       const at = (id: string, text: string, x: number, anchor: "start" | "middle" | "end") => {
         const box = annotationDrawnBox(text.split("\n"), x, vMarginTop + staggerDy.get(id)!, anchor, "top", TBL.size.annotation);
-        const bars = (chartBars ?? []).filter((b) => {
+        const bars = [...(chartBars ?? []), ...netDotBars(spec, layers)].filter((b) => {
           const s = barAcross(b);
           return s != null && s[0] < box.x1 + BAR_CLEAR && s[1] > box.x0 - BAR_CLEAR;
         });
