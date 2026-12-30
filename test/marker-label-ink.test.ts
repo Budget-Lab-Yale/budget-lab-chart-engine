@@ -155,6 +155,20 @@ describe("text on an area", () => {
     expect(both(spec("area", at(18), { projected_field: "p" }), rows, "Here").halo).toBe(true);
   });
 
+  it("a band a fade hides is the card, in whole or under part of the text: colour and halo kept", () => {
+    const flagged = (xs: string[]): TidyRow[] => AREA.map((r) => ({ ...r, p: xs.includes((r as unknown as { x: string }).x) ? "true" : "" })) as unknown as TidyRow[];
+    const s = (more: unknown, fillOpacity: number): ChartSpec => spec("area", more, { projected_field: "p", projected_style: { fillOpacity } });
+    const line = { xAxis: [{ x: "B", label: "Mid", labelPosition: "bottom" }] };
+    const [all, tail] = [flagged(["A", "B", "C", "D"]), flagged(["C", "D"])];
+    const plain = both(spec("area", at(18)), AREA, "Here");
+    expect(both(s(at(4), 0), all, "Here")).toEqual(plain);
+    expect(both(s(line, 0), all, "Mid")).toEqual(both(spec("area", { xAxis: [{ x: "B", label: "Mid" }] }), AREA, "Mid"));
+    // The fade starts at B, the middle of the callout.
+    expect(both(s(at(4), 0), tail, "Here").halo).toBe(true);
+    // One that lets the band show through does not hide it.
+    for (const label of [both(s(at(4), 0.2), all, "Here"), both(s(line, 0.2), all, "Mid")]) expect(label).toEqual(DARK);
+  });
+
   it("a faded stretch counts as it paints", () => {
     const rows = AREA.map((r) => ({ ...r, p: ["A", "B"].includes((r as unknown as { x: string }).x) ? "true" : "" })) as unknown as TidyRow[];
     expect(both(spec("area", at(4), { projected_field: "p" }), rows, "Here")).toEqual(DARK);

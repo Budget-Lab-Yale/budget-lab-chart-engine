@@ -42,11 +42,12 @@ export interface PaintedBands {
 }
 
 /** `fillsUnder` on slanting bands (px, each a polyline of [x, y1, y2]): the text is read in strips this wide. `covered` says
- *  whether the bands lie under all of it: a fade paints the card too. */
+ *  whether the bands show under all of it: a fade paints the card too, and one that is opaque hides them. */
 const STRIP_PX = 2;
 export function fillsUnderBands(box: PxBox, bands: Array<{ run: Array<[number, number, number]>; fills: string[] }>, fades: PaintedBox[]): { fills: string[]; covered: boolean } | null {
   const found = new Set<string>();
   let covered = true;
+  const opaque = fades.filter((f) => (f.opacity ?? 1) >= 1);
   const n = Math.max(1, Math.ceil((box.x1 - box.x0) / STRIP_PX));
   for (let k = 0; k < n; k++) {
     const [x0, x1] = [box.x0 + ((box.x1 - box.x0) * k) / n, box.x0 + ((box.x1 - box.x0) * (k + 1)) / n];
@@ -60,7 +61,7 @@ export function fillsUnderBands(box: PxBox, bands: Array<{ run: Array<[number, n
       return [{ x0, x1, y0: Math.min(p, q), y1: Math.max(p, q), fills }];
     });
     const strip = { ...box, x0, x1 };
-    covered &&= coveredBy(strip, here);
+    covered &&= coveredBy(strip, here) && !stacksUnder(strip, opaque);
     for (const c of fillsUnder(strip, [...here, ...fades]) ?? [CARD]) found.add(c);
   }
   const fills = [...found].filter((c) => c !== CARD).concat(found.has(CARD) ? [CARD] : []);
