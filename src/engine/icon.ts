@@ -23,6 +23,7 @@ import { TBL, swatchWidthFor, SWATCH_OUTLINE, SHAPE_LEGEND_COLOR, MARK_POINT_R, 
 import { hatchGlyphShapes, type HatchChar, type SeriesHatch } from "./hatch";
 import { markerInk, MARKER_KEYLINE_COLOR, type MarkerStyle } from "./marker-ink";
 import { escapeHtml } from "./util";
+import type { PaintedBar } from "./series-key";
 
 /** The box every icon occupies, px. Square, so a vertical and a horizontal shape weigh the same. */
 export const ICON_BOX = 14;
@@ -172,6 +173,8 @@ export type IconShapeName = "line" | "rect" | "dot" | "symbol" | "none";
 
 export interface IconSpec {
   shape: IconShapeName;
+  /** Bar legend tiles: full-sized so hatch geometry keeps its original slope and spacing. */
+  paints?: PaintedBar[];
   /** Resolved colour (hex). Absent only for `none` and for a banded chip, which carries `colors`. */
   color?: string;
   /** `line`: dash it. */
@@ -211,6 +214,7 @@ export type IconPrimitive =
 
 /** The width an icon occupies. `ICON_BOX`, except a banded chip, which needs one band per colour. */
 export function iconWidth(icon: IconSpec): number {
+  if (icon.paints?.length) return ICON_BOX * icon.paints.length;
   const bands = icon.colors?.length ?? 0;
   return bands > 1 ? swatchWidthFor(bands) : ICON_BOX;
 }
@@ -218,6 +222,18 @@ export function iconWidth(icon: IconSpec): number {
 /** The primitives making up an icon. The ONLY description of an icon's geometry — both emitters
  *  render this and nothing else. */
 export function iconShapes(icon: IconSpec): IconPrimitive[] {
+  if (icon.paints?.length) {
+    return icon.paints.flatMap((paint, i): IconPrimitive[] => {
+      const x = i * ICON_BOX;
+      const tile = iconShapes({ shape: "rect", color: paint.color, ...(paint.hatch ? { hatch: paint.hatch } : {}) });
+      return tile.map((p): IconPrimitive => {
+        if (p.kind === "rect") return { ...p, x: p.x + x, rx: 0,
+          ...(paint.stroke ? { x: p.x + x + 0.5, y: 0.5, width: ICON_BOX - 1, height: ICON_BOX - 1, stroke: paint.stroke, strokeWidth: 1 } : {}) };
+        if (p.kind === "polygon") return { ...p, points: p.points.map(([px, py]) => [px + x, py]) };
+        return p;
+      });
+    });
+  }
   const mid = ICON_BOX / 2;
   const color = icon.color ?? "currentColor";
 
@@ -503,6 +519,8 @@ export function iconSvgGroup(doc: Document, icon: IconSpec): SVGElement | null {
  *  resolves a row per series with no legend-presence rule applied, so a lone histogram or waterfall
  *  keys from this same function rather than from a hand-built IconSpec that could drift from it. */
 export function iconFromLegendItem(item: {
+  paints?: PaintedBar[];
+  noSwatch?: boolean;
   color?: string | undefined;
   dashed?: boolean;
   vertical?: boolean;
@@ -514,6 +532,8 @@ export function iconFromLegendItem(item: {
   outlined?: boolean;
   hatch?: SeriesHatch;
 }): IconSpec {
+  if (item.noSwatch) return { shape: "none" };
+  if (item.paints) return { shape: "rect", paints: item.paints };
   // A point/chip key with no colour is a SHAPE-legend row, which is neutral by design: shape carries
   // the value there, not colour. Here rather than in the renderers, which each had to remember it —
   // and a colourless row is otherwise the stacked Total, which means something else entirely.

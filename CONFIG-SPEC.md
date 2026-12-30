@@ -3012,15 +3012,19 @@ Notes:
   resolved while painting the mark — one resolved texture, handed to the other three, not four
   derivations that have to match — so none of them can show a texture on a ground the chart does not
   paint. (The tooltip is in that list only where the chart type draws a tooltip at all; see the
-  note above.) Where a series' marks are painted over more than one ground (`category_colors`), the
-  tooltip re-grounds per hovered mark and the legend row, which names a series rather than a mark,
-  keys the one color all of them are painted in, those `category_colors` paints aside, or else the
-  series' own color. The same color keys a series with no texture. A texture the chart draws nowhere
-  over the series' own color is keyed as first drawn.
+  note above.) The tooltip re-grounds per hovered mark. A bar-backed legend row includes every
+  distinct painted fill, including `category_colors`, in pane order and, within each pane, in
+  first-appearance order along the category axis. One fill keeps the plain 14px key. Two to four fills use adjacent 14px-square
+  tiles (28, 42 or 56px wide), each with the texture painted over that fill. More than four fills
+  produce a text-only row labelled with the series name followed by “(varied fills)”; no sample
+  colour is substituted. `none` stays unfilled, with an outline only when the bar has one;
+  `currentColor` resolves to the chart's text colour. Translucent colour values retain their alpha.
+  This changes neither legend-presence rules nor whole-series hover and pin behavior. Existing
+  series-group keys remain unchanged when every member keeps its own series colour.
 - **A small-multiples figure has ONE legend over N panes**, so its key takes the texture a pane
   actually painted rather than re-deriving one, and a series any pane paints is keyed. A series is
   assigned its color once for the whole figure, but `bar_color` and `category_colors` paint only a
-  pane with one series: a series painted in several colors over the panes is keyed in its own. Where a pane draws a
+  pane with one series: the shared bar key includes the fills across all panes by the rule above. Where a pane draws a
   **tooltip** of its own, it keys from that pane — which among the texturable types, in a multi-pane
   figure at default settings, means a stacked pane whose `netDisplay` resolves to a dot; there every
   other filled type's pane hovers with the coordinated cursor and has no key to texture.
