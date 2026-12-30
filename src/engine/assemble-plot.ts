@@ -57,7 +57,8 @@ import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, cardInk, 
 import { setCalloutBoxes } from "./callout-boxes";
 import { printsValue, setPrintedValues } from "./printed-values";
 import type { DrawnText } from "./marks/overlay";
-import { paintedFill } from "./painted-fill";
+import { inheritsPageInk, paintedFill } from "./painted-fill";
+import { PAGE_INK, seriesKeys, type SeriesPaint } from "./series-key";
 import { resolveColorOr } from "./palette";
 import { resolveHatch, isHatchChar, hatchSvgPattern, type SeriesHatch } from "./hatch";
 import { FILLED_CHART_TYPES } from "../spec/filled-chart-types";
@@ -459,6 +460,8 @@ export interface AssembleResult {
    *  when nothing filled was painted for it (every line chart), in which case the colour map is the
    *  right answer and the key falls back to it. */
   seriesPainted: Map<string, string>;
+  /** Series → every colour its filled marks were painted, for a figure's one key over its panes (series-key.ts). */
+  seriesPaints: Map<string, SeriesPaint>;
   /** The room a horizontal chart's stacked marker labels took above the rows (MarkerRoom). */
   markerRoom?: MarkerRoom;
   /** What a vertical chart with bars says of its right margin (line-label.ts). */
@@ -1402,10 +1405,10 @@ export function assemblePlot({
           return [boxOf(lines, px + dx, last - (m.labelDy ?? 0), anchor)];
         }),
       ];
-      return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels, markerLabels };
+      return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), seriesPaints: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels, markerLabels };
     }
   }
-  if (topLabelsOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels: [] };
+  if (topLabelsOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), seriesPaints: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels: [] };
 
   ann.bands.forEach((band, bandIdx) => {
     const bx = bandXs(band);
@@ -2459,7 +2462,7 @@ export function assemblePlot({
     if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();
   }
 
-  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), seriesPaints: new Map(), labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));
@@ -2610,27 +2613,21 @@ export function assemblePlot({
   const hatchChars = spec.series_patterns ?? {};
   const seriesColorMap = layers.seriesColors ?? colors;
   const hatchDefs = new Map<string, SeriesHatch>();
-  // Series → the hatch its marks were painted, handed back for the legend/tooltip/export key to
-  // draw from (see AssembleResult). Keyed by series rather than by pattern id, which is what
-  // `hatchDefs` is for — two series over the same ground share one <pattern> but need one entry
-  // each. FIRST element in DOM order wins: within a pane a series' marks share a ground unless a
-  // per-element override varies it (only `category_colors` can, and it is single-series, so it
-  // draws no legend series rows), and where they do vary the tooltip re-grounds per hovered
-  // element anyway — the legend, having no element under a cursor, has to name one of them.
-  const seriesHatches = new Map<string, SeriesHatch>();
-  // Series → the flat colour its marks are ACTUALLY painted, for the same reason `seriesHatches`
-  // exists and read in the same walk. `highlightSeries` dims through a literal per-mark fill that
+  // Series → the colours its marks are ACTUALLY painted, each with its hatch, handed back for the
+  // legend/tooltip/export key to draw from (see AssembleResult). Keyed by series rather than by
+  // pattern id, which is what `hatchDefs` is for: two series over the same ground share one <pattern>
+  // but need one entry each. `highlightSeries` dims through a literal per-mark fill that
   // never enters the colour map, so a dimmed series' chip showed its palette colour beside grey bars;
   // `bar_color`, `category_colors` and the title-selector accent override the same way. Filled layers
   // only — a line's colour is its STROKE and its key is a line swatch, which the colour map describes
-  // correctly. FIRST element in DOM order wins, exactly as for a hatch ground.
-  const seriesPainted = new Map<string, string>();
+  // correctly. Every colour is kept: a series keys the one it is painted in, or its own (series-key.ts).
+  const seriesPaints = new Map<string, SeriesPaint>();
 
   // The waterfall's hollow branch box is a Plot bar, labelled "bar" like the data bars; relabel it
   // before tagging and before any cursor runs, so no `g[aria-label="bar"] rect` selector sees it.
   svg.querySelectorAll("g.tbl-branch-box").forEach((g) => g.setAttribute("aria-label", "branch box"));
 
-  for (const { selector, seriesOrder, shapeOrder, categoryOrder, annotationOrder, fill } of layers.tagging) {
+  for (const { selector, seriesOrder, shapeOrder, categoryOrder, annotationOrder, categoryPainted, fill } of layers.tagging) {
     svg.querySelectorAll(selector).forEach((el, i) => {
       // Sparse, like `annotationOrder` below: an undefined slot holds the element's POSITION (so
       // later indices don't shift) without giving it a `data-series`. Writing SINGLE_SERIES_KEY
@@ -2652,23 +2649,28 @@ export function assemblePlot({
       // Read once, before any texture is written over it: the walk is the expensive part, and after
       // `style.fill` becomes a `url(#…)` the flat colour underneath is no longer what it returns.
       const char = fill && series !== undefined ? ownValue(hatchChars, series) : undefined;
-      // Walked only when the answer is wanted: a hatch needs the ground of THIS element (a
-      // `category_colors` bar grounds per category), while `seriesPainted` only needs the first, so
-      // an untextured chart walks once per series rather than once per bar.
-      const needPainted = fill && series !== undefined && (isHatchChar(char) || !seriesPainted.has(series));
-      const painted = needPainted ? paintedFill(el, svg) : null;
-      if (painted && series !== undefined && !seriesPainted.has(series)) seriesPainted.set(series, painted);
+      const painted = fill && series !== undefined ? paintedFill(el, svg) : null;
+      let hatch: SeriesHatch | undefined;
       if (char && isHatchChar(char) && series !== undefined) {
         const ground = painted ?? seriesColorMap.get(series);
         if (ground) {
-          const hatch = resolveHatch(char, ground);
+          hatch = resolveHatch(char, ground);
           (el as SVGElement).style.fill = `url(#${hatch.id})`;
           if (!hatchDefs.has(hatch.id)) hatchDefs.set(hatch.id, hatch);
-          if (!seriesHatches.has(series)) seriesHatches.set(series, hatch);
         }
+      }
+      // A texture covers the fill, so a mark with none of its own is painted in the texture's ground.
+      const color = painted ?? hatch?.ground ?? (fill && inheritsPageInk(el, svg) ? PAGE_INK : null);
+      if (color && series !== undefined) {
+        const paint = seriesPaints.get(series) ?? { own: new Map(), category: new Map() };
+        seriesPaints.set(series, paint);
+        const of = categoryPainted?.[i] ? paint.category : paint.own;
+        if (!of.has(color)) of.set(color, hatch);
       }
     });
   }
+
+  const { colors: seriesPainted, hatches: seriesHatches } = seriesKeys([seriesPaints], (s) => seriesColorMap.get(s));
 
   // A declared texture that reached NO mark. On a FILLED chart type — the only kind validation lets
   // carry `series_patterns`, and the only kind whose layers tag their marks `fill: true` — a named
@@ -2748,5 +2750,5 @@ export function assemblePlot({
     parseX: (v: string) => xOpts.markerToX({ x: v }),
   });
 
-  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  return { svg, seriesHatches, seriesPainted, seriesPaints, labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
 }

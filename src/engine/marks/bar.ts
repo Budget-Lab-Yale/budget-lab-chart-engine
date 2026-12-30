@@ -210,6 +210,10 @@ export function buildBarMarks(
       rowEmissionOrder(data, catOf, fyRects ? band.drawnOrder : categories, fyRects).map(catOf),
     );
 
+    const categoryPainted = categoryColorMap
+      ? { categoryPainted: rowEmissionOrder(data, catOf, fyRects ? band.drawnOrder : categories, fyRects).map((r) => ownValue(categoryColorMap, categoryText(catOf(r) ?? "")) != null) }
+      : {};
+
     if (horizontal) {
       // Categories on the band `y`; value on `x` (assemblePlot moves the value domain to
       // `x` when yScaleOpts is present). Supply the y band + its left-edge labels, and a
@@ -227,7 +231,7 @@ export function buildBarMarks(
           underlay: [],
           overlay,
           rectFill,
-          tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags }, ...catLabelTagging],
+          tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags, ...categoryPainted }, ...catLabelTagging],
           dashedNames: new Set<string>(),
           yScaleOpts: { type: "band", domain: [onlySeries], padding: 0, axis: null },
           ...fyCategoryBandLayer(band, fyBandOpts(gutter)),
@@ -238,7 +242,7 @@ export function buildBarMarks(
         underlay: [],
         overlay,
         rectFill,
-        tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags }, ...catLabelTagging],
+        tagging: [{ selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags, ...categoryPainted }, ...catLabelTagging],
         dashedNames: new Set<string>(),
         yScaleOpts: { type: "band", domain: bandDomain, paddingInner: HBAND_PADDING_INNER, paddingOuter: HBAND_PADDING_OUTER, align: 0, axis: null },
         // This is the NON-sectioned single-series horizontal path (sectioned routes to fy above),
@@ -255,7 +259,7 @@ export function buildBarMarks(
       overlay,
       rectFill,
       tagging: [
-        { selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags },
+        { selector: 'g[aria-label="bar"] rect', seriesOrder, fill: true, ...categoryTags, ...categoryPainted },
         // Vertical single-series: the adapter (x-adapter.ts) supplies the category label marks
         // (xAxisMarks left undefined below), tagged with CAT_LABEL_CLASS there — encounter order
         // (non-faceted single band), matching `categories`.

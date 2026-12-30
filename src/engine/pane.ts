@@ -58,6 +58,7 @@ import { assemblePlot, calloutLabelPrinter, waterfallCalloutWraps, layoutValueMa
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { isHatchChar, resolveHatch, type SeriesHatch } from "./hatch";
+import type { SeriesPaint } from "./series-key";
 import { rugAllowance } from "../spec/rug";
 import {
   resolveOverlays,
@@ -381,6 +382,8 @@ export interface PaneResult {
   /** Series → the flat colour its FILLED marks were painted. Same purpose as `seriesHatches`: the
    *  render is the only thing that knows what a per-mark override produced. */
   seriesPainted: Map<string, string>;
+  /** As AssembleResult.seriesPaints, for the figure's key. */
+  seriesPaints: Map<string, SeriesPaint>;
   tooltipXParse?: (v: string) => number;
   tooltipXFormat?: (v: number) => string;
   /** `overlays[].tooltip: true` lines that draw in THIS pane, already cropped to their `domain` and
@@ -2641,7 +2644,7 @@ function assemblePaneResult(
     return marks;
   })();
 
-  const { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, labelsAt, labelsPast, tickValues, lineLabelRoom, markerRoom: drawnRoom } = assemblePlot({
+  const { svg, seriesHatches, seriesPainted, seriesPaints, labelNotes, segmentLabelsDropped, labelsAt, labelsPast, tickValues, lineLabelRoom, markerRoom: drawnRoom } = assemblePlot({
     layers,
     ...(opts.lineLabelMargin != null ? { lineLabelMargin: opts.lineLabelMargin } : {}),
     ...(opts.plotLost != null ? { plotLost: opts.plotLost } : {}),
@@ -2754,6 +2757,7 @@ function assemblePaneResult(
     labelNotes,
     seriesHatches,
     seriesPainted,
+    seriesPaints,
     tooltipXParse: xOpts.tooltipXParse,
     tooltipXFormat: xOpts.tooltipXFormat,
     overlayTooltips,

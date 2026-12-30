@@ -226,6 +226,8 @@ export interface MarkLayers {
     shapeOrder?: string[];
     categoryOrder?: string[];
     annotationOrder?: Array<string | undefined>;
+    /** Whether each element's fill is its category's own (`category_colors`), which does not key its series (series-key.ts). */
+    categoryPainted?: boolean[];
     /** These elements are area FILLS (bar rects, area paths) rather than strokes or markers, so a
      *  `series_patterns` texture applies to them. Set it on every filled-mark tagging entry; a
      *  builder that omits it silently renders flat. Deliberately NOT set on lines, dots and

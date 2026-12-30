@@ -211,6 +211,7 @@ export function buildWaterfallMarks(
         selector: 'g[aria-label="bar"] rect',
         seriesOrder: barRows.map(() => SINGLE_SERIES_KEY),
         fill: true,
+        categoryPainted: barRows.map((r) => ownValue(categoryColorMap, r._xc) != null),
         ...categoryLegendTagging(spec, barRows.map((r) => (r._fill === "none" ? undefined : r._xc))),
       },
       { selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [], categoryOrder: categories },

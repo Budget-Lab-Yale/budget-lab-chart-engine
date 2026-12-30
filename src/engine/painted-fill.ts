@@ -37,3 +37,10 @@ export function paintedFill(el: Element | null, svg: Element): string | null {
   }
   return null;
 }
+
+/** Whether nothing on an element's chain below the root names a fill, so that it is painted in the root's `currentColor`: a
+ *  mark given `currentColor`, for which Plot writes none. Not one whose fill is `none`. */
+export function inheritsPageInk(el: Element | null, svg: Element): boolean {
+  for (let n: Element | null = el; n && n !== svg; n = n.parentElement) if (n.hasAttribute("fill")) return false;
+  return el != null;
+}

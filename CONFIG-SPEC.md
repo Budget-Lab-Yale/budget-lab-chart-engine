@@ -3014,11 +3014,13 @@ Notes:
   paint. (The tooltip is in that list only where the chart type draws a tooltip at all; see the
   note above.) Where a series' marks are painted over more than one ground (`category_colors`), the
   tooltip re-grounds per hovered mark and the legend row, which names a series rather than a mark,
-  keys the first.
+  keys the one color all of them are painted in, those `category_colors` paints aside, or else the
+  series' own color. The same color keys a series with no texture. A texture the chart draws nowhere
+  over the series' own color is keyed as first drawn.
 - **A small-multiples figure has ONE legend over N panes**, so its key takes the texture a pane
-  actually painted (the first pane that paints the series, so a series the first pane lacks is still
-  keyed) rather than re-deriving one. A series is assigned its color once for the whole figure, so
-  every pane paints it the same ground and there is only one ground to take. Where a pane draws a
+  actually painted rather than re-deriving one, and a series any pane paints is keyed. A series is
+  assigned its color once for the whole figure, but `bar_color` and `category_colors` paint only a
+  pane with one series: a series painted in several colors over the panes is keyed in its own. Where a pane draws a
   **tooltip** of its own, it keys from that pane — which among the texturable types, in a multi-pane
   figure at default settings, means a stacked pane whose `netDisplay` resolves to a dot; there every
   other filled type's pane hovers with the coordinated cursor and has no key to texture.

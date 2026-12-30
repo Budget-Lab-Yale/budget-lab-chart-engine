@@ -57,40 +57,9 @@ import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, T
 import type { LabelRoom } from "./label-room";
 import { withTickRoom, type TickRoom } from "./tick-room";
 import { withLineLabelRoom, type LineLabelRoom } from "./line-label";
-import type { SeriesHatch } from "./hatch";
+import { seriesKeys, type SeriesPaint } from "./series-key";
 import type { OverlayTooltipLine } from "./overlays";
 
-
-/** The figure legend's `series_patterns` textures: for each series, the hatch the FIRST pane that
- *  paints it was painted with.
- *
- *  A pane's own key rows take that pane's own painted hatches, so a pane's TOOLTIP is exact. The
- *  figure legend cannot be: it is ONE key over N panes, so if two panes painted a series over
- *  different grounds no single ground would match them all. It is taken from a pane rather than
- *  re-derived from `figureColors` because a derivation is the thing this whole path exists to
- *  remove — a ground the colour map names is not necessarily a ground any pane draws.
- *
- *  First-pane-wins is not arbitrary in practice: a series' colour is resolved ONCE for the whole
- *  figure and handed to every pane as `paletteSeries` (see `figureSeries` below — before that, a
- *  pane missing a series shifted the palette and painted a colour the legend contradicted), so
- *  every pane paints a given series the same ground and "first" is the only one there is. Panes
- *  are folded in ORDER and the first pane that paints a series wins, so a series the first pane
- *  lacks is still keyed. `test/key-agreement.test.ts` pins BOTH halves — the panes agreeing, and the
- *  figure legend following them; if a future per-pane fill breaks the first half, the figure legend
- *  names the first pane and the panes' own tooltips stay exact. */
-function figureSeriesHatches(panePainted: Array<Map<string, SeriesHatch>>): Map<string, SeriesHatch> {
-  return firstPainted(panePainted);
-}
-
-/** What the FIGURE's one legend key names, for a value each pane resolves for itself: the first pane
- *  that painted the series. Panes agree on colour figure-wide, so "first" is not a coin toss. */
-function firstPainted<T>(perPane: Array<Map<string, T>>): Map<string, T> {
-  const out = new Map<string, T>();
-  for (const painted of perPane) {
-    for (const [series, v] of painted) if (!out.has(series)) out.set(series, v);
-  }
-  return out;
-}
 
 /** Whether a horizontal chart has two or more labelled value-axis markers, the least that can stack. */
 export function mayStackMarkers(spec: ChartSpec): boolean {
@@ -1398,8 +1367,8 @@ export function renderFigure(
   };
 
   // Both modes render their panes through this ONE loop, so the result collection cannot drift
-  // between them (it has: `paneFills` was once pushed only in per-pane mode, so shared mode, the
-  // DEFAULT, handed firstPainted() an empty map and its legend fell through to the palette — panes
+  // between them (it has: the painted fills were once collected only in per-pane mode, so shared mode, the
+  // DEFAULT, had none and its legend fell through to the palette — panes
   // painted a `highlightSeries`-dimmed series grey, the one legend over them keyed it amber;
   // key-agreement.test.ts asserts both modes against the fill the panes are drawn in). The modes
   // differ only in the options `modeOpts` adds per pane (domain and layout policy), which follow the
@@ -1415,11 +1384,10 @@ export function renderFigure(
     // The "Total" row is keyed when ANY pane draws net dots: under `netDisplay: auto` each pane decides
     // over its own rows, so the first may draw none beside one that does.
     let legendExtras: MarkLayers["legendExtras"];
-    // Each pane's PAINTED textures and fills, in pane order — folded into the figure legend's (see
-    // figureSeriesHatches). Collected rather than taken from pane 0 so a series pane 0 lacks is
+    // Each pane's PAINTED colours and textures, in pane order — folded into the figure legend's (see
+    // series-key.ts). Collected rather than taken from pane 0 so a series pane 0 lacks is
     // still keyed, matching how `figureSeries` is resolved over every pane's rows.
-    const panePainted: Array<Map<string, SeriesHatch>> = [];
-    const paneFills: Array<Map<string, string>> = [];
+    const panePaints: Array<Map<string, SeriesPaint>> = [];
     const paneShapes: Array<string[] | undefined> = [];
     const paneOpts = (value: string, i: number): RenderOptions => ({
       ...opts,
@@ -1461,8 +1429,7 @@ export function renderFigure(
         firstFormatValue = p.formatValue;
       }
       legendExtras ??= p.layers.legendExtras;
-      panePainted.push(p.seriesHatches);
-      paneFills.push(p.seriesPainted);
+      panePaints.push(p.seriesPaints);
       paneShapes.push(p.layers.shapeNames);
       // Escape hatch, per pane: a figure has no single SVG (each pane is its own), so this fires
       // once per pane, LAST — after renderPane's own assembly — with ctx.facet set to the SAME
@@ -1497,17 +1464,17 @@ export function renderFigure(
       };
     });
     if (firstLayers && legendExtras) firstLayers = { ...firstLayers, legendExtras };
-    return { panes, firstLayers, firstFormatValue, panePainted, paneFills, paneShapes };
+    return { panes, firstLayers, firstFormatValue, panePaints, paneShapes };
   };
 
   // The figure result over the rendered panes. Figure-level legend: series config is shared across
   // panes, so compute it ONCE — from the FIGURE's series/colors (not pane 0's: a pane may be missing
   // a series) plus the first pane's mark layers, which carry the swatch shapes and are the same for
   // every pane. L1/single-series → null. Its textures come from what the PANES painted, never from
-  // figureColors — see figureSeriesHatches.
+  // figureColors — see series-key.ts.
   const figureResult = (
     resultMode: FigureRenderResult["mode"],
-    { panes, firstLayers, firstFormatValue, panePainted, paneFills, paneShapes }: ReturnType<typeof renderPanes>,
+    { panes, firstLayers, firstFormatValue, panePaints, paneShapes }: ReturnType<typeof renderPanes>,
     columnWidths: number[] | undefined,
     /** The columns' outer widths at another left margin, where they are not the same at every one. */
     widthsAt?: (left: number) => number[],
@@ -1522,12 +1489,13 @@ export function renderFigure(
     }
     const first = panes[0];
     const figureLayers = firstLayers ?? { underlay: [], overlay: [], tagging: [], dashedNames: new Set<string>() };
+    const keys = seriesKeys(panePaints, (s) => figureLayers.seriesColors?.get(s) ?? figureColors.get(s));
     const legendItems = buildLegendItems(
       spec,
       legendSeries,
       figureColors,
       figureLayers,
-      drawnKeyRows(buildSeriesKeyRows(spec, figureSeries, figureColors, figureLayers, figureSeriesHatches(panePainted), firstPainted(paneFills))),
+      drawnKeyRows(buildSeriesKeyRows(spec, figureSeries, figureColors, figureLayers, keys.hatches, keys.colors)),
       firstFormatValue,
       panes.flatMap((p) => p.dataInScope ?? []),
     );
