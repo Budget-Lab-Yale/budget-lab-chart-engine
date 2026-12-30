@@ -44,8 +44,25 @@ describe("uniform keys retain 5adca5d markup", () => {
   for (const chartType of ["bar", "histogram"] as const) {
     for (const textured of [false, true]) {
       for (const panes of [1, 2]) {
+        it(`ordinary series: ${chartType}, texture=${textured}, panes=${panes}`, () => {
+          const spec: ChartSpec = {
+            chartType, title: "Uniform series keys", data: "d.csv",
+            xAxisType: chartType === "histogram" ? "numeric" : "categorical",
+            columns: { x: "time", value: "value", series: "series", ...(panes === 2 ? { facet: "f" } : {}) },
+            ...(chartType === "histogram" ? { histogram: { binWidth: 10, domain: [0, 20] } } : {}),
+            ...(panes === 2 ? { small_multiples: { columns: 2 } } : {}),
+            ...(textured ? { series_patterns: { One: "/" } } : {}),
+          };
+          // Two series produce ordinary rows: forcing a lone row through series_groups
+          // would change its palette colour and discard its hatch in collapseGroups.
+          const rows = Array.from({ length: panes }, (_, i) => ["One", "Two"].map(series => ({
+            time: chartType === "histogram" ? "5" : "A", value: "4", series, f: String(i),
+          }))).flat() as unknown as TidyRow[];
+          expectHistoricalKeys(spec, rows, [historicalKey("#0072B2", textured), historicalKey("#E69F00")]);
+        });
+
         for (const barColor of [undefined, "#663399", "rgba(0,0,255,0.3)", "none", "currentColor"]) {
-          it(`${chartType}, texture=${textured}, panes=${panes}, fill=${barColor ?? "default"}`, () => {
+          it(`group row: ${chartType}, texture=${textured}, panes=${panes}, fill=${barColor ?? "default"}`, () => {
             const spec: ChartSpec = {
               chartType, title: "Uniform key", data: "d.csv",
               xAxisType: chartType === "histogram" ? "numeric" : "categorical",
@@ -59,11 +76,13 @@ describe("uniform keys retain 5adca5d markup", () => {
             const rows = Array.from({ length: panes }, (_, i) => ({
               time: chartType === "histogram" ? "5" : "A", value: "4", series: "One", f: String(i),
             })) as unknown as TidyRow[];
-            // 5adca5d:assemble-plot.ts / series-key.ts: unfilled marks supply no paint,
-            // currentColor takes page ink, but textures on either take the series ground.
+            // 5adca5d:color-map.ts defaults group members to annotationDim (#BBBBBB).
+            // assemble-plot.ts / series-key.ts: unfilled marks supply no paint;
+            // currentColor takes page ink, but textures take the group ground.
+            // legend-items.ts:collapseGroups takes first.color and omits its hatch.
             const color = !barColor || barColor === "none" || (textured && barColor === "currentColor")
-              ? "#0072B2" : barColor === "currentColor" ? "#4A4A4A" : barColor;
-            expectHistoricalKeys(spec, rows, [historicalKey(color, textured)]);
+              ? "#BBBBBB" : barColor === "currentColor" ? "#4A4A4A" : barColor;
+            expectHistoricalKeys(spec, rows, [historicalKey(color)]);
           });
         }
       }
