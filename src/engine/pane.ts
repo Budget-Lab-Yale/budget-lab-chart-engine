@@ -2511,6 +2511,7 @@ function assemblePaneResult(
   // Filled by assemblePlot, read by the overlay labels when Plot renders.
   const drawnTexts: DrawnText[] = [];
   let overlayLabelsOnBins: OverlayLabelMarks["onBins"] | undefined;
+  let reserveOverlayLabels: OverlayLabelMarks["reserve"] | undefined;
   if (spec.overlays?.length && adapter.xField !== "_xc") {
     // `domain: "axis"` means the drawn x-scale domain. See `xAxisDomain` above.
     const resolvedOverlays = resolveOverlays(spec, dataInScope, {
@@ -2573,8 +2574,9 @@ function assemblePaneResult(
     // projected fade, which covers that layer, they go in the layer above it. Either way they sit
     // BELOW assemblePlot's annotation labels (pushed at its step 8) — correct precedence: an
     // `annotations` placement is the more deliberate one, and both are nudgeable.
-    const { marks: overlayLabels, onBins } = buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots, texts: drawnTexts, ...(chartType === "histogram" ? { bins: chartBars } : {}) }, spec.overlays ?? []);
+    const { marks: overlayLabels, onBins, reserve } = buildOverlayLabelMarks(resolvedOverlays, { ...overlayFrame, plotWidth, plotHeight, dots, texts: drawnTexts, ...(chartType === "histogram" ? { bins: chartBars } : {}) }, spec.overlays ?? []);
     overlayLabelsOnBins = onBins;
+    reserveOverlayLabels = reserve;
     if (layers.veil?.length) (layers.overVeil ??= []).push(...overlayLabels);
     else layers.overlay.push(...overlayLabels);
     layers.tagging.push(...om.tagging);
@@ -2677,6 +2679,8 @@ function assemblePaneResult(
     ...(chartBars.length ? { chartBars } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
     ...(spec.overlays?.length ? { drawnTexts } : {}),
+    ...(reserveOverlayLabels ? { reserveOverlayLabels } : {}),
+    ...(gapLabels ? { referenceGapLabels: gapLabels } : {}),
     yDomain,
     yTicks,
     valueAffixes,

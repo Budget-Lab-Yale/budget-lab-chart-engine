@@ -13,7 +13,7 @@ export interface MarkLineLabel {
 
 /** Uncovered labels stay byte-for-byte where they were. Covered defaults try -2, +2, -4, +4, ... px,
  *  taking the first place whose halo fits in the plot, is BAR_CLEAR px clear of data marks, and does
- *  not overlap settled annotation text or a held, uncovered or already placed reference label.
+ *  not overlap reserved plot text or a held, uncovered or already placed reference label.
  *  With none they stay and warn.
  *  A held label stays silently; covered still reports its geometry. Results follow the input's draw order. */
 export function clearLineLabels(labels: MarkLineLabel[], scene: Omit<TickScene, "ticks" | "plates">, texts: PxBox[] = []): Array<{ shift: number; covered: boolean }> {

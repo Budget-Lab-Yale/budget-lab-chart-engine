@@ -8,7 +8,7 @@ import { clearLineLabels } from "../src/engine/line-label-marks";
 import type { TickScene } from "../src/engine/tick-marks";
 import type { ChartSpec, YAxisMarker } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
-import { boxesMeet, chartOf, labelBox, linePoints, segMeetsBox } from "./helpers/callout-geometry";
+import { boxesMeet, chartOf, labelBox, linePoints, segMeetsBox, textBox } from "./helpers/callout-geometry";
 
 const LABEL = "Reference threshold";
 const opts = { document, width: 728, height: 400 };
@@ -22,6 +22,71 @@ const spec = (marker: Partial<YAxisMarker> = {}, extra: Partial<ChartSpec> = {})
 const box = (s: ChartSpec, data = covered) => labelBox(renderChart(s, data, opts).svg, LABEL);
 
 describe("horizontal reference labels clear of data marks", () => {
+  it("avoids the reviewer's early series end name on page and export", () => {
+    const data = [...covered, ...rows(Array(6).fill(5.2)).map((r) => ({ ...r, s: "Second series" }))];
+    const s = spec({}, { end_labels: true });
+    for (const svg of [renderChart(s, data, opts).svg, chartOf(buildExportSvg(s, data))]) {
+      expect(boxesMeet(labelBox(svg, LABEL), labelBox(svg, "Second series"))).toBe(false);
+      const size = { document, width: Number(svg.getAttribute("width")), height: Number(svg.getAttribute("height")) };
+      const held = labelBox(renderChart(spec({ labelPosition: "right" }, { end_labels: true }), data, size).svg, LABEL);
+      const matching = renderChart(s, data, size);
+      if (labelBox(svg, LABEL).x1 === held.x1) expect(matching.labelWarnings?.some((w) => w.includes("line or dot"))).toBe(true);
+      else expect(labelBox(svg, LABEL).x1).toBeLessThan(held.x1);
+      expect(labelBox(matching.svg, LABEL)).toEqual(labelBox(svg, LABEL));
+    }
+  });
+
+  for (const pinned of [false, true]) {
+    it(`avoids ${pinned ? "pinned" : "automatic"} overlay text`, () => {
+      const s = spec({}, { overlays: [{ slope: 0, intercept: 5, domain: [0, 7], label: "Overlay text", ...(pinned ? { labelDx: 0 } : {}) }] });
+      for (const svg of [renderChart(s, covered, opts).svg, chartOf(buildExportSvg(s, covered))]) {
+        expect(boxesMeet(labelBox(svg, LABEL), labelBox(svg, "Overlay text"))).toBe(false);
+      }
+      expect(box(s).x1).toBeLessThan(box(spec({ labelPosition: "right" })).x1);
+    });
+  }
+
+  it("keeps moved labels off dumbbell gap text without any callouts", () => {
+    // Only the rightmost stem crosses the reference. Its gap text is too wide to fit
+    // on its right, so placeColumnGapLabels puts it on the left, in the reference's
+    // first otherwise-clear destination. Earlier stems stay below this search row.
+    const data = rows(Array(11).fill(1)).flatMap((r, i) => [
+      { ...r, v: i === 10 ? "4.5" : "1" },
+      { ...r, s: "Two", v: i === 10 ? "5.9" : "2" },
+    ]);
+    const extra: Partial<ChartSpec> = {
+      chartType: "dumbbell", orientation: "vertical", xAxisType: "categorical",
+      gap_annotation: { series_a: "One", series_b: "Two", format: { prefix: "Difference " } },
+    };
+    const s = spec({}, extra);
+    for (const svg of [renderChart(s, data, opts).svg, chartOf(buildExportSvg(s, data))]) {
+      const size = { document, width: Number(svg.getAttribute("width")), height: Number(svg.getAttribute("height")) };
+      const ref = labelBox(svg, LABEL);
+      const held = labelBox(renderChart(spec({ labelPosition: "right" }, extra), data, size).svg, LABEL);
+      const gaps = [...svg.querySelectorAll(".tbl-dumbbell-gap text")];
+      expect(gaps).toHaveLength(11);
+      const withoutGaps = labelBox(renderChart(spec({}, { ...extra, gap_annotation: false }), data, size).svg, LABEL);
+      expect(withoutGaps.x0).toBeLessThan(held.x0);
+      expect(gaps.some((gap) => boxesMeet(withoutGaps, textBox(gap)))).toBe(true);
+      expect(ref.x0).toBeLessThan(withoutGaps.x0);
+      for (const gap of gaps) expect(boxesMeet(ref, textBox(gap))).toBe(false);
+    }
+  });
+
+  it("keeps moved labels off value ticks that extend into the plot", () => {
+    const extra = { value_prefix: "Long value tick ".repeat(7) };
+    for (const y of [4, 5, 6]) {
+      const data = covered.map((r) => ({ ...r, v: Number(r.v) > 5 ? String(y + 0.15) : r.v! }));
+      const s = spec({ y }, extra);
+      for (const svg of [renderChart(s, data, opts).svg, chartOf(buildExportSvg(s, data))]) {
+        const ref = labelBox(svg, LABEL);
+        const ticks = [...svg.querySelectorAll(".tbl-y-tick-label text")];
+        expect(ticks.length).toBeGreaterThan(0);
+        for (const tick of ticks) expect(boxesMeet(ref, textBox(tick))).toBe(false);
+      }
+    }
+  });
+
   for (const swapped of [false, true]) {
     it(`uses the drawn area stack order (${swapped ? "covered" : "clear"} after restacking)`, () => {
       const data = covered.flatMap((r) => [

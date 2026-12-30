@@ -57,7 +57,7 @@ import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, cardInk, 
 import { parseCssColor } from "./palette";
 import { setCalloutBoxes } from "./callout-boxes";
 import { printsValue, setPrintedValues } from "./printed-values";
-import type { DrawnText } from "./marks/overlay";
+import type { DrawnText, OverlayLabelMarks } from "./marks/overlay";
 import { inheritsPageInk, paintedFill } from "./painted-fill";
 import { PAGE_INK, seriesKeys, type SeriesPaint } from "./series-key";
 import { resolveColorOr } from "./palette";
@@ -376,6 +376,8 @@ export interface AssembleOptions {
    *  or date x, for the overlay labels, which are placed after them (marks/overlay.ts). Absent: nobody
    *  asks. */
   drawnTexts?: DrawnText[];
+  reserveOverlayLabels?: OverlayLabelMarks["reserve"];
+  referenceGapLabels?: GapLabelChart;
   /** A bar, stacked or histogram chart's bars as painted, in svg px. A callout its author placed takes its
    *  ink from those under it. */
   paintedPx?: () => PaintedBox[];
@@ -754,6 +756,8 @@ export function assemblePlot({
   points,
   calloutMarks,
   drawnTexts,
+  reserveOverlayLabels,
+  referenceGapLabels,
   paintedPx,
   paintedMarks,
   dataMarks,
@@ -1652,12 +1656,21 @@ export function assemblePlot({
     const tickH = valueTickExtraPx(spec) + (CAP_EM + DESCENDER_EM) * TBL.size.axis;
     const shown = everyKthTick(yTicks, (some) => hooks?.tickLabel != null || some.length < 2 || !((some[1]! - some[0]!) * pitch < tickH + MIN_TICK_LINE_GAP));
     tickValues = shown.map((i) => yTicks[i]!);
-    const gridMarks = gridAndYLabels(tickValues, {
-      yTickFormat: withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
+    const tickFormat = withTickLabelHook(makeTickFormatter(yTicks, valueAffixes, spec.thousands_separator === true, valueAxisFormat(spec)), hooks, {
         axis: "y",
         ticks: yTicks,
         affixes: valueAffixes,
-      }),
+      });
+    const tickText = new Map<number, string>();
+    if (dataMarks && !hideYAxisLabels) for (const value of tickValues) {
+      const text = tickFormat(value);
+      tickText.set(value, text);
+      const y = vMarginTop + (yDomain[0] === yDomain[1] ? plotH / 2 : (yDomain[1] - value) / (yDomain[1] - yDomain[0]) * plotH);
+      const tall = valueTickExtraPx(spec) > 0;
+      settledAnnotations.push(annotationDrawnBox(text.split("\n"), 0, y - 6 + (tall ? 0.32 * TBL.size.axis : 0), "start", tall ? "bottom" : "middle", TBL.size.axis));
+    }
+    const gridMarks = gridAndYLabels(tickValues, {
+      yTickFormat: (value) => tickText.get(value) ?? tickFormat(value),
       marginLeft: effMarginLeft,
       marginRight: ruleMarginRight,
       ...(faceted ? { gridlineClassName: GRIDLINE_CLASS } : {}),
@@ -1923,9 +1936,46 @@ export function assemblePlot({
         const first = lineAnchor === "top" ? 0.71 : (164 - lines.length * 100) / 200;
         return [{ m, i, box: annotationDrawnBox(lines, at, y, anchor, lineAnchor ?? "middle", TBL.size.annotation), letters: letterBoxes(lines, at, y + first * TBL.size.annotation, anchor, TBL.size.annotation), held: placedByHand(m) }];
       });
-      clearLineLabels(shown, { ...dataMarks, yDomain, frame }, [...settledAnnotations, ...drawnBoxes]).forEach((p, j) => {
+      const texts = [...settledAnnotations, ...drawnBoxes];
+      for (const t of layers.seriesTexts ?? []) {
+        const at = t.x == null ? null : dataPx(t.x, t.y);
+        // A categorical last end anchors on the frame, independent of its band centre.
+        const y = frame.y0 + (yDomain[0] === yDomain[1] ? (frame.y1 - frame.y0) / 2 : (yDomain[1] - t.y) / (yDomain[1] - yDomain[0]) * (frame.y1 - frame.y0));
+        const x = t.x == null ? frame.x1 : at?.[0];
+        if (x != null) texts.push({ x0: x + t.box.x0, x1: x + t.box.x1, y0: y + t.box.y0, y1: y + t.box.y1 });
+      }
+      if (referenceGapLabels?.labels.length) {
+        const cat = referenceGapLabels.labels[0]!.cat;
+        const boxes = gapLabelBoxes(referenceGapLabels, {
+          value: (v) => dataPx(cat, v)?.[1] ?? NaN,
+          centre: (c) => dataPx(c, yDomain[0])?.[0] ?? NaN,
+          frame, marginRight: effMarginRight,
+        });
+        for (const b of boxes) texts.push({ x0: b.x - b.w / 2 - 1.5, x1: b.x + b.w / 2 + 1.5, y0: b.y - b.h / 2 - 1.5, y1: b.y + b.h / 2 + 1.5 });
+      }
+      const scene = { ...dataMarks, yDomain, frame };
+      const initial = clearLineLabels(shown, scene, texts);
+      // First give overlays the ordinary reference placements. Only search again if a moved
+      // reference still meets an overlay (pinned or unable to clear it). This keeps an already
+      // clear reference/overlay pair byte-identical, including the overlay's chosen position.
+      const beforeReferences = drawnTexts?.length ?? 0;
+      const reserve = initial.some((p) => p.shift !== 0) ? reserveOverlayLabels : undefined;
+      if (reserve && drawnTexts) shown.forEach((l, i) => drawnTexts.push({
+        x: "left", y: "top", box: { x0: l.box.x0 + initial[i]!.shift - frame.x0, x1: l.box.x1 + initial[i]!.shift - frame.x0, y0: l.box.y0 - frame.y0, y1: l.box.y1 - frame.y0 },
+      }));
+      const overlay = reserve?.(frame);
+      if (reserve && drawnTexts) drawnTexts.length = beforeReferences;
+      const meetsOverlay = overlay && initial.some((p, i) => {
+        const b = moveAcross(shown[i]!.box, p.shift);
+        return p.shift !== 0 && overlay.boxes.some((o) => o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1);
+      });
+      const placements = meetsOverlay ? clearLineLabels(shown, scene, [...texts, ...overlay!.boxes]) : initial;
+      if (meetsOverlay) overlay!.commit();
+      placements.forEach((p, j) => {
         const { m, i, held } = shown[j]!;
-        if (p.shift) offMarks.set(i, p.shift);
+        if (p.shift) {
+          offMarks.set(i, p.shift);
+        }
         if (p.covered && !held) {
           const warning = labelOnMarkWarning("annotations.yAxis", m.label!.replace(/\n/g, " "), paneFacetValue);
           if (!labelsPast.includes(warning)) labelsPast.push(warning);
