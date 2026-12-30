@@ -14,6 +14,7 @@ const LABEL = "Reference threshold";
 const opts = { document, width: 728, height: 400 };
 const rows = (values: number[]): TidyRow[] => values.map((v, x) => ({ x: String(x), v: String(v), s: "One" }));
 const covered = rows([1, 1, 1, 1, 1, 1, 1, 1, 5.15, 5.15, 5.15]);
+const bothBlocked = [...rows(Array(11).fill(5.15)), ...rows(Array(11).fill(4.75)).map((r) => ({ ...r, s: "Two" }))];
 const spec = (marker: Partial<YAxisMarker> = {}, extra: Partial<ChartSpec> = {}): ChartSpec => ({
   chartType: "line", xAxisType: "numeric", data: "data.csv", title: "Reference labels", legend: false,
   columns: { x: "x", value: "v", series: "s" }, yAxisPolicy: { min: 0, max: 10 },
@@ -30,8 +31,9 @@ describe("horizontal reference labels clear of data marks", () => {
       const size = { document, width: Number(svg.getAttribute("width")), height: Number(svg.getAttribute("height")) };
       const held = labelBox(renderChart(spec({ labelPosition: "right" }, { end_labels: true }), data, size).svg, LABEL);
       const matching = renderChart(s, data, size);
-      if (labelBox(svg, LABEL).x1 === held.x1) expect(matching.labelWarnings?.some((w) => w.includes("line or dot"))).toBe(true);
-      else expect(labelBox(svg, LABEL).x1).toBeLessThan(held.x1);
+      const placed = labelBox(svg, LABEL);
+      if (placed.x1 === held.x1 && placed.y0 === held.y0) expect(matching.labelWarnings?.some((w) => w.includes("line or dot"))).toBe(true);
+      else expect(placed.x1 < held.x1 || placed.y0 > held.y0).toBe(true);
       expect(labelBox(matching.svg, LABEL)).toEqual(labelBox(svg, LABEL));
     }
   });
@@ -131,7 +133,7 @@ describe("horizontal reference labels clear of data marks", () => {
   }
 
   it("delivers one unresolved warning through renderChart and the live console", () => {
-    const all = rows(Array(11).fill(5.15));
+    const all = bothBlocked;
     const warnings = renderChart(spec(), all, opts).labelWarnings!.filter((w) => w.includes("line or dot"));
     expect(warnings).toHaveLength(1);
     expect(calloutInkWarnings(spec(), all).filter((w) => w.includes("line or dot"))).toEqual(warnings);
@@ -176,10 +178,69 @@ describe("horizontal reference labels clear of data marks", () => {
     });
   }
 
-  it("stays on its own side and warns once when no stretch is clear", () => {
-    const all = rows(Array(11).fill(5.15));
+  it("stays on its default side and warns once when both sides are blocked", () => {
+    const all = bothBlocked;
     expect(box(spec(), all)).toEqual(box(spec({ labelPosition: "right" }), all));
     expect(calloutInkWarnings(spec(), all).filter((w) => w.includes(LABEL) && w.includes("line or dot"))).toHaveLength(1);
+  });
+
+  for (const reversed of [false, true]) for (const label of [LABEL, "Reference\nthreshold"]) {
+    it(`flips with exact bottom geometry (${reversed ? "reversed" : "normal"}, ${label})`, () => {
+      const data = rows(Array(11).fill(reversed ? 4.85 : 5.15));
+      const extra = { yAxisPolicy: { min: reversed ? 10 : 0, max: reversed ? 0 : 10 } };
+      const s = spec({ label }, extra);
+      const rendered = renderChart(s, data, opts);
+      const flipped = labelBox(rendered.svg, label);
+      expect(flipped).toEqual(labelBox(renderChart(spec({ label, labelSide: "bottom" }, extra), data, opts).svg, label));
+      expect(flipped.y0).toBeGreaterThan(labelBox(renderChart(spec({ label, labelPosition: "right" }, extra), data, opts).svg, label).y1);
+      expect(rendered.labelWarnings?.filter((w) => w.includes("line or dot")) ?? []).toEqual([]);
+      expect(calloutInkWarnings(s, data).filter((w) => w.includes("line or dot"))).toEqual([]);
+    });
+  }
+
+  for (const labelSide of ["top", "bottom"] as const) {
+    it(`never flips an explicit ${labelSide} side`, () => {
+      const data = rows(Array(11).fill(labelSide === "top" ? 5.15 : 4.75));
+      expect(box(spec({ labelSide }), data)).toEqual(box(spec({ labelSide, labelPosition: "right" }), data));
+      expect(calloutInkWarnings(spec({ labelSide }), data).filter((w) => w.includes("line or dot"))).toHaveLength(1);
+    });
+  }
+
+  it("searches along the bottom after its default is blocked, with the author's bottom geometry", () => {
+    const data = [...rows(Array(11).fill(5.15)), ...covered.map((r) => ({ ...r, s: "Two", v: Number(r.v) > 5 ? "4.75" : "1" }))];
+    const flipped = box(spec(), data);
+    expect(flipped).toEqual(box(spec({ labelSide: "bottom" }), data));
+    expect(flipped.x1).toBeLessThan(box(spec({ labelSide: "bottom", labelPosition: "right" }), data).x1);
+  });
+
+  it("page, mount and export agree for a flipped label", () => {
+    const data = rows(Array(11).fill(5.15));
+    const exported = chartOf(buildExportSvg(spec(), data));
+    const size = { document, width: Number(exported.getAttribute("width")), height: Number(exported.getAttribute("height")) };
+    const expected = labelBox(exported, LABEL);
+    expect(labelBox(renderChart(spec(), data, size).svg, LABEL)).toEqual(expected);
+    expect(labelBox(renderChart(spec({ labelSide: "bottom" }), data, size).svg, LABEL)).toEqual(expected);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const unmount = mountChart(container, { spec: spec(), rows: data, width: size.width, height: size.height });
+    try { expect(labelBox(chartOf(container), LABEL)).toEqual(expected); }
+    finally { unmount(); container.remove(); }
+  });
+
+  it("keeps a flipped label off held callout text on page and export", () => {
+    const data = rows(Array(11).fill(5.15));
+    const s = spec();
+    s.annotations!.points = [{ x: "9", y: 4.75, label: "Held callout", dx: 0, dy: 0 }];
+    for (const svg of [renderChart(s, data, opts).svg, chartOf(buildExportSvg(s, data))]) {
+      const size = { document, width: Number(svg.getAttribute("width")), height: Number(svg.getAttribute("height")) };
+      const originalBottom = labelBox(renderChart(spec({ labelSide: "bottom", labelPosition: "right" }), data, size).svg, LABEL);
+      const callout = labelBox(svg, "Held callout");
+      expect(boxesMeet(originalBottom, callout)).toBe(true);
+      const flipped = labelBox(svg, LABEL);
+      expect(flipped.y0).toBe(originalBottom.y0);
+      expect(flipped.x1).toBeLessThan(originalBottom.x1);
+      expect(boxesMeet(flipped, callout)).toBe(false);
+    }
   });
 
   for (const chartType of ["line", "area", "scatter", "dotplot", "dumbbell"] as const) {
@@ -192,7 +253,7 @@ describe("horizontal reference labels clear of data marks", () => {
   }
 
   it("dumbbell: stays and warns when categorical stems leave no stretch wide enough", () => {
-    const data = covered.flatMap((r) => [r, { ...r, v: "7", s: "Two" }]);
+    const data = rows(Array(11).fill(1)).flatMap((r) => [r, { ...r, v: "7", s: "Two" }]);
     const extra = { chartType: "dumbbell" as const, xAxisType: "categorical" as const, orientation: "vertical" as const };
     expect(box(spec({}, extra), data)).toEqual(box(spec({ labelPosition: "right" }, extra), data));
     expect(calloutInkWarnings(spec({}, extra), data).filter((w) => w.includes(LABEL) && w.includes("line or dot"))).toHaveLength(1);
@@ -213,7 +274,7 @@ describe("horizontal reference labels clear of data marks", () => {
   it("also places legacy yAxisPolicy markers and reports their unresolved collisions", () => {
     const s = spec({}, { annotations: undefined, yAxisPolicy: { min: 0, max: 10, markers: [{ y: 5, label: LABEL }] } });
     expect(box(s).x1).toBeLessThan(box(spec({ labelPosition: "right" })).x1);
-    expect(calloutInkWarnings(s, rows(Array(11).fill(5.15))).filter((w) => w.includes(LABEL))).toHaveLength(1);
+    expect(calloutInkWarnings(s, bothBlocked).filter((w) => w.includes(LABEL))).toHaveLength(1);
   });
 
   for (const labelSide of ["middle", "bottom"] as const) {
@@ -250,6 +311,16 @@ describe("the horizontal search geometry", () => {
     frame: { x0: 0, x1: 120, y0: 0, y1: 100 }, yDomain: [0, 100], x: { domain: [0, 120] }, clipped: true,
     marks: { paths: [{ points: [[80, 100], [80, 0]], half: 1 }], dots: [] },
   };
+  it("tries the opposite default first, then nearest steps while avoiding text and 4px of data", () => {
+    const opposite = { x0: 70, x1: 90, y0: 60, y1: 70 };
+    const full = { ...scene, marks: { paths: [{ points: [[0, 55], [120, 55]] as Array<[number, number]>, half: 1 }], dots: [] } };
+    const l = { ...label, opposite };
+    expect(clearLineLabels([l], full)).toEqual([{ shift: 0, covered: false, flipped: true }]);
+    expect(clearLineLabels([l], full, [opposite])).toEqual([{ shift: -20, covered: false, flipped: true }]);
+    // A second mark reaches into the opposite box's 4px padding, even without touching its halo.
+    const blocked = { ...full, marks: { ...full.marks, paths: [...full.marks.paths, { points: [[0, 42], [120, 42]] as Array<[number, number]>, half: 1 }] } };
+    expect(clearLineLabels([l], blocked)).toEqual([{ shift: 0, covered: true }]);
+  });
   it("takes the nearest 2px step, left before right on a tie, with 4px off the stroke", () => {
     // At -14 the halo's right edge is 76, only 3px from the stroke at 79. -16 leaves 5px.
     expect(clearLineLabels([label], scene)).toEqual([{ shift: -16, covered: false }]);
