@@ -1807,8 +1807,9 @@ function assemblePaneResult(
   };
   // What the value ticks and the marker labels at the top of the plot must not cover (tick-marks.ts). An area's bands count at their top outlines, not their fill;
   // shading, confidence bands and overlays are not the data's own marks. A mark that paints nothing covers nothing. An
-  // area is taken in its own order, so that a reader's restacking does not move the plot.
-  const tickMarks = (layers: MarkLayers): TickMarks => {
+  // area defaults to its canonical order so restacking does not move the plot. Horizontal-reference
+  // placement supplies the drawn stack order: its labels must avoid the edges actually on screen.
+  const tickMarks = (layers: MarkLayers, stackOrder?: string[]): TickMarks => {
     const paths: TickMarks["paths"] = [];
     const shows = (s: string): boolean => paints(colors.get(s));
     if (chartType === "line") {
@@ -1820,7 +1821,7 @@ function assemblePaneResult(
     if (chartType === "area") {
       // A projected stretch faded to nothing.
       const unseen = (layers.unseen ?? []).map((xs) => new Set(xs));
-      const layout = areaLayout(dataInScope, stackSequence(seriesNames, undefined), adapter.xField);
+      const layout = areaLayout(dataInScope, stackSequence(seriesNames, stackOrder), adapter.xField);
       const rows = layout.rows.filter((r) => shows(r.series) || ownValue(spec.series_patterns ?? {}, r.series) != null);
       for (const run of areaBandRuns({ ...layout, rows }, adapter.xField)) {
         let points: Array<[number | string, number]> = [];
@@ -2672,7 +2673,7 @@ function assemblePaneResult(
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
     ...(paintedPx ? { paintedPx } : {}),
     ...(layers.rectFill || layers.painted ? { paintedMarks } : {}),
-    ...(marksScale ? { dataMarks: { marks: tickMarks(layers), x: marksScale, clipped: clipMarks } } : {}),
+    ...(marksScale ? { dataMarks: { marks: tickMarks(layers, opts.stackOrder), x: marksScale, clipped: clipMarks } } : {}),
     ...(chartBars.length ? { chartBars } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
     ...(spec.overlays?.length ? { drawnTexts } : {}),

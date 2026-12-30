@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildExportSvg } from "../src/embed/export-png";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { renderChart } from "../src/engine/index";
@@ -8,7 +8,7 @@ import { clearLineLabels } from "../src/engine/line-label-marks";
 import type { TickScene } from "../src/engine/tick-marks";
 import type { ChartSpec, YAxisMarker } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
-import { chartOf, labelBox, linePoints, segMeetsBox } from "./helpers/callout-geometry";
+import { boxesMeet, chartOf, labelBox, linePoints, segMeetsBox } from "./helpers/callout-geometry";
 
 const LABEL = "Reference threshold";
 const opts = { document, width: 728, height: 400 };
@@ -22,6 +22,68 @@ const spec = (marker: Partial<YAxisMarker> = {}, extra: Partial<ChartSpec> = {})
 const box = (s: ChartSpec, data = covered) => labelBox(renderChart(s, data, opts).svg, LABEL);
 
 describe("horizontal reference labels clear of data marks", () => {
+  for (const swapped of [false, true]) {
+    it(`uses the drawn area stack order (${swapped ? "covered" : "clear"} after restacking)`, () => {
+      const data = covered.flatMap((r) => [
+        { ...r, s: swapped ? "Two" : "One" },
+        { ...r, v: "2", s: swapped ? "One" : "Two" },
+      ]);
+      const extra = { chartType: "area" as const, series_order: ["One", "Two"] };
+      const options = { ...opts, stackOrder: ["Two", "One"] };
+      const placed = labelBox(renderChart(spec({}, extra), data, options).svg, LABEL);
+      const held = labelBox(renderChart(spec({ labelPosition: "right" }, extra), data, options).svg, LABEL);
+      if (swapped) expect(placed.x1).toBeLessThan(held.x1 - 20);
+      else expect(placed).toEqual(held);
+    });
+  }
+
+  for (const hand of [true, false]) {
+    it(`avoids the final box of a ${hand ? "hand placed" : "automatic"} callout`, () => {
+      const s = spec();
+      s.annotations!.points = [{ x: "7", y: 5, label: "Callout text", ...(hand ? { dy: 7 } : {}) }];
+      const svg = renderChart(s, covered, opts).svg;
+      expect(boxesMeet(labelBox(svg, LABEL), labelBox(svg, "Callout text"))).toBe(false);
+      expect(labelBox(svg, LABEL).x1).toBeLessThan(box(spec({ labelPosition: "right" })).x1);
+      const exported = chartOf(buildExportSvg(s, covered));
+      expect(boxesMeet(labelBox(exported, LABEL), labelBox(exported, "Callout text"))).toBe(false);
+      const matching = renderChart(s, covered, { document, width: Number(exported.getAttribute("width")), height: Number(exported.getAttribute("height")) }).svg;
+      expect(labelBox(matching, LABEL)).toEqual(labelBox(exported, LABEL));
+    });
+  }
+
+  for (const kind of ["xAxis", "bands"] as const) {
+    it(`avoids settled ${kind} text near the top`, () => {
+      const s = spec({ y: 9.4 });
+      if (kind === "xAxis") s.annotations!.xAxis = [{ x: 6, label: "Other label" }];
+      else s.annotations!.bands = [{ start: "6", end: "7", label: "Other label" }];
+      const data = covered.map((r) => ({ ...r, v: Number(r.v) > 5 ? "9.55" : r.v! }));
+      const svg = renderChart(s, data, opts).svg;
+      expect(boxesMeet(labelBox(svg, LABEL), labelBox(svg, "Other label"))).toBe(false);
+      expect(labelBox(svg, LABEL).x1).toBeLessThan(box(spec({ y: 9.4, labelPosition: "right" }), data).x1);
+      const exported = chartOf(buildExportSvg(s, data));
+      expect(boxesMeet(labelBox(exported, LABEL), labelBox(exported, "Other label"))).toBe(false);
+    });
+  }
+
+  it("delivers one unresolved warning through renderChart and the live console", () => {
+    const all = rows(Array(11).fill(5.15));
+    const warnings = renderChart(spec(), all, opts).labelWarnings!.filter((w) => w.includes("line or dot"));
+    expect(warnings).toHaveLength(1);
+    expect(calloutInkWarnings(spec(), all).filter((w) => w.includes("line or dot"))).toEqual(warnings);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const container = document.createElement("div");
+    document.body.append(container);
+    let unmount: (() => void) | undefined;
+    try {
+      unmount = mountChart(container, { spec: spec(), rows: all, width: 728, height: 400 });
+      expect(warn.mock.calls.filter((args) => args.join(" ").includes("line or dot"))).toHaveLength(1);
+    } finally {
+      unmount?.();
+      container.remove();
+      warn.mockRestore();
+    }
+  });
+
   it("moves a covered default left along its line until its halo is 4px clear", () => {
     const svg = renderChart(spec(), covered, opts).svg;
     const moved = labelBox(svg, LABEL);
@@ -134,6 +196,21 @@ describe("the horizontal search geometry", () => {
   it("does not fall back to a place with less than 4px clearance", () => {
     const narrow = { ...scene, frame: { ...scene.frame, x0: 60, x1: 100 }, x: { domain: [60, 100] as [number, number] } };
     expect(clearLineLabels([label], narrow)).toEqual([{ shift: 0, covered: true }]);
+  });
+  it("prepares a 10,000-point obstacle once for a blocked search", () => {
+    let reads = 0;
+    const path = {
+      get points(): Array<[number, number]> {
+        reads++;
+        return Array.from({ length: 10000 }, (_, i) => [i * 120 / 9999, 55]);
+      },
+      half: 1,
+    };
+    expect(clearLineLabels([label], { ...scene, marks: { paths: [path], dots: [] } })).toEqual([{ shift: 0, covered: true }]);
+    expect(reads).toBe(1);
+  });
+  it("avoids settled annotation boxes as well as horizontal labels", () => {
+    expect(clearLineLabels([label], scene, [{ x0: 52, x1: 68, y0: 40, y1: 50 }])[0]).toEqual({ shift: 16, covered: false });
   });
   it("does not move for marks in a gap between lines of text", () => {
     const gap = { ...label, box: { x0: 70, x1: 90, y0: 30, y1: 60 }, letters: [{ x0: 72, x1: 88, y0: 32, y1: 38 }, { x0: 72, x1: 88, y0: 52, y1: 58 }] };

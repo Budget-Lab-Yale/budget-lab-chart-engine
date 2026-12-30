@@ -1114,6 +1114,8 @@ export function assemblePlot({
   let lineLabelRoom: LineLabelRoom | undefined;
   // The labels of reference lines and markers where they usually stand, for a callout that is moved off a bar.
   const usualLabels: PxBox[] = [];
+  // Final boxes of band and vertical-reference text, settled before horizontal labels search.
+  const settledAnnotations: PxBox[] = [];
   if (chartBars?.length && !horizontal && width != null && height != null && yDomain[1] !== yDomain[0]) {
     const span = height - vMarginTop - xOpts.marginBottom;
     const py = (v: number): number => vMarginTop + ((yDomain[1] - v) / (yDomain[1] - yDomain[0])) * span;
@@ -1530,6 +1532,7 @@ export function assemblePlot({
       const labelPx = typeof x1 === "string" ? (categoryPx?.(x1) ?? null) : null;
       if (labelPx != null) usualLabels.push(annotationDrawnBox(band.label.split("\n"), labelPx + dx, vMarginTop + dy, "start", "top", TBL.size.annotation));
       const from = anchoredAt(x1, "top");
+      if (from) settledAnnotations.push(annotationDrawnBox(band.label.split("\n"), from[0] + dx, from[1] + dy, "start", "top", TBL.size.annotation));
       const ink = from && labelInk("annotations.bands", band.label, TBL.color.axis, false, annotationDrawnBox(band.label.split("\n"), from[0] + dx, from[1] + dy, "start", "top", TBL.size.annotation));
       labelMarks.push(
         Plot.text([{ x: x1, y: yDomain[1], t: band.label }], {
@@ -1754,6 +1757,7 @@ export function assemblePlot({
         usualLabels.push(annotationDrawnBox((fit?.text ?? m.label).split("\n"), labelPx + dx, (vAnchor === "top" ? y0 : vAnchor === "bottom" ? y1 : (y0 + y1) / 2) + dy, anchor, vAnchor, TBL.size.annotation));
       }
       const from = anchoredAt(mx, vAnchor, labelFy);
+      if (from) settledAnnotations.push(annotationDrawnBox((fit?.text ?? m.label).split("\n"), from[0] + dx, from[1] + dy, anchor, vAnchor, TBL.size.annotation));
       const ink = from && labelInk("annotations.xAxis", m.label, mColor, m.color != null, annotationDrawnBox((fit?.text ?? m.label).split("\n"), from[0] + dx, from[1] + dy, anchor, vAnchor, TBL.size.annotation));
       labelMarks.push(
         Plot.text([{ x: mx, t: fit?.text ?? m.label, ...(labelFy != null ? { fy: labelFy } : {}), ...(fxCat != null ? { fx: fxCat } : {}) }], {
@@ -1900,97 +1904,110 @@ export function assemblePlot({
   //     same as vertical (xAxis) markers (see drawXAxisMarker) so the two axes are consistent;
   //     an explicit marker.color overrides. The label color always matches its line.
   const markerList = yAxisAnn;
-  const offMarks = new Map<number, number>();
-  if (dataMarks && !horizontal && width != null && height != null) {
-    const frame = { x0: effMarginLeft, x1: width - effMarginRight, y0: vMarginTop, y1: height - xOpts.marginBottom };
-    const shown = markerList.flatMap((m, i) => {
-      if (!m.label || keyedInLegend(m)) return [];
-      const { x, dx, dy, anchor, lineAnchor } = lineLabelPlace(m);
-      const at = (x === "left" ? frame.x0 : x === "middle" ? (frame.x0 + frame.x1) / 2 : frame.x1) + dx;
-      const y = (yDomain[0] === yDomain[1] ? (frame.y0 + frame.y1) / 2 : frame.y0 + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * (frame.y1 - frame.y0)) + dy;
-      const lines = m.label.split("\n");
-      const first = lineAnchor === "top" ? 0.71 : (164 - lines.length * 100) / 200;
-      return [{ m, i, box: annotationDrawnBox(lines, at, y, anchor, lineAnchor ?? "middle", TBL.size.annotation), letters: letterBoxes(lines, at, y + first * TBL.size.annotation, anchor, TBL.size.annotation), held: placedByHand(m) }];
-    });
-    clearLineLabels(shown, { ...dataMarks, yDomain, frame }).forEach((p, j) => {
-      const { m, i, held } = shown[j]!;
-      if (p.shift) offMarks.set(i, p.shift);
-      if (p.covered && !held) measureOnly?.(labelOnMarkWarning("annotations.yAxis", m.label!.replace(/\n/g, " "), paneFacetValue));
-    });
-  }
-  markerList.forEach((m, i) => {
-    const markerColor = resolveColorOr(m.color, TBL.color.annotationDim);
-    // The rule already carries a per-marker className unconditionally, so a keyed yAxis marker needs
-    // no new class — only the key→class pairing.
-    if (keyedInLegend(m)) {
-      annotationGroups.push({
-        className: `${ANNOTATION_LINE_CLASS}-${i}`,
-        key: annotationKey(m.label as string),
+  // Settle callouts first, then search around their final boxes. Preserve SVG paint order by
+  // inserting the deferred reference marks and text at their original positions below.
+  const referenceMarkAt = marks.length;
+  const referenceTextAt = labelMarks.length;
+  const referenceDrawnAt = drawnTexts?.length ?? 0;
+  const referenceGroupAt = annotationGroups.length;
+  const drawHorizontalReferences = (): void => {
+    const offMarks = new Map<number, number>();
+    if (dataMarks && !horizontal && width != null && height != null) {
+      const frame = { x0: effMarginLeft, x1: width - effMarginRight, y0: vMarginTop, y1: height - xOpts.marginBottom };
+      const shown = markerList.flatMap((m, i) => {
+        if (!m.label || keyedInLegend(m)) return [];
+        const { x, dx, dy, anchor, lineAnchor } = lineLabelPlace(m);
+        const at = (x === "left" ? frame.x0 : x === "middle" ? (frame.x0 + frame.x1) / 2 : frame.x1) + dx;
+        const y = (yDomain[0] === yDomain[1] ? (frame.y0 + frame.y1) / 2 : frame.y0 + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * (frame.y1 - frame.y0)) + dy;
+        const lines = m.label.split("\n");
+        const first = lineAnchor === "top" ? 0.71 : (164 - lines.length * 100) / 200;
+        return [{ m, i, box: annotationDrawnBox(lines, at, y, anchor, lineAnchor ?? "middle", TBL.size.annotation), letters: letterBoxes(lines, at, y + first * TBL.size.annotation, anchor, TBL.size.annotation), held: placedByHand(m) }];
+      });
+      clearLineLabels(shown, { ...dataMarks, yDomain, frame }, [...settledAnnotations, ...drawnBoxes]).forEach((p, j) => {
+        const { m, i, held } = shown[j]!;
+        if (p.shift) offMarks.set(i, p.shift);
+        if (p.covered && !held) {
+          const warning = labelOnMarkWarning("annotations.yAxis", m.label!.replace(/\n/g, " "), paneFacetValue);
+          if (!labelsPast.includes(warning)) labelsPast.push(warning);
+        }
       });
     }
-    marks.push(
-      Plot.ruleY([m.y], {
-        stroke: markerColor,
-        strokeOpacity: 0.8,
-        strokeDasharray: (m.style || "dashed") === "dashed" ? "4 3" : null,
-        strokeWidth: m.strokeWidth || 1.25,
-        insetLeft: -effMarginLeft,
-        insetRight: -ruleMarginRight,
-        clip: false,
-        // Findable per-marker class so the fx-facet collapse can stretch the line to the full
-        // plot width (otherwise a grouped/faceted bar repeats it per facet, stopping at each
-        // facet's edge instead of running edge-to-edge like a line chart).
-        className: `${ANNOTATION_LINE_CLASS}-${i}`,
-      }),
-    );
-    if (m.label && !keyedInLegend(m)) {
-      // On an fx-faceted chart (grouped bars), an unfaceted mark repeats in every facet — bind
-      // the label to the appropriate end fx category so a single label renders once.
-      const fxDomain = faceted ? (layers.fxScaleOpts?.domain as string[] | undefined) : undefined;
-      // labelPosition = position ALONG the horizontal line: left / middle / right (default right).
-      const alongPos = m.labelPosition ?? "right";
-      const left = alongPos === "left";
-      const mid = alongPos === "middle";
-      const labelFx =
-        fxDomain && fxDomain.length
-          ? mid
-            ? fxDomain[Math.floor(fxDomain.length / 2)]
-            : left
-              ? fxDomain[0]
-              : fxDomain[fxDomain.length - 1]
-          : undefined;
-      // labelSide = which SIDE of the horizontal line (its relation to the line): top (default, sits
-      // over the line) / middle (centered ON it) / bottom (under it). lineAnchor sets the vertical
-      // baseline; baseDy the small gap; labelDy (+ = UP) nudges. "top" keeps the historical -7 (no
-      // lineAnchor) so existing charts render byte-identically.
-      const { dx: ownDx, dy, lineAnchor } = lineLabelPlace(m);
-      // Moved along the line where it would stand on a bar, line, area edge, dot or stem.
-      const dx = ownDx + (lineLabels.get(i)?.shift ?? 0) + (offMarks.get(i) ?? 0);
-      if (drawnTexts && !horizontal) {
-        drawnTexts.push({ x: alongPos, y: m.y, box: annotationDrawnBox(m.label.split("\n"), dx, dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation) });
+    markerList.forEach((m, i) => {
+      const markerColor = resolveColorOr(m.color, TBL.color.annotationDim);
+      // The rule already carries a per-marker className unconditionally, so a keyed yAxis marker needs
+      // no new class — only the key→class pairing.
+      if (keyedInLegend(m)) {
+        annotationGroups.push({
+          className: `${ANNOTATION_LINE_CLASS}-${i}`,
+          key: annotationKey(m.label as string),
+        });
       }
-      const ends = labelFx != null && drawnCategories ? [-0.5, 0, 0.5].map((k) => (drawnCategories.px(labelFx) ?? NaN) + k * drawnCategories.band) : [effMarginLeft, (effMarginLeft + (width ?? NaN) - effMarginRight) / 2, (width ?? NaN) - effMarginRight];
-      const from: [number, number] = [ends[left ? 0 : mid ? 1 : 2]!, vMarginTop + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * ((height ?? NaN) - xOpts.marginBottom - vMarginTop)];
-      const ink = horizontal || !from.every(Number.isFinite) ? null
-        : labelInk("annotations.yAxis", m.label, markerColor, m.color != null, annotationDrawnBox(m.label.split("\n"), from[0] + dx, from[1] + dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation));
-      labelMarks.push(
-        Plot.text([{ y: m.y, t: m.label, ...(labelFx != null ? { fx: labelFx } : {}) }], {
-          y: "y",
-          text: "t",
-          ...(labelFx != null ? { fx: "fx" } : {}),
-          frameAnchor: mid ? "middle" : left ? "left" : "right",
-          textAnchor: mid ? "middle" : left ? "start" : "end",
-          ...(lineAnchor ? { lineAnchor } : {}),
-          dx,
-          dy,
-          fill: ink?.fill ?? markerColor,
-          fontSize: TBL.size.annotation,
-          fontWeight: 600,
-          ...(ink && !ink.halo ? {} : LABEL_HALO),
+      marks.push(
+        Plot.ruleY([m.y], {
+          stroke: markerColor,
+          strokeOpacity: 0.8,
+          strokeDasharray: (m.style || "dashed") === "dashed" ? "4 3" : null,
+          strokeWidth: m.strokeWidth || 1.25,
+          insetLeft: -effMarginLeft,
+          insetRight: -ruleMarginRight,
+          clip: false,
+          // Findable per-marker class so the fx-facet collapse can stretch the line to the full
+          // plot width (otherwise a grouped/faceted bar repeats it per facet, stopping at each
+          // facet's edge instead of running edge-to-edge like a line chart).
+          className: `${ANNOTATION_LINE_CLASS}-${i}`,
         }),
       );
-    }
-  });
+      if (m.label && !keyedInLegend(m)) {
+        // On an fx-faceted chart (grouped bars), an unfaceted mark repeats in every facet — bind
+        // the label to the appropriate end fx category so a single label renders once.
+        const fxDomain = faceted ? (layers.fxScaleOpts?.domain as string[] | undefined) : undefined;
+        // labelPosition = position ALONG the horizontal line: left / middle / right (default right).
+        const alongPos = m.labelPosition ?? "right";
+        const left = alongPos === "left";
+        const mid = alongPos === "middle";
+        const labelFx =
+          fxDomain && fxDomain.length
+            ? mid
+              ? fxDomain[Math.floor(fxDomain.length / 2)]
+              : left
+                ? fxDomain[0]
+                : fxDomain[fxDomain.length - 1]
+            : undefined;
+        // labelSide = which SIDE of the horizontal line (its relation to the line): top (default, sits
+        // over the line) / middle (centered ON it) / bottom (under it). lineAnchor sets the vertical
+        // baseline; baseDy the small gap; labelDy (+ = UP) nudges. "top" keeps the historical -7 (no
+        // lineAnchor) so existing charts render byte-identically.
+        const { dx: ownDx, dy, lineAnchor } = lineLabelPlace(m);
+        // Moved along the line where it would stand on a bar, line, area edge, dot or stem.
+        const dx = ownDx + (lineLabels.get(i)?.shift ?? 0) + (offMarks.get(i) ?? 0);
+        if (drawnTexts && !horizontal) {
+          drawnTexts.push({ x: alongPos, y: m.y, box: annotationDrawnBox(m.label.split("\n"), dx, dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation) });
+        }
+        const ends = labelFx != null && drawnCategories ? [-0.5, 0, 0.5].map((k) => (drawnCategories.px(labelFx) ?? NaN) + k * drawnCategories.band) : [effMarginLeft, (effMarginLeft + (width ?? NaN) - effMarginRight) / 2, (width ?? NaN) - effMarginRight];
+        const from: [number, number] = [ends[left ? 0 : mid ? 1 : 2]!, vMarginTop + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * ((height ?? NaN) - xOpts.marginBottom - vMarginTop)];
+        const ink = horizontal || !from.every(Number.isFinite) ? null
+          : labelInk("annotations.yAxis", m.label, markerColor, m.color != null, annotationDrawnBox(m.label.split("\n"), from[0] + dx, from[1] + dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation));
+        labelMarks.push(
+          Plot.text([{ y: m.y, t: m.label, ...(labelFx != null ? { fx: labelFx } : {}) }], {
+            y: "y",
+            text: "t",
+            ...(labelFx != null ? { fx: "fx" } : {}),
+            frameAnchor: mid ? "middle" : left ? "left" : "right",
+            textAnchor: mid ? "middle" : left ? "start" : "end",
+            ...(lineAnchor ? { lineAnchor } : {}),
+            dx,
+            dy,
+            fill: ink?.fill ?? markerColor,
+            fontSize: TBL.size.annotation,
+            fontWeight: 600,
+            ...(ink && !ink.halo ? {} : LABEL_HALO),
+          }),
+        );
+      }
+    });
+
+  };
+  if (!dataMarks) drawHorizontalReferences();
 
   // 6b. Point-callout placement (callout-placement.ts). Each callout is a point in svg px and a list of
   //     spots its label may take, the first its default; the labels are then settled together, clear of
@@ -2565,6 +2582,18 @@ export function assemblePlot({
       } else box = (noHalo ? calloutGlyphBox : calloutDrawnBox)(labelLines, dx, dy, anchor, TBL.size.annotation);
       drawnTexts.push({ x: px, y: ty, leaderY: py, box, ...(shaft ? { leader: shaft } : {}), ...(end ? { end } : {}) });
     }
+  }
+
+  if (dataMarks) {
+    const markEnd = marks.length;
+    const textEnd = labelMarks.length;
+    const drawnEnd = drawnTexts?.length ?? 0;
+    const groupEnd = annotationGroups.length;
+    drawHorizontalReferences();
+    marks.splice(referenceMarkAt, 0, ...marks.splice(markEnd));
+    labelMarks.splice(referenceTextAt, 0, ...labelMarks.splice(textEnd));
+    if (drawnTexts) drawnTexts.splice(referenceDrawnAt, 0, ...drawnTexts.splice(drawnEnd));
+    annotationGroups.splice(referenceGroupAt, 0, ...annotationGroups.splice(groupEnd));
   }
 
   // The value labels' ink, on the final geometry and before Plot reads the marks.
