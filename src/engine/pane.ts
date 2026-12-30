@@ -33,6 +33,7 @@ import {
 import { barCalloutBlock } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
 import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox, type PaintedMark } from "./callout-ink";
+import { gappedStackBoxes } from "./segment-gap";
 import { handPlacedOnBars } from "./callout-hand";
 import { BAR_CLEAR, drawsLinesOrDots, labelOnBarWarning, labelOnMarkWarning, paintedBar, topLabelsOverMarks, type ChartBar } from "./bar-clear";
 import { calloutForm } from "./callout-bars";
@@ -2002,10 +2003,16 @@ function assemblePaneResult(
       const { rectFill, seriesColors } = probe ?? buildLayers();
       const ownColor = (s: string): string | undefined => (seriesColors ?? colors).get(s);
       const f = frameAt(yDomain);
+      const gap = chartType === "stacked" ? spec.barStack?.segmentGap ?? 0 : 0;
+      // Gap the full rect before clipping, just as the SVG pass does. Horizontal
+      // callout layout uses minus screen x, so turn it back before opening gaps.
+      const along = gap > 0
+        ? (v: number): number => f.top + ((f.domain[1] - v) / (f.domain[1] - f.domain[0])) * (f.bottom - f.top)
+        : (v: number): number => pxOf(v, f);
       const box = (x0: number, x1: number, a: number, b: number, r: PreparedRow): PaintedBox => {
         const fill = rectFill!.of(r);
         return {
-          x0, x1, y0: Math.min(pxOf(a, f), pxOf(b, f)), y1: Math.max(pxOf(a, f), pxOf(b, f)),
+          x0, x1, y0: Math.min(along(a), along(b)), y1: Math.max(along(a), along(b)),
           fills: hatchedFills(spec.series_patterns, r.series, fill, ownColor(r.series)),
           ...(rectFill!.opacity != null ? { opacity: rectFill!.opacity } : {}),
         };
@@ -2014,10 +2021,16 @@ function assemblePaneResult(
       // Series over series, as the marks are drawn.
       if (binSpan) return painted = seriesNames.flatMap((s) => dataInScope.filter((r) => r.series === s && drawn(r) && r._x0 != null && r._x1 != null).map((r) => box(binPx(+r._x0!), binPx(+r._x1!), 0, r._y as number, r)));
       const part = barSegments();
-      return painted = dataInScope.flatMap((r) => {
+      const boxes = dataInScope.flatMap((r) => {
         const at = r._xc != null && drawn(r) ? acrossOf(r._xc, r.series) : null;
         return at ? [box(at[0], at[1], ...part(r), r)] : [];
       });
+      if (!gap) return painted = boxes;
+      const screen = rows ? boxes.map(b => ({ ...b, x0: -b.y1, x1: -b.y0, y0: b.x0, y1: b.x1 })) : boxes;
+      const gapped = gappedStackBoxes(screen, gap, !!rows);
+      const layout = rows ? gapped.map(b => ({ ...b, x0: b.y0, x1: b.y1, y0: -b.x1, y1: -b.x0 })) : gapped;
+      const cut = (v: number): number => Math.max(f.top, Math.min(f.bottom, v));
+      return painted = layout.map(b => ({ ...b, y0: cut(b.y0), y1: cut(b.y1) }));
     };
     paintedPx = () => paintedBars().map((b) => (rows ? { ...b, x0: -b.y1, x1: -b.y0, y0: b.x0, y1: b.x1 } : b));
     if (entries.length) {

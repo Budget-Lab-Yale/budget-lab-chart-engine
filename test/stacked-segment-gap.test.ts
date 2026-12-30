@@ -10,7 +10,7 @@
 // OVER the segment, so a slice thinner than the stroke is swallowed whole, and it never reaches the
 // PNG export.
 //
-// The pass is shrink-only and never moves a rect, which is what guarantees the invariants below:
+// The pass keeps leading edges fixed, with a 0.5px floor that can enlarge a smaller positive rect:
 // the first segment still starts at the baseline and the last still ends at the total.
 import { describe, it, expect } from "vitest";
 import { renderChart } from "../src/engine/index";

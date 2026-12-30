@@ -49,6 +49,7 @@ import {
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
 import { horizontalRows, drawnSectionGaps, type HorizontalRows } from "./horizontal-rows";
 import { inkValueLabels, labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
+import { gappedStackBoxes } from "./segment-gap";
 import { labelsOnNames, labelsPastEdge, pastEdgeWarning, pastOnNameWarning, type PlacedName } from "./label-room";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
@@ -159,7 +160,8 @@ function shiftLabel(el: SVGElement, horizontal: boolean, delta: number): void {
 /**
  * Open `gap` px of whitespace BETWEEN adjacent stacked segments.
  *
- * SHRINK-ONLY, and it never moves a rect — that is the whole reason the invariants hold. Segments
+ * Leading edges stay fixed. A positive extent becomes max(0.5, extent - gap), so an extent
+ * below 0.5px grows to the floor and can overlap its neighbour. Segments
  * are grouped by band position within their own facet `<g>` and ordered along the value axis IN
  * PIXELS (so a reversed value axis needs no special case); every segment except the last in that
  * order has its TRAILING edge pulled in by `gap`. Because no leading edge moves, the first
@@ -1137,7 +1139,8 @@ export function assemblePlot({
     const bottom = drawnRows?.bottom ?? height - xOpts.marginBottom;
     const [from, to] = [frameLeft, width - effMarginRight];
     const along = (v: number): number => {
-      const share = Math.min(1, Math.max(0, (v - yDomain[0]) / (yDomain[1] - yDomain[0])));
+      const raw = (v - yDomain[0]) / (yDomain[1] - yDomain[0]);
+      const share = layers.segmentGap ? raw : Math.min(1, Math.max(0, raw));
       return horizontal ? from + share * (to - from) : bottom - share * (bottom - top);
     };
     const xAt = (x: number | string): number => (typeof x === "string" ? (drawnCategories?.px(x) ?? NaN) : numericX ? from + ((x - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * (to - from) : NaN);
@@ -1169,7 +1172,16 @@ export function assemblePlot({
         const under = fillsUnderBands(box, bands.bands, bands.fades);
         return readable(under?.covered ? under.fills : null);
       }
-      boxes ??= drawn(paintedMarks!()).flatMap(boxOf);
+      if (!boxes) {
+        const marks = paintedMarks!();
+        if (layers.segmentGap) {
+          // Open gaps before clipping and before removing transparent rows: both
+          // participate in the SVG pass's ordering even when they paint no fill.
+          const cut = (v: number): number => Math.max(horizontal ? from : top, Math.min(horizontal ? to : bottom, v));
+          boxes = drawn(gappedStackBoxes(marks.flatMap(boxOf), layers.segmentGap, horizontal)).map(b =>
+            horizontal ? { ...b, x0: cut(b.x0), x1: cut(b.x1) } : { ...b, y0: cut(b.y0), y1: cut(b.y1) });
+        } else boxes = drawn(marks).flatMap(boxOf);
+      }
       return readable(coveredBy(box, boxes) ? fillsUnder(box, boxes) : null);
     };
   })();
@@ -2684,7 +2696,7 @@ export function assemblePlot({
     // Off the bars a series' colour is darkened until it reads on the card, and an author's light one has no halo,
     // which would eat into its letters.
     ink ??= p.color == null ? { ink: cardInk(pColor), halo: true } : { ink: pColor, halo: readsOnCard(pColor) };
-    const noHalo = bar?.inside || !ink.halo;
+    const noHalo = (bar?.inside && !layers.segmentGap) || !ink.halo;
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the
     // declaration), so a LATER callout's leader cannot paint over an EARLIER callout's text.
     const b = bind(ty);

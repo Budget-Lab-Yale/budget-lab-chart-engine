@@ -716,7 +716,6 @@ function buildSegmentLabels(
       .slice()
       .sort((a, b) => (rank.get(a.series) ?? 0) - (rank.get(b.series) ?? 0));
     const posTotal = posSumAbsByCat.get(cat) ?? 0;
-    const negTotal = negSumAbsByCat.get(cat) ?? 0;
     let posCum = 0;
     let negCum = 0;
     for (const r of ordered) {
@@ -730,7 +729,8 @@ function buildSegmentLabels(
         posCum += segValue;
         labelNum = segValue;
       } else {
-        segValue = normalize ? (negTotal ? (Math.abs(y) / negTotal) * 100 : 0) : Math.abs(y);
+        // Both signs use the positive total, exactly as stackData does above.
+        segValue = normalize ? (posTotal ? (Math.abs(y) / posTotal) * 100 : 0) : Math.abs(y);
         mid = -(negCum + segValue / 2);
         negCum += segValue;
         labelNum = normalize ? segValue : y;

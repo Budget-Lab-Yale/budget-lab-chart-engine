@@ -334,7 +334,8 @@ export interface MarkLayers {
    *  Carried here rather than applied as a Plot option because Plot's bar insets are scalars, not
    *  channels (the vendored 0.6.16 coerces `insetTop=+T`), so one inset cannot separate the
    *  interior boundaries while leaving the bar's outer ends alone. assemblePlot applies it as a
-   *  shrink-only geometric pass over `segmentGapSelector`. Absent/0 ⇒ no pass ⇒ byte-identical. */
+   *  geometric pass with a 0.5px positive-extent floor over `segmentGapSelector`.
+   *  The floor can enlarge a sub-0.5px segment. Absent/0 ⇒ no pass ⇒ byte-identical. */
   segmentGap?: number;
   /** The selector matching the segments `segmentGap` applies to. Set alongside it. */
   segmentGapSelector?: string;
