@@ -1,4 +1,4 @@
-// What the PNG export paints with a colour only the page can work out (spec/color-ref.ts needsPageColor), in real
+// What the PNG export paints with a colour only the page can work out (spec/color-ref.ts colorLostOffPage), in real
 // Chromium on a page that defines the variables and the gradient: the warning must be true of every value it names, and
 // of no other.
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";

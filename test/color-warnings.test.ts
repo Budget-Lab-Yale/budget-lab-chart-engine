@@ -1,18 +1,17 @@
 // @vitest-environment jsdom
-// A colour only the page can work out (`var()`, `url()`) draws on the live chart and is lost in the PNG and in print:
-// `validate` and the console say so. test/color-png.browser.test.ts holds the list to what the PNG paints.
+// A colour the PNG or print does not draw as the page does: `validate` and the console say so. test/color-png.browser.test.ts holds the list to what the PNG paints.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { colorWarnings } from "../src/spec/color-fields";
-import { needsPageColor } from "../src/spec/color-ref";
+import { colorLostOffPage } from "../src/spec/color-ref";
 import { validateChart } from "../src/spec/validate";
 import { runValidate } from "../src/cli/index";
 import { mountChart } from "../src/engine/render-live";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
-import { NEEDS_PAGE, RESOLVES } from "./helpers/page-colors";
+import { COMPUTED, EVERYWHERE, FALLBACK, NEEDS_PAGE } from "./helpers/page-colors";
 
 const BAR = { chartType: "bar", title: "t", xAxisType: "categorical", data: "d.csv", columns: { x: "c", value: "v" } };
 const ROWS = [{ c: "A", v: "3" }, { c: "B", v: "5" }] as unknown as TidyRow[];
@@ -20,11 +19,13 @@ const spec = (extra: Record<string, unknown>): ChartSpec => ({ ...BAR, ...extra 
 
 afterEach(() => { vi.restoreAllMocks(); document.body.replaceChildren(); });
 
-describe("needsPageColor", () => {
-  it.each(NEEDS_PAGE)("%s is lost without the page", (c) => expect(needsPageColor(c)).toBe(true));
-  it.each(RESOLVES)("%s is not", (c) => expect(needsPageColor(c)).toBe(false));
+describe("colorLostOffPage", () => {
+  it.each(NEEDS_PAGE)("%s is lost without the page", (c) => expect(colorLostOffPage(c)).toBe("page"));
+  it.each([...FALLBACK, "VAR(--x, #CC3333)", "color-mix(in srgb, var(--x, red), blue)", "rgb(calc(var(--r, 2) + 4) 51 51)"])("%s draws its fallback", (c) => expect(colorLostOffPage(c)).toBe("fallback"));
+  it.each([...COMPUTED, "COLOR-MIX(in srgb, red, blue)", "rgb(/* a */ from red r g b)"])("%s is one print cannot draw yet", (c) => expect(colorLostOffPage(c)).toBe("computed"));
+  it.each([...EVERYWHERE, "rgb(204 51 51 / 50%)", "rgb(204 51 51) /* calc( */", "none", "transparent"])("%s is drawn everywhere", (c) => expect(colorLostOffPage(c)).toBeNull());
   it("a palette name, a missing value and a value validation rejects are not its to report", () => {
-    for (const c of ["blue-500", "amber", "banana", ""]) expect(needsPageColor(c), c).toBe(false);
+    for (const c of ["blue-500", "amber", "banana", ""]) expect(colorLostOffPage(c), c).toBeNull();
   });
 });
 
@@ -41,6 +42,14 @@ describe("colorWarnings", () => {
       'annotations.points[0].color: "rgb(var(--r) 0 0)"', 'title_selectors.s.options[0].color: "var(--o)"',
     ]);
     for (const w of got) expect(w).toContain("cannot be resolved in the PNG export or in print");
+  });
+
+  it("a fallback and a colour print cannot work out each in words of their own", () => {
+    expect(colorWarnings(spec({ series_colors: { a: "var(--x, #C46A3A)", b: "color-mix(in srgb, red, blue)", c: "rgb(from red r g b)", d: "rgb(calc(1 + 2) 3 4)", e: "currentcolor" } }))).toEqual([
+      'series_colors["a"]: "var(--x, #C46A3A)" draws its fallback in the PNG export, though the page may draw something else, and print cannot draw it. Use a palette name, a hex or rgb()',
+      ...[["b", "color-mix(in srgb, red, blue)"], ["c", "rgb(from red r g b)"], ["d", "rgb(calc(1 + 2) 3 4)"]].map(([k, c]) =>
+        `series_colors["${k}"]: "${c}" cannot be drawn in print yet, which does not work out color-mix(), calc() or a relative color. Use a palette name, a hex or rgb()`),
+    ]);
   });
 
   it("none for a chart without one", () => {

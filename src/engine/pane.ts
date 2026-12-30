@@ -2121,11 +2121,7 @@ function assemblePaneResult(
           // Past the callouts already inside this end of the bar.
           const past = [...insideSpots.keys()].filter((j) => entries[j]!.key === entries[k]!.key && callouts[j]!.y >= 0 === callouts[k]!.y >= 0);
           const taken = past.map((j) => Math.abs(insideSpots.get(j)!.off) - BAR_CALLOUT_GAP + callouts[j]!.h + BAR_CALLOUT_STACK_GAP);
-          // The full gap from a net dot, or, in a bar without the room, just clear of it.
-          const inside = (o: HandObstacle[]): BarCalloutSpot | null => {
-            const at = (air?: number) => insideBarSpot(size, own, seg, f, onItsSide, Math.max(0, ...taken), netDots, [...o, ...(f.labels ?? []).map((box) => ({ anchor: 0, box }))], air);
-            return at(BAR_CALLOUT_GAP) ?? at();
-          };
+          const inside = (o: HandObstacle[]): BarCalloutSpot | null => insideBarSpot(size, own, seg, f, onItsSide, Math.max(0, ...taken), netDots, [...o, ...(f.labels ?? []).map((box) => ({ anchor: 0, box }))]);
           return inside(hand) ?? (hand.some((o) => o.leader) ? inside(hand.map(({ anchor, box }) => ({ anchor, box }))) : null);
         };
         for (let k = 0; k < entries.length; k++) {

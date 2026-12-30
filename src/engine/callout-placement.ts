@@ -981,11 +981,11 @@ const INSIDE_NEAR = 2;
  * A block standing inside its bar: centred across it, its near edge BAR_CALLOUT_GAP px back from the
  * bar's end, growing toward the baseline. `segment` is the part of the bar it must fit in (values,
  * [near zero, far end]: the whole bar, or a stack's outermost segment). `past` px of blocks already in it,
- * from its end, come first. It stands past any net dot nearer than `dotAir` px (`dots`: the dot's centre across the
+ * from its end, come first. It stands past any net dot it would touch (`dots`: the dot's centre across the
  * bars and its value, its radius in px), and BAR_CALLOUT_STACK_GAP px past a hand-placed label or leader
  * (`hand`) in its way. Null when it does not fit.
  */
-export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean, past = 0, dots: Array<{ across: number; value: number; r: number }> = [], hand: HandObstacle[] = [], dotAir = INSIDE_NEAR): BarCalloutSpot | null {
+export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, number], f: BarFrame, onItsSide: boolean, past = 0, dots: Array<{ across: number; value: number; r: number }> = [], hand: HandObstacle[] = []): BarCalloutSpot | null {
   const near = pxOf(segment[0], f);
   const end = pxOf(segment[1], f);
   const dir: 1 | -1 = end < near ? 1 : -1; // back from the end, toward the baseline
@@ -1000,12 +1000,9 @@ export function insideBarSpot(c: BarCalloutIn, own: BarSlot, segment: [number, n
     return [...(o.box.x0 < x1 && o.box.x1 > x0 ? [[o.box.y0, o.box.y1] as [number, number]] : []), ...(leg ? [leg] : [])];
   });
   const inWay = [
-    ...dots.flatMap((d) => {
-      // One past the end of a pinned axis is not on the plot.
-      const reach = d.r + (inDomain(d.value, f) === d.value ? dotAir : INSIDE_NEAR);
-      const at = dir * (pxOf(d.value, f) - end);
-      return Math.abs(d.across - mid) < across / 2 + reach ? [{ from: at - reach, to: at + reach }] : [];
-    }),
+    ...dots
+      .filter((d) => Math.abs(d.across - mid) < across / 2 + d.r + INSIDE_NEAR)
+      .map((d) => ({ from: dir * (pxOf(d.value, f) - end) - d.r - INSIDE_NEAR, to: dir * (pxOf(d.value, f) - end) + d.r + INSIDE_NEAR })),
     ...spans.map(([a, b]) => ({ from: Math.min(dir * (a - end), dir * (b - end)) - BAR_CALLOUT_STACK_GAP, to: Math.max(dir * (a - end), dir * (b - end)) + BAR_CALLOUT_STACK_GAP })),
   ].sort((a, b) => a.from - b.from || a.to - b.to);
   for (const d of inWay) if (d.from < BAR_CALLOUT_GAP + past + c.h && d.to > BAR_CALLOUT_GAP + past) past = d.to - BAR_CALLOUT_GAP;

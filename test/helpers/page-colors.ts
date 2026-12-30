@@ -13,4 +13,11 @@ export const RESOLVED: Array<[string, string]> = [
   // The chart's own text colour, live and in the PNG.
   ["currentColor", "#4a4a4a"], ["rgb(from currentcolor r g b)", "#4a4a4a"], ["hwb(0 20% 20%)", "#cc3333"],
 ];
-export const RESOLVES: string[] = RESOLVED.map(([c]) => c);
+/** Of those, the ones print refuses: a `var()` with a fallback, and a colour that has to be worked out. */
+export const FALLBACK: string[] = [
+  "var(--x, #cc3333)", "var(--x, var(--y, #cc3333))", "var(--x, yellowgreen)", "rgb(var(--r, 204) 51 51)", "rgb(var(--c, 204, 51, 51))",
+];
+export const COMPUTED: string[] = [
+  "rgb(calc(100 + 104) 51 51)", "rgb(from #cc3333 r g b)", "oklch(from #cc3333 l c h)", "color-mix(in srgb, #cc3333, #0000ff)", "rgb(from currentcolor r g b)",
+];
+export const EVERYWHERE: string[] = RESOLVED.map(([c]) => c).filter((c) => !FALLBACK.includes(c) && !COMPUTED.includes(c));

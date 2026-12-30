@@ -107,13 +107,13 @@ describe("a callout past its bar's end", () => {
 });
 
 describe("a callout inside its bar", () => {
-  it("stands 6px past a net dot where the bar has the room", () => {
+  it("stands 2px past a net dot, as before", () => {
     // The axis ends at the bar's top, so the label goes in.
     const s = make({ points: [{ x: "A", y: 20, label: "In" }] }, { yAxisPolicy: { min: -4, max: 20 } });
     for (const [at, svg] of everywhere(s, data({ A: [20, -1], B: [5, -1] }))) {
       const [bar] = barRects(svg).filter((r) => boxesMeet(r, boxOf(svg, "In")));
       expect(bar, at).toBeDefined();
-      expect(gap(svg, "In", "y"), at).toBeGreaterThan(BAR_CALLOUT_GAP - 0.6);
+      expect(gap(svg, "In", "y"), at).toBeCloseTo(2, 0);
     }
   });
 });
