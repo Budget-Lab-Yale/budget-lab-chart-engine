@@ -776,7 +776,10 @@ export function paneBars(spec: ChartSpec, rows: TidyRow[]): ChartBar[] {
   if (!spec.xAxisType) return [];
   const cols = resolveColumns(spec, rows);
   const data = prepareRows(spec, rows, cols, makeXAdapter(spec.xAxisType, spec.xAxisPolicy, undefined, spec.tooltip_x_format));
-  return barsOf(spec, scopeToSeries(spec, data).dataInScope);
+  const inScope = scopeToSeries(spec, data).dataInScope;
+  if (spec.chartType !== "stacked" || spec.barStack?.normalize !== true) return barsOf(spec, inScope);
+  // In percent of the category's positive total, as marks/stacked.ts draws them: nothing where that is 0.
+  return barsOf({ ...spec, barStack: { ...spec.barStack, normalize: false } }, inScope).flatMap((b) => (b.hi > 0 ? [{ ...b, lo: (b.lo / b.hi) * 100, hi: 100 }] : []));
 }
 
 /** The bars of `data`: a category's bar or whole stack, each series' bar of a group, a waterfall's steps. */

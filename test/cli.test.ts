@@ -643,6 +643,8 @@ describe("runValidate — a lone yAxisPolicy bound past every value in the data"
     expect(max.exitCode).toBe(0);
     expect(warningsOf(max.message)).toEqual([
       expect.stringMatching(/warning: yAxisPolicy\.max \(20\) is below every value in pane "B"$/),
+      // Pane A's values are not all past it, but its stack of 23 is cut.
+      expect.stringMatching(/cut there: "a", pane "A" \(23\)$/),
     ]);
   });
 

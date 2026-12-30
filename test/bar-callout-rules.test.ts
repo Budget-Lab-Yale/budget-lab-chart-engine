@@ -9,8 +9,9 @@ import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { computeChartHeight } from "../src/engine/live/chart-body";
 import { isBarValue } from "../src/engine/grouped-values";
 import { attachHighlightPills, attachSecondaryBandCursor } from "../src/engine/crosshair";
+import { TOTAL_SERIES_KEY } from "../src/engine/series-keys";
 import { cardInk } from "../src/engine/callout-ink";
-import { cutBarWarnings } from "../src/engine/figure";
+import { cutBarWarnings, loneBoundWarnings } from "../src/engine/figure";
 import { printsValue } from "../src/engine/printed-values";
 import { validateSpec } from "../src/spec/validate";
 import type { ChartSpec } from "../src/spec/types";
@@ -531,6 +532,29 @@ describe("hovering a bar whose value is printed as a callout", () => {
     expect([look(svg, "4.0"), look(svg, "5.0"), look(svg, "3.0")]).toEqual([AT_REST, AT_REST, AT_REST]);
   });
 
+  it("does so for a stack's printed total when Total is picked in the legend, on both orientations", () => {
+    const rows = rowsOf(CSV, ["A", "a", 6], ["A", "b", -2], ["B", "a", 5.1], ["B", "b", -2.3], ["C", "a", 5], ["C", "b", -1]);
+    for (const extra of [{}, { orientation: "horizontal" }]) {
+      const svg = live(grouped([{ x: "A", y: 4, label: "4.0" }, { x: "B", y: 2.8, label: "2.8" }], { chartType: "stacked", ...extra }), rows);
+      const legend = attachHighlightPills(svg, { rows: hoverRows(rows), chartType: "stacked", isStacked: true, hasNetDots: true, isFaceted: false, categories: ["A", "B", "C"], horizontal: "orientation" in extra } as never);
+      legend.setActive(new Set([TOTAL_SERIES_KEY]));
+      expect(pills(svg)).toEqual(["4"]);
+      expect([look(svg, "4.0"), look(svg, "2.8")]).toEqual([["700", null, false], ["700", null, false]]);
+      legend.setActive(new Set());
+      expect([look(svg, "4.0"), look(svg, "2.8")]).toEqual([AT_REST, AT_REST]);
+    }
+  });
+
+  it("a number typed without its bar's sign leaves the pill", () => {
+    const rows = rowsOf(CSV, ["A", "", 4], ["B", "", -6]);
+    for (const [label, left] of [["6.0", ["-6"]], ["-6.0", []], ["\u22126.0", []]] as const) {
+      const svg = live(bar([{ x: "B", y: -6, label }]), rowsOf(["c", "v"], ["A", 4], ["B", -6]));
+      hover(svg, rows, "B");
+      expect(pills(svg).map((p) => p.replace("\u2212", "-")), label).toEqual(left);
+      expect(look(svg, label)[0]).toBe(left.length ? "600" : "700");
+    }
+  });
+
   it("a callout at another value than its bar's leaves the pill", () => {
     const svg = live(grouped([value("G1", "a", { y: 5 })]), G);
     hover(svg, G, "G1");
@@ -539,7 +563,7 @@ describe("hovering a bar whose value is printed as a callout", () => {
   });
 
   it("tells a printed value from words, to the decimals typed", () => {
-    for (const [label, y, is] of [["{value}", 7.42, true], ["Up {value}", 7.42, true], ["7.4", 7.42, true], ["7.42%", 7.42, true], ["-1,200", -1200, true], ["7.5", 7.42, false], ["Peak", 7.42, false], ["2024", 7.42, false]] as const) expect(printsValue(label, y), label).toBe(is);
+    for (const [label, y, is] of [["{value}", 7.42, true], ["Up {value}", 7.42, true], ["7.4", 7.42, true], ["7.42%", 7.42, true], ["-1,200", -1200, true], ["-$1,200", -1200, true], ["\u22126.0", -6, true], ["(6.0)", -6, true], ["6.0", -6, false], ["-6.0", 6, false], ["0.0", -0.04, true], ["7.5", 7.42, false], ["Peak", 7.42, false], ["2024", 7.42, false]] as const) expect(printsValue(label, y), label).toBe(is);
   });
 });
 
@@ -559,6 +583,21 @@ describe("the warning for bars cut by a pinned axis", () => {
     const rows = rowsOf([...CSV, "f"], ...["p", "q"].flatMap((f) => (G as unknown as Array<Record<string, string>>).map((r) => [r.c!, r.s!, r.v!, f])));
     const s = grouped([], { columns: { x: "c", series: "s", value: "v", facet: "f" }, small_multiples: { mode: "shared" }, yAxisPolicy: { max: 4.5 } });
     expect(warned(s, rows)).toEqual([`${START}max: 4.5) short of the end of these bars, which are cut there: "G1" of "b", pane "p" (6), "G2" of "a", pane "p" (5), "G2" of "c", pane "p" (5.5) and 3 more`]);
+  });
+
+  it("goes quiet only for the pane whose every value is past a lone bound", () => {
+    const s = bar([], { columns: { x: "c", value: "v", facet: "f" }, small_multiples: { mode: "shared" }, yAxisPolicy: { max: 5 } });
+    const rows = rowsOf(["c", "v", "f"], ["A", 6, "p"], ["B", 7, "p"], ["A", 4, "q"], ["B", 8, "q"]);
+    expect(loneBoundWarnings(s as unknown as ChartSpec, rows)).toHaveLength(1);
+    expect(warned(s, rows)).toEqual([`${START}max: 5) short of the end of this bar, which is cut there: "B", pane "q" (8)`]);
+  });
+
+  it("measures a normalized stack in percent, and an empty one as nothing", () => {
+    const at = (yAxisPolicy: Spec): Spec => grouped([], { chartType: "stacked", barStack: { normalize: true }, yAxisPolicy });
+    const rows = rowsOf(CSV, ["A", "a", 0], ["A", "b", 0], ["B", "a", 4], ["B", "b", 6]);
+    expect(warned(at({ min: 0, max: 50 }), rows)).toEqual([`${START}max: 50) short of the end of this bar, which is cut there: "B" (100)`]);
+    expect(warned(at({ min: 0, max: 100 }), rows)).toEqual([]);
+    expect(warned(at({ min: -20, max: 100 }), rowsOf(CSV, ["A", "a", 10], ["A", "b", -5]))).toEqual([`${START}min: -20) short of the end of this bar, which is cut there: "A" (-50)`]);
   });
 
   it("says nothing of an end on the bound, one with room, a bar's own baseline, a line, or a bound past every value", () => {

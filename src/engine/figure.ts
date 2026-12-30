@@ -967,6 +967,11 @@ export function selectorFilterOptions(
  * figure with `small_multiples` omitted too (normalizeSpec fills it), so they warn per pane.
  */
 export function loneBoundWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
+  return loneBounds(spec, rows).map((w) => w.said);
+}
+
+/** `loneBoundWarnings`, each with the pane it is about (none on a chart without panes). */
+function loneBounds(spec: ChartSpec, rows: TidyRow[]): Array<{ pane?: string; said: string }> {
   spec = normalizeSpec(spec);
   const { min, max } = spec.yAxisPolicy ?? {};
   if ((min == null) === (max == null)) return [];
@@ -976,24 +981,26 @@ export function loneBoundWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   const what = min != null ? `yAxisPolicy.min (${min}) is above every ${noun}` : `yAxisPolicy.max (${max}) is below every ${noun}`;
   const cols = resolveColumns(spec, rows);
   if (!spec.small_multiples || !cols.facet) {
-    return past(paneValueExtent(spec, rows)) ? [`${what} in the data`] : [];
+    return past(paneValueExtent(spec, rows)) ? [{ said: `${what} in the data` }] : [];
   }
   const facetField = cols.facet;
   const binThresholds = figureBinThresholds(spec, rows, cols, spec.small_multiples.mode ?? "shared");
   return figurePaneValues(spec, rows, facetField)
     .filter((v) => past(paneValueExtent(spec, rows.filter((r) => (r[facetField] as string) === v), binThresholds)))
-    .map((v) => `${what} in pane "${v}"`);
+    .map((v) => ({ pane: v, said: `${what} in pane "${v}"` }));
 }
 
 /**
  * `tbl-chart validate`'s warning for the bars, stacks and waterfall steps that run past an end of the value axis pinned by
- * `yAxisPolicy`, and are cut there: one for each pinned end, in the chart's opening view. None where `loneBoundWarnings`
- * already says that every value is past it. The print port prints it word for word.
+ * `yAxisPolicy`, and are cut there: one for each pinned end, in the chart's opening view. None in a pane where
+ * `loneBoundWarnings` already says that every value is past it. The print port prints it word for word.
  */
 export function cutBarWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   spec = normalizeSpec(spec);
   const { min, max } = spec.yAxisPolicy ?? {};
-  if ((min == null && max == null) || !["bar", "stacked", "waterfall"].includes(spec.chartType) || emptyPickerMessage(spec) || loneBoundWarnings(spec, rows).length) return [];
+  if ((min == null && max == null) || !["bar", "stacked", "waterfall"].includes(spec.chartType) || emptyPickerMessage(spec)) return [];
+  const told = loneBounds(spec, rows);
+  if (told.some((w) => w.pane === undefined)) return [];
   ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
   rows = filterRowsBySelections(spec, rows, resolveSelections(spec));
   const facet = spec.small_multiples ? resolveColumns(spec, rows).facet : null;
@@ -1003,7 +1010,7 @@ export function cutBarWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   // `min` above `max` turns the axis over, and each is then the other's end.
   const over = min != null && max != null && min > max;
   const said = (key: "min" | "max", bound: number | undefined, end: (b: ChartBar) => number, past: (v: number) => boolean): string[] => {
-    const cut = bound == null ? [] : bars.filter((b) => end(b) !== 0 && past(end(b)));
+    const cut = bound == null ? [] : bars.filter((b) => end(b) !== 0 && past(end(b)) && !told.some((w) => w.pane === b.pane));
     if (!cut.length) return [];
     const names = cut.map((b) =>
       `${JSON.stringify(categoryText(b.cat!))}${grouped && b.slot != null ? ` of ${JSON.stringify(b.slot)}` : ""}${b.pane != null ? `, pane ${JSON.stringify(b.pane)}` : ""} (${+end(b).toPrecision(12)})`);

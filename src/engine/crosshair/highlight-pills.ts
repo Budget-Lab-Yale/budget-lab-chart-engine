@@ -242,7 +242,7 @@ export function attachHighlightPills(
           for (const v of vals.values()) {
             if (v != null && Number.isFinite(v)) { net += v; any = true; }
           }
-          if (!any) continue;
+          if (!any || !withoutPrinted(svgEl, "legend", category, [{ rect: { series: TOTAL_SERIES_KEY }, v: net }]).length) continue;
           if (opts.horizontal) {
             const yc = rects[0]!.y + rects[0]!.h / 2;
             const dot = dots.reduce((a, b) => (Math.abs(b.cy - yc) < Math.abs(a.cy - yc) ? b : a));

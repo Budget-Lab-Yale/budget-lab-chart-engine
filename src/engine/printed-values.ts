@@ -20,13 +20,18 @@ export const setPrintedValues = (svg: Element, values: PrintedValue[]): void => 
 };
 
 /** Whether a callout's `label`, as its author wrote it, prints the value `y` of its point: a `{value}` token, or the
- *  same number typed out, to the decimals typed. */
+ *  same number typed out, with its sign, to the decimals typed. */
 export function printsValue(label: string, y: number): boolean {
   if (label.includes("{value}")) return true;
   if (!NUMBER.test(label.trim())) return false;
   const typed = label.replaceAll(",", "").match(/\d+(?:\.(\d+))?/)!;
-  return Math.abs(Math.abs(y) - Number(typed[0])) <= 0.5 * 10 ** -(typed[1]?.length ?? 0) + 1e-9;
+  // A minus (hyphen, en dash or minus sign) or an accountant's bracket before the digits.
+  const sign = /[-\u2013\u2212(]/.test(label.slice(0, label.search(/\d/))) ? -1 : 1;
+  return Math.abs(y - sign * Number(typed[0])) <= 0.5 * 10 ** -(typed[1]?.length ?? 0) + 1e-9;
 }
+
+/** The same value, but for the rounding error of a stack's sum. */
+const same = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a));
 
 /** Those of a category's `bars` that `picked` takes and whose value is not printed as a callout. The callouts of the
  *  others it takes are emphasized, with those already emphasized for `source`, until `calmValues`. */
@@ -35,7 +40,7 @@ export function withoutPrinted<T extends { rect: { series: string }; v: number }
   if (!state) return bars.filter(picked);
   const on = state.on.get(source) ?? new Set();
   const left = bars.filter(picked).filter(({ rect, v }) => {
-    const of = state.values.filter((p) => p.cat === cat && p.value === v && (p.series === undefined ? bars.length === 1 : p.series === rect.series));
+    const of = state.values.filter((p) => p.cat === cat && same(p.value, v) && (p.series === undefined ? bars.length === 1 : p.series === rect.series));
     for (const p of of) on.add(p.el);
     return !of.length;
   });
