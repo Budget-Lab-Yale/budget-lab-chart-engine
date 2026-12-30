@@ -280,7 +280,7 @@ describe("vertical grouped bars", () => {
 });
 
 describe("callouts laid out against bars and the marker and band labels", () => {
-  const meets = (a: Box, b: Box): boolean => boxesMeet(grown(a, 3.4), b);
+  const meets = (a: Box, b: Box): boolean => boxesMeet(a, b);
   const top = { x: "G1", label: "MARK", labelSide: "middle" };
   const FORMS: Array<[string, Spec, TidyRow[], Spec]> = [
     ["grouped", grouped([], { yAxisPolicy: { min: 0, max: 8 } }), G, { x: "G1", y: 7.5, label: "CALL" }],
@@ -310,6 +310,34 @@ describe("callouts laid out against bars and the marker and band labels", () => 
       expect(c.y0 - m.y1).toBeGreaterThan(3.4);
       near(barRects(chart)[0]!.y0 - c.y1, 6);
     }
+  });
+
+  it("a label out in the margin moves nothing: the room ends at the frame's edge, at either end", () => {
+    for (const [sign, at] of [[1, { labelDy: 30 }], [-1, { labelPosition: "bottom", labelDy: -25 }]] as const) {
+      const s = bar([{ x: "G1", y: 8 * sign, label: "CALL" }], { yAxisPolicy: sign > 0 ? { min: 0, max: 8 } : { min: -8, max: 0 } });
+      const rows = rowsOf(CSV, ["G1", "", 4 * sign], ["G2", "", 6 * sign]);
+      const marked = { ...s, annotations: { ...(s.annotations as Spec), xAxis: [{ ...top, ...at }] } };
+      const without = both(s, rows);
+      both(marked, rows).forEach((chart, i) => {
+        const [c, m] = [labelBox(chart, "CALL"), labelBox(chart, "MARK")];
+        expect(sign > 0 ? m.y1 < c.y0 : m.y0 > c.y1, "MARK is in the margin").toBe(true);
+        expect(c).toEqual(labelBox(without[i]!, "CALL"));
+      });
+    }
+  });
+
+  it("a chart whose callouts cover no label is laid out as without the rule, however near they stand", () => {
+    // An ordinary top label over the first row: just above its callout, and covering none of it.
+    const m = { x: "6.4", label: "MARK", labelSide: "middle" };
+    const points = [{ x: "A", y: 6, label: "CALL" }];
+    const rows = rowsOf(CSV, ["A", "S", 6], ["B", "S", 4]);
+    const spec = (xAxis: Spec[]): Spec => ({ ...bar(points, { orientation: "horizontal", yAxisPolicy: { min: 0, max: 8 } }), annotations: { xAxis, points } });
+    const without = both(spec([]), rows);
+    both(spec([m]), rows).forEach((chart, i) => {
+      const c = labelBox(chart, "CALL");
+      expect(c).toEqual(labelBox(without[i]!, "CALL"));
+      if (i === 0) expect(boxesMeet(grown(c, 4), labelBox(chart, "MARK"))).toBe(true);
+    });
   });
 
   it("one passes a label that has room beyond it", () => {

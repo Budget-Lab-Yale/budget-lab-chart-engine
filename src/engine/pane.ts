@@ -1789,6 +1789,10 @@ function assemblePaneResult(
     (((chartType === "stacked" || (chartType === "bar" && !(groupedBars && onItsSide))) && spec.xAxisType === "categorical") || chartType === "histogram") &&
     resolvedPoints.length > 0;
   if (barCallouts) axisInPx = true;
+  // The callouts are laid out without a look at the marker and band labels, and again around them only where one
+  // then covers a label, so a chart with none covered is drawn as it was.
+  let aroundLabels = false;
+  let coversLabel = false;
   const layOutBarCallouts = (room: MarkerRoom | undefined): MarkLayers | null => {
     if (
       !barCallouts ||
@@ -1798,6 +1802,7 @@ function assemblePaneResult(
     ) return null;
     inkWarnings = [];
     strayValues = [];
+    coversLabel = false;
     // Built for a horizontal chart's rows and margins, and for a stack's net dots.
     const probe = onItsSide || chartType === "stacked" ? buildLayers() : null;
     const roomy = probe && onItsSide ? withMarkerRoom(probe, height, opts.heightFromModel, room) : null;
@@ -1880,7 +1885,7 @@ function assemblePaneResult(
     const frameAt = (domain: [number, number]): BarFrame =>
       rows
         ? { left: rows.top, right: rows.bottom, top: mRight - opts.width!, bottom: -mLeft, domain, beside }
-        : { left: mLeft, right: opts.width! - mRight, top: marginTop, bottom: height - xOpts.marginBottom, domain, beside, labels: labelsAt(domain) };
+        : { left: mLeft, right: opts.width! - mRight, top: marginTop, bottom: height - xOpts.marginBottom, domain, beside, labels: aroundLabels ? labelsAt(domain) : [] };
     // The bars, segments or bins as painted, across and along the value axis.
     let painted: PaintedBox[] | undefined;
     const paintedBars = (): PaintedBox[] => {
@@ -2033,7 +2038,7 @@ function assemblePaneResult(
             lines: (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, faceOf(p).size) : label).split("\n"),
           };
         });
-        return markersAt(domain).concat(handPlacedOnBars(placed, frame).map(({ p, box, leader }) => {
+        return (aroundLabels ? markersAt(domain) : []).concat(handPlacedOnBars(placed, frame).map(({ p, box, leader }) => {
           const leg = leaders && leader ? leader : undefined;
           const { rim } = faceOf(p);
           const turned = rows ? { x0: box.y0, x1: box.y1, y0: -box.x1, y1: -box.x0 } : box;
@@ -2172,6 +2177,16 @@ function assemblePaneResult(
           return Math.abs(off) < 0.5 && Math.abs(s.dx) < 0.5 ? [] : [{ text: printed(pointsForPlot[i]!), cat: String(p.x), series: p.series!, ...(opts.paneFacetValue != null ? { pane: opts.paneFacetValue } : {}) }];
         });
       }
+      if (!aroundLabels) {
+        const labels = rows ? markersAt(yDomain).map((m) => m.box) : labelsAt(yDomain);
+        coversLabel = labels.length > 0 && entries.some(({ i }, k) => {
+          const [s, c] = [spots[k]!, callouts[k]!];
+          // Letters over letters, no halo counted; those of a row's callout stand 0.77px under its middle at any size.
+          const [near, mid, half] = [pxOf(s.anchor, f) + s.off, c.cx + s.dx + (rows ? 0.77 : 0), c.w / 2 - rimOf(c)];
+          const glyphs = { x0: mid - half, x1: mid + half, y0: Math.min(near, near + s.dir * c.h), y1: Math.max(near, near + s.dir * c.h) };
+          return !fanOf.has(i) && labels.some((l) => boxesMeet({ ...l, x0: l.x0 + CALLOUT_HALO_RIM, x1: l.x1 - CALLOUT_HALO_RIM }, glyphs));
+        });
+      }
       // The ink of a callout with a bar under it: printed inside one, or held over its end (callout-ink.ts).
       entries.forEach(({ i }, k) => {
         if (fanOf.has(i)) return;
@@ -2200,10 +2215,14 @@ function assemblePaneResult(
   const [domainBefore, ticksBefore] = [yDomain, yTicks];
   for (;;) {
     const probed = layOutBarCallouts(markerRoom);
-    if (!probed) break;
-    const { room } = layoutValueMarkers({ spec, layers: probed, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom, height, heightFromModel: opts.heightFromModel, marginBottom: xOpts.marginBottom, chartBars });
-    if ((room?.top ?? 0) === (markerRoom?.top ?? 0) && (room?.gap ?? 0) === (markerRoom?.gap ?? 0)) break;
-    markerRoom = room;
+    const room = probed
+      ? layoutValueMarkers({ spec, layers: probed, yDomain, width: opts.width, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue, markerRoom, height, heightFromModel: opts.heightFromModel, marginBottom: xOpts.marginBottom, chartBars }).room
+      : markerRoom;
+    if ((room?.top ?? 0) === (markerRoom?.top ?? 0) && (room?.gap ?? 0) === (markerRoom?.gap ?? 0)) {
+      if (aroundLabels || !coversLabel) break;
+      aroundLabels = true;
+      markerRoom = opts.markerRoom;
+    } else markerRoom = room;
     [yDomain, yTicks] = [domainBefore, ticksBefore];
     barSpotFor.clear();
     fanOf.clear();
