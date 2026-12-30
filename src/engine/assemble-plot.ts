@@ -6,7 +6,7 @@
 import { Plot } from "./vendor";
 import { SHARED_LABELLESS_MARGIN_LEFT, TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP, MARK_POINT_R } from "./theme";
 import { gapLabelBoxes, type GapLabelChart } from "./marks/dumbbell-gap";
-import { UNSIZED_HEIGHT, UNSIZED_WIDTH, tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, everyKthTick, tickRowClear, tickRowInset, tickSpill, tickLinesPx, valueTickExtraPx, measuredLabelWidth, type PxBox } from "./axes";
+import { UNSIZED_HEIGHT, UNSIZED_WIDTH, tblPlotDefaults, gridAndYLabels, wrapToWidth, keepTickLabelsInside, everyKthTick, tickRowClearDrawn, tickRowInset, tickSpill, tickLinesPx, valueTickExtraPx, measuredLabelWidth, type PxBox } from "./axes";
 import {
   collapseFacetChrome,
   collapseFacetChromeY,
@@ -48,14 +48,15 @@ import {
   inflate,
 } from "./callout-placement";
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
-import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
+import { horizontalRows, drawnSectionGaps, type HorizontalRows } from "./horizontal-rows";
 import { inkValueLabels, labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
 import { labelsOnNames, labelsPastEdge, pastEdgeWarning, pastOnNameWarning, type PlacedName } from "./label-room";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
-import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
+import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, cardInk, fillsUnder, ownInk, readsOnCard, type PaintedBox } from "./callout-ink";
 import { setCalloutBoxes } from "./callout-boxes";
+import { printsValue, setPrintedValues } from "./printed-values";
 import type { DrawnText } from "./marks/overlay";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
@@ -76,10 +77,10 @@ import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-b
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import type { MarkerReach } from "./marks/point";
 import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
-import { BAR_CLEAR, labelOnBarWarning, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
+import { BAR_CLEAR, baselineUnder, labelOnBarWarning, netDotBars, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
 import { calloutForm, ownBarSpots } from "./callout-bars";
 import { lineEndShift, marginLimit, moveAcross, placeLineLabel, placedByHand, type LineLabelPlace, type LineLabelPlot, type LineLabelRoom } from "./line-label";
-import { stackMarkerLabels, type StackedLabel, type StackLabel } from "./marker-stack";
+import { reachesStack, stackMarkerLabels, type StackedLabel, type StackLabel } from "./marker-stack";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey, yMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -314,8 +315,8 @@ export interface ResolvedPointCallout extends PointCallout {
 export interface CalloutMarks {
   lines: Array<Array<Array<[number | string, number]>>>;
   markers: Array<{ x: number | string; y: number; reach: MarkerReach }>;
-  /** Each category's bar or whole stack, as the value range it covers. */
-  bars: Array<{ x: string; lo: number; hi: number }>;
+  /** Each category's bar or whole stack, as the value range it covers; on grouped bars, each bar and its series. */
+  bars: Array<{ x: string; slot?: string; lo: number; hi: number }>;
   avoidMarkers: boolean;
   /** Overlay lines, as unbroken runs: a leader may end on one. */
   overlays: Array<Array<[number, number]>>;
@@ -324,8 +325,9 @@ export interface CalloutMarks {
   /** A histogram's bins, for callouts that stand beside their points. */
   bins?: Array<{ x0: number; x1: number; lo: number; hi: number }>;
   /** Whether a point (data coordinates) lies on a filled mark (a bar, a bin, an area), within `tol` px
-   *  of its edge given `perPx`, the values one px spans. */
-  onFill?: (x: number | string, v: number, tol: number) => boolean;
+   *  of its edge given `perPx`, the values one px spans. `series`: the callout's, which on grouped bars says
+   *  which bar it is on; without one it stands at the middle of its group. */
+  onFill?: (x: number | string, v: number, tol: number, series?: string) => boolean;
   /** A dumbbell's gap labels, which callouts keep clear of as they do of one another. */
   gapLabels?: GapLabelChart;
   /** A waterfall's printed levels and its steps' bars, which callouts keep clear of too. */
@@ -467,6 +469,8 @@ export interface AssembleResult {
   /** With `topLabelsOnly`: each label the engine places at the top of the plot, the svg y's its halo starts and ends at, and
    *  the bars under it or within BAR_CLEAR px beside it. */
   topLabels?: Array<{ of: "xAxis" | "bands"; text: string; y0: number; y1: number; bars: ChartBar[] }>;
+  /** With `topLabelsOnly`: every marker and band label drawn in the plot, its halo included across and not up and down. */
+  markerLabels?: PxBox[];
 }
 
 /** What a horizontal chart adds above its rows so stacked marker labels (marker-stack.ts) stand clear
@@ -580,6 +584,10 @@ function valueMarkerRows(m: XAxisMarker, layers: MarkLayers): string[] | undefin
   return block != null ? (layers.sectionRows?.get(block) ?? []) : (layers.fyScaleOpts.domain as string[] | undefined);
 }
 
+/** The row a horizontal chart's marker label is drawn in: the first, middle or last of its line's `rows`. */
+const valueLabelRow = (m: XAxisMarker, rows: string[] | undefined): string | undefined =>
+  m.labelPosition === "bottom" ? rows?.at(-1) : rows?.[m.labelPosition === "middle" ? Math.floor(rows.length / 2) : 0];
+
 /** A horizontal chart's value-axis marker labels against one value domain: how each is fitted, which are
  *  stacked, and the room the stack takes above the rows, at least `markerRoom` (undefined for none).
  *  assemblePlot draws from it; pane.ts asks it for the room, to lay bar callouts out on the rows as drawn. */
@@ -613,6 +621,8 @@ export function layoutValueMarkers({
     // The value scale is the one the plot draws (assemblePlot's `plotOpts.x`).
     const valueScale = Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - effMarginRight] } }) as { apply: (v: number) => number };
     const tops: StackLabel[] = [];
+    // Those at `middle` or `bottom`: one that reaches up to the stack is a text the stack keeps off.
+    const lower: Array<{ label: StackLabel; at: "middle" | "bottom"; row: string | undefined }> = [];
     markers.forEach((m, i) => {
       const vx = Number(m.x);
       const px = Number.isFinite(vx) ? valueScale.apply(vx) : NaN;
@@ -624,8 +634,8 @@ export function layoutValueMarkers({
       const fit = fitMarkerLabel(text, px, anchor, dx, width);
       if (fit) fits.set(i, fit);
       const rowsOf = valueMarkerRows(m, layers);
-      if ((m.labelPosition ?? "top") !== "top" || rowsOf?.length === 0) return;
-      tops.push({
+      if (rowsOf?.length === 0) return;
+      const label: StackLabel = {
         marker: i,
         home: rowsOf?.[0] ?? "",
         px,
@@ -636,8 +646,11 @@ export function layoutValueMarkers({
         engineSide: m.labelSide == null && m.labelDx == null,
         ...(m.labelDy != null ? { labelDy: m.labelDy } : {}),
         ...(m.strokeWidth != null ? { stroke: m.strokeWidth } : {}),
-      });
+      };
+      if ((m.labelPosition ?? "top") === "top") tops.push(label);
+      else lower.push({ label: { ...label, labelDy: m.labelDy ?? 0 }, at: m.labelPosition as "middle" | "bottom", row: valueLabelRow(m, rowsOf) });
     });
+    const homes = [...new Set(tops.map((l) => l.home))];
     const topTicks = spec.x_axis_ticks === "top" || spec.x_axis_ticks === "both";
     const gapHomes = new Set(layers.sectionGaps?.before ?? []);
     // The room moves the rows of a chart whose height is set, so the stack is laid out again until neither changes.
@@ -646,12 +659,24 @@ export function layoutValueMarkers({
       const over =
         chartBars?.length && tops.length && sized.height != null
           ? overHorizontalBars({
-              layers: sized.layers, height: sized.height, heightFromModel, marginBottom, bars: chartBars,
+              layers: sized.layers, height: sized.height, heightFromModel, marginBottom, bars: [...chartBars, ...netDotBars(spec, layers)],
               valuePx: (v) => valueScale.apply(v), frame: [frameLeft, width - effMarginRight], topDy: HORIZONTAL_MARKER_TOP_DY,
             })
           : undefined;
       const before = { ...room };
-      stacked = stackMarkerLabels(tops, {
+      const rows = lower.length && tops.length && sized.height != null ? horizontalRows(sized.layers, sized.height, heightFromModel, marginBottom, true) : null;
+      const lifted = !rows ? [] : lower.flatMap(({ label, at, row }): StackLabel[] => {
+        const cell = row == null ? ([rows.top, rows.bottom] as const) : rows.row(row);
+        if (!cell) return [];
+        const lines = label.fit?.lines ?? label.text.split("\n").length;
+        const y = at === "middle" ? (cell[0] + cell[1]) / 2 : cell[1] - 6;
+        const base = y - label.labelDy! + (at === "middle" ? 0.32 + (lines - 1) / 2 : 0) * TBL.size.annotation + 0.5;
+        return homes.flatMap((home) => {
+          const foot = (home === "" ? rows.top : (rows.row(home)?.[0] ?? rows.top)) + baselineUnder(HORIZONTAL_MARKER_TOP_DY) - base;
+          return reachesStack(foot, lines) ? [{ ...label, home, foot }] : [];
+        });
+      });
+      stacked = stackMarkerLabels([...tops, ...lifted], {
         topDy: HORIZONTAL_MARKER_TOP_DY,
         left: frameLeft,
         // A dumbbell's gap column has its header in the right margin.
@@ -668,10 +693,39 @@ export function layoutValueMarkers({
         // Faceted rows have their top ticks at the svg's top (collapseFacetChromeY), over the stack.
         else room.top = Math.max(room.top, need + (topTicks && fyFaceted ? VALUE_TICK_ROW + 2 + valueTickExtraPx(spec) : 0) - (layers.marginTop ?? TBL_MARGIN_TOP));
       }
-      if (!over || (room.top === before.top && room.gap === before.gap)) break;
+      if ((!over && !lower.length) || (room.top === before.top && room.gap === before.gap)) break;
     }
   }
   return { fits, stacked, room: room.top > 0 || room.gap > 0 ? room : undefined };
+}
+
+/** The marker labels of a horizontal chart as drawn on `rows`, laid out as `o` says: each at its line's `value`. */
+export function valueMarkerLabelBoxes(o: Parameters<typeof layoutValueMarkers>[0], rows: HorizontalRows): Array<{ value: number; box: PxBox }> {
+  const { spec, layers, yDomain, width, marginLeft, marginRight } = o;
+  if (width == null) return [];
+  const { fits, stacked } = layoutValueMarkers(o);
+  const groupX = annotationValueGrouping(spec, "x");
+  const frameLeft = marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT;
+  const valueScale = Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - (marginRight ?? TBL_MARGIN_RIGHT)] } }) as { apply: (v: number) => number };
+  return filterAnnotationsByFacet(resolveAnnotations(spec), o.paneFacetValue).xAxis.flatMap((m, i) => {
+    const value = Number(m.x);
+    const px = Number.isFinite(value) ? valueScale.apply(value) : NaN;
+    if (!m.label || labelMovedToLegend(spec, m) || !Number.isFinite(px)) return [];
+    const rowsOf = valueMarkerRows(m, layers);
+    const row = valueLabelRow(m, rowsOf);
+    const cell = rowsOf == null ? ([rows.top, rows.bottom] as const) : row != null ? rows.row(row) : null;
+    if (!cell) return [];
+    const text = xMarkerLabel(m, groupX, annotationXValue(spec));
+    const stack = stacked.get(i);
+    const fit = stack?.fit ?? fits.get(i);
+    const anchor = fit?.anchor ?? (m.labelSide === "left" ? "end" : m.labelSide === "middle" ? "middle" : "start");
+    const dx = fit?.dx ?? m.labelDx ?? (anchor === "end" ? -4 : anchor === "middle" ? 0 : 4);
+    const lines = (fit?.text ?? text).split("\n");
+    const at = m.labelPosition ?? "top";
+    const y = at === "middle" ? (cell[0] + cell[1]) / 2 : at === "bottom" ? cell[1] - 6
+      : cell[0] + HORIZONTAL_MARKER_TOP_DY - (stack ? stack.rise : fit && fit.text !== text ? (fit.lines - 1) * MARKER_LINE_H : 0);
+    return [{ value, box: annotationDrawnBox(lines, px + dx, y - (m.labelDy ?? 0), anchor, at, TBL.size.annotation) }];
+  });
 }
 
 /** A horizontal chart's layers and height with `room` made above its rows: the top margin (and the section
@@ -967,11 +1021,21 @@ export function assemblePlot({
     }
     const mid = b.cat == null ? null : cats?.px(b.cat);
     if (mid == null) return null;
+    if (b.r != null) return [mid - b.r, mid + b.r];
     const left = mid - cats!.band / 2;
     if (!faceted) return [left, left + cats!.band];
     const inner = drawnBand(layers.xScaleOpts as Record<string, unknown>, [0, cats!.band]);
     const at = inner.apply(b.slot);
     return at == null ? null : [left + at, left + at + (inner.bandwidth ?? 0)];
+  };
+  /** The centre px of a callout's bar: its category's, or on grouped bars its series' bar in the group, and the
+   *  whole group for one that names no series. */
+  const calloutCentre = (cat: string, series: string | undefined, cats = drawnCategories): number | null => {
+    const mid = cats?.px(cat) ?? null;
+    if (mid == null || !faceted || series == null) return mid;
+    const inner = drawnBand(layers.xScaleOpts as Record<string, unknown>, [0, cats!.band]);
+    const at = inner.apply(series);
+    return at == null || !Number.isFinite(at) ? null : mid - cats!.band / 2 + at + (inner.bandwidth ?? 0) / 2;
   };
   // Horizontal reference lines' labels, by marker index, on a vertical chart with bars.
   const lineLabels = new Map<number, LineLabelPlace & { box: PxBox }>();
@@ -1001,7 +1065,7 @@ export function assemblePlot({
     if (yAxisAnn.some((m, i) => boxes[i] && !placedByHand(m))) {
       const at = (right: number): LineLabelPlot => {
         const cats = right === margin ? drawnCategories : categoriesAt(width, right);
-        const bars = chartBars.flatMap((b): PxBox[] => {
+        const bars = [...chartBars, ...netDotBars(spec, layers)].flatMap((b): PxBox[] => {
           const x = barAcross(b, right, cats);
           const y = paintedBar(b, yDomain, vMarginTop, span);
           return x && y ? [{ x0: x[0], x1: x[1], y0: y[0], y1: y[1] }] : [];
@@ -1017,22 +1081,22 @@ export function assemblePlot({
         });
         const callouts = pointsAnn.flatMap((p): PxBox[] => {
           const x = p._row ?? (p.x == null ? null : xOpts.markerToX({ x: p.x }));
-          const across = typeof x === "string" ? cats?.px(x) : x == null || !numericX ? null : effMarginLeft + ((+x - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * (width - effMarginLeft - right);
+          const across = typeof x === "string" ? calloutCentre(x, p.series, cats) : x == null || !numericX ? null : effMarginLeft + ((+x - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * (width - effMarginLeft - right);
           if (across == null || !Number.isFinite(p.y as number)) return [];
           const bar = p.barSpot;
           if (bar) {
-            const { w, h } = barCalloutBlock(p.label, bar.wrapPx, size);
+            const { w, h } = barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation);
             const near = py(bar.anchor) + bar.off;
             return [{ x0: across + bar.dx - w / 2 - CALLOUT_HALO_RIM, x1: across + bar.dx + w / 2 + CALLOUT_HALO_RIM, y0: bar.dir < 0 ? near - h : near, y1: bar.dir < 0 ? near : near + h }];
           }
           // One neither its author nor pane.ts has placed goes after these labels, and keeps off them.
           if (p.position == null && p.dx == null && p.dy == null) return [];
-          const lines = (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, size) : p.label).split("\n");
+          const lines = (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label).split("\n");
           const point: [number, number] = [across, py(p.y as number)];
           const [dx, dy] = p.position != null
             ? positionOffset(p.position, lines, p.markerReach, point, { x0: effMarginLeft, x1: width - right, y0: vMarginTop, y1: vMarginTop + span })
             : [p.dx ?? 0, defaultDy(p)];
-          return [calloutDrawnBox(lines, point[0] + dx, point[1] + dy, "middle", size)];
+          return [calloutDrawnBox(lines, point[0] + dx, point[1] + dy, "middle", TBL.size.annotation)];
         });
         return { bars, texts: [...values, ...callouts], left: effMarginLeft };
       };
@@ -1117,7 +1181,17 @@ export function assemblePlot({
       wrapped?: { iv: Iv; fit: MarkerLabelFit; marker: number };
       cluster?: ClusterLabel;
     };
-    const labels: L[] = [];
+    let labels: L[] = [];
+    // The rows a text lies in that has `lines` lines and its last baseline `last` px below the plot's top. A row's text
+    // is LABEL_BASE_DY below the top and 0.71em more to its baseline.
+    const rowsUnder = (last: number, lines: number): number[] => {
+      const size = TBL.size.annotation;
+      const base = LABEL_BASE_DY + 0.71 * size;
+      const [y0, y1] = [last - (lines - 1 + CAP_EM) * size, last + DESCENDER_EM * size];
+      const rows: number[] = [];
+      for (let r = Math.max(0, Math.floor((y0 - base - DESCENDER_EM * size) / LABEL_ROW_H) + 1); base + r * LABEL_ROW_H - CAP_EM * size < y1; r++) rows.push(r);
+      return rows;
+    };
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
       const bx = bandXs(b);
@@ -1147,12 +1221,21 @@ export function assemblePlot({
       // room (O16, D4). Every position, so a "middle" or "bottom" label stays inside too.
       const fit = fitMarkerLabel(m.label, px, anchor, dx, width);
       if (fit) markerLabelFit.set(i, fit);
-      // Only "top" labels live in the top band and auto-stagger; middle/bottom sit elsewhere.
-      if ((m.labelPosition ?? "top") !== "top") return;
       const ivOf = (a: "start" | "middle" | "end", d: number, w: number): Iv => {
         const left = a === "end" ? px + d - w : a === "middle" ? px + d - w / 2 : px + d;
         return [left, left + w];
       };
+      // Only "top" labels auto-stagger; one at "middle" or "bottom" stays, and takes the rows its text lies in.
+      if ((m.labelPosition ?? "top") !== "top") {
+        if (innerHForRows == null || innerHForRows <= 0) return;
+        const lines = (fit?.text ?? m.label).split("\n");
+        const mid = m.labelPosition === "middle";
+        const y = (mid ? innerHForRows / 2 : innerHForRows - 6) - (m.labelDy ?? 0);
+        const last = y + (mid ? 0.32 + (lines.length - 1) / 2 : 0) * TBL.size.annotation;
+        const iv = ivOf(fit?.anchor ?? anchor, fit?.dx ?? dx, fit?.width ?? Math.max(...lines.map((s) => s.length)) * LABEL_CHAR_PX);
+        for (const r of rowsUnder(last, lines.length)) reserve(r, iv);
+        return;
+      }
       const wrapped = fit ? null : wrappedMarkerLabel(m.label, anchor, dx);
       const engineSide = m.labelSide == null && m.labelDx == null;
       labels.push({
@@ -1235,35 +1318,63 @@ export function assemblePlot({
         landed.set(l.id, { row: r, lines, iv });
       }
     };
-    stagger([]);
-    // xAxis labels close enough to interact form clusters: two labels interact when, on one line
-    // and on the same side of their lines, they would collide, or when they collide as placed
-    // above. Every cluster of two or more is placed again as a set; a label with nothing near it
-    // keeps the placement above.
-    const loose = labels.flatMap((l) => (l.cluster ? [l.cluster] : [])).sort((a, b) => a.px - b.px || a.marker - b.marker);
-    if (loose.length > 1) {
-      const parent = loose.map((_, i) => i);
-      const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
-      const g = MARKER_LABEL_LINE_GAP;
-      for (let i = 0; i < loose.length; i++)
-        for (let j = i + 1; j < loose.length; j++) {
-          const a = loose[i]!;
-          const b = loose[j]!;
-          const wa = annotationLabelWidth(a.text);
-          const wb = annotationLabelWidth(b.text);
-          const sameSide =
-            hit([a.px + g, a.px + g + wa], [b.px + g, b.px + g + wb]) || hit([a.px - g - wa, a.px - g], [b.px - g - wb, b.px - g]);
-          if (sameSide || hit(landed.get(`m${a.marker}`)!.iv, landed.get(`m${b.marker}`)!.iv)) parent[root(j)] = root(i);
-        }
-      const groups = new Map<number, typeof loose>();
-      loose.forEach((m, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), m]));
-      const clusters = [...groups.values()].filter((c) => c.length > 1);
-      if (clusters.length) stagger(clusters);
+    const layOut = (): void => {
+      stagger([]);
+      // xAxis labels close enough to interact form clusters: two labels interact when, on one line
+      // and on the same side of their lines, they would collide, or when they collide as placed
+      // above. Every cluster of two or more is placed again as a set; a label with nothing near it
+      // keeps the placement above.
+      const loose = labels.flatMap((l) => (l.cluster ? [l.cluster] : [])).sort((a, b) => a.px - b.px || a.marker - b.marker);
+      if (loose.length > 1) {
+        const parent = loose.map((_, i) => i);
+        const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
+        const g = MARKER_LABEL_LINE_GAP;
+        for (let i = 0; i < loose.length; i++)
+          for (let j = i + 1; j < loose.length; j++) {
+            const a = loose[i]!;
+            const b = loose[j]!;
+            const wa = annotationLabelWidth(a.text);
+            const wb = annotationLabelWidth(b.text);
+            const sameSide =
+              hit([a.px + g, a.px + g + wa], [b.px + g, b.px + g + wb]) || hit([a.px - g - wa, a.px - g], [b.px - g - wb, b.px - g]);
+            if (sameSide || hit(landed.get(`m${a.marker}`)!.iv, landed.get(`m${b.marker}`)!.iv)) parent[root(j)] = root(i);
+          }
+        const groups = new Map<number, typeof loose>();
+        loose.forEach((m, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), m]));
+        const clusters = [...groups.values()].filter((c) => c.length > 1);
+        if (clusters.length) stagger(clusters);
+      }
+    };
+    layOut();
+    // One its author nudged (`labelDy`) is drawn off the row it took. Where another then stands on it, it stays there
+    // and the others are laid out again round its text.
+    const nudged = xAxisAnn.flatMap((m, i) => {
+      const at = landed.get(`m${i}`);
+      if (!m.labelDy || !at) return [];
+      const dy = staggerDy.get(`m${i}`)!;
+      return [{ id: `m${i}`, i, dy, fit: markerLabelFit.get(i), iv: at.iv, rows: rowsUnder(dy - m.labelDy + (0.71 + at.lines - 1) * TBL.size.annotation, at.lines) }];
+    });
+    const free = labels.filter((l) => !nudged.some((n) => n.id === l.id));
+    if (free.some((l) => {
+      const at = landed.get(l.id)!;
+      return nudged.some((n) => hit(n.iv, at.iv) && n.rows.some((r) => r >= at.row && r < at.row + at.lines));
+    })) {
+      labels = free;
+      for (const n of nudged) for (const r of n.rows) {
+        while (seeds.length <= r) seeds.push([]);
+        seeds[r]!.push(n.iv);
+      }
+      layOut();
+      for (const n of nudged) {
+        staggerDy.set(n.id, n.dy);
+        if (n.fit) markerLabelFit.set(n.i, n.fit);
+        else markerLabelFit.delete(n.i);
+      }
     }
     if (topLabelsOnly) {
       const at = (id: string, text: string, x: number, anchor: "start" | "middle" | "end") => {
         const box = annotationDrawnBox(text.split("\n"), x, vMarginTop + staggerDy.get(id)!, anchor, "top", TBL.size.annotation);
-        const bars = (chartBars ?? []).filter((b) => {
+        const bars = [...(chartBars ?? []), ...netDotBars(spec, layers)].filter((b) => {
           const s = barAcross(b);
           return s != null && s[0] < box.x1 + BAR_CLEAR && s[1] > box.x0 - BAR_CLEAR;
         });
@@ -1280,7 +1391,34 @@ export function assemblePlot({
         const dx = fit?.dx ?? m.labelDx ?? (anchor === "end" ? -MARKER_LABEL_LINE_GAP : anchor === "middle" ? 0 : MARKER_LABEL_LINE_GAP);
         return [at(id, fit?.text ?? m.label!, markerPx(xOpts.markerToX(m))! + dx, anchor)];
       });
-      return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels };
+      const size = TBL.size.annotation;
+      // `last`: the last baseline, px below the plot's top.
+      const boxOf = (lines: string[], x: number, last: number, anchor: "start" | "middle" | "end"): PxBox => ({
+        ...annotationDrawnBox(lines, x, 0, anchor, "top", size),
+        y0: vMarginTop + last - (lines.length - 1 + CAP_EM) * size,
+        y1: vMarginTop + last + DESCENDER_EM * size,
+      });
+      const lastOfTop = (id: string, lines: string[]): number => staggerDy.get(id)! + (0.71 + lines.length - 1) * size;
+      const markerLabels = [
+        ...ann.bands.flatMap((b, i) => {
+          if (!staggerDy.has(`b${i}`)) return [];
+          const lines = b.label!.split("\n");
+          return [boxOf(lines, toPx(bandXs(b)![0])! + (bandLabelDx.get(i) ?? 6), lastOfTop(`b${i}`, lines), "start")];
+        }),
+        ...xAxisAnn.flatMap((m, i) => {
+          const px = !m.label || keyedInLegend(m) || xPastPinnedBound(spec, m.x) ? null : markerPx(xOpts.markerToX(m));
+          if (px == null) return [];
+          const fit = markerLabelFit.get(i);
+          const anchor = fit?.anchor ?? (m.labelSide === "left" ? "end" : m.labelSide === "middle" ? "middle" : "start");
+          const dx = fit?.dx ?? m.labelDx ?? (anchor === "end" ? -MARKER_LABEL_LINE_GAP : anchor === "middle" ? 0 : MARKER_LABEL_LINE_GAP);
+          const lines = (fit?.text ?? m.label!).split("\n");
+          const where = m.labelPosition ?? "top";
+          if (where === "top" ? !staggerDy.has(`m${i}`) : innerHForRows == null) return [];
+          const last = where === "top" ? lastOfTop(`m${i}`, lines) : where === "middle" ? innerHForRows! / 2 + (0.32 + (lines.length - 1) / 2) * size : innerHForRows! - 6;
+          return [boxOf(lines, px + dx, last - (m.labelDy ?? 0), anchor)];
+        }),
+      ];
+      return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels, markerLabels };
     }
   }
   if (topLabelsOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels: [] };
@@ -1349,7 +1487,7 @@ export function assemblePlot({
       w: measuredLabelWidth(tickTexts![i]!),
     }));
     const row = { left: rowGap != null ? frameLeft - SHARED_LABELLESS_MARGIN_LEFT - tickSpill(rowGap, tickRowInset(labels, right)) : 0, right };
-    const shown = yDomain[0] === yDomain[1] ? labels.map((_, i) => i) : everyKthTick(yTicks, (some) => tickRowClear(some.map((i) => labels[i]!), row));
+    const shown = yDomain[0] === yDomain[1] ? labels.map((_, i) => i) : everyKthTick(yTicks, (some) => tickRowClearDrawn(some.map((i) => labels[i]!), row));
     const ticks = shown.map((i) => yTicks[i]!);
     const tickText = (_: number, i: number): string => tickTexts![shown[i]!]!;
     const xTicksMode = spec.x_axis_ticks ?? "bottom";
@@ -1638,10 +1776,7 @@ export function assemblePlot({
       let fyOpts: { ruleClassName: string; labelFy: string | undefined } | undefined;
       if (fyFaceted) {
         const rowsOf = valueMarkerRows(m, layers);
-        const pos = m.labelPosition ?? "top";
-        const labelFy = rowsOf?.length
-          ? pos === "bottom" ? rowsOf[rowsOf.length - 1] : pos === "middle" ? rowsOf[Math.floor(rowsOf.length / 2)] : rowsOf[0]
-          : undefined;
+        const labelFy = valueLabelRow(m, rowsOf);
         const ruleClassName = `${X_ANNOTATION_LINE_CLASS}-${i}`;
         // A block-scoped line (spec/annotations.ts InternalXMarker): its rule spans only its section's
         // rows, and its label binds to them. Only the horizontal panes' narrow fallback sets `_block`.
@@ -1764,9 +1899,10 @@ export function assemblePlot({
   //     shifts it inside by the least distance instead. On the left it is the inner FRAME edge,
   //     because the left margin is the y-tick-label gutter.
   // A data coordinate in svg px: `x` a number, epoch ms or category (a horizontal chart's row key), `v`
-  // the value. Null where the chart draws no such place or has no px geometry (grouped bars included).
-  const dataPx = (x: number | string, v: number): [number, number] | null => {
-    if (!frame || faceted || yDomain[1] === yDomain[0]) return null;
+  // the value. Null where the chart draws no such place or has no px geometry. `series` places it on that
+  // series' bar on grouped bars.
+  const dataPx = (x: number | string, v: number, series?: string): [number, number] | null => {
+    if (!frame || yDomain[1] === yDomain[0]) return null;
     const along = (v - yDomain[0]) / (yDomain[1] - yDomain[0]);
     if (horizontal) {
       const row = typeof x === "string" ? rows?.row(x) : null;
@@ -1774,7 +1910,7 @@ export function assemblePlot({
     }
     const px =
       typeof x === "string"
-        ? (categoryPx?.(x) ?? null)
+        ? calloutCentre(x, series)
         : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0]
           ? frame.x0 + ((x - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (frame.x1 - frame.x0)
           : null;
@@ -1787,13 +1923,13 @@ export function assemblePlot({
   const calloutPx = (p: ResolvedPointCallout): [number, number] | null => {
     if (p.x == null || !Number.isFinite(p.y as number)) return null;
     const mx = calloutX(p);
-    return mx == null ? null : dataPx(mx, p.y as number);
+    return mx == null ? null : dataPx(mx, p.y as number, p.series);
   };
-  /** The box a bar callout's block paints, its anchor value at `at`: halo included across, not up and down. */
+  /** The box a bar callout's block paints, its anchor value at `at`: its halo included across, not up and down. */
   const barBlockBox = (p: ResolvedPointCallout, at: [number, number]): PxBox => {
     const bar = p.barSpot!;
-    const { w, h } = barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation);
     const r = CALLOUT_HALO_RIM;
+    const { w, h } = barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation);
     if (horizontal) {
       const near = at[0] - bar.off;
       const [x0, x1] = bar.dir < 0 ? [near, near + w] : [near - w, near];
@@ -1827,6 +1963,7 @@ export function assemblePlot({
   let onReference: (px: number, py: number) => boolean = () => false;
   // Every callout's text as drawn, for the live hover (callout-boxes.ts).
   const drawnBoxes: PxBox[] = [];
+  const printedValues: Parameters<typeof setPrintedValues>[1] = [];
   if (frame && pointsAnn.length) {
     const linesPx = (calloutMarks?.lines ?? []).map((runs) =>
       runs.map((run) => run.map(([x, v]) => dataPx(x, v)).filter((q): q is [number, number] => q != null)).filter((run) => run.length),
@@ -1837,13 +1974,14 @@ export function assemblePlot({
     });
     const widest = (r: MarkerReach): number => Math.max(r.up, r.down, r.left, r.right);
     const barsPx = (calloutMarks?.bars ?? []).flatMap((m): PxBox[] => {
-      const a = dataPx(m.x, m.lo);
-      const b = dataPx(m.x, m.hi);
+      const a = dataPx(m.x, m.lo, m.slot);
+      const b = dataPx(m.x, m.hi, m.slot);
       if (!a || !b) return [];
+      const across = m.slot != null ? barAcross({ cat: m.x, slot: m.slot, lo: m.lo, hi: m.hi }) : null;
       const row = horizontal ? rows?.row(m.x) : null;
       return row
         ? [{ x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: row[0], y1: row[1] }]
-        : [{ x0: a[0] - categoryBandPx / 2, x1: a[0] + categoryBandPx / 2, y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }];
+        : [{ x0: across?.[0] ?? a[0] - categoryBandPx / 2, x1: across?.[1] ?? a[0] + categoryBandPx / 2, y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }];
     });
     const gaps = calloutMarks?.gapLabels;
     const texts: PxBox[] = [];
@@ -1932,7 +2070,7 @@ export function assemblePlot({
       const [tx, ty] = near && near.d >= 0.5 ? [near.x - px, near.y - py] : [0, 0];
       if (tx || ty) placedFrom.set(i, [tx, ty]);
       if (near && !drawn) endsOnLine.set(i, lineEnds!.series[near.line]!);
-      if (!marker && !near && !calloutMarks?.onFill?.(calloutX(p)!, p.y as number, (ON_MARK_PX * Math.abs(yDomain[1] - yDomain[0])) / (horizontal ? frame.x1 - frame.x0 : frame.y1 - frame.y0)) && !onReference(px, py)) bare.add(i);
+      if (!marker && !near && !calloutMarks?.onFill?.(calloutX(p)!, p.y as number, (ON_MARK_PX * Math.abs(yDomain[1] - yDomain[0])) / (horizontal ? frame.x1 - frame.x0 : frame.y1 - frame.y0), p.series) && !onReference(px, py)) bare.add(i);
       const pos = positioned.get(i);
       const pinned = p.dx != null || p.dy != null || pos != null;
       let dx = pos ? pos[0] : (p.dx ?? 0);
@@ -2142,10 +2280,13 @@ export function assemblePlot({
     const labelLines = bar ? barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation).text.split("\n") : textLines[pi]!;
     const labelText = labelLines.join("\n");
     // Where the mark at (`v`, the callout's x) binds: a horizontal chart's value is on x and its row
-    // on y, or on the `fy` row facet with its one inner slot.
+    // on y, or on the `fy` row facet with its one inner slot. On grouped bars the category is the `fx` facet
+    // and the series its place inside; without one Plot centres the mark in the facet.
     const bind = (v: number): { data: Record<string, unknown>; channels: Record<string, unknown> } =>
       !horizontal
-        ? { data: { x: px, y: v }, channels: { x: "x", y: "y" } }
+        ? faceted
+          ? { data: { group: px, x: p.series, y: v }, channels: { fx: "group", ...(p.series != null ? { x: "x" } : {}), y: "y" } }
+          : { data: { x: px, y: v }, channels: { x: "x", y: "y" } }
         : fyFaceted
           ? { data: { x: v, row: px, slot: (layers.yScaleOpts as { domain: unknown[] }).domain[0] }, channels: { x: "x", fy: "row", y: "slot" } }
           : { data: { x: v, row: px }, channels: { x: "x", y: "row" } };
@@ -2188,8 +2329,8 @@ export function assemblePlot({
       if (bar.toPoint && bar.leader != null) {
         pxLine(py, 0, bar.dir * bar.leader, 0, -bar.dir, bar.leader);
         const q = calloutPx(p);
-        if (!calloutMarks?.onFill?.(calloutX(p)!, py, 0) && !(q && onReference(q[0], q[1]))) pointDot();
-      } else if (bar.leader != null) pxLine(ty, dx + (bar.dir < 0 ? -2 : 2), dy, bar.dir < 0 ? -1 : 1, 0, bar.leader);
+        if (!calloutMarks?.onFill?.(calloutX(p)!, py, 0, p.series) && !(q && onReference(q[0], q[1]))) pointDot();
+      } else if (bar.leader != null) pxLine(ty, dx + (bar.dir < 0 ? -2 : 2), bar.dx, bar.dir < 0 ? -1 : 1, 0, bar.leader);
     } else if (spot?.leader) {
       // From the label's box, 2px clear (leaderLabelInset), to just short of the point. No room
       // between the two ⇒ no shaft: the label is already touching its point.
@@ -2258,33 +2399,46 @@ export function assemblePlot({
       marks.push(Plot.dot([b.data], { ...b.channels, r: 3, fill: pColor }));
     }
     // One its author placed, over a bar: its ink reads on every colour under its text, as a laid-out one's
-    // does. An explicit `color` stays, halo and all.
+    // does. An explicit `color` stays where it reads there.
     let ink: { ink: string; halo: boolean } | undefined = bar?.ink;
     const own = calloutPx(p);
     if (paintedPx && own && (p.dx != null || p.dy != null || p.position != null)) {
       const fills = fillsUnder(calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation), paintedPx());
-      if (fills && p.color == null) {
-        const best = calloutInk(fills);
-        if (best.score < READS_AT) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills, best));
+      if (fills) {
+        const best = p.color == null ? calloutInk(fills) : ownInk(pColor, fills);
+        if (p.color != null && best.ink !== pColor) measureOnly?.(calloutColorWarning(p.label, String(p.x), paneFacetValue, fills, pColor, best));
+        else if (best.score < READS_AT) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills, best));
         ink = best;
-      } else if (fills && measureOnly) {
-        const warning = calloutColorWarning(p.label, String(p.x), paneFacetValue, fills, pColor);
-        if (warning) measureOnly(warning);
       }
     }
-    const noHalo = bar?.inside || ink?.halo === false;
+    // Off the bars a series' colour is darkened until it reads on the card, and an author's light one has no halo,
+    // which would eat into its letters.
+    ink ??= p.color == null ? { ink: cardInk(pColor), halo: true } : { ink: pColor, halo: readsOnCard(pColor) };
+    const noHalo = bar?.inside || !ink.halo;
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the
     // declaration), so a LATER callout's leader cannot paint over an EARLIER callout's text.
     const b = bind(ty);
+    const cat = calloutX(p);
+    const isValue = typeof cat === "string" && (spec.chartType === "bar" || spec.chartType === "stacked") && printsValue((points ?? ann.points)[pi]!.label, py, valueAxisFormat(spec)?.scale(py));
     labelMarks.push(
       Plot.text([{ ...b.data, t: labelText }], {
         ...b.channels,
+        // The hover emphasizes the text of one that prints its bar's value.
+        ...(isValue
+          ? {
+              render: (i: unknown, s: unknown, v: unknown, d: unknown, c: unknown, next: (...args: unknown[]) => SVGGElement | null) => {
+                const g = next(i, s, v, d, c);
+                if (g) printedValues.push({ cat, series: p.series, value: py, el: g });
+                return g;
+              },
+            }
+          : {}),
         text: "t",
         dx,
         dy,
         textAnchor: anchor,
         ...(barLineAnchor ? { lineAnchor: barLineAnchor } : {}),
-        fill: ink?.ink ?? pColor,
+        fill: ink.ink,
         fontSize: TBL.size.annotation,
         fontWeight: 600,
         ...(bar?.inside ? { className: `${INSIDE_CLASS}-${pi}` } : {}),
@@ -2423,6 +2577,7 @@ export function assemblePlot({
     g.querySelector("circle")?.setAttribute("data-series", endMarkers[i]!.series);
   });
   setCalloutBoxes(svg, drawnBoxes);
+  setPrintedValues(svg, printedValues);
 
   // tblPlotDefaults always sets all four margins, so plotOpts carries a number for each.
   svg.dataset.marginLeft = String(plotOpts.marginLeft as number);

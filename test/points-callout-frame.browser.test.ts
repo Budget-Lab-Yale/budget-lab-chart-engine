@@ -15,7 +15,7 @@ import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+vi.setConfig({ hookTimeout: 60_000 });
 
 const EMPLOYMENT = [92110, 93020, 92855, 91540, 90680, 89870, 86240, 80130, 73519, 74210, 75860, 78400];
 const ROWS = EMPLOYMENT.map((value, i) => ({ time: String(2010 + i), value: String(value) })) as unknown as TidyRow[];

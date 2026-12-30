@@ -188,9 +188,12 @@ const CSS_NAMED = /* @__PURE__ */ new Set(
     "steelblue,tan,teal,thistle,tomato,turquoise,violet,wheat,white,whitesmoke,yellow").split(","),
 );
 
+/** Whether `v`, in lower case, is a colour name a browser paints: `yellowgreen` is one, though not Plot's. */
+export const isNamedColor = (v: string): boolean => CSS_NAMED.has(v) || v === "yellowgreen";
+
 /** True when the value is a CSS color Plot will paint as a constant (rather than read as a column
  *  name). Palette names are NOT included — resolve those first. */
-function isCssColor(value: string): boolean {
+export function isCssColor(value: string): boolean {
   const v = cssTrim(cssLower(value));
   if (CSS_HEX_RE.test(v) || CSS_NAMED.has(v)) return true;
   const fn = CSS_FUNCTION_RE.exec(v);
@@ -209,7 +212,7 @@ export function isColorRef(value: string): boolean {
   return isPaletteName(value) || isCssColor(value);
 }
 
-// d3-color's `color()` parser (d3 7.9.0), transcribed: the grammar a HATCH reads its ground with. (Inks and swatches read more: engine/css-color.ts.)
+// d3-color's `color()` parser (d3 7.9.0), transcribed: the grammar a HATCH reads its ground with. (Inks and swatches read more: css-color.ts.)
 // Deriving a hatch band walks the ground's tonal ramp, and every step of that (`lightness`,
 // `shiftLightness` in engine/palette.ts) starts from `d3.color(ground)`. When that returns null the
 // band comes back equal to the ground and `resolveHatch` throws, so this grammar is the rule a hatch

@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 import { buildExportSvg } from "../src/embed/export-png";
 import { measuredLabelWidth } from "../src/engine/axes";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
+import { cutBarWarnings } from "../src/engine/figure";
 import { renderFigure } from "../src/engine/index";
+import { mountChart } from "../src/engine/render-live";
 import { validateSpec } from "../src/spec/validate";
 import type { TidyRow } from "../src/data/index";
 import type { ChartSpec } from "../src/spec/types";
@@ -168,4 +170,65 @@ describe("a tickLabel hook", () => {
       expect(calls(spec(type, LONG, notes(true)))).toBe(plain(true) + 1);
     });
   }
+});
+
+describe("callouts on bars, in panes with their own formats", () => {
+  const FORMATS = { Dollars: { value_prefix: "$", axis_units: "billion", value_suffix: "B" }, Percent: { value_suffix: "%" } };
+  const cols = { columns: { x: "c", series: "s", value: "v", facet: "m" } };
+  const V: Record<string, number[][]> = { Dollars: [[4.5e9, 6e9], [5e9, 3e9]], Percent: [[7.25, 5], [4, 6]] };
+  const ROWS = Object.entries(V).flatMap(([m, cs]) => cs.flatMap((vs, i) => vs.map((v, k) => ({ m, c: "ab"[i], s: "st"[k], v: String(v) })))) as unknown as TidyRow[];
+  const point = (m: string, c: string, s: string, label = "{value}", more: Extra = {}): Extra => ({ facet: m, x: c, series: s, label, ...more });
+  const has = (svg: Element, t: string): boolean => texts(svg).includes(t);
+
+  it("print {value} as their own pane does, on every route, and their own value_format over it", () => {
+    const s = spec("bar", FORMATS, { ...cols, annotations: { points: [point("Dollars", "a", "s"), point("Percent", "a", "s"), point("Percent", "b", "t", "{value}", { value_format: { prefix: "~", decimals: 1 } })] } });
+    for (const [at, [a, b]] of everywhere(s, ROWS)) {
+      expect(has(a!, "$4.5B"), at).toBe(true);
+      expect(has(b!, "7.25%") && has(b!, "~6.0"), at).toBe(true);
+    }
+  });
+
+  it("are left out of every pane where one's own format is too wide for its bars", () => {
+    const points = Object.keys(V).flatMap((m) => ["a", "b"].flatMap((c) => ["s", "t"].map((s) => point(m, c, s))));
+    const at = (formats: Extra) => spec("bar", formats, { ...cols, annotations: { points } });
+    const wide = { ...FORMATS, Dollars: { ...FORMATS.Dollars, value_suffix: " billion in 2026 dollars a year" } };
+    for (const [w, svgs] of everywhere(at(FORMATS), ROWS)) for (const v of svgs) expect(texts(v).filter((t) => /^\$[\d.]+B$|^[\d.]+%$/.test(t)).length, w).toBeGreaterThanOrEqual(4);
+    expect(calloutInkWarnings(at(FORMATS), ROWS)).toEqual([]);
+    const plain = spec("bar", wide, cols);
+    for (const [k, [w, svgs]] of everywhere(at(wide), ROWS).entries()) expect(svgs.map(texts), w).toEqual(everywhere(plain, ROWS)[k]![1].map(texts));
+    const said = calloutInkWarnings(at(wide), ROWS);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/not every value has room at its own bar \("\$[\d.]+ billion in 2026 dollars a year" of "[st]" at x "[ab]", pane "Dollars"/);
+  });
+
+  it("are emphasized on hover in place of the pill, typed in the pane's unit or as {value}; other pills keep the pane's format", () => {
+    const s = spec("bar", FORMATS, { ...cols, annotations: { points: [point("Dollars", "a", "s", "$4.5B"), point("Percent", "a", "s")] } });
+    const el = document.body.appendChild(document.createElement("div"));
+    const chart = mountChart(el, { spec: s, rows: ROWS, width: 838, height: 420 });
+    const weight = (t: string): string | null => [...el.querySelectorAll("text")].find((x) => x.textContent === t && !x.closest(".tbl-coord"))!.parentElement!.getAttribute("font-weight");
+    chart.setHover("a");
+    expect([weight("$4.5B"), weight("7.25%")]).toEqual(["700", "700"]);
+    const pills = [...el.querySelectorAll(".tbl-coord-pill-text")].map((x) => x.textContent!);
+    expect(pills).toHaveLength(2);
+    expect(pills[0]).toMatch(/^\$6.*B$/);
+    expect(pills[1]).toBe("5.00%");
+    chart.setHover(null);
+    expect([weight("$4.5B"), weight("7.25%")]).toEqual(["600", "600"]);
+    el.remove();
+  });
+
+  it("a bar cut by a pinned end is named in the data's units, in its own pane", () => {
+    const s = spec("bar", { Dollars: { axis_units: "billion" } }, { ...cols, yAxisPolicy: { min: 0, max: 5.5e9 } });
+    expect(cutBarWarnings(s, ROWS)).toEqual(['the value axis is pinned (yAxisPolicy.max: 5500000000) short of the end of this bar, which is cut there: "a" of "t", pane "Dollars" (6000000000)']);
+  });
+
+  it("clear their pane's net dots alike, whatever the panes print", () => {
+    const rows = ["Dollars", "Percent"].flatMap((m) => [["a", "s", 6], ["a", "t", -5.6], ["b", "s", 5], ["b", "t", -1]].map(([c, s, v]) => ({ m, c, s, v: String(v) }))) as unknown as TidyRow[];
+    const s = spec("stacked", { Dollars: { value_prefix: "$" }, Percent: { value_prefix: "$" } }, { ...cols, annotations: { points: ["Dollars", "Percent"].map((m) => ({ facet: m, x: "a", y: 0.4, label: "Net {value}", position: "above" })) } });
+    const other = { ...s, small_multiples: { mode: "per-pane", columns: 2 }, value_prefix: "$" } as unknown as ChartSpec;
+    for (const [k, [w, svgs]] of everywhere(s, rows).entries()) {
+      const same = everywhere(other, rows)[k]![1];
+      svgs.forEach((v, i) => expect(labelBox(v, "Net $0.4"), w).toEqual(labelBox(same[i]!, "Net $0.4")));
+    }
+  });
 });

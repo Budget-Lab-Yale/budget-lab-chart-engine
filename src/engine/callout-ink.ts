@@ -4,7 +4,7 @@
 // export and `tbl-chart validate` (which has no DOM) share one answer.
 import { tokens } from "../theme/tokens";
 import type { PxBox } from "./axes";
-import { parseCssColor } from "./palette";
+import { labelColor, parseCssColor } from "./palette";
 import { luminance } from "./treemap-labels";
 
 /** The lightness difference at which text reads: a 3:1 ratio of luminances, the least ISO 9241-3 and
@@ -87,6 +87,23 @@ export function calloutInk(fills: string[]): { ink: string; halo: boolean; score
   return { ink, score, halo: score < READS_AT && ink !== CARD };
 }
 
+/** Whether text in `color` reads on the white card. A colour that cannot be read as one is left alone. */
+export const readsOnCard = (color: string): boolean => (scoreOver(color, [CARD]) ?? Infinity) >= READS_AT;
+
+/** A series' colour as text on the white card: itself where it reads there, else its darker shade, as a waterfall's
+ *  levels take it (label-ink.ts). */
+export const cardInk = (color: string): string => (readsOnCard(color) ? color : labelColor(color));
+
+/** `calloutInk` for a callout its author gave a `color`: that colour, with no halo, where it reads on all of `fills`;
+ *  else its darker shade where that does; else the ink of any other callout there. */
+export function ownInk(color: string, fills: string[]): { ink: string; halo: boolean; score: number } {
+  for (const ink of [color, labelColor(color)]) {
+    const score = scoreOver(ink, fills) ?? Infinity;
+    if (score >= READS_AT) return { ink, halo: false, score };
+  }
+  return calloutInk(fills);
+}
+
 const named = (label: string, x: string, pane: string | undefined): string =>
   `callout ${JSON.stringify(label)} (x ${JSON.stringify(x)}${pane === undefined ? "" : `, pane ${JSON.stringify(pane)}`})`;
 
@@ -102,13 +119,8 @@ export function scoreOver(color: string, fills: string[]): number | null {
   return each.length && each.every(([a, b]) => a !== null && b !== null) ? Math.min(...each.map(([a, b]) => Math.abs(a! - b!))) : null;
 }
 
-/** Its warning for a callout whose author gave it a colour that falls short on one of `fills`, whether or
- *  not another would read there. Null where the colour reads on them all. Word for word in print too. */
-export function calloutColorWarning(label: string, x: string, pane: string | undefined, fills: string[], color: string): string | null {
-  const each = fills.flatMap((f) => {
-    const [a, b] = [seenLightness(over(color, 1, f)), seenLightness(f)];
-    return a === null || b === null ? [] : [Math.abs(a - b)];
-  });
-  const score = Math.min(...each);
-  return score >= READS_AT ? null : `${named(label, x, pane)} is ${color} over ${fills.join(", ")}: it reaches a lightness difference of ${Math.floor(score)}, under ${READS_AT}`;
-}
+/** Its warning for a callout whose author gave it a colour that falls short on one of `fills`, and so is drawn in
+ *  another (`ownInk`). Word for word in print too. */
+export const calloutColorWarning = (label: string, x: string, pane: string | undefined, fills: string[], color: string, { ink, score }: Scored): string =>
+  `${named(label, x, pane)} is ${color} over ${fills.join(", ")}: it reaches a lightness difference of ${Math.floor(scoreOver(color, fills) ?? 0)}, ` +
+  `under ${READS_AT}, so it is drawn in ${ink}${score < READS_AT ? `, which reaches ${Math.floor(score)}` : ""}`;

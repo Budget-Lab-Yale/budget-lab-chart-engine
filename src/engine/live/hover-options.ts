@@ -338,7 +338,8 @@ export interface HoverPlan {
   family: HoverFamily;
   /** null: no hover (a timeline is static by design). */
   primary: PrimaryHover | null;
-  /** Legend-highlight value pills; null when the family has none or `chrome.valuePills` is off. */
+  /** Legend-highlight value pills; null when the family has none or `chrome.valuePills` is off, except on a band chart,
+   *  whose handler then draws none and only emphasizes the values printed as callouts. */
   pills: HighlightPillsOptions | null;
   /** false: the pills must ignore the cursor's category suppression (PANE DIFFERENCES 1). */
   pillsHearCursor: boolean;
@@ -787,21 +788,21 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 : {}),
           },
         },
-        pills: chromePills
-          ? {
-              rows,
-              chartType: isStacked ? "stacked" : "bar",
-              isStacked,
-              isFaceted,
-              categories,
-              colors: i.colors,
-              seriesOrder: i.seriesOrder,
-              yFormat: cardYFormat,
-              horizontal,
-              hasNetDots: hasNetDots(i.netMode),
-              ...(isStacked ? bandTotalRows : {}),
-            }
-          : null,
+        // With the pills off it still emphasizes the picked series' values printed as callouts.
+        pills: {
+          rows,
+          chartType: isStacked ? "stacked" : "bar",
+          isStacked,
+          isFaceted,
+          categories,
+          colors: i.colors,
+          seriesOrder: i.seriesOrder,
+          yFormat: cardYFormat,
+          horizontal,
+          hasNetDots: hasNetDots(i.netMode),
+          ...(isStacked ? bandTotalRows : {}),
+          ...(chromePills ? {} : { showPills: false }),
+        },
         // The cursor suppresses the hovered category in the legend-highlight pills so they don't
         // double up with its own per-category pill. An `echoWithCard` pane draws no such pill (the
         // echo is a bare shade, the read-out is the card), so the suppression would just delete the
@@ -823,6 +824,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 yFormat: pillYFormat,
                 horizontal,
                 showPills: chromePills,
+                ...(isStacked ? bandTotalRows : {}),
                 ...(Object.keys(pillNames).length ? { pillNames } : {}),
                 // Horizontal: shade into the left label gutter + bold the hovered row label (no
                 // pill). Vertical: shade stops at the baseline; the x-axis category name gets its
@@ -838,9 +840,11 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 kind: "band",
                 opts: {
                   rows,
+                  isStacked,
                   isFaceted,
                   categories,
                   echoOnly: true,
+                  ...(isStacked ? bandTotalRows : {}),
                   // Horizontal panes: the echo strips the row and bolds its label, as the pills cursor.
                   ...(horizontal ? { horizontal: true, regionFromLeftEdge: true, accentLabel: { font: FACETED_CAT_LABEL_PX } } : {}),
                   ...inertEmpty,

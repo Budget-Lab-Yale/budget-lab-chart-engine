@@ -8,6 +8,8 @@ export interface FormatRule {
   thousands?: boolean;
   /** Apply color for negative (red) / positive (green) values. */
   signColor?: boolean;
+  /** Print "+" before a value that rounds above zero ("+5.9"); zero and negative values print as without it. */
+  showPlus?: boolean;
   /** Prefix (e.g. "$" for currency). */
   prefix?: string;
   /** Suffix (e.g. "%" for percent; overridden by type="percent"). */

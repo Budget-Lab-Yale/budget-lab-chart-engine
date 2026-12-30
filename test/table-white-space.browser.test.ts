@@ -9,7 +9,7 @@ import { CHART_CSS } from "../src/embed/styles";
 import { FIGTREE_FONT_FACE } from "../src/embed/assets";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 30_000 });
 
 let browser: Browser;
 beforeAll(async () => { if (HAS_BROWSER) browser = await launchBrowser(); }, 60_000);

@@ -883,8 +883,8 @@ export interface ChartSpec {
    *  section's categories apart or reorder the sections themselves. */
   x_order?: string[];
   /** Temporal, quarterly or numeric x-axis: where the ticks go — `"data"` (the data's own x values)
-   *  or a list in the axis' grammar (`"2001"`, `"2001-01-01"`, `"2001Q1"`, a number). Thinned to
-   *  every k-th value when the labels would overlap. Absent → the axis picks its own ticks. */
+   *  or a list in the axis' grammar (`"2001"`, `"2001-01-01"`, `"2001Q1"`, a number). Thinned
+   *  when the labels would overlap; a number axis keeps the first and last. Absent → the axis picks its own ticks. */
   x_ticks?: "data" | Array<string | number>;
   /** A synonym for `x_order` (order-only, never filters), named for the dumbbell's categorical axis
    *  but read wherever `x_order` is. `category_order` wins when both are set. See `categoryOrderFor`. */

@@ -15,7 +15,7 @@ import type { TidyRow } from "../../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "../helpers/browser";
 
 // Real Chromium launch: raised per-file, as in test/tooltip-divider-visibility.test.ts.
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 30_000 });
 
 const HOST_BG = "#f4efe6";
 const HOST_RGB = [0xf4, 0xef, 0xe6] as const;

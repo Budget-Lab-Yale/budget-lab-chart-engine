@@ -9,7 +9,7 @@ import { CHART_CSS } from "../src/embed/styles";
 import { FIGTREE_FONT_FACE } from "../src/embed/assets";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+vi.setConfig({ hookTimeout: 60_000 });
 
 const LONG = "A long pane title that has to wrap onto a second line when the pane is as narrow as it is here";
 const rows = (panes: string[], cats = ["One", "Two", "Three"]) => panes.flatMap((p) => cats.map((g, i) => ({ g, p, v: String(12 + 3 * i) })));

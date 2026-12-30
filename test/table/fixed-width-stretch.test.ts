@@ -13,7 +13,7 @@ import type { TidyRow } from "../../src/data/index";
 import { layoutPanes } from "../../src/table/panes";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "../helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 30_000 });
 
 const CARD = 700;
 const rowsFor = (cols: string[], panes: string[] = [""]): TidyRow[] =>

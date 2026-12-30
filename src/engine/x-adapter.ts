@@ -5,12 +5,13 @@
 import { numericXPolicy } from "../spec/x-bounds";
 import { d3 } from "./vendor";
 import {
-  tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, binEdgeTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth,
+  tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, binEdgeTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth, listedTicksShown, tickRowClearDrawn, tickRowInset, tickSpill,
   tblBandXAxis, bandXNames, bandLabelMarginBottom, type BandLabelMode, type NameBox,
 } from "./axes";
 import { parseXValue, parseDate, parseQuarter, formatQuarter } from "../spec/parse-time";
 import { formatNumericX, formatNumericTick, isAnnualSeries } from "./util";
 import { resolveHardDomain } from "./scales";
+import { SHARED_LABELLESS_MARGIN_LEFT } from "./theme";
 import type { XAxisType, XAxisPolicy, ValueAffixes } from "../spec/types";
 import type { RenderHooks } from "../spec/hooks";
 
@@ -25,6 +26,8 @@ export interface XOpts {
    *  callouts). Categorical: returns the category string itself (Plot's band scale places it at the
    *  band center) when it's a real category, else null. */
   markerToX: (m: { x: string }) => number | Date | string | null;
+  /** The listed ticks left out because their labels would touch, as printed. */
+  droppedTicks?: string[];
   /** Plot `x` scale options (numeric supplies an explicit domain). */
   xPlotOpts?: Record<string, unknown>;
   /** Crosshair x parse/format. Every continuous adapter (numeric, temporal, quarterly) sets both;
@@ -67,8 +70,12 @@ export interface BuildXOptsOptions {
   sharedX?: SharedXDomain;
   /** `x_ticks`: the candidate tick positions in the axis' units (epoch ms on a date axis) — the
    *  data's x values or the listed ones. Values outside the drawn range are dropped and the rest
-   *  thinned to every k-th until the labels clear. Absent → the axis picks its own ticks. */
+   *  thinned until the labels clear. Absent → the axis picks its own ticks. */
   tickValues?: number[];
+  /** The tick values are the author's own list. */
+  tickList?: boolean;
+  /** Panes on one x range: the px between two, so that each fits listed ticks as one right of another does. */
+  tickGap?: number;
   /** A pane right of another: the px between them, into which its numeric tick labels may run (axes.ts `tickSpill`). */
   paneGap?: number;
 }
@@ -263,7 +270,7 @@ export function makeXAdapter(
       parseX: (v) => parseXValue("numeric", v),
       xField: "_xn",
       validate: (r) => Number.isFinite(r._xn),
-      buildXOpts(data, { bottomGutter = 0, dataWidth, tickWidth = dataWidth, sharedX, tickValues, paneGap } = {}) {
+      buildXOpts(data, { bottomGutter = 0, dataWidth, tickWidth = dataWidth, sideMargins, sharedX, tickValues, tickList, tickGap, paneGap } = {}) {
         // Histogram: the domain is the caller-supplied bin-edge span, not the data range (the
         // "data" here is already-binned counts, which must NOT drive the x domain).
         if (histogramDomain) {
@@ -304,12 +311,14 @@ export function makeXAdapter(
           });
           if (hard) [xMin, xMax] = hard;
         }
-        // `x_ticks`: the candidates inside the domain, every k-th until their labels clear.
+        // `x_ticks`: the candidates inside the domain. A list keeps its ends (`listedTicksShown`); `data`, whose ticks
+        // can be many, keeps every k-th first.
         let ticks: number[] | undefined;
+        let droppedTicks: string[] = [];
         if (tickValues) {
           ticks = sortedInRange(tickValues, xMin, xMax);
           if (tickWidth! > 0 && xMax > xMin) {
-            ticks = everyKthThatFits(
+            if (!tickList || !sideMargins) ticks = everyKthThatFits(
               ticks,
               (s) =>
                 labelsClear(
@@ -320,10 +329,21 @@ export function makeXAdapter(
               // No numeric label is narrower than one digit.
               maxClearLabels(tickWidth!, measuredLabelWidth("1")),
             );
+            if (sideMargins) {
+              // As drawn, an end label moved in from the chart's edge included.
+              const from = ticks;
+              const labels = from.map((v) => ({ x: ((v - xMin) / (xMax - xMin)) * tickWidth!, w: measuredLabelWidth(tickText(v)) }));
+              const right = tickWidth! + sideMargins.right;
+              const left = tickGap != null ? -SHARED_LABELLESS_MARGIN_LEFT - tickSpill(tickGap, tickRowInset(labels, right)) : -sideMargins.left;
+              const shown = labels.length ? listedTicksShown(from, (some) => tickRowClearDrawn(some.map((i) => labels[i]!), { left, right })) : [];
+              if (tickList) droppedTicks = from.filter((_, i) => !shown.includes(i)).map(tickText);
+              ticks = shown.map((i) => from[i]!);
+            }
           }
         }
         return {
           marginBottom: 22 + bottomGutter,
+          ...(droppedTicks.length ? { droppedTicks } : {}),
           xPlotOpts: { label: null, axis: null, domain: [xMin, xMax] },
           // Tick labels: grouped, full precision. `formatNumericTick` and `formatNumericX` (util.ts)
           // share one grouping rule, so a tick and any hover reading never disagree about a number;

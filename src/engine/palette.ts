@@ -8,7 +8,7 @@ import { tokens } from "../theme/tokens";
 import { TBL_COLORS, cssLower, cssTrim, hasForeignSpace, isPaletteName, withoutComments } from "../spec/color-ref";
 import { resolveActiveOptionColor } from "../spec/title";
 import type { ChartSpec } from "../spec/types";
-import { readCssFunction } from "./css-color";
+import { readCssFunction } from "../spec/css-color";
 import { d3 } from "./vendor";
 
 export { TBL_COLORS };
@@ -28,7 +28,7 @@ function commaColor(color: string): string {
 
 /** A CSS colour's sRGB channels (0–255) and alpha. As d3.color reads it, the CSS4 space/slash rgb()/hsl()
  *  forms included: hex of 3, 4, 6 or 8 digits, rgb()/rgba(), hsl()/hsla() and the named colours; and
- *  every other rgb() and hsl() a browser paints, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` (css-color.ts). Null for the rest
+ *  every other rgb() and hsl() a browser paints, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` (spec/css-color.ts). Null for the rest
  *  (`currentColor`, `var()`, `url()`, `color-mix()`, a relative colour or a `calc()` in any of them, a
  *  palette name). Every channel is a finite number: `transparent`, and a hex at alpha 0, are 0, 0, 0. */
 export function parseCssColor(color: string): { r: number; g: number; b: number; opacity: number } | null {

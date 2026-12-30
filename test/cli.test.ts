@@ -212,6 +212,13 @@ describe("runValidate — fields that draw nothing", () => {
     expect(one.message).not.toMatch(/warning:/);
   });
 
+  it("callouts on grouped bars: none for vertical ones, which draw them, and one, not two, for horizontal", async () => {
+    const points = "annotations: { points: [{ x: a, y: 1, label: Note }] }\n";
+    const said = async (extra: string) => (await validate(extra)).message.split("\n").filter((l) => l.includes("warning:")).map((l) => l.replace(/^.*warning: /, ""));
+    expect(await said(points)).toEqual([]);
+    expect(await said(`${points}orientation: horizontal\n`)).toEqual(['annotations.points: horizontal grouped bars draw no callouts, so these are not drawn: "Note" at x "a"']);
+  });
+
   it("accepts a print block, and warns when its title is ignored", async () => {
     const plain = await validate("print: { size: page }\n");
     expect(plain.exitCode).toBe(0);
@@ -613,7 +620,9 @@ describe("runValidate — a lone yAxisPolicy bound past every value in the data"
     expect(warningsOf((await runValidate(line("t,v\n1,7\n2,7\n", "  min: 7"))).message)).toEqual([]);
     expect(warningsOf((await runValidate(line("t,v\n1,7\n2,7\n", "  max: 7"))).message)).toEqual([]);
     expect(warningsOf((await runValidate(line("t,v\n1,8\n2,31\n", "  min: 31"))).message)).toEqual([]);
-    expect(warningsOf((await runValidate(bar(["  max: 8"]))).message)).toEqual([]);
+    expect(warningsOf((await runValidate(bar(["  max: 8"]))).message).filter((w) => w.includes("is below every"))).toEqual([]);
+    // It says which bars are cut.
+    expect(warningsOf((await runValidate(bar(["  max: 8"]))).message)).toEqual([expect.stringContaining("the value axis is pinned (yAxisPolicy.max: 8) short of the end of ")]);
   });
 
   // Horizontal panes are a figure with small_multiples omitted too (withDefaultPanes, through
@@ -634,6 +643,8 @@ describe("runValidate — a lone yAxisPolicy bound past every value in the data"
     expect(max.exitCode).toBe(0);
     expect(warningsOf(max.message)).toEqual([
       expect.stringMatching(/warning: yAxisPolicy\.max \(20\) is below every value in pane "B"$/),
+      // Pane A's values are not all past it, but its stack of 23 is cut.
+      expect.stringMatching(/cut there: "a", pane "A" \(23\)$/),
     ]);
   });
 

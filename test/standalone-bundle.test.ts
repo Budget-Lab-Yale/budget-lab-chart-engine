@@ -172,7 +172,7 @@ describe("shared-asset HTML", () => {
     expect(chart?.querySelectorAll('svg g[aria-label="line"] path[data-series]').length).toBe(2);
     expect(dom.window.document.querySelector(".figure-title")?.textContent).toBe("Bundle smoke");
     expect(chart?.querySelector(".figure-supertitle")?.textContent).toBe("Figure 1");
-  }, 20_000);
+  });
 
   it("refuses to build without a runtime when assets are not linked", () => {
     expect(() => buildStandaloneHtml({ spec: SPEC, rows: ROWS, css: CHART_CSS })).toThrow(
@@ -229,7 +229,7 @@ describe("shared-asset fallback when the runtime does not arrive", () => {
 
     // Styled inline, because the stylesheet may be missing too.
     expect(chart?.querySelector("[role=note]")?.getAttribute("style")).toContain("font:");
-  }, 20_000);
+  });
 
   it("is emitted only in shared mode — an inlined page cannot lose its runtime", () => {
     const inline = buildStandaloneHtml({
@@ -319,7 +319,10 @@ describe("browser bundle contents", () => {
     const inputs = metaInputs(VALIDATE_BUNDLE_META_PATH);
     expect(inputs).toContain("src/spec/generated/chart-spec-validator.js");
     expect(inputs).toContain("src/spec/generated/table-spec-validator.js");
-    const ajv = inputs.filter((p) => p.includes("node_modules/ajv/"));
+    // Where node_modules is a link to another checkout's (a git worktree), esbuild names the real file, so
+    // the path climbs out first: ../../../node_modules/ajv/... Only that climb is dropped; a second Ajv
+    // nested in another package's node_modules still fails below.
+    const ajv = inputs.filter((p) => p.includes("node_modules/ajv/")).map((p) => p.replace(/^(?:\.\.\/)+(?=node_modules\/)/, ""));
     expect(ajv.length).toBeGreaterThan(0);
     expect(ajv.filter((p) => !p.startsWith("node_modules/ajv/dist/runtime/")), "Ajv modules outside dist/runtime").toEqual([]);
     expect(inputs.filter((p) => p.includes("ajv/dist/compile"))).toEqual([]);

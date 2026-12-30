@@ -42,9 +42,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/); this project
   - `<field> draws nothing on chartType "<type>"`, with a condition where one applies (for example
     `with two or more series`), when a field is accepted on a chart type that draws nothing for it;
   - `data.map is ignored when data.format is "csv"`;
-  - a `url` spec with no current frozen copy.
+  - a `url` spec with no current frozen copy;
+  - a colour only the page can resolve: any `url()`, a `var()` without a fallback a browser would
+    paint, a `var()` with one (the PNG draws the fallback), and `color-mix()`, `calc()` in a colour
+    and relative colours, which the print port cannot draw. The value stays valid;
+  - a bar, stack or waterfall bar cut by a pinned `yAxisPolicy` end, naming the bar and the bound;
+  - callouts on horizontal grouped bars, which are not drawn, naming them (this replaces the
+    `annotations.points draws nothing` warning for grouped bars).
+- **Callouts on vertical grouped bars.** A callout's `x` names the group. With `series` it is laid
+  out against that series' bar as on a plain bar chart (past its end, inside it, 4 px clear of the
+  other bars); without `series` it centres on the group and is placed after the others. They drew
+  nothing. When a bar's value printed this way cannot stand at its own bar, all the chart's per-bar
+  values are left out with one warning and are read from the hover pills. From Anna Rachwalski's
+  PR 54, rebuilt on this release's callout layout; its `halo` and `fontSize` keys are not included.
+- **`showPlus` on a table `FormatRule`:** prints `+` before a value that rounds above zero.
 
 ### Changed
+- **A bar whose value is printed as its callout shows no hover pill.** On bar, grouped and stacked
+  charts the printed value turns bold and the other printed values fade; a note in words keeps its
+  pill. A stack's printed total is emphasized the same way. Live only.
+- **A series-coloured callout on white takes a darker shade where the series colour does not read**
+  by the label-ink rule: amber `#E69F00` prints as `#985E00`. A callout its author placed over a
+  bar with its own `color` keeps it where it reads on the fill, else takes its darker shade, else
+  the usual ink, without a halo.
 - **Control characters are refused.** `tbl-chart validate` refuses U+0000-0008, 000B, 000C,
   000E-001F and 007F in every spec string and in any cell of a data column the spec reads. Tab and
   line breaks pass. No browser prints them, and the PNG download fails on most.
@@ -305,8 +325,30 @@ Labels, ticks and bars keep clear of each other:
   PNG painted it above the plot. It is now drawn in neither, and `tbl-chart validate` and the
   console name the label, its category and the bound. A label past a pinned `min` that fits but
   lies on a category name stays and warns. No published chart moves or gains the warning.
+- **A marker label lifted to where top labels stand is kept clear.** A `middle` or `bottom` label
+  its author raises above the rows with `labelDy`, and a `top` label moved with `labelDy` on a
+  vertical chart, are fixed texts for the label stack: no placed label and no carried line crosses
+  them.
+- **Numeric x ticks are thinned by value, the same on every screen.** Thinning counted from the
+  first tick on a 1x screen and from zero on a 2x one; it now keeps every k-th multiple of the tick
+  step from zero, and a row must clear 8 px at both half-pixel positions. The value axis of
+  horizontal charts uses the same test.
+- **Listed `x_ticks` whose labels would touch are thinned.** The first and last stay, labels that
+  touch a neighbour are dropped, and `tbl-chart validate` and the console name them.
+- **Callouts laid out against bars keep clear of marker and band labels** on bar, grouped, stacked
+  and histogram charts, both orientations: where a callout's letters would cover one, it goes
+  inside its bar, or past the label where it cannot, 4 px clear. A chart with nothing covered is
+  drawn as before.
+- **Labels keep off a stack's net dots:** a callout 6 px (2 px inside a bar), a marker, band or
+  reference-line label 4 px, for labels the author did not place.
 
 ### Upgrading
+- **Callout colour.** One published figure changes, on the page and in the PNG, with no change of
+  position: `ecec-macro/potential-gdp-financing-paths` (2026/10), whose "+0.12%" callout goes from
+  amber to `#985E00`. Nothing else published moves for the entries on grouped callouts, hover,
+  marker labels, tick thinning, listed ticks, net dots or the new warnings (98 charts and 22
+  tables at 728 px, 430 px and as the PNG); no published spec gains a warning. No golden was
+  re-recorded.
 - **Ticks, totals, labels on bars** (97 published charts and 22 tables of `budget-lab-charts`,
   rendered before and after at 728 px, 430 px and as the PNG). Two published figures move, on the
   page at 430 px only, both in `revenue-potential-top-taxes/`: `effective-tax-rates-top-groups`

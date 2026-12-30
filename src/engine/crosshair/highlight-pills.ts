@@ -1,5 +1,6 @@
 // Legend-highlight value pills on categorical charts.
 import { TOTAL_SERIES_KEY } from "../series-keys";
+import { calmValues, withoutPrinted } from "../printed-values";
 import { spreadLabelYs, staggerBarLabels } from "./layout-math";
 import {
   COORD_NS,
@@ -50,6 +51,8 @@ export interface HighlightPillsOptions {
   /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, so the Total
    *  pill reads the drawn stack's net. Absent: `rows`. */
   totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
+  /** false: draw no pills, and only emphasize the picked series' values printed as callouts (printed-values.ts). */
+  showPills?: boolean;
 }
 
 export interface HighlightPillsHandle {
@@ -116,7 +119,8 @@ export function attachHighlightPills(
   g.classList.add("tbl-hl-pills");
   g.setAttribute("opacity", "0");
   g.style.pointerEvents = "none";
-  svgEl.appendChild(g);
+  // Left out of the chart, the group still takes the pills, and nothing shows.
+  if (opts.showPills !== false) svgEl.appendChild(g);
   const doc = svgEl.ownerDocument;
 
   // `lastActive` is the pinned/hovered series set (driven by the legend). `suppressedCat` is the
@@ -130,6 +134,7 @@ export function attachHighlightPills(
   function render(): void {
     const active = lastActive;
     while (g.firstChild) g.removeChild(g.firstChild);
+    calmValues(svgEl, "legend");
     // No highlight = nothing pinned/hovered → no pills. (Selecting EVERY series still shows pills:
     // "all selected" is a deliberate state, distinct from "none selected".)
     if (!active || active.size === 0) {
@@ -186,10 +191,9 @@ export function attachHighlightPills(
     for (const [category, rects] of rectsByCat) {
       if (category === suppressedCat) continue;
       const vals = valByCat.get(category);
-      const valid = rects
-        .filter((r) => active.has(r.series))
+      const valid = withoutPrinted(svgEl, "legend", category, rects
         .map((rect) => ({ rect, v: vals?.get(rect.series) }))
-        .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>;
+        .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>, (x) => active.has(x.rect.series));
       if (!valid.length) continue;
       if (opts.horizontal) {
         // Categories on Y: stacked → segment center; single/grouped → just past the bar tip,
@@ -241,7 +245,7 @@ export function attachHighlightPills(
           for (const v of vals.values()) {
             if (v != null && Number.isFinite(v)) { net += v; any = true; }
           }
-          if (!any) continue;
+          if (!any || !withoutPrinted(svgEl, "legend", category, [{ rect: { series: TOTAL_SERIES_KEY }, v: net }]).length) continue;
           if (opts.horizontal) {
             const yc = rects[0]!.y + rects[0]!.h / 2;
             const dot = dots.reduce((a, b) => (Math.abs(b.cy - yc) < Math.abs(a.cy - yc) ? b : a));

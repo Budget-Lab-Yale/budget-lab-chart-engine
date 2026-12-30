@@ -131,7 +131,7 @@ const COORD_ECHO_WITH_CARD = ["pillsHearCursor", "primary.opts.onResolve", "seco
 const HORIZONTAL_CARD = ["primary.opts.accentLabel", "primary.opts.orientation", "primary.opts.regionFromLeftEdge"]; // 2
 const HORIZONTAL_CURSOR = ["pills.horizontal", "secondary.opts.accentLabel", "secondary.opts.horizontal", "secondary.opts.regionFromLeftEdge"]; // 2
 const HPANE_EMPTY_INERT = ["primary.opts.emptyRowsInert"]; // 2: a horizontal pane's blank row
-const VALUE_PILL_DEFAULT = ["pills", "secondary.opts.showPills"]; // 3
+const VALUE_PILL_DEFAULT = ["pills.showPills", "secondary.opts.showPills"]; // 3
 const DOT_DODGE = ["pills.dodge"]; // 4
 const WATERFALL_PRECISION = ["pills.yFormat", "primary.opts.yFormat"]; // 5
 const HISTOGRAM_HIT_PATHS = ["clickToPin.lineHitPaths"]; // 6
@@ -181,7 +181,7 @@ const CASES: Case[] = [
     inputs: inputs(spec({ chartType: "stacked", xAxisType: "categorical", valueLabels: { show: true } }), catRows(), {
       netMode: "text" as NetMode, segmentLabelsDropped: false,
     }),
-    vsPane: [...COORD_EMIT_ONLY, "pills"], vsCoordinatedPane: VALUE_PILL_DEFAULT },
+    vsPane: [...COORD_EMIT_ONLY, "pills.showPills"], vsCoordinatedPane: VALUE_PILL_DEFAULT },
   { name: "total-dot stack, tooltip mode", family: "band",
     inputs: inputs(spec({ chartType: "stacked", xAxisType: "categorical" }), catRows(), { netMode: "dot" as NetMode }),
     vsPane: [], vsCoordinatedPane: COORD_ECHO_WITH_CARD },

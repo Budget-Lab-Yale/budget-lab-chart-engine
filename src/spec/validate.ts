@@ -21,6 +21,7 @@ import { FILLED_CHART_TYPES } from "./filled-chart-types";
 import { isHorizontalDumbbell, valueAxisIsX } from "./dumbbell-orientation";
 import { horizontalPanesDataErrors, horizontalPanesErrors, horizontalPanes, withDefaultPanes } from "./facet-groups";
 import { colorRefError, monoBaseError } from "./color-ref";
+import { colorFields } from "./color-fields";
 import type { ChartSpec, XAxisType } from "./types";
 import { resolveColumns, isPreBinned, SINGLE_SERIES_KEY } from "./columns";
 import { rowsInSectionOrder } from "./section-key";
@@ -771,48 +772,7 @@ function xTicksError(spec: { xAxisType?: unknown; chartType?: unknown; x_ticks?:
  * once, and one error per load is a slow way to find that out.
  */
 function colorErrors(spec: ChartSpec): string[] {
-  const errors: string[] = [];
-  const check = (where: string, value: unknown): void => {
-    const err = colorRefError(where, value);
-    if (err) errors.push(err);
-  };
-  const checkColors = (where: string, list: ReadonlyArray<{ color?: string }> | undefined): void => {
-    (list ?? []).forEach((e, i) => check(`${where}[${i}].color`, e.color));
-  };
-
-  for (const [k, v] of Object.entries(spec.series_colors ?? {})) {
-    check(`series_colors[${JSON.stringify(k)}]`, v);
-  }
-  for (const [k, v] of Object.entries(spec.category_colors ?? {})) {
-    check(`category_colors[${JSON.stringify(k)}]`, v);
-  }
-  check("bar_color", spec.bar_color);
-  (spec.series_groups ?? []).forEach((g, i) => check(`series_groups[${i}].color`, g.color));
-
-  // Only the LIVE annotation source is checked. The unified `annotations` block wins PER FIELD over
-  // the legacy axis policy (resolveAnnotations), and whichever loses is never painted — rejecting a
-  // color there would fail a spec that renders correctly today.
-  const ann = spec.annotations;
-  checkColors(ann?.xAxis ? "annotations.xAxis" : "xAxisPolicy.markers", ann?.xAxis ?? spec.xAxisPolicy?.markers);
-  checkColors(ann?.bands ? "annotations.bands" : "xAxisPolicy.bands", ann?.bands ?? spec.xAxisPolicy?.bands);
-  checkColors(ann?.yAxis ? "annotations.yAxis" : "yAxisPolicy.markers", ann?.yAxis ?? spec.yAxisPolicy?.markers);
-  checkColors("annotations.points", ann?.points);
-  checkColors("shading", spec.shading);
-  checkColors("rug.tracks", spec.rug?.tracks);
-  checkColors("overlays", spec.overlays);
-
-  for (const [key, selector] of Object.entries(spec.title_selectors ?? {})) {
-    (selector.options ?? []).forEach((o, i) =>
-      check(`title_selectors.${key}.options[${i}].color`, o.color),
-    );
-  }
-
-  check("waterfall.colors.increase", spec.waterfall?.colors?.increase);
-  check("waterfall.colors.decrease", spec.waterfall?.colors?.decrease);
-  check("waterfall.colors.total", spec.waterfall?.colors?.total);
-  check("waterfall.connectorColor", spec.waterfall?.connectorColor);
-  check("connector.color", spec.connector?.color);
-
+  const errors = colorFields(spec).flatMap(([where, value]) => colorRefError(where, value) ?? []);
   const mono = monoBaseError("barStack.mono.base", spec.barStack?.mono?.base);
   if (mono) errors.push(mono);
   return errors;

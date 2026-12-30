@@ -511,16 +511,16 @@ describe("where point callouts are not drawn", () => {
     both(spec, rows).map(([chart]) => textsMatching(chart, /^Callout$/).length);
   const withCallout = (s: Record<string, unknown>, k: Record<string, unknown>) => ({ title: "t", xAxisType: "categorical", ...s, annotations: { points: [{ x: "B", y: 20, label: "Callout", ...k }] } });
 
-  it("grouped bars in either orientation draw none, however placed; every other bar, stack and dumbbell draws them", () => {
+  it("horizontal grouped bars draw none, however placed; every other bar, stack and dumbbell draws them", () => {
     const none: Array<[string, Record<string, unknown>, TidyRow[]]> = [
-      ["grouped bars", { chartType: "bar", columns: { x: "c", value: "v", series: "s" } }, cat],
       ["horizontal grouped bars", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v", series: "s" } }, cat],
     ];
     for (const [name, s, rows] of none) {
       for (const k of kinds) expect(drawn(withCallout(s, k), rows), `${name} ${JSON.stringify(k)}`).toEqual([0, 0]);
     }
-    // Control.
+    // Control: grouped bars included (centred on the group without `series`).
     for (const [name, s, rows] of [
+      ["grouped bars", { chartType: "bar", columns: { x: "c", value: "v", series: "s" } }, cat],
       ["dumbbell (horizontal by default)", { chartType: "dumbbell", columns: { category: "c", value: "v", series: "s" } }, cat],
       ["horizontal stacked", { chartType: "stacked", orientation: "horizontal", columns: { x: "c", value: "v", series: "s" } }, cat],
       ["horizontal bar", { chartType: "bar", orientation: "horizontal", columns: { x: "c", value: "v" } }, one],

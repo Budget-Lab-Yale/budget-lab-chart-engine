@@ -11,7 +11,7 @@ import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+vi.setConfig({ hookTimeout: 60_000 });
 
 const ROWS = ["2000", "2002", "2004", "2006", "2008", "2010"].map((year, i) => ({ year, value: String(1000 + 50 * i) })) as unknown as TidyRow[];
 const SPEC = {

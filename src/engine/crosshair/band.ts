@@ -1,5 +1,6 @@
 // Band-axis (bar / stacked / waterfall) hover: the crosshair with its card, and the coordinated
 // echo cursor.
+import { calmValues, hoverPrinted, withoutPrinted } from "../printed-values";
 import { TBL } from "../theme";
 import { categoryText } from "../../spec/section-key";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
@@ -400,6 +401,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
   /** Take down the highlight, the accent and the card, reporting nothing (the row still resolved). */
   function clearShown(): void {
     if (hl) hl.setAttribute("opacity", "0");
+    calmValues(svgEl, "cursor");
     accenter?.restore();
     if (tip) card.release();
   }
@@ -409,6 +411,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
   function present(category: string, hlMin: number, hlMax: number, withCard: boolean, at: CardAnchor): void {
     showHighlight(hlMin, hlMax);
     accenter?.accent(category);
+    hoverPrinted(svgEl, category, opts.rows, opts.isStacked ? opts.totalRows ?? opts.rows : undefined);
 
     if (!tip) return; // chrome.tooltip: false — highlight shown, no card.
     // `hideEmptyCard`: a card with no rows (every value at the category blank) is a bare header.
@@ -454,6 +457,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     active = false;
     driven = false;
     if (hl) hl.setAttribute("opacity", "0");
+    calmValues(svgEl, "cursor");
     accenter?.restore();
     if (detaching) card.release();
     else if (tip) tip.style.opacity = "0";
@@ -490,6 +494,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     if (!driven) return;
     driven = false;
     if (hl) hl.setAttribute("opacity", "0");
+    calmValues(svgEl, "cursor");
     accenter?.restore();
     card.release();
     if (emit) opts.onResolve?.(null);
@@ -519,6 +524,8 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
 
 export interface SecondaryBandOptions {
   rows: Array<{ _xc?: string; series: string; _y: number | null }>;
+  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, for a stack's total. */
+  totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
   isStacked?: boolean;
   isFaceted?: boolean;
   categories?: string[];
@@ -666,10 +673,12 @@ export function attachSecondaryBandCursor(
   return (category: string | null, active = false): void => {
     while (g.firstChild) g.removeChild(g.firstChild);
     accenter?.restore();
+    calmValues(svgEl, "cursor");
     if (category == null) {
       g.setAttribute("opacity", "0");
       return;
     }
+    hoverPrinted(svgEl, category, opts.rows, opts.isStacked ? opts.totalRows ?? opts.rows : undefined);
     if (opts.echoOnly) {
       // Blank on the ACTIVE (hovered) pane: its own primary crosshair already draws that pane's
       // highlight rect and its card, so shading here too would read as a darker band on one pane.
@@ -706,10 +715,10 @@ export function attachSecondaryBandCursor(
       // showPills: false (chrome.valuePills) suppresses only the per-series value pills below — the
       // shaded row region and the accented Y-axis label (above) still render, mirroring
       // chrome.tooltip's "hit-testing and the band/point highlight are untouched" contract.
+      const valid = withoutPrinted(svgEl, "cursor", category, (rectsByCat.get(category) ?? [])
+        .map((rect) => ({ rect, v: vals.get(rect.series) }))
+        .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>);
       if (opts.showPills !== false) {
-        const valid = (rectsByCat.get(category) ?? [])
-          .map((rect) => ({ rect, v: vals.get(rect.series) }))
-          .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>;
         for (const x of valid) {
           const cy = x.rect.y + x.rect.h / 2;
           if (opts.isStacked) {
@@ -746,9 +755,9 @@ export function attachSecondaryBandCursor(
         addCoordCategoryHighlight(g, doc, svgEl, mt + plotH, region.centre, category, detectBandLabelMode(svgEl, mt + plotH), ys);
       }
     }
-    const valid = (rectsByCat.get(category) ?? [])
+    const valid = withoutPrinted(svgEl, "cursor", category, (rectsByCat.get(category) ?? [])
       .map((rect) => ({ rect, v: vals?.get(rect.series) }))
-      .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>;
+      .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>);
     // Pill color: prefer the bar's ACTUAL rendered fill (category_colors/bar_color/mono/dim),
     // falling back to the series' legend color.
     const colorFor = (s: string) => opts.colors?.get(s) || COORD_LABEL_DARK;

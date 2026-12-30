@@ -36,12 +36,19 @@ export interface ChartBar {
   x1?: number;
   lo: number;
   hi: number;
+  /** A stack's net dot instead, at its category's middle and the value `lo` = `hi`: its px radius as painted. */
+  r?: number;
 }
 
+/** The net dots a stack draws, for the labels that keep off its bars. */
+export const netDotBars = (spec: ChartSpec, layers: MarkLayers): ChartBar[] =>
+  spec.chartType !== "stacked" ? [] : (layers.dots ?? []).flatMap((d) => (d.r != null && typeof d.x === "string" ? [{ cat: d.x, lo: d.y, hi: d.y, r: d.r }] : []));
+
 /** The part of a vertical chart's bar painted in a frame from `top` to `top` + `span`: its svg y's, or null where
- *  none is (no height, or wholly past an end of the axis). */
+ *  none is (no height, or wholly past an end of the axis). A net dot is painted whole, on the axis or not. */
 export function paintedBar(b: ChartBar, domain: [number, number], top: number, span: number): [number, number] | null {
   const px = (v: number): number => top + ((domain[1] - v) / (domain[1] - domain[0])) * span;
+  if (b.r != null) return [px(b.lo) - b.r, px(b.lo) + b.r];
   const y0 = Math.max(top, Math.min(px(b.lo), px(b.hi)));
   const y1 = Math.min(top + span, Math.max(px(b.lo), px(b.hi)));
   return y1 > y0 ? [y0, y1] : null;
@@ -84,6 +91,10 @@ export function overHorizontalBars(o: {
       [y0, y1] = [y0 + at, y0 + at + (inner.bandwidth ?? 0)];
     }
     const [a, z] = [o.valuePx(b.lo), o.valuePx(b.hi)];
+    if (b.r != null) {
+      const mid = (y0 + y1) / 2;
+      return [{ x0: a - b.r, x1: a + b.r, y0: mid - b.r, y1: mid + b.r, row: rank.get(b.cat!)! }];
+    }
     const x0 = Math.max(o.frame[0], Math.min(a, z));
     const x1 = Math.min(o.frame[1], Math.max(a, z));
     return x1 > x0 ? [{ x0, x1, y0, y1, row: rank.get(b.cat!)! }] : [];
