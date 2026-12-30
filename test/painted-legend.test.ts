@@ -190,6 +190,26 @@ const painted = (colors: string[]): Map<string, SeriesPaint>[] => [new Map([["On
 }]])];
 
 describe.each(["A", "B"] as const)("painted legend option %s", option => {
+  it("preserves uniform rows despite independently resolved hatches, opacity or an empty fill", () => {
+    for (const color of ["#123456", "none"]) {
+      for (const textured of [false, true]) {
+        const item = { ...base, ...(textured ? { hatch: resolveHatch("/", base.color!) } : {}) };
+        const panes = [0, 1].map(() => {
+          const pane = painted([color])[0]!;
+          Object.assign(pane.get("One")!.bars![0]!, {
+            fillOpacity: 0.5,
+            ...(color === "none" ? { stroke: "#123456" } : {}),
+            ...(textured ? { hatch: resolveHatch("/", base.color!) } : {}),
+          });
+          return pane;
+        });
+        const result = paintedBarLegend([item], panes, option);
+        expect(result).toHaveLength(1);
+        expect(result[0]).toBe(item);
+      }
+    }
+  });
+
   it("hover icons discard shared tiles and re-ground the mark's texture", () => {
     const panes = painted(["#663399", "#123456"]);
     panes[0]!.get("One")!.bars!.forEach(b => { b.hatch = resolveHatch("/", b.color); });
@@ -264,11 +284,13 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
     expect(primitives.filter(p => p.kind === "polygon").length).toBeGreaterThan(1);
     expect(primitives.filter(p => p.kind === "rect").map(p => p.fill)).toEqual(["#663399", "#123456"]);
   });
-  it("shows an outline on an empty tile only when the bar has one", () => {
-    const panes = painted(["none"]);
+  it("shows an outline on an empty mixed-fill tile only when the bar has one", () => {
+    const panes = painted(["none", "#663399"]);
     panes[0]!.get("One")!.bars![0]!.stroke = "#123456";
     const result = paintedBarLegend([base], panes, option);
-    expect(iconShapes(iconFromLegendItem(result[0]!))).toEqual([
+    expect(result.flatMap(i => iconShapes(iconFromLegendItem(i))).filter(p => p.kind === "rect").map(p => p.fill))
+      .toEqual(["none", "#663399"]);
+    expect(iconShapes(iconFromLegendItem(result[0]!)).slice(0, 1)).toEqual([
       { kind: "rect", x: 0.5, y: 0.5, width: 13, height: 13, rx: 0, fill: "none", stroke: "#123456", strokeWidth: 1 },
     ]);
   });

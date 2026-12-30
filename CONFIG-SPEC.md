@@ -3017,10 +3017,11 @@ Notes:
   first-appearance order along the category axis. One fill keeps the plain 14px key. Two to four fills use adjacent 14px-square
   tiles (28, 42 or 56px wide), each with the texture painted over that fill. More than four fills
   produce a text-only row labelled with the series name followed by “(varied fills)”; no sample
-  colour is substituted. `none` stays unfilled, with an outline only when the bar has one;
+  colour is substituted. In mixed-fill keys, `none` stays unfilled, with an outline only when the bar has one;
   `currentColor` resolves to the chart's text colour. Translucent colour values retain their alpha.
   Newly constructed painted-fill keys also retain the mark's `fill-opacity`, including the 0.5
-  opacity of mixed histogram tiles; existing uniform histogram keys keep their historical appearance.
+  opacity of mixed histogram tiles. Uniform series keys keep their historical appearance, including
+  opaque histogram keys and the series-colour fallback for untextured `bar_color: none`.
   This changes neither legend-presence rules nor whole-series hover and pin behavior. Existing
   series-group keys remain unchanged when every member keeps its own series colour.
 - **A small-multiples figure has ONE legend over N panes**, so its key takes the texture a pane

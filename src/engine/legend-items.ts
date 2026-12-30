@@ -342,7 +342,7 @@ export function buildLegendItems(
   return legendItems;
 }
 
-/** Apply only to bar-backed rows. Uniform keys already matching their bars retain their exact
+/** Apply only to bar-backed rows. Uniform series keys retain their exact historical
  *  objects and markup. The optional argument lets tests exercise both review builds without a
  *  mutable global switch or a new author-facing configuration field. */
 export function paintedBarLegend(
@@ -373,6 +373,10 @@ export function paintedBarLegend(
       }
     }
     if (!paints.length) return [item];
+    // This lane replaces mixed series keys only. Keep the historical row for a uniform
+    // series, including unfilled marks and histogram opacity. Equivalent hatches resolved
+    // in different panes need not be the same object.
+    if (!item.category && paints.length === 1) return [item];
     // Explicit category keys historically use flat chips. A correct category colour must not
     // acquire a texture merely because this lane now has access to the mark's complete paint.
     if (item.category && paints.length === 1 && paints[0]!.color === item.color) return [item];
@@ -385,8 +389,7 @@ export function paintedBarLegend(
     }
     if (paints.length === 1) {
       const paint = paints[0]!;
-      return [{ ...base, color: paint.color, ...(paint.hatch ? { hatch: paint.hatch } : {}),
-        ...(paint.stroke || paint.fillOpacity != null ? { paints } : {}) }];
+      return [{ ...base, color: paint.color, ...(paint.hatch ? { hatch: paint.hatch } : {}) }];
     }
     if (option === "A") return [{ ...base, color: paints[0]!.color, paints }];
     return paints.map((paint) => ({ ...base, color: paint.color,
