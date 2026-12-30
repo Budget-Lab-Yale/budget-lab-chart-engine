@@ -1770,12 +1770,14 @@ function assemblePaneResult(
         ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
       });
       if (topLabels.length && policy.max == null) topLabelsPlaced = axisInPx = true;
-      const over = topLabels.flatMap((l) =>
-        l.bars.flatMap((b): Array<OuterLabel & { of: string; text: string }> => {
+      const near = topLabels.flatMap((l) =>
+        l.bars.flatMap((b): Array<OuterLabel & { of: string; text: string; dot?: true }> => {
           const bar = paintedBar(b, yDomain, marginTop, span);
-          return bar && bar[0] < l.y1 + BAR_CLEAR - 1e-6 && bar[1] > l.y0 - BAR_CLEAR + 1e-6 ? [{ of: l.of, text: l.text, value: b.hi, toward: "larger", lines: 1, reach: l.y1 + BAR_CLEAR - marginTop + (b.r ?? 0) }] : [];
+          return bar && bar[0] < l.y1 + BAR_CLEAR - 1e-6 && bar[1] > l.y0 - BAR_CLEAR + 1e-6 ? [{ of: l.of, text: l.text, value: b.hi, toward: "larger", lines: 1, reach: l.y1 + BAR_CLEAR - marginTop + (b.r ?? 0), ...(b.r != null ? { dot: true } : {}) }] : [];
         }),
       );
+      // The bars first: with room for those, a net dot may be clear too.
+      const over = near.some((l) => !l.dot) ? near.filter((l) => !l.dot) : near;
       const roomy = (grow ?? opts.yDomain == null) && over.length ? roomForOuterLabels(yDomain, over, span, { raise: policy.max == null, lower: false }, tickCount) : null;
       labelsOnBars = [...new Map(over.map((l) => [`${l.of} ${l.text}`, [`annotations.${l.of}`, l.text] as [string, string]])).values()];
       if (!roomy) break;
@@ -1961,7 +1963,7 @@ function assemblePaneResult(
         const at = d.r == null ? null : acrossOf(d.x as string, undefined);
         return at ? [{ cat: d.x as string, across: (at[0] + at[1]) / 2, value: d.y, r: d.r! }] : [];
       });
-      for (const { across, value, r } of netDots) for (const padDir of [-1, 1] as const) bars.push({ x0: across - r, x1: across + r, lo: value, hi: value, pad: r, padDir, dot: true });
+      for (const { across, value, r } of netDots) if (value >= Math.min(...yDomain) && value <= Math.max(...yDomain)) for (const padDir of [-1, 1] as const) bars.push({ x0: across - r, x1: across + r, lo: value, hi: value, pad: r, padDir, dot: true });
       // Each block is measured from the label as drawn, `{value}` included, which formats through
       // the value-axis ticks when it has no `value_format`, so it is measured again when they change.
       const affixes = resolveValueAffixes(spec);
