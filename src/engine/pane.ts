@@ -1852,10 +1852,35 @@ function assemblePaneResult(
     });
     // Whether callouts keep the full gap from the side of a bar that reaches past them (settled below).
     let beside = true;
+    // A vertical chart's marker and band labels, which the callouts keep clear of. They stand at the same px whatever
+    // the axis, but for the rows they leave to the reference lines' labels.
+    const labelsOn = new Map<string, PxBox[]>();
+    let labelLayers: MarkLayers | undefined;
+    const labelsAt = (domain: [number, number]): PxBox[] => {
+      if (onItsSide || !entries.length || ![...ann.xAxis, ...ann.bands].some((a) => a.label)) return [];
+      const key = domain.join();
+      if (!labelsOn.has(key)) {
+        if (!labelLayers) {
+          labelLayers = probe ?? buildLayers();
+          if (marginTop !== TBL_MARGIN_TOP) labelLayers.marginTop = marginTop;
+        }
+        const xDomain = numericAxisDomain(xOpts.xPlotOpts?.domain) ?? xExtent;
+        labelsOn.set(key, assemblePlot({
+          layers: labelLayers, yDomain: domain, yTicks, valueAffixes: resolveValueAffixes(spec), xOpts, seriesNames, colors, spec, points: [],
+          width: opts.width!, height: height!, marginRight, document: opts.document, classNameSuffix, hooks: undefined, chartBars, topLabelsOnly: true,
+          ...(xDomain ? { xAxisDomain: xDomain } : {}),
+          ...(opts.lineLabelMargin != null ? { lineLabelMargin: opts.lineLabelMargin } : {}),
+          ...(opts.plotLost != null ? { plotLost: opts.plotLost } : {}),
+          ...(opts.marginLeft != null ? { marginLeft: opts.marginLeft } : {}),
+          ...(opts.paneFacetValue != null ? { paneFacetValue: opts.paneFacetValue } : {}),
+        }).markerLabels ?? []);
+      }
+      return labelsOn.get(key)!;
+    };
     const frameAt = (domain: [number, number]): BarFrame =>
       rows
         ? { left: rows.top, right: rows.bottom, top: mRight - opts.width!, bottom: -mLeft, domain, beside }
-        : { left: mLeft, right: opts.width! - mRight, top: marginTop, bottom: height - xOpts.marginBottom, domain, beside };
+        : { left: mLeft, right: opts.width! - mRight, top: marginTop, bottom: height - xOpts.marginBottom, domain, beside, labels: labelsAt(domain) };
     // The bars, segments or bins as painted, across and along the value axis.
     let painted: PaintedBox[] | undefined;
     const paintedBars = (): PaintedBox[] => {
@@ -2071,7 +2096,7 @@ function assemblePaneResult(
           // Past the callouts already inside this end of the bar.
           const past = [...insideSpots.keys()].filter((j) => entries[j]!.key === entries[k]!.key && callouts[j]!.y >= 0 === callouts[k]!.y >= 0);
           const taken = past.map((j) => Math.abs(insideSpots.get(j)!.off) - BAR_CALLOUT_GAP + callouts[j]!.h + BAR_CALLOUT_STACK_GAP);
-          const inside = (o: HandObstacle[]): BarCalloutSpot | null => insideBarSpot(size, own, seg, f, onItsSide, Math.max(0, ...taken), netDots, o);
+          const inside = (o: HandObstacle[]): BarCalloutSpot | null => insideBarSpot(size, own, seg, f, onItsSide, Math.max(0, ...taken), netDots, [...o, ...(f.labels ?? []).map((box) => ({ anchor: 0, box }))]);
           return inside(hand) ?? (hand.some((o) => o.leader) ? inside(hand.map(({ anchor, box }) => ({ anchor, box }))) : null);
         };
         for (let k = 0; k < entries.length; k++) {
@@ -2111,7 +2136,7 @@ function assemblePaneResult(
       const held = layoutBarCallouts(outKs.map((k) => callouts[k]!), bars, f, true, insideBlocks(), hand);
       spots = entries.map((_, k) => insideSpots.get(k) ?? held[outKs.indexOf(k)]!);
       if (binSpan) {
-        const { leaders, fans } = histogramCalloutLeaders(callouts, spots, f, (k) => pointsForPlot[entries[k]!.i]!.connector, hand.map((o) => o.box));
+        const { leaders, fans } = histogramCalloutLeaders(callouts, spots, f, (k) => pointsForPlot[entries[k]!.i]!.connector, [...hand.map((o) => o.box), ...(f.labels ?? [])]);
         spots = spots.map((s, k) => (leaders.has(k) ? { ...s, toPoint: true as const, leader: leaders.get(k)! } : s));
         fans.forEach((group, n) => group.forEach((k) => fanOf.set(entries[k]!.i, n)));
       }

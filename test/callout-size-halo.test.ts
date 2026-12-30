@@ -279,6 +279,48 @@ describe("vertical grouped bars", () => {
   });
 });
 
+describe("callouts laid out against bars and the marker and band labels", () => {
+  const meets = (a: Box, b: Box): boolean => boxesMeet(grown(a, 3.4), b);
+  const top = { x: "G1", label: "MARK", labelSide: "middle" };
+  const FORMS: Array<[string, Spec, TidyRow[], Spec]> = [
+    ["grouped", grouped([], { yAxisPolicy: { min: 0, max: 8 } }), G, { x: "G1", y: 7.5, label: "CALL" }],
+    ["plain", bar([], { yAxisPolicy: { min: 0, max: 8 } }), rowsOf(CSV, ["G1", "", 6], ["G2", "", 5]), { x: "G1", y: 7.5, label: "CALL" }],
+    ["stacked", grouped([], { chartType: "stacked", yAxisPolicy: { min: 0, max: 13 } }), G, { x: "G1", y: 12.5, label: "CALL" }],
+  ];
+
+  it("keep apart at a pinned end and at a free one, for a label at the top, lifted or lowered to it", () => {
+    for (const [name, spec, rows, point] of FORMS) for (const policy of [spec.yAxisPolicy, undefined]) for (const mark of [top, { ...top, labelPosition: "middle", labelDy: 150 }, { ...top, labelDy: -30 }]) {
+      const s = { ...spec, yAxisPolicy: policy, annotations: { xAxis: [mark], points: [point] } };
+      for (const chart of both(s, rows)) expect(meets(labelBox(chart, "CALL"), labelBox(chart, "MARK")), `${name} ${JSON.stringify([policy, mark])}`).toBe(false);
+    }
+  });
+
+  it("the review's two markers, one lifted beside the other", () => {
+    const s = grouped([{ x: "G1", y: 7.5, label: "CALL", fontSize: 20, halo: false }], { yAxisPolicy: { min: 0, max: 8 } });
+    (s.annotations as Spec).xAxis = [{ x: "G1", label: "LIFTED", labelPosition: "middle", labelDy: 280, labelSide: "middle" }, { x: "G1", label: "TOP" }];
+    for (const chart of both(s, G)) for (const l of ["LIFTED", "TOP"]) expect(meets(labelBox(chart, "CALL"), labelBox(chart, l)), l).toBe(false);
+  });
+
+  it("a free axis grows until the callout fits under the label", () => {
+    const rows = rowsOf(CSV, ["G1", "", 9.8], ["G2", "", 5]);
+    const s = bar([{ x: "G1", y: 9.8, label: "CALL" }], {});
+    (s.annotations as Spec).xAxis = [top];
+    for (const chart of both(s, rows)) {
+      const [c, m] = [labelBox(chart, "CALL"), labelBox(chart, "MARK")];
+      expect(c.y0 - m.y1).toBeGreaterThan(3.4);
+      near(barRects(chart)[0]!.y0 - c.y1, 6);
+    }
+  });
+
+  it("one passes a label that has room beyond it", () => {
+    const s = bar([{ x: "G1", y: 4, label: "CALL" }], { yAxisPolicy: { min: 0, max: 10 } });
+    (s.annotations as Spec).xAxis = [{ ...top, labelPosition: "middle", labelDy: -10 }];
+    const chart = chartOf(live(s, rowsOf(CSV, ["G1", "", 4], ["G2", "", 9])));
+    const [c, m] = [labelBox(chart, "CALL"), labelBox(chart, "MARK")];
+    expect(meets(c, m)).toBe(false);
+  });
+});
+
 describe("callouts horizontal grouped bars do not draw", () => {
   const warned = (spec: Spec, rows: TidyRow[]): string[] => calloutInkWarnings(spec as unknown as ChartSpec, rows).filter((w) => w.includes("draw no callouts"));
   const side = { orientation: "horizontal" };
@@ -296,6 +338,17 @@ describe("callouts horizontal grouped bars do not draw", () => {
     expect(warned(grouped(at, panes), G)).toEqual([expect.stringMatching(/too narrow for the panes.*not drawn there: "Six" at x "G1"$/)]);
     expect(warned(grouped(at, { ...panes, chartType: "stacked" }), G)).toHaveLength(1);
     expect(warned(grouped(at, { ...panes, chartType: "stacked", barStack: { normalize: true } }), G)).toEqual([]);
+  });
+
+  it("count the series a title selector leaves", () => {
+    const columns = { x: "c", series: "s", value: "v", facet: "f" };
+    const one = { id: "a", label: "a" };
+    const pick = (options: Spec[]): Spec => grouped([{ x: "G1", y: 4, label: "CALL" }], { ...side, columns, title: "Of {s}", title_selectors: { s: { column: "s", options } } });
+    const spec = pick([one, { id: "b", label: "b" }]);
+    const { panes } = renderFigure(spec as unknown as ChartSpec, F, { document, width: 728, gridWidth: 728 });
+    for (const p of panes) expect([...p.svg!.querySelectorAll("text")].filter((t) => t.textContent === "CALL")).toHaveLength(1);
+    expect(warned(spec, F)).toEqual([]);
+    expect(warned(pick([{ id: "every", label: "every", all: true }, one]), F)).toHaveLength(1);
   });
 
   it("are not warned of where they are drawn", () => {

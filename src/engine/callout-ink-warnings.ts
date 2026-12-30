@@ -62,7 +62,7 @@ export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
     const { facet, series } = resolveColumns(spec, rows);
     // A normalized stack keeps its panes at every width (horizontal-panes.ts resolveHorizontalPaneLayout).
     const folds = horizontalPanes(spec) && facet != null && series === facet && panes.length > 1 && !(spec.chartType === "stacked" && spec.barStack?.normalize === true);
-    undrawn = undrawnCallouts(spec, points, horizontalPanes(spec) ? sharedPaneSeries(spec, rows, panes[0]?.value ?? "").length : 1, folds);
+    undrawn = undrawnCallouts(spec, points, horizontalPanes(spec) ? sharedPaneSeries(spec, filterRowsBySelections(spec, rows, selections), panes[0]?.value ?? "").length : 1, folds);
     onLabels = valueLabelWarnings(panes.flatMap((p) => p.labelNotes ?? []), horizontalPanes(spec)).concat(labelWarnings);
   } else {
     const drawn = filterRowsBySelections(spec, rows, selections);
