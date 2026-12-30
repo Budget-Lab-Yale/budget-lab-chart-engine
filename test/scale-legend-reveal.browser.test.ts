@@ -10,7 +10,7 @@ import { CHART_CSS } from "../src/embed/styles";
 import { US_STATES } from "../src/engine/us-states";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 30_000 });
 
 const ROWS = US_STATES.map((s, i) => ({ state: s.name, tax: String((5 + ((i * 7919) % 51) * 7) * 1_000_000_000) }));
 const SPEC = {

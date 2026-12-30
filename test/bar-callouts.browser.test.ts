@@ -13,7 +13,7 @@ import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+vi.setConfig({ hookTimeout: 60_000 });
 
 const CHANGES: Array<[string, number]> = [
   ["FY2010", -2.1], ["FY2011", 4.3], ["FY2012", 3.8], ["FY2013", 6.0], ["FY2014", 9.2], ["FY2015", 7.7],

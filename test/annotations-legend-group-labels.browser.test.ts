@@ -14,7 +14,7 @@ import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+vi.setConfig({ hookTimeout: 60_000 });
 
 const years = (from: number, n: number): TidyRow[] =>
   Array.from({ length: n }, (_, i) => ({ time: String(from + i), value: String(10 + i) })) as unknown as TidyRow[];

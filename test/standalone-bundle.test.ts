@@ -172,7 +172,7 @@ describe("shared-asset HTML", () => {
     expect(chart?.querySelectorAll('svg g[aria-label="line"] path[data-series]').length).toBe(2);
     expect(dom.window.document.querySelector(".figure-title")?.textContent).toBe("Bundle smoke");
     expect(chart?.querySelector(".figure-supertitle")?.textContent).toBe("Figure 1");
-  }, 20_000);
+  });
 
   it("refuses to build without a runtime when assets are not linked", () => {
     expect(() => buildStandaloneHtml({ spec: SPEC, rows: ROWS, css: CHART_CSS })).toThrow(
@@ -229,7 +229,7 @@ describe("shared-asset fallback when the runtime does not arrive", () => {
 
     // Styled inline, because the stylesheet may be missing too.
     expect(chart?.querySelector("[role=note]")?.getAttribute("style")).toContain("font:");
-  }, 20_000);
+  });
 
   it("is emitted only in shared mode — an inlined page cannot lose its runtime", () => {
     const inline = buildStandaloneHtml({

@@ -14,7 +14,7 @@ import type { Browser } from "playwright";
 import { PNG } from "pngjs";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 30_000 });
 
 let browser: Browser | undefined;
 beforeAll(async () => { if (HAS_BROWSER) browser = await launchBrowser(); });

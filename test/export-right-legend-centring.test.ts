@@ -18,7 +18,7 @@ import type { TidyRow } from "../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
 // Real Chromium under parallel suite load: see test/tooltip-divider-visibility.test.ts.
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+vi.setConfig({ hookTimeout: 60_000 });
 
 const CHART_W = INNER_W - LEGEND_COLUMN_WIDTH - LEGEND_GAP;
 

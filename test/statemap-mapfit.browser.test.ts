@@ -9,7 +9,7 @@ import { US_STATES } from "../src/engine/us-states";
 import { MARGIN } from "../src/embed/figure-chrome";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 30_000 });
 
 // California highest and Vermont lowest, as in the gallery's FY2023 returns.
 const ROWS = US_STATES.map((s, i) => ({

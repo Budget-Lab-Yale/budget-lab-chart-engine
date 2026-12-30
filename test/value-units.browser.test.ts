@@ -9,7 +9,7 @@ import { CHART_CSS } from "../src/embed/styles";
 import { US_STATES } from "../src/engine/us-states";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 30_000 });
 
 const COLLECTIONS = [
   ["2019-01-01", "Individual income tax", "1717857000000"],

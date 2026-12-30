@@ -11,7 +11,7 @@ import type { TableSpec } from "../../src/spec/table-types";
 import type { TidyRow } from "../../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "../helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 30_000 });
 
 const TREE: TableSpec = {
   title: "T", data: "inline", value: "value", stub: [{ label: "row" }], header: ["year"],

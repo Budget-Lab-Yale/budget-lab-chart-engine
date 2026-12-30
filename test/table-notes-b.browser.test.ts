@@ -11,7 +11,7 @@ import type { TableSpec } from "../src/spec/table-types";
 import type { TidyRow } from "../src/data/index";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+vi.setConfig({ hookTimeout: 30_000 });
 
 const HEADER = "Employment status, budget activity, and selected personnel type (thousands of dollars)";
 const YEARS = ["FY2019", "FY2020", "FY2021", "FY2022", "FY2023", "FY2024"];

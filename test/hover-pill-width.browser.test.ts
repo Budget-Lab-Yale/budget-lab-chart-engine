@@ -12,7 +12,7 @@ import { FIGTREE_FONT_FACE } from "../src/embed/assets";
 import { COORD_PILL_PAD_X } from "../src/engine/crosshair/coord-draw";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+vi.setConfig({ hookTimeout: 60_000 });
 
 interface PillBox {
   kind: "value" | "axis";

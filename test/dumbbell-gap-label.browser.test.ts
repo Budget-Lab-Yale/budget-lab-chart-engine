@@ -11,7 +11,7 @@ import { CHART_CSS } from "../src/embed/styles";
 import { FIGTREE_FONT_FACE } from "../src/embed/assets";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
+vi.setConfig({ hookTimeout: 60_000 });
 
 type Case = { name: string; widths?: number[]; spec: Record<string, unknown>; rows: Record<string, string>[]; n: number };
 const rows = (o: Record<string, Record<string, number>>) =>

@@ -25,12 +25,10 @@ import { HATCH_CHARS, resolveHatch, type HatchChar } from "../src/engine/hatch";
 import type { LegendItem } from "../src/engine/index";
 import { launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
 
-// This file launches a real Chromium via Playwright, which flakes under parallel test-file load
-// (contending for CPU with the rest of the suite's worker threads) — the suite's 5s/10s defaults
-// are tuned for jsdom-speed tests, not a browser launch + screenshot. Raised per-file (isolated to
-// this file's worker) rather than in vitest.config.ts, so the rest of the suite keeps its tight
-// defaults; see test/tooltip-divider-visibility.test.ts for the other file with the same fix.
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+// This file launches a real Chromium via Playwright, which is slow under parallel test-file load
+// (contending for CPU with the rest of the suite's worker threads): the default 10 s limit on a hook
+// is too short for the launch.
+vi.setConfig({ hookTimeout: 30_000 });
 
 const GROUND = "#58A3E7";
 /** Screenshot at 8x so a 14px box gives enough pixels to walk a diagonal. */
