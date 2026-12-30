@@ -46,7 +46,7 @@ import {
   inflate,
 } from "./callout-placement";
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
-import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
+import { horizontalRows, drawnSectionGaps, type HorizontalRows } from "./horizontal-rows";
 import { inkValueLabels, labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
 import { labelsOnNames, labelsPastEdge, pastEdgeWarning, pastOnNameWarning, type PlacedName } from "./label-room";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
@@ -465,6 +465,8 @@ export interface AssembleResult {
   /** With `topLabelsOnly`: each label the engine places at the top of the plot, the svg y's its halo starts and ends at, and
    *  the bars under it or within BAR_CLEAR px beside it. */
   topLabels?: Array<{ of: "xAxis" | "bands"; text: string; y0: number; y1: number; bars: ChartBar[] }>;
+  /** With `topLabelsOnly`: every marker and band label drawn in the plot, its halo included across and not up and down. */
+  markerLabels?: PxBox[];
 }
 
 /** What a horizontal chart adds above its rows so stacked marker labels (marker-stack.ts) stand clear
@@ -677,6 +679,35 @@ export function layoutValueMarkers({
     }
   }
   return { fits, stacked, room: room.top > 0 || room.gap > 0 ? room : undefined };
+}
+
+/** The marker labels of a horizontal chart as drawn on `rows`, laid out as `o` says: each at its line's `value`. */
+export function valueMarkerLabelBoxes(o: Parameters<typeof layoutValueMarkers>[0], rows: HorizontalRows): Array<{ value: number; box: PxBox }> {
+  const { spec, layers, yDomain, width, marginLeft, marginRight } = o;
+  if (width == null) return [];
+  const { fits, stacked } = layoutValueMarkers(o);
+  const groupX = annotationValueGrouping(spec, "x");
+  const frameLeft = marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT;
+  const valueScale = Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - (marginRight ?? TBL_MARGIN_RIGHT)] } }) as { apply: (v: number) => number };
+  return filterAnnotationsByFacet(resolveAnnotations(spec), o.paneFacetValue).xAxis.flatMap((m, i) => {
+    const value = Number(m.x);
+    const px = Number.isFinite(value) ? valueScale.apply(value) : NaN;
+    if (!m.label || labelMovedToLegend(spec, m) || !Number.isFinite(px)) return [];
+    const rowsOf = valueMarkerRows(m, layers);
+    const row = valueLabelRow(m, rowsOf);
+    const cell = rowsOf == null ? ([rows.top, rows.bottom] as const) : row != null ? rows.row(row) : null;
+    if (!cell) return [];
+    const text = xMarkerLabel(m, groupX, annotationXValue(spec));
+    const stack = stacked.get(i);
+    const fit = stack?.fit ?? fits.get(i);
+    const anchor = fit?.anchor ?? (m.labelSide === "left" ? "end" : m.labelSide === "middle" ? "middle" : "start");
+    const dx = fit?.dx ?? m.labelDx ?? (anchor === "end" ? -4 : anchor === "middle" ? 0 : 4);
+    const lines = (fit?.text ?? text).split("\n");
+    const at = m.labelPosition ?? "top";
+    const y = at === "middle" ? (cell[0] + cell[1]) / 2 : at === "bottom" ? cell[1] - 6
+      : cell[0] + HORIZONTAL_MARKER_TOP_DY - (stack ? stack.rise : fit && fit.text !== text ? (fit.lines - 1) * MARKER_LINE_H : 0);
+    return [{ value, box: annotationDrawnBox(lines, px + dx, y - (m.labelDy ?? 0), anchor, at, TBL.size.annotation) }];
+  });
 }
 
 /** A horizontal chart's layers and height with `room` made above its rows: the top margin (and the section
@@ -1340,7 +1371,34 @@ export function assemblePlot({
         const dx = fit?.dx ?? m.labelDx ?? (anchor === "end" ? -MARKER_LABEL_LINE_GAP : anchor === "middle" ? 0 : MARKER_LABEL_LINE_GAP);
         return [at(id, fit?.text ?? m.label!, markerPx(xOpts.markerToX(m))! + dx, anchor)];
       });
-      return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels };
+      const size = TBL.size.annotation;
+      // `last`: the last baseline, px below the plot's top.
+      const boxOf = (lines: string[], x: number, last: number, anchor: "start" | "middle" | "end"): PxBox => ({
+        ...annotationDrawnBox(lines, x, 0, anchor, "top", size),
+        y0: vMarginTop + last - (lines.length - 1 + CAP_EM) * size,
+        y1: vMarginTop + last + DESCENDER_EM * size,
+      });
+      const lastOfTop = (id: string, lines: string[]): number => staggerDy.get(id)! + (0.71 + lines.length - 1) * size;
+      const markerLabels = [
+        ...ann.bands.flatMap((b, i) => {
+          if (!staggerDy.has(`b${i}`)) return [];
+          const lines = b.label!.split("\n");
+          return [boxOf(lines, toPx(bandXs(b)![0])! + (bandLabelDx.get(i) ?? 6), lastOfTop(`b${i}`, lines), "start")];
+        }),
+        ...xAxisAnn.flatMap((m, i) => {
+          const px = !m.label || keyedInLegend(m) || xPastPinnedBound(spec, m.x) ? null : markerPx(xOpts.markerToX(m));
+          if (px == null) return [];
+          const fit = markerLabelFit.get(i);
+          const anchor = fit?.anchor ?? (m.labelSide === "left" ? "end" : m.labelSide === "middle" ? "middle" : "start");
+          const dx = fit?.dx ?? m.labelDx ?? (anchor === "end" ? -MARKER_LABEL_LINE_GAP : anchor === "middle" ? 0 : MARKER_LABEL_LINE_GAP);
+          const lines = (fit?.text ?? m.label!).split("\n");
+          const where = m.labelPosition ?? "top";
+          if (where === "top" ? !staggerDy.has(`m${i}`) : innerHForRows == null) return [];
+          const last = where === "top" ? lastOfTop(`m${i}`, lines) : where === "middle" ? innerHForRows! / 2 + (0.32 + (lines.length - 1) / 2) * size : innerHForRows! - 6;
+          return [boxOf(lines, px + dx, last - (m.labelDy ?? 0), anchor)];
+        }),
+      ];
+      return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels, markerLabels };
     }
   }
   if (topLabelsOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels: [] };

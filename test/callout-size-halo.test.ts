@@ -279,6 +279,112 @@ describe("vertical grouped bars", () => {
   });
 });
 
+describe("callouts laid out against bars and the marker and band labels", () => {
+  const meets = (a: Box, b: Box): boolean => boxesMeet(grown(a, 3.4), b);
+  const top = { x: "G1", label: "MARK", labelSide: "middle" };
+  const FORMS: Array<[string, Spec, TidyRow[], Spec]> = [
+    ["grouped", grouped([], { yAxisPolicy: { min: 0, max: 8 } }), G, { x: "G1", y: 7.5, label: "CALL" }],
+    ["plain", bar([], { yAxisPolicy: { min: 0, max: 8 } }), rowsOf(CSV, ["G1", "", 6], ["G2", "", 5]), { x: "G1", y: 7.5, label: "CALL" }],
+    ["stacked", grouped([], { chartType: "stacked", yAxisPolicy: { min: 0, max: 13 } }), G, { x: "G1", y: 12.5, label: "CALL" }],
+  ];
+
+  it("keep apart at a pinned end and at a free one, for a label at the top, lifted or lowered to it", () => {
+    for (const [name, spec, rows, point] of FORMS) for (const policy of [spec.yAxisPolicy, undefined]) for (const mark of [top, { ...top, labelPosition: "middle", labelDy: 150 }, { ...top, labelDy: -30 }]) {
+      const s = { ...spec, yAxisPolicy: policy, annotations: { xAxis: [mark], points: [point] } };
+      for (const chart of both(s, rows)) expect(meets(labelBox(chart, "CALL"), labelBox(chart, "MARK")), `${name} ${JSON.stringify([policy, mark])}`).toBe(false);
+    }
+  });
+
+  it("the review's two markers, one lifted beside the other", () => {
+    const s = grouped([{ x: "G1", y: 7.5, label: "CALL", fontSize: 20, halo: false }], { yAxisPolicy: { min: 0, max: 8 } });
+    (s.annotations as Spec).xAxis = [{ x: "G1", label: "LIFTED", labelPosition: "middle", labelDy: 280, labelSide: "middle" }, { x: "G1", label: "TOP" }];
+    for (const chart of both(s, G)) for (const l of ["LIFTED", "TOP"]) expect(meets(labelBox(chart, "CALL"), labelBox(chart, l)), l).toBe(false);
+  });
+
+  it("a free axis grows until the callout fits under the label", () => {
+    const rows = rowsOf(CSV, ["G1", "", 9.8], ["G2", "", 5]);
+    const s = bar([{ x: "G1", y: 9.8, label: "CALL" }], {});
+    (s.annotations as Spec).xAxis = [top];
+    for (const chart of both(s, rows)) {
+      const [c, m] = [labelBox(chart, "CALL"), labelBox(chart, "MARK")];
+      expect(c.y0 - m.y1).toBeGreaterThan(3.4);
+      near(barRects(chart)[0]!.y0 - c.y1, 6);
+    }
+  });
+
+  it("one passes a label that has room beyond it", () => {
+    const s = bar([{ x: "G1", y: 4, label: "CALL" }], { yAxisPolicy: { min: 0, max: 10 } });
+    (s.annotations as Spec).xAxis = [{ ...top, labelPosition: "middle", labelDy: -10 }];
+    const chart = chartOf(live(s, rowsOf(CSV, ["G1", "", 4], ["G2", "", 9])));
+    const [c, m] = [labelBox(chart, "CALL"), labelBox(chart, "MARK")];
+    expect(meets(c, m)).toBe(false);
+  });
+
+  // On its side the label stands at a value, so the callout moves past it.
+  const side = (chartType: string, xAxis: Spec[], points: Spec[], extra: Spec = {}): Spec =>
+    ({ ...bar(points, { orientation: "horizontal", chartType, ...extra }), annotations: { xAxis, points } });
+  const EACH = [{ x: "A", y: 4, label: "Four" }, { x: "B", y: 6, label: "CALL" }, { x: "C", y: 5, label: "Five" }];
+  const mk = (more: Spec = {}): Spec => ({ x: "6.3", label: "MARK", labelPosition: "middle", ...more });
+
+  it("keep apart on a horizontal chart, the label staying where it was", () => {
+    const marks = [mk(), mk({ labelSide: "middle", x: "6.6" }), mk({ labelPosition: "bottom", labelDy: 20 }), mk({ labelPosition: "top", labelDy: -34 })];
+    for (const type of ["bar", "stacked"]) for (const policy of [undefined, { min: 0, max: 8 }]) for (const m of marks) {
+      const s = side(type, [m], EACH, policy ? { yAxisPolicy: policy } : {});
+      const alone = side(type, [m], EACH.filter((p) => p.label !== "CALL"), policy ? { yAxisPolicy: policy } : {});
+      const without = both(alone, ONE);
+      both(s, ONE).forEach((chart, i) => {
+        const [c, k] = [labelBox(chart, "CALL"), labelBox(chart, "MARK")];
+        const what = JSON.stringify([type, policy, m, c, k]);
+        if (i === 0) expect(c.y0 < k.y1 && k.y0 < c.y1, `same row ${what}`).toBe(true);
+        expect(meets(c, k), what).toBe(false);
+        if (policy) near(k.x0, labelBox(without[i]!, "MARK").x0, what);
+      });
+    }
+  });
+
+  it("a free horizontal axis grows for it; at a pinned end the callout goes inside its bar", () => {
+    const m = mk({ x: "7.9", labelSide: "left" });
+    const rows = rowsOf(CSV, ["A", "S", 4], ["B", "S", 7.4], ["C", "S", 5]);
+    const at = [{ x: "B", y: 7.4, label: "CALL" }];
+    for (const chart of both(side("bar", [m], at), rows)) expect(labelBox(chart, "CALL").x0 - labelBox(chart, "MARK").x1).toBeGreaterThan(3.4);
+    for (const chart of both(side("bar", [m], at, { yAxisPolicy: { min: 0, max: 8 } }), rows)) {
+      const [c, k, b] = [labelBox(chart, "CALL"), labelBox(chart, "MARK"), barRects(chart)[1]!];
+      expect(meets(c, k)).toBe(false);
+      expect(c.x1).toBeLessThan(b.x1);
+    }
+  });
+
+  it("a label in another row moves nothing on a horizontal chart", () => {
+    const pin = { yAxisPolicy: { min: 0, max: 8 } };
+    const [one, none] = [side("bar", [mk({ labelPosition: "bottom" })], EACH.slice(0, 2), pin), side("bar", [], EACH.slice(0, 2), pin)].map((s) => both(s, ONE));
+    one!.forEach((c, i) => expect(labelBox(c, "CALL")).toEqual(labelBox(none![i]!, "CALL")));
+  });
+
+  it("in horizontal panes and under section headers too", () => {
+    const F = rowsOf([...CSV, "f"], ...["p", "q"].flatMap((f) => [["A", "S", 4, f], ["B", "S", 6, f], ["C", "S", 5, f]]));
+    const panes = side("bar", [mk()], EACH, { columns: { x: "c", value: "v", facet: "f" } }) as unknown as ChartSpec;
+    for (const p of renderFigure(panes, F, { document, width: 352, gridWidth: 728 }).panes) expect(meets(labelBox(p.svg!, "CALL"), labelBox(p.svg!, "MARK"))).toBe(false);
+    const cut = side("bar", [mk()], EACH, { columns: { x: "c", value: "v", section: "f" } });
+    const two = rowsOf([...CSV, "f"], ["A", "S", 4, "One"], ["B", "S", 6, "One"], ["C", "S", 5, "Two"]);
+    for (const chart of both(cut, two)) expect(meets(labelBox(chart, "CALL"), labelBox(chart, "MARK"))).toBe(false);
+  });
+});
+
+describe("a callout beside one that goes inside its bar", () => {
+  it("stands above its own bar at every width, not over the bar's end", () => {
+    const cats = ["Bottom 10%", "25th percentile", "Median", "90th percentile"];
+    const v = [[7.4, 8.6, 1.2], [5.1, 5.9, 2.8], [3.2, 3.4, 2.6], [4.6, 4.1, 5.8]];
+    const rows = rowsOf(CSV, ...cats.flatMap((c, i) => ["a", "b", "c"].map((s, k) => [c, s, v[i]![k]!])));
+    const points = (rows as unknown as Array<Record<string, string>>).map((r) => ({ x: r.c, series: r.s, label: "{value}", value_format: { decimals: 1 } }));
+    for (let w = 350; w <= 480; w += 5) {
+      const chart = chartOf(live(grouped(points, { yAxisPolicy: { min: 0, max: 8 } }), rows, w));
+      const [c, next, bar] = [labelBox(chart, "7.4"), labelBox(chart, "8.6"), barRects(chart).sort((a, b) => a.x0 - b.x0)[0]!];
+      expect(bar.y0 - c.y1, `at ${w}px`).toBeGreaterThan(3.4);
+      expect(boxesMeet(c, next), `at ${w}px`).toBe(false);
+    }
+  });
+});
+
 describe("callouts horizontal grouped bars do not draw", () => {
   const warned = (spec: Spec, rows: TidyRow[]): string[] => calloutInkWarnings(spec as unknown as ChartSpec, rows).filter((w) => w.includes("draw no callouts"));
   const side = { orientation: "horizontal" };
@@ -296,6 +402,17 @@ describe("callouts horizontal grouped bars do not draw", () => {
     expect(warned(grouped(at, panes), G)).toEqual([expect.stringMatching(/too narrow for the panes.*not drawn there: "Six" at x "G1"$/)]);
     expect(warned(grouped(at, { ...panes, chartType: "stacked" }), G)).toHaveLength(1);
     expect(warned(grouped(at, { ...panes, chartType: "stacked", barStack: { normalize: true } }), G)).toEqual([]);
+  });
+
+  it("count the series a title selector leaves", () => {
+    const columns = { x: "c", series: "s", value: "v", facet: "f" };
+    const one = { id: "a", label: "a" };
+    const pick = (options: Spec[]): Spec => grouped([{ x: "G1", y: 4, label: "CALL" }], { ...side, columns, title: "Of {s}", title_selectors: { s: { column: "s", options } } });
+    const spec = pick([one, { id: "b", label: "b" }]);
+    const { panes } = renderFigure(spec as unknown as ChartSpec, F, { document, width: 728, gridWidth: 728 });
+    for (const p of panes) expect([...p.svg!.querySelectorAll("text")].filter((t) => t.textContent === "CALL")).toHaveLength(1);
+    expect(warned(spec, F)).toEqual([]);
+    expect(warned(pick([{ id: "every", label: "every", all: true }, one]), F)).toHaveLength(1);
   });
 
   it("are not warned of where they are drawn", () => {

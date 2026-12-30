@@ -77,7 +77,6 @@ export const NOOP_FIELDS: readonly NoopField[] = [
   ...on(SECTION_FIELDS, ["bar", "stacked", "dumbbell"], "without columns.section"),
   ...on(ORDER_FIELDS, ["scatter", "histogram"]),
   ...on(ORDER_FIELDS, ["line", "area"], "without a categorical x-axis"),
-  ...on(["annotations.points"], ["bar"], "with two or more series"),
   ...on(BAND_FIELDS, ["bar", "stacked", "dumbbell"], "when horizontal"),
   ...on(BAND_FIELDS, ["bar"], "with two or more series"),
 ];

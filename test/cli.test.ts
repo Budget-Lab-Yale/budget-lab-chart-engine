@@ -212,6 +212,13 @@ describe("runValidate — fields that draw nothing", () => {
     expect(one.message).not.toMatch(/warning:/);
   });
 
+  it("callouts on grouped bars: none for vertical ones, which draw them, and one, not two, for horizontal", async () => {
+    const points = "annotations: { points: [{ x: a, y: 1, label: Note }] }\n";
+    const said = async (extra: string) => (await validate(extra)).message.split("\n").filter((l) => l.includes("warning:")).map((l) => l.replace(/^.*warning: /, ""));
+    expect(await said(points)).toEqual([]);
+    expect(await said(`${points}orientation: horizontal\n`)).toEqual(['annotations.points: horizontal grouped bars draw no callouts, so these are not drawn: "Note" at x "a"']);
+  });
+
   it("accepts a print block, and warns when its title is ignored", async () => {
     const plain = await validate("print: { size: page }\n");
     expect(plain.exitCode).toBe(0);
