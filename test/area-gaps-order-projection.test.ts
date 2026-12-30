@@ -2,7 +2,7 @@
 //
 // Area charts: an overlay label over the projected fade, the projected mark of a chart with one x, a
 // blank as zero thickness in its band, and rows out of x order. Each checked live and in the PNG's re-render.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import type { ChartSpec } from "../src/spec/types";
@@ -327,13 +327,31 @@ describe("a blank value in an area", () => {
     const row = Array.from(document.querySelectorAll<HTMLElement>("[data-series]")).find(
       (e) => e.getAttribute("data-series") === "B" && !e.closest("svg"),
     )!;
-    row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 600));
+    // The morph asks for one frame at a time until it ends, so it has ended when none is outstanding.
+    let asked = 0;
+    let outstanding = 0;
+    const real = window.requestAnimationFrame.bind(window);
+    const spy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      asked++;
+      outstanding++;
+      return real((now) => {
+        cb(now); // may ask for the next frame, before this one is counted off
+        outstanding--;
+      });
+    });
+    try {
+      row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(asked, "the click starts a morph").toBeGreaterThan(0);
+      await new Promise((r) => setTimeout(r, 600)); // at least this long, so a late move is seen too
+      await vi.waitFor(() => expect(outstanding, "frames outstanding").toBe(0), { timeout: 20_000, interval: 25 });
+    } finally {
+      spy.mockRestore();
+    }
     const svg = document.querySelector('g[aria-label="area"]')!.closest("svg")!;
     expect(bands(svg).map((p) => p.getAttribute("data-series"))).toEqual(["B", "A", "C"]);
     expectSolid(svg, "clicked");
     m.teardown();
-  });
+  }, 30_000);
 
   it("under a pinned x range the y-axis fits the taper where the bound cuts it", () => {
     // B grows from nothing at x 20 to 20 at x 30, so the stack is 1 + 10 at the bound.
