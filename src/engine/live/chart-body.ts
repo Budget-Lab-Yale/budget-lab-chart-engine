@@ -29,6 +29,7 @@ import { normalizeSpec } from "../util.js";
 import { createWarnOnce } from "./warn-once.js";
 import { FIXED_CHART_HEIGHT, horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../figure.js";
 import { horizontalPanes } from "../../spec/facet-groups.js";
+import { colorWarnings } from "../../spec/color-fields.js";
 import { renderLegend } from "../legend.js";
 import { CROSSHAIR_HIT_SELECTOR } from "../hover-classes.js";
 import { resolveAccentColor } from "../palette.js";
@@ -365,7 +366,7 @@ export function createChartBody(
     // overflows into the scroll wrapper below the floor instead of being CSS-scaled down.
     canvas.replaceChildren(svg);
     life.setSvgs([svg]);
-    warnOnce(built.labelWarnings ?? []);
+    warnOnce([...(built.labelWarnings ?? []), ...colorWarnings(spec)]);
     shell.reporter.register(svg, { chartType: spec.chartType, ...(tooltipXParse ? { xParse: tooltipXParse } : {}) });
 
     if (spec.chartType === "timeline") {

@@ -209,6 +209,50 @@ export function isColorRef(value: string): boolean {
   return isPaletteName(value) || isCssColor(value);
 }
 
+/** `v` with each `var()` as its fallback, which is what it comes to where no page defines the property; null where one
+ *  has none, or where a `url()` is left. In lower case and without comments. */
+function withFallbacks(v: string): string | null {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const at = /(?<![\w-])(var|url)\(/.exec(v.slice(from));
+    if (!at) return out + v.slice(from);
+    if (at[1] === "url") return null;
+    const open = from + at.index + at[0].length;
+    let depth = 1;
+    let comma = -1;
+    let end = open;
+    for (; end < v.length && depth > 0; end++) {
+      if (v[end] === "(") depth++;
+      else if (v[end] === ")") depth--;
+      else if (v[end] === "," && depth === 1 && comma < 0) comma = end;
+    }
+    const fallback = depth > 0 || comma < 0 ? null : withFallbacks(v.slice(comma + 1, end - 1));
+    if (fallback == null) return null;
+    out += v.slice(from, from + at.index) + fallback;
+    from = end;
+  }
+}
+
+/** Whether `value`, a colour validation accepts, needs the page to work out: a `url()`, or a `var()` whose fallbacks do
+ *  not give a colour. The PNG export is an image of its own, without the page's stylesheet or gradients, and paints it
+ *  as the chart's text colour or not at all. `color-mix()`, `calc()`, a relative colour and `currentColor` it works out. */
+export function needsPageColor(value: string): boolean {
+  if (isPaletteName(value) || !isCssColor(value)) return false;
+  const resolved = withFallbacks(cssTrim(cssLower(withoutComments(value))));
+  // `yellowgreen` is a browser's colour, though not Plot's.
+  return resolved == null || !(isCssColor(resolved) || cssTrim(resolved) === "yellowgreen");
+}
+
+/** The warning for a colour the PNG and print cannot resolve, or null. `where` as in `colorRefError`. */
+export function needsPageColorWarning(where: string, value: unknown): string | null {
+  if (typeof value !== "string" || !needsPageColor(value)) return null;
+  return (
+    `${where}: ${JSON.stringify(value)} cannot be resolved in the PNG export or in print, which do not have the page's ` +
+    `stylesheet: the PNG draws it in the chart's text color or not at all. Use a palette name, a hex or rgb()`
+  );
+}
+
 // d3-color's `color()` parser (d3 7.9.0), transcribed: the grammar a HATCH reads its ground with. (Inks and swatches read more: engine/css-color.ts.)
 // Deriving a hatch band walks the ground's tonal ramp, and every step of that (`lightness`,
 // `shiftLightness` in engine/palette.ts) starts from `d3.color(ground)`. When that returns null the

@@ -3086,6 +3086,12 @@ forms, ignoring case and surrounding spaces:
 A no-break space or any other Unicode space, in or around one of these, is rejected, because browsers
 drop such a color. The contents of `url()` and `var()` are exempt.
 
+A `url()`, and a `var()` with no fallback that is a color, resolve only on a page that defines them. The PNG
+export and print do not have the page's stylesheet: in the PNG such a color comes out as the chart's text color or is not
+drawn. `tbl-chart validate` and the browser console warn of each one, naming the field. With a
+fallback (`var(--brand, #0072B2)`) the PNG paints the fallback. `color-mix()`, `calc()`, relative colors and
+`currentColor` the PNG paints as the live chart does, unless such a `var()` is inside.
+
 Where the engine picks a color by the one beneath or beside it (the ink of a value label, a treemap
 label or a callout over bars, the darker shade of a level's label, a flattened legend swatch), it reads
 every `rgb()` and `hsl()` a browser paints (`none`, a hue in `deg`, `rad`, `grad` or `turn` and fractional

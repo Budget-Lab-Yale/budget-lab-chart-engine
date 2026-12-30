@@ -33,6 +33,7 @@ import { treemapWarnings, treemapExportChartWidth } from "../engine/marks/treema
 import { statemapWarnings } from "../engine/marks/statemap";
 import { loneBoundWarnings } from "../engine/figure";
 import { calloutInkWarnings } from "../engine/callout-ink-warnings";
+import { colorWarnings } from "../spec/color-fields";
 
 // ---------------------------------------------------------------------------
 // Usage
@@ -179,6 +180,7 @@ export async function runValidate(specPath: string): Promise<ValidateResult> {
     ...drawingWarnings,
     // Callouts and value labels over bars in an ink that does not read there, at the export's width.
     ...calloutInkWarnings(typedSpec, rows),
+    ...colorWarnings(typedSpec),
     ...noopFieldWarnings(typedSpec, rows),
     ...dataMapWarnings(typedSpec),
     ...printWarnings(typedSpec),

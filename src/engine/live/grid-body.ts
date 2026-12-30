@@ -8,6 +8,7 @@ import { resolveColumns } from "../../spec/columns.js";
 import { rowsInSectionOrder } from "../../spec/section-key.js";
 import { filterRowsBySelections, hasRowFilter } from "../../spec/title.js";
 import { horizontalPanes } from "../../spec/facet-groups.js";
+import { colorWarnings } from "../../spec/color-fields.js";
 import type { FigureRenderResult } from "../figure.js";
 import { renderFigure, figurePaneHeight } from "../figure.js";
 import { HPANE_GAP } from "../horizontal-panes.js";
@@ -343,7 +344,7 @@ export function createGridBody(shell: CardShell, opts: MountOptions, cardHeight:
     }
     grid.style.setProperty("--figure-cols", String(fig.columns));
     grid.replaceChildren();
-    warnOnce([...valueLabelWarnings(fig.panes.flatMap((p) => p.labelNotes ?? []), hpanes), ...(fig.labelWarnings ?? [])]);
+    warnOnce([...valueLabelWarnings(fig.panes.flatMap((p) => p.labelNotes ?? []), hpanes), ...(fig.labelWarnings ?? []), ...colorWarnings(spec)]);
     const titles: HTMLElement[] = [];
     for (const pane of fig.panes) {
       const cell = doc.createElement("div");
