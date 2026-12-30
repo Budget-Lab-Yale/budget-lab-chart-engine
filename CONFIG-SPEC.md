@@ -3103,6 +3103,8 @@ label or a callout over bars, the darker shade of a level's label, a flattened l
 every `rgb()` and `hsl()` a browser paints (`none`, a hue in `deg`, `rad`, `grad` or `turn` and fractional
 channels included), and `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` as the sRGB color they convert to by the CSS
 Color 4 formulas, with each channel cut to sRGB's range: `oklch(40% 0.1 20)` is treated as `#742D31`.
+The darker shade of a translucent color (a callout's, a level's, a hover pill's) is that of the color it makes over white; a
+color at alpha 0 is kept, and its text is not seen.
 `color()` is read in `srgb`, `srgb-linear`, `display-p3`, `a98-rgb`, `prophoto-rgb`, `rec2020`, `xyz`,
 `xyz-d50` and `xyz-d65`. `var()`, `url()`, `color-mix()`, `currentColor`, relative colors and anything with
 `calc()` in it cannot be read: a segment label, treemap label or callout on one of them alone is drawn in

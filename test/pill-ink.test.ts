@@ -3,7 +3,9 @@
 // The text of a hover value pill: its series' colour, or that colour's darker shade where it does not read on the pill,
 // whose white plate lets some of a fill through. One ink for a series, wherever its pills stand.
 import { beforeEach, describe, expect, it } from "vitest";
-import { READS_AT, scoreOver } from "../src/engine/callout-ink";
+import { READS_AT, cardInk, scoreOver } from "../src/engine/callout-ink";
+import { buildExportSvg } from "../src/embed/export-png";
+import { renderChart } from "../src/engine/index";
 import { TBL_COLORS, resolveColor } from "../src/engine/palette";
 import { PILL_PLATE_OPACITY, filledPillInk, pillInk } from "../src/engine/pill-ink";
 import type { TidyRow } from "../src/data/index";
@@ -29,6 +31,16 @@ describe("pillInk", () => {
     // A mark that names no fill is painted in the page's ink, or with a texture in the series' colour.
     expect(filledPillInk(ROSE, "One", null, undefined)).toBe(DARK_ROSE);
     expect(filledPillInk(BLUE, "One", null, { One: "/" })).toBe(BLUE);
+  });
+  it("a translucent colour: the shade of the colour it makes over white, for a pill and a callout alike", () => {
+    const pale = "rgba(230,159,0,0.5)";
+    const shade = pillInk(pale);
+    expect(shade).toBe(pillInk("#F3CF80"));
+    expect(shade).toMatch(/^#[0-9A-F]{6}$/i);
+    expect(scoreOver(shade, ["#FFFFFF"])).toBeGreaterThanOrEqual(READS_AT);
+    expect([cardInk(pale), filledPillInk(pale, "One", pale, undefined)]).toEqual([shade, shade]);
+    // One that reads as it looks stays as written; so does one that paints nothing.
+    for (const c of ["rgba(0,0,0,0.8)", "rgba(230,159,0,0)"]) expect([pillInk(c), cardInk(c)]).toEqual([c, c]);
   });
   it("every palette colour ends in one that reads on the pill, over white and over its own fill", () => {
     const tint = (hex: string): string => `rgb(${[1, 3, 5].map((i) => Math.round(255 + (parseInt(hex.slice(i, i + 2), 16) - 255) * (1 - PILL_PLATE_OPACITY))).join(", ")})`;
@@ -89,6 +101,17 @@ describe("a series has one ink over every place a pill stands", () => {
 
   it("an area whose pill stands on white beside its band", () => {
     expect(inksOver(spec("area", "numeric", { series_colors: { One: "rose" } }), rowsOf(["P", "Q"].flatMap((f): Point[] => [["1", "One", 100, f], ["1.05", "One", 0, f], ["3", "One", 0, f]]))).inks).toEqual([DARK_ROSE]);
+  });
+  it("a translucent series, whose callout has the same ink on the page and in the PNG", () => {
+    const pale = { series_colors: { One: "rgba(230,159,0,0.5)" } };
+    const want = pillInk("#F3CF80");
+    expect(inksOver(spec("bar", "categorical", pale), grid(cats, ["One"])).inks).toEqual([want]);
+    const s = spec("line", "categorical", { ...pale, small_multiples: undefined, columns: { x: "x", value: "v", series: "s" }, annotations: { points: [{ x: "b", series: "One", label: "Note" }] } });
+    const rows = rowsOf(cats.map((x, k): Point => [x, "One", 4 + k, "P"]));
+    for (const svg of [renderChart(s, rows, { document, width: 728, height: 400 }).svg, buildExportSvg(s, rows)]) {
+      const note = [...svg.querySelectorAll("text")].find((t) => t.textContent === "Note")!;
+      expect((note.getAttribute("fill") ?? note.closest("[fill]")!.getAttribute("fill"))!.toUpperCase()).toBe(want.toUpperCase());
+    }
   });
   it("narrow bars, one far shorter than its neighbours", () => {
     expect(inksOver(spec("bar", "categorical", { series_colors: { One: "rose" } }), grid(Array.from({ length: 24 }, (_, i) => `c${i}`), ["One"], (_, k) => (k ? 10 : 4))).inks).toEqual([DARK_ROSE]);

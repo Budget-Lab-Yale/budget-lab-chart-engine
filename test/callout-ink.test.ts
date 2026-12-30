@@ -264,7 +264,7 @@ describe("a callout placed by hand", () => {
     // Mid grey reaches it on black and on white, where none of the three inks does.
     expect(ownInk("#757575", [BLACK, WHITE])).toMatchObject({ ink: "#757575", halo: false });
     expect(ownInk("#000000", [WHITE])).toMatchObject({ ink: "#000000", halo: false });
-    expect(said([WHITE], "rgba(0,0,0,0.2)")).toMatch(/it reaches a lightness difference of 22, under 42, so it is drawn in #1A1A2E$/);
+    expect(said([WHITE], "rgba(0,0,0,0.2)")).toMatch(/it reaches a lightness difference of 22, under 42, so it is drawn in #666666$/);
   });
 
   it("clear of every bar, keeps the colour and halo it has; its leader keeps the colour everywhere", () => {

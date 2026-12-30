@@ -317,11 +317,14 @@ function contrastOnWhite(hex: string): number {
  *  Itself at 4.5:1 or more; a grey, the tick labels' grey; a palette colour of a hue with a ramp (the categorical
  *  hues, their light tiers, the ramp tiers, the brand navy and sky), the lightest tier of that ramp at 4.5:1; any
  *  other, the same hue with its CIELAB L lowered by 0.1 until it is, at the most of its chroma sRGB shows there.
- *  A colour that is not opaque, or not one `parseCssColor` reads, comes back as it is. */
+ *  A colour that is not opaque is judged as it looks over white, and where it falls short takes the shade of that
+ *  colour. One that paints nothing, or that `parseCssColor` does not read, comes back as it is. */
 export function labelColor(color: string): string {
   const c = parseCssColor(color);
-  if (!c || !(c.opacity >= 1)) return color;
-  const hex = d3.rgb(c.r, c.g, c.b).formatHex().toUpperCase();
+  if (!c || !(c.opacity > 0)) return color;
+  const a = Math.min(1, c.opacity);
+  const [cr, cg, cb] = [c.r, c.g, c.b].map((v) => (a === 1 ? v : Math.round(a * v + (1 - a) * 255))) as [number, number, number];
+  const hex = d3.rgb(cr, cg, cb).formatHex().toUpperCase();
   if (contrastOnWhite(hex) >= LABEL_CONTRAST) return color;
   const { r, g, b } = d3.rgb(hex);
   if (r === g && g === b) return tokens.structural.text_axis;
