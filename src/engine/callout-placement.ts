@@ -794,7 +794,9 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
         // The nearest label it meets, or would further out.
         const [a, b] = box();
         const met = labels.filter((l) => (s.dir < 0 ? l.y0 < b + reach : l.y1 > a - reach));
-        if (met.length) limit = s.dir < 0 ? Math.max(...met.map((l) => l.y1)) + BAR_CALLOUT_STACK_GAP : Math.min(...met.map((l) => l.y0)) - BAR_CALLOUT_STACK_GAP;
+        // A label out in the margin ends no room: the frame's edge comes first.
+        const end = s.dir < 0 ? Math.max(...met.map((l) => l.y1)) + BAR_CALLOUT_STACK_GAP : Math.min(...met.map((l) => l.y0)) - BAR_CALLOUT_STACK_GAP;
+        if (met.length && (s.dir < 0 ? end > f.top + rimOf(callouts[i]!) : end < f.bottom - rimOf(callouts[i]!))) limit = end;
       }
     };
     place();
