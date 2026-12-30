@@ -715,7 +715,8 @@ export function attachSecondaryBandCursor(
       // showPills: false (chrome.valuePills) suppresses only the per-series value pills below — the
       // shaded row region and the accented Y-axis label (above) still render, mirroring
       // chrome.tooltip's "hit-testing and the band/point highlight are untouched" contract.
-      const valid = withoutPrinted(svgEl, "cursor", category, (rectsByCat.get(category) ?? [])
+      const rects = rectsByCat.get(category) ?? [];
+      const valid = withoutPrinted(svgEl, "cursor", category, rects
         .map((rect) => ({ rect, v: vals.get(rect.series) }))
         .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>);
       if (opts.showPills !== false) {
@@ -725,12 +726,12 @@ export function attachSecondaryBandCursor(
             // Stacked: one pill per segment, centered on the segment (mirrors attachHighlightPills'
             // horizontal stacked branch) — a tip-anchored pill would land at the segment's own edge,
             // not a meaningful "value" position, for anything but the outermost segment.
-            addBarPill(svgEl, g, doc, x.rect.cx, cy, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight, "x");
+            addBarPill(svgEl, g, doc, x.rect.cx, cy, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight, "x", rects);
           } else {
             const tipX = x.v >= 0 ? x.rect.x + x.rect.w : x.rect.x;
             const text = texts.label(category, x.rect.series, x.v, yFormat);
             const at = tipPillPlacement(tipX, x.v >= 0, pillGap, coordPillWidth(text), W);
-            addBarPill(svgEl, g, doc, at.x, cy, at.anchor, text, pillColor(x.rect), weight, "x", insidePillCentre(tipX, x.rect.w, x.v >= 0 ? -1 : 1, coordPillWidth(text)));
+            addBarPill(svgEl, g, doc, at.x, cy, at.anchor, text, pillColor(x.rect), weight, "x", rects, insidePillCentre(tipX, x.rect.w, x.v >= 0 ? -1 : 1, coordPillWidth(text)));
           }
         }
       }
@@ -755,7 +756,8 @@ export function attachSecondaryBandCursor(
         addCoordCategoryHighlight(g, doc, svgEl, mt + plotH, region.centre, category, detectBandLabelMode(svgEl, mt + plotH), ys);
       }
     }
-    const valid = withoutPrinted(svgEl, "cursor", category, (rectsByCat.get(category) ?? [])
+    const rects = rectsByCat.get(category) ?? [];
+    const valid = withoutPrinted(svgEl, "cursor", category, rects
       .map((rect) => ({ rect, v: vals?.get(rect.series) }))
       .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>);
     // Pill color: prefer the bar's ACTUAL rendered fill (category_colors/bar_color/mono/dim),
@@ -772,20 +774,20 @@ export function attachSecondaryBandCursor(
           for (const x of valid) {
             const cy = x.rect.y + x.rect.h / 2;
             const text = texts.label(category, x.rect.series, x.v, (v) => `${v >= 0 ? "+" : ""}${yFormat(v)}`);
-            addBarPill(svgEl, g, doc, x.rect.cx, cy, "middle", text, pillColor(x.rect), weight, "y");
+            addBarPill(svgEl, g, doc, x.rect.cx, cy, "middle", text, pillColor(x.rect), weight, "y", rects);
           }
         }
         const level = opts.waterfall.totalLevels?.get(category);
         if (level != null && Number.isFinite(level)) {
-          for (const rect of rectsByCat.get(category) ?? []) {
+          for (const rect of rects) {
             const text = texts.label(category, rect.series, level, yFormat);
-            addBarPill(svgEl, g, doc, rect.cx, rect.y + rect.h / 2, "middle", text, pillColor(rect), weight, "y");
+            addBarPill(svgEl, g, doc, rect.cx, rect.y + rect.h / 2, "middle", text, pillColor(rect), weight, "y", rects);
           }
         }
       } else if (opts.isStacked) {
         // Segments share one x (single band), so de-collide the within-segment labels vertically.
         const cys = spreadLabelYs(valid.map((x) => x.rect.y + x.rect.h / 2), COORD_PILL_H, mt, mt + plotH);
-        valid.forEach((x, i) => addBarPill(svgEl, g, doc, x.rect.cx, cys[i]!, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight, "y"));
+        valid.forEach((x, i) => addBarPill(svgEl, g, doc, x.rect.cx, cys[i]!, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight, "y", rects));
       } else {
         // ABOVE each bar (centered), or below a negative bar. When narrow bars bring the labels
         // close enough to collide, stagger vertically: higher value stays higher (ties: left on top).
@@ -798,7 +800,7 @@ export function attachSecondaryBandCursor(
           })),
           COORD_PILL_H,
         );
-        valid.forEach((x, i) => addBarPill(svgEl, g, doc, x.rect.cx, ys[i]!, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight, "y", insidePillCentre(x.v >= 0 ? x.rect.y : x.rect.y + x.rect.h, x.rect.h, x.v >= 0 ? 1 : -1, COORD_PILL_H)));
+        valid.forEach((x, i) => addBarPill(svgEl, g, doc, x.rect.cx, ys[i]!, "middle", texts.label(category, x.rect.series, x.v, yFormat), pillColor(x.rect), weight, "y", rects, insidePillCentre(x.v >= 0 ? x.rect.y : x.rect.y + x.rect.h, x.rect.h, x.v >= 0 ? 1 : -1, COORD_PILL_H)));
       }
     }
     g.setAttribute("opacity", "1");

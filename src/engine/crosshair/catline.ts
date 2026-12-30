@@ -32,6 +32,7 @@ import {
   readCategoryCentersFromAxis,
   readCategoryCentersFromMarks,
   readFrame,
+  areaFills,
 } from "./dom-geometry";
 import {
   type CardAnchor,
@@ -531,8 +532,9 @@ export function attachSecondaryCategoricalLineCursor(
         } else {
           const flip = cx > ml + (W - ml - mr) * 0.72;
           const labelYs = spreadLabelYs(pts.map((p) => p.y), COORD_PILL_H, mt, mt + plotH);
+          const areas = areaFills(svgEl);
           pts.forEach((p, i) => {
-            addCoordPill(g, doc, flip ? cx - 10 : cx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colorFor(p.s), weight);
+            addCoordPill(g, doc, flip ? cx - 10 : cx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colorFor(p.s), weight, areas);
           });
         }
       }

@@ -24,6 +24,7 @@ import {
   hideAxisLabelsUnder,
   restoreAxisLabels,
   readFrame,
+  areaFills,
 } from "./dom-geometry";
 import {
   type CardAnchor,
@@ -499,8 +500,9 @@ export function attachSecondaryLineCursor(
       // untouched, matching SecondaryBandOptions'/HistogramHoverOptions' identical split.
       if (opts.showPills !== false) {
         const labelYs = spreadLabelYs(pts.map((p) => toPy(p.v)), COORD_PILL_H, mt, mt + plotH);
+        const areas = areaFills(svgEl);
         pts.forEach((p, i) => {
-          addCoordPill(g, doc, flip ? gx - 10 : gx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colors?.get(p.s) || "#666666", weight);
+          addCoordPill(g, doc, flip ? gx - 10 : gx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colors?.get(p.s) || "#666666", weight, areas);
         });
       }
     }

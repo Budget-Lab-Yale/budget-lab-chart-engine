@@ -7,6 +7,7 @@ import { bandLabelLines } from "../axes";
 import { findAxisLabelBox } from "./dom-geometry";
 import { timelineTextWidth } from "../timeline-text";
 import { calloutBoxesOf } from "../callout-boxes";
+import { PILL_PLATE_OPACITY, pillInk } from "../callout-ink";
 
 // ---------------------------------------------------------------------------
 // Coordinated cursor — small-multiples cross-pane echo
@@ -118,7 +119,8 @@ function clearPillCentre(svgEl: Element, w: number, axis: "x" | "y", at: number,
 }
 
 /** addCoordPill for a bar's pill, moved along the value axis off a callout it would cover: first to
- *  `inside` (the pill's centre there), then to the nearest clear place (clearPillCentre). */
+ *  `inside` (the pill's centre there), then to the nearest clear place (clearPillCentre). `bars` are those it may
+ *  lie on, whose fill its text has to read over (pillInk). */
 export function addBarPill(
   svgEl: SVGSVGElement,
   g: SVGGElement,
@@ -130,6 +132,7 @@ export function addBarPill(
   color: string,
   weight: number,
   axis: "x" | "y",
+  bars: ReadonlyArray<{ x: number; y: number; w: number; h: number; fill: string | null }>,
   inside?: number | null,
 ): void {
   const w = coordPillWidth(text);
@@ -138,9 +141,10 @@ export function addBarPill(
   const limit = axis === "x" ? box?.width || Number(svgEl.getAttribute("width")) : box?.height || Number(svgEl.getAttribute("height"));
   const at = axis === "x" ? mid : cy;
   const c = clearPillCentre(svgEl, w, axis, at, axis === "x" ? cy : mid, limit, inside == null ? [] : [inside]);
-  if (c === at) addCoordPill(g, doc, cx, cy, anchor, text, color, weight);
-  else if (axis === "x") addCoordPill(g, doc, c, cy, "middle", text, color, weight);
-  else addCoordPill(g, doc, mid, c, "middle", text, color, weight);
+  const [px, py] = axis === "x" ? [c, cy] : [mid, c];
+  const under = bars.filter((b) => b.x < px + w / 2 && b.x + b.w > px - w / 2 && b.y < py + COORD_PILL_H / 2 && b.y + b.h > py - COORD_PILL_H / 2);
+  if (c === at) addCoordPill(g, doc, cx, cy, anchor, text, color, weight, under);
+  else addCoordPill(g, doc, px, py, "middle", text, color, weight, under);
 }
 
 /** The centre of a pill just inside a bar's end, or null where the bar is too short for it: `end` the
@@ -155,7 +159,8 @@ export function insidePillCentre(end: number, length: number, back: 1 | -1, size
  * in). Anchored "start" | "middle" | "end" about (cx,cy). Width is the text's Figtree advances
  * (coordPillWidth; no getBBox, so it is deterministic and works without layout) plus `padX` on each
  * side, so an edge-anchored pill carries the same space on both sides of its text. The pill is
- * inserted before the text so it sits behind.
+ * inserted before the text so it sits behind. The text is `color`, or its darker shade where that does not read on
+ * the pill over `under`, the fills it lies on.
  */
 export function addCoordPill(
   g: SVGGElement,
@@ -166,6 +171,7 @@ export function addCoordPill(
   text: string,
   color: string,
   weight: number,
+  under: Array<{ fill: string | null; opacity?: number }> = [],
 ): void {
   const fontSize = COORD_PILL_FONT_PX;
   const padX = COORD_PILL_PAD_X;
@@ -196,7 +202,7 @@ export function addCoordPill(
   rect.setAttribute("height", String(h));
   rect.setAttribute("rx", "3");
   rect.setAttribute("fill", "#ffffff");
-  rect.setAttribute("fill-opacity", "0.82");
+  rect.setAttribute("fill-opacity", String(PILL_PLATE_OPACITY));
   rect.setAttribute("stroke", "#c8cdd7");
   rect.setAttribute("stroke-opacity", "0.7");
   g.appendChild(rect);
@@ -206,7 +212,7 @@ export function addCoordPill(
   t.setAttribute("y", String(cy));
   t.setAttribute("dy", "0.32em");
   t.setAttribute("text-anchor", textAnchor);
-  t.setAttribute("fill", color);
+  t.setAttribute("fill", pillInk(color, under));
   t.setAttribute("font-size", String(fontSize));
   t.setAttribute("font-weight", String(weight));
   t.textContent = text;
