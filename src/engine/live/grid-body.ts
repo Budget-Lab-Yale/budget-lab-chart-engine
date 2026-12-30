@@ -8,7 +8,7 @@ import { resolveColumns } from "../../spec/columns.js";
 import { rowsInSectionOrder } from "../../spec/section-key.js";
 import { filterRowsBySelections, hasRowFilter } from "../../spec/title.js";
 import { horizontalPanes } from "../../spec/facet-groups.js";
-import { colorWarnings } from "../../spec/color-fields.js";
+import { colorWarnings } from "../../spec/color-off-page.js";
 import type { FigureRenderResult } from "../figure.js";
 import { renderFigure, figurePaneHeight } from "../figure.js";
 import { HPANE_GAP } from "../horizontal-panes.js";

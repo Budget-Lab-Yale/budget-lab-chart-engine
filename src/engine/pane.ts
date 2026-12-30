@@ -1958,12 +1958,12 @@ function assemblePaneResult(
           if (own) ownEnd.set(c, { ...own, pad: reach, padDir: ascending ? -1 : 1 });
         }
       }
-      // A stack's net dots, as painted: a callout keeps its gap from one as from a bar's end, above it and below.
+      // A stack's net dots, as painted (whole, past a pinned end of the axis too: stacked.ts clips the segments alone): a callout keeps its gap from one as from a bar's end, above it and below.
       const netDots = (chartType === "stacked" ? (probe?.dots ?? []) : []).flatMap((d) => {
         const at = d.r == null ? null : acrossOf(d.x as string, undefined);
         return at ? [{ cat: d.x as string, across: (at[0] + at[1]) / 2, value: d.y, r: d.r! }] : [];
       });
-      for (const { across, value, r } of netDots) if (value >= Math.min(...yDomain) && value <= Math.max(...yDomain)) for (const padDir of [-1, 1] as const) bars.push({ x0: across - r, x1: across + r, lo: value, hi: value, pad: r, padDir, dot: true });
+      for (const { across, value, r } of netDots) for (const padDir of [-1, 1] as const) bars.push({ x0: across - r, x1: across + r, lo: value, hi: value, pad: r, padDir, dot: true });
       // Each block is measured from the label as drawn, `{value}` included, which formats through
       // the value-axis ticks when it has no `value_format`, so it is measured again when they change.
       const affixes = resolveValueAffixes(spec);

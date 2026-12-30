@@ -33,7 +33,7 @@ import { treemapWarnings, treemapExportChartWidth } from "../engine/marks/treema
 import { statemapWarnings } from "../engine/marks/statemap";
 import { loneBoundWarnings } from "../engine/figure";
 import { calloutInkWarnings } from "../engine/callout-ink-warnings";
-import { colorWarnings } from "../spec/color-fields";
+import { colorWarnings } from "../spec/color-off-page";
 
 // ---------------------------------------------------------------------------
 // Usage

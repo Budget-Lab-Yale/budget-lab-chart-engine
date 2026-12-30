@@ -156,3 +156,34 @@ it("a callout held over a dot alone is warned of", () => {
   }
   expect(seen).toBeGreaterThan(0);
 });
+
+describe("a net past a pinned end of the axis", () => {
+  // The segments are cut at the frame and the dot is not (marks/stacked.ts), so it is a mark like any other.
+  const pinned = { yAxisPolicy: { min: 0, max: 10 } };
+  const over = data({ A: [6, 4.001], B: [2, 1] });
+
+  it("has its dot painted whole, and a horizontal marker label rises off it", () => {
+    const svg = live(make({ xAxis: [{ x: 10, label: "Mark" }] }, { ...across, ...pinned }), over, 728, 90);
+    expect(svg.querySelector('g[aria-label="bar"]')!.getAttribute("clip-path")).toMatch(/^url/);
+    expect(svg.querySelector("g.tbl-net-marker")!.closest("[clip-path]")).toBeNull();
+    expect(nearDot(svg, "Mark")).toBe(false);
+  });
+
+  it("is kept clear of by a reference line's label", () => {
+    const many = data(Object.fromEntries([..."ABCDEFGHIJKLMNOP"].map((c) => [c, c === "P" ? [6, 4.001] : [2, 1]])));
+    for (const y of [9, 9.2, 9.4, 9.6]) expect(nearDot(live(make({ yAxis: [{ y, label: "Goal for the year" }] }, pinned), many, 728), "Goal for the year"), `y ${y}`).toBe(false);
+  });
+
+  it("is warned of under a vertical top label, which has no room to move", () => {
+    const s = make({ xAxis: [{ x: "A", label: "A mark" }] }, pinned);
+    expect(nearDot(exported(s, over), "A mark")).toBe(true);
+    expect(calloutInkWarnings(s, over).join()).toContain('annotations.xAxis "A mark" is on a bar');
+  });
+
+  it("is stood clear of by a callout, across and up", () => {
+    for (const o of [{}, across]) {
+      const svg = live(make({ points: [{ x: "A", y: 10, label: "In" }, { x: "B", y: 3, label: "By" }] }, { ...o, ...pinned }), over, 728);
+      for (const l of ["In", "By"]) expect(dots(svg).some((d) => boxesMeet(boxOf(svg, l), d)), l).toBe(false);
+    }
+  });
+});

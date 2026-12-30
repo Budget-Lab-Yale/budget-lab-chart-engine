@@ -1,6 +1,5 @@
 // Every field of a chart spec that takes a colour. Kept apart from ./validate, which brings Ajv with it: the live
 // chart reads the list too, for its console warnings.
-import { colorOffPageWarning } from "./color-ref";
 import type { ChartSpec } from "./types";
 
 /** Each colour a spec sets, or may set, named as its author wrote the field. `barStack.mono.base` is a hue's name, not
@@ -40,7 +39,3 @@ export function colorFields(spec: ChartSpec): Array<[where: string, value: unkno
   add("connector.color", spec.connector?.color);
   return out;
 }
-
-/** A warning for each colour that the PNG export or print does not draw as the page does. */
-export const colorWarnings = (spec: ChartSpec): string[] =>
-  colorFields(spec).flatMap(([where, value]) => colorOffPageWarning(where, value) ?? []);

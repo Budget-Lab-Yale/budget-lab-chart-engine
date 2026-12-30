@@ -1,7 +1,7 @@
 // The CSS Color 4 functions d3.color does not read (hwb, lab, lch, oklab, oklch, color, and the rgb and hsl forms it
 // refuses: `none`, a hue with a unit, fractional or mixed channels) to sRGB, by the
 // specification's own sample code (w3.org/TR/css-color-4, sections 10 and 18). Parsed and computed: no DOM.
-import { cssLower, cssTrim, withoutComments } from "../spec/color-ref";
+import { cssLower, cssTrim, withoutComments } from "./color-ref";
 
 type Vec = [number, number, number];
 type Matrix = [Vec, Vec, Vec];

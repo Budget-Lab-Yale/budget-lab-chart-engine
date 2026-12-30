@@ -1,4 +1,4 @@
-// What the PNG export paints with a colour only the page can work out (spec/color-ref.ts colorLostOffPage), in real
+// What the PNG export paints with a colour only the page can work out (spec/color-off-page.ts colorLostOffPage), in real
 // Chromium on a page that defines the variables and the gradient: the warning must be true of every value it names, and
 // of no other.
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -7,7 +7,8 @@ import { PNG } from "pngjs";
 import type { Browser, Page } from "playwright";
 import { EXPORT_BUNDLE_PATH } from "./setup/global-build";
 import { HAS_BROWSER, launchBrowser, closeBrowser, CLOSE_HOOK_TIMEOUT_MS } from "./helpers/browser";
-import { NEEDS_PAGE, RESOLVED } from "./helpers/page-colors";
+import { FALLBACK_FORMS, NEEDS_PAGE, RESOLVED } from "./helpers/page-colors";
+import { colorLostOffPage } from "../src/spec/color-off-page";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -50,4 +51,10 @@ describe.skipIf(!HAS_BROWSER)("the PNG's paint for a colour the page works out",
   it.each(RESOLVED)("%s is painted %s", async (color, want) => expect(await painted(color)).toBe(want));
   // Grey, as the chart's text, or nothing: the white behind it.
   it.each(NEEDS_PAGE)("%s is lost", async (color) => expect(["#4a4a4a", "#ffffff"]).toContain(await painted(color)));
+
+  it("a fallback is taken for a colour where Chromium takes it for one", async () => {
+    const paints = await page.evaluate((cs) => cs.map((c) => CSS.supports("color", c)), FALLBACK_FORMS);
+    expect(paints.filter(Boolean).length).toBeGreaterThan(40);
+    expect(FALLBACK_FORMS.map((c) => [c, colorLostOffPage(`var(--x, ${c})`)])).toEqual(FALLBACK_FORMS.map((c, i) => [c, paints[i] ? "fallback" : "page"]));
+  });
 });

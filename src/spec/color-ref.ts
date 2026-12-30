@@ -188,9 +188,12 @@ const CSS_NAMED = /* @__PURE__ */ new Set(
     "steelblue,tan,teal,thistle,tomato,turquoise,violet,wheat,white,whitesmoke,yellow").split(","),
 );
 
+/** Whether `v`, in lower case, is a colour name a browser paints: `yellowgreen` is one, though not Plot's. */
+export const isNamedColor = (v: string): boolean => CSS_NAMED.has(v) || v === "yellowgreen";
+
 /** True when the value is a CSS color Plot will paint as a constant (rather than read as a column
  *  name). Palette names are NOT included — resolve those first. */
-function isCssColor(value: string): boolean {
+export function isCssColor(value: string): boolean {
   const v = cssTrim(cssLower(value));
   if (CSS_HEX_RE.test(v) || CSS_NAMED.has(v)) return true;
   const fn = CSS_FUNCTION_RE.exec(v);
@@ -209,64 +212,7 @@ export function isColorRef(value: string): boolean {
   return isPaletteName(value) || isCssColor(value);
 }
 
-/** `v` with each `var()` as its fallback, which is what it comes to where no page defines the property; null where one
- *  has none, or where a `url()` is left. In lower case and without comments. */
-function withFallbacks(v: string): string | null {
-  let out = "";
-  let from = 0;
-  for (;;) {
-    const at = /(?<![\w-])(var|url)\(/.exec(v.slice(from));
-    if (!at) return out + v.slice(from);
-    if (at[1] === "url") return null;
-    const open = from + at.index + at[0].length;
-    let depth = 1;
-    let comma = -1;
-    let end = open;
-    for (; end < v.length && depth > 0; end++) {
-      if (v[end] === "(") depth++;
-      else if (v[end] === ")") depth--;
-      else if (v[end] === "," && depth === 1 && comma < 0) comma = end;
-    }
-    const fallback = depth > 0 || comma < 0 ? null : withFallbacks(v.slice(comma + 1, end - 1));
-    if (fallback == null) return null;
-    out += v.slice(from, from + at.index) + fallback;
-    from = end;
-  }
-}
-
-/** What the PNG export and print make of a colour validation accepts, where it is not what the page shows:
- *  - `page`: a `url()`, or a `var()` whose fallbacks do not give a colour. The PNG is an image of its own, without the
- *    page's stylesheet or gradients, and paints it as the chart's text colour or not at all. Print refuses it.
- *  - `fallback`: any other `var()`. The PNG paints the fallback; print refuses it.
- *  - `computed`: `color-mix()`, a function inside a colour (`calc()`) and a relative colour. The PNG paints what the page
- *    does; print refuses it. `currentColor` is not one: print draws it, as the chart's text colour.
- *  Null for a colour all three draw. */
-export function colorLostOffPage(value: string): "page" | "fallback" | "computed" | null {
-  if (isPaletteName(value) || !isCssColor(value)) return null;
-  const v = cssTrim(cssLower(withoutComments(value)));
-  const resolved = withFallbacks(v);
-  // `yellowgreen` is a browser's colour, though not Plot's.
-  if (resolved == null || !(isCssColor(resolved) || cssTrim(resolved) === "yellowgreen")) return "page";
-  if (resolved !== v) return "fallback";
-  const body = /^([a-z-]+)\(([^]*)\)$/.exec(v);
-  return body && (body[1] === "color-mix" || body[2]!.includes("(") || /^\s*from\s/.test(body[2]!)) ? "computed" : null;
-}
-
-const OFF_PAGE = {
-  page:
-    "cannot be resolved in the PNG export or in print, which do not have the page's stylesheet: the PNG draws it in the " +
-    "chart's text color or not at all",
-  fallback: "draws its fallback in the PNG export, though the page may draw something else, and print cannot draw it",
-  computed: "cannot be drawn in print yet, which does not work out color-mix(), calc() or a relative color",
-};
-
-/** The warning for a colour the PNG or print does not draw as the page does, or null. `where` as in `colorRefError`. */
-export function colorOffPageWarning(where: string, value: unknown): string | null {
-  const lost = typeof value === "string" ? colorLostOffPage(value) : null;
-  return lost && `${where}: ${JSON.stringify(value)} ${OFF_PAGE[lost]}. Use a palette name, a hex or rgb()`;
-}
-
-// d3-color's `color()` parser (d3 7.9.0), transcribed: the grammar a HATCH reads its ground with. (Inks and swatches read more: engine/css-color.ts.)
+// d3-color's `color()` parser (d3 7.9.0), transcribed: the grammar a HATCH reads its ground with. (Inks and swatches read more: css-color.ts.)
 // Deriving a hatch band walks the ground's tonal ramp, and every step of that (`lightness`,
 // `shiftLightness` in engine/palette.ts) starts from `d3.color(ground)`. When that returns null the
 // band comes back equal to the ground and `resolveHatch` throws, so this grammar is the rule a hatch

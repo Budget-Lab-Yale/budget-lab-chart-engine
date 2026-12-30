@@ -29,7 +29,7 @@ import { normalizeSpec } from "../util.js";
 import { createWarnOnce } from "./warn-once.js";
 import { FIXED_CHART_HEIGHT, horizontalBarChartHeight, figurePaneHeight, growsWithRows } from "../figure.js";
 import { horizontalPanes } from "../../spec/facet-groups.js";
-import { colorWarnings } from "../../spec/color-fields.js";
+import { colorWarnings } from "../../spec/color-off-page.js";
 import { renderLegend } from "../legend.js";
 import { CROSSHAIR_HIT_SELECTOR } from "../hover-classes.js";
 import { resolveAccentColor } from "../palette.js";
