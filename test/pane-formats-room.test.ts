@@ -232,3 +232,66 @@ describe("callouts on bars, in panes with their own formats", () => {
     }
   });
 });
+
+describe("a label at the top over a line or dot, in panes with their own formats", () => {
+  // Only the first pane's label has a mark under it (9.7 is under its letters at every size drawn here): the axis of the other
+  // stays where it is.
+  const rows = [
+    ...[["a", 3], ["b", 9.7], ["c", 9.7], ["d", 4]].map(([c, v]) => ({ m: "Dollars", c, v: String(v) })),
+    ...[["a", 9], ["b", 2], ["c", 2], ["d", 9.9]].map(([c, v]) => ({ m: "Percent", c, v: String(v) })),
+  ] as unknown as TidyRow[];
+  const times = (k: number): TidyRow[] => rows.map((r) => ({ ...r, ...(r.m === "Dollars" ? { v: String(Math.round(Number(r.v) * 10 * k) / 10) } : {}) })) as TidyRow[];
+  const mark = { annotations: { xAxis: [{ x: "b", label: "A label" }] } };
+  for (const type of ["line", "area", "dotplot"]) {
+    const affixes: Array<[string, Extra]> = [["short", { Dollars: { value_prefix: "$" }, Percent: { value_suffix: "%" } }], ["wide", LONG], ["two lines", { Dollars: { value_suffix: "\nbillion" }, Percent: { value_suffix: "%" } }]];
+    for (const [name, formats] of affixes) {
+      it(`${type}, ${name}: the pane's own axis runs on, on every route, and its ticks take their room`, () => {
+        const bare = everywhere(spec(type, formats), rows);
+        everywhere(spec(type, formats, mark), rows).forEach(([at, svgs], i) => {
+          const [a, b] = svgs;
+          expect(domain(a!)[1], at).toBeGreaterThan(domain(bare[i]![1][0]!)[1]!);
+          expect(domain(b!), at).toEqual(domain(bare[i]![1][1]!));
+          expect(margins(svgs), at).toHaveLength(1);
+          expect(ticks(a!).at(-1)!.join(" "), at).toMatch(name === "short" ? /^\$/ : /billion/);
+        });
+        expect(calloutInkWarnings(spec(type, formats, mark), rows)).toEqual([]);
+      });
+    }
+    it(`${type}: the axis runs on as far with axis_units as without`, () => {
+      const f = (units: boolean): Extra => ({ Dollars: { value_prefix: "$", value_suffix: " bn", ...(units ? { axis_units: "billion" } : {}) }, Percent: { value_suffix: "%" } });
+      const given = everywhere(spec(type, f(false), mark), rows);
+      everywhere(spec(type, f(true), mark), times(1e9)).forEach(([at, svgs], i) => {
+        expect(svgs.map(ticks), at).toEqual(given[i]![1].map(ticks));
+        expect(domain(svgs[0]!)[1]! / 1e9, at).toBeCloseTo(domain(given[i]![1][0]!)[1]!, 6);
+      });
+    });
+  }
+  it("a pinned axis stays, and validate names the pane", () => {
+    const s = spec("line", LONG, { ...mark, yAxisPolicy: { min: 0, max: 10 } });
+    for (const [at, svgs] of everywhere(s, rows)) expect(svgs.map(domain), at).toEqual([[0, 10], [0, 10]]);
+    const warned = calloutInkWarnings(s, rows);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain("Dollars");
+    expect(warned[0]).toContain("is on a line or dot of the data");
+  });
+  it("under a title selector, the axis runs on for the option that needs it, in the pane's format", () => {
+    const both = [...rows.map((r) => ({ ...r, w: "One" })), ...rows.map((r) => ({ ...r, w: "Two", v: "1" }))] as unknown as TidyRow[];
+    const s = spec("line", LONG, { ...mark, title: "{w}", title_selectors: { w: { options: ["Two", "One"], default: "Two", column: "w" } } });
+    const own = domain(live(spec("line", LONG, mark), rows)[0]!);
+    expect(domain(live(s, both)[0]!)[1]).toBe(own[1]);
+  });
+});
+
+describe("the legend key of panes with their own formats", () => {
+  const cols = { columns: { x: "c", value: "v", series: "s", facet: "m" } };
+  const two = [["a", "One", 4, "Dollars"], ["b", "One", 6, "Dollars"], ["a", "One", 3, "Percent"], ["a", "Two", 5, "Percent"], ["b", "One", 2, "Percent"], ["b", "Two", 7, "Percent"]]
+    .map(([c, s, v, m]) => ({ c, s, v: String(v), m })) as unknown as TidyRow[];
+  it("is that of the figure without them, painted or hatched", () => {
+    for (const extra of [{ bar_color: "violet" }, { bar_color: "violet", series_patterns: { One: "/" } }, { category_colors: { a: "amber" } }]) {
+      const key = (formats: Extra): unknown => renderFigure(spec("bar", formats, { ...cols, ...extra }), two, { document, width: 356, height: 320 }).legendItems!.map((i) => [i.series, i.color, i.hatch?.id, i.hatch?.ground]);
+      const plain = key({});
+      expect(plain).toHaveLength(2);
+      expect(key(LONG)).toEqual(plain);
+    }
+  });
+});

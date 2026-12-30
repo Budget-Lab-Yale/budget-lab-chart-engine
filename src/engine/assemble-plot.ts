@@ -54,11 +54,13 @@ import { labelsOnNames, labelsPastEdge, pastEdgeWarning, pastOnNameWarning, type
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
-import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, cardInk, fillsUnder, ownInk, readsOnCard, type PaintedBox } from "./callout-ink";
+import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, cardInk, colorWarning, coveredBy, fillsUnder, fillsUnderBands, inkWarning, ownInk, readsOnCard, type PaintedBox, type PaintedMark } from "./callout-ink";
+import { parseCssColor } from "./palette";
 import { setCalloutBoxes } from "./callout-boxes";
 import { printsValue, setPrintedValues } from "./printed-values";
 import type { DrawnText } from "./marks/overlay";
-import { paintedFill } from "./painted-fill";
+import { inheritsPageInk, paintedFill } from "./painted-fill";
+import { PAGE_INK, seriesKeys, type SeriesPaint } from "./series-key";
 import { resolveColorOr } from "./palette";
 import { resolveHatch, isHatchChar, hatchSvgPattern, type SeriesHatch } from "./hatch";
 import { FILLED_CHART_TYPES } from "../spec/filled-chart-types";
@@ -76,7 +78,7 @@ import {
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import type { MarkerReach } from "./marks/point";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, letterBoxes, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { BAR_CLEAR, baselineUnder, labelOnBarWarning, netDotBars, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
 import { calloutForm, ownBarSpots } from "./callout-bars";
 import { lineEndShift, marginLimit, moveAcross, placeLineLabel, placedByHand, type LineLabelPlace, type LineLabelPlot, type LineLabelRoom } from "./line-label";
@@ -376,6 +378,8 @@ export interface AssembleOptions {
   /** A bar, stacked or histogram chart's bars as painted, in svg px. A callout its author placed takes its
    *  ink from those under it. */
   paintedPx?: () => PaintedBox[];
+  /** The filled marks as painted, in data coordinates. A reference-line or band label takes its ink from those under it. */
+  paintedMarks?: () => PaintedMark[];
   /** Draw nothing: place the callouts and report each its author placed over a bar in an ink that falls short (no DOM). */
   measureOnly?: (warning: string) => void;
   /** The resolved x-axis domain as a numeric span [min,max] (ms for dates) — the coordinate space
@@ -462,13 +466,15 @@ export interface AssembleResult {
    *  when nothing filled was painted for it (every line chart), in which case the colour map is the
    *  right answer and the key falls back to it. */
   seriesPainted: Map<string, string>;
+  /** Series → every colour its filled marks were painted, for a figure's one key over its panes (series-key.ts). */
+  seriesPaints: Map<string, SeriesPaint>;
   /** The room a horizontal chart's stacked marker labels took above the rows (MarkerRoom). */
   markerRoom?: MarkerRoom;
   /** What a vertical chart with bars says of its right margin (line-label.ts). */
   lineLabelRoom?: LineLabelRoom;
-  /** With `topLabelsOnly`: each label the engine places at the top of the plot, the svg y's its halo starts and ends at, and
-   *  the bars under it or within BAR_CLEAR px beside it. */
-  topLabels?: Array<{ of: "xAxis" | "bands"; text: string; y0: number; y1: number; bars: ChartBar[] }>;
+  /** With `topLabelsOnly`: each label the engine places at the top of the plot, the svg px its halo starts and ends at, the
+   *  bars under it or within BAR_CLEAR px beside it, and the box of each of its lines' letters. */
+  topLabels?: Array<{ of: "xAxis" | "bands"; text: string; x0: number; x1: number; y0: number; y1: number; bars: ChartBar[]; letters: PxBox[] }>;
   /** With `topLabelsOnly`: every marker and band label drawn in the plot, its halo included across and not up and down. */
   markerLabels?: PxBox[];
 }
@@ -762,6 +768,7 @@ export function assemblePlot({
   calloutMarks,
   drawnTexts,
   paintedPx,
+  paintedMarks,
   measureOnly,
   xAxisDomain,
   width,
@@ -1037,6 +1044,82 @@ export function assemblePlot({
     const at = inner.apply(series);
     return at == null || !Number.isFinite(at) ? null : mid - cats!.band / 2 + at + (inner.bandwidth ?? 0) / 2;
   };
+  // The colours painted under `box` (svg px) by the chart's bars, steps, bins or areas. Null where any of it is on the
+  // card, so that a label half on a bar keeps the colour of its line, or where one there cannot be read as a colour.
+  const paintedUnder = ((): ((box: PxBox) => string[] | null) => {
+    if ((!paintedMarks && !layers.paintedBands) || width == null || height == null || yDomain[1] === yDomain[0]) return () => null;
+    let boxes: PaintedBox[] | undefined;
+    let bands: { bands: Array<{ run: Array<[number, number, number]>; fills: string[] }>; fades: PaintedBox[] } | undefined;
+    const drawnRows = horizontal ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom, true) : null;
+    const top = drawnRows?.top ?? vMarginTop;
+    const bottom = drawnRows?.bottom ?? height - xOpts.marginBottom;
+    const [from, to] = [frameLeft, width - effMarginRight];
+    const along = (v: number): number => {
+      const share = Math.min(1, Math.max(0, (v - yDomain[0]) / (yDomain[1] - yDomain[0])));
+      return horizontal ? from + share * (to - from) : bottom - share * (bottom - top);
+    };
+    const xAt = (x: number | string): number => (typeof x === "string" ? (drawnCategories?.px(x) ?? NaN) : numericX ? from + ((x - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * (to - from) : NaN);
+    const boxOf = (m: PaintedMark): PaintedBox[] => {
+      const paint = { fills: m.fills, ...(m.opacity != null ? { opacity: m.opacity } : {}) };
+      const [a, b] = [along(m.lo), along(m.hi)].sort((p, q) => p - q) as [number, number];
+      if (horizontal) {
+        const row = m.cat == null ? null : drawnRows?.row(m.cat);
+        if (!row) return [];
+        const inner = m.slot == null ? null : drawnBand(layers.yScaleOpts as Record<string, unknown>, [0, row[1] - row[0]]);
+        const y0 = row[0] + (inner?.apply(m.slot) ?? 0);
+        return [{ ...paint, x0: a, x1: b, y0, y1: inner ? y0 + (inner.bandwidth ?? 0) : row[1] }];
+      }
+      const x = m.cat != null ? barAcross({ cat: m.cat, ...(m.slot != null ? { slot: m.slot } : {}), lo: m.lo, hi: m.hi }) : [xAt(m.x0!), xAt(m.x1!)];
+      return x && x.every(Number.isFinite) ? [{ ...paint, x0: Math.min(x[0]!, x[1]!), x1: Math.max(x[0]!, x[1]!), y0: a, y1: b }] : [];
+    };
+    // A mark in `none` paints nothing.
+    const drawn = <T extends { fills: string[] }>(marks: T[]): T[] => marks.filter((m) => !m.fills.includes("none"));
+    const readable = (fills: string[] | null | undefined): string[] | null => (fills?.every((f) => parseCssColor(f)) ? fills : null);
+    return (box) => {
+      if (layers.paintedBands) {
+        if (!bands) {
+          const own = layers.paintedBands();
+          bands = {
+            bands: drawn(own.bands).map(({ run, fills }) => ({ fills, run: run.map((q): [number, number, number] => [xAt(q.x), along(q.y1), along(q.y2)]).sort((p, q) => p[0] - q[0]) })),
+            fades: own.fades.flatMap(boxOf),
+          };
+        }
+        const under = fillsUnderBands(box, bands.bands, bands.fades);
+        return readable(under?.covered ? under.fills : null);
+      }
+      boxes ??= drawn(paintedMarks!()).flatMap(boxOf);
+      return readable(coveredBy(box, boxes) ? fillsUnder(box, boxes) : null);
+    };
+  })();
+  /** The ink of a reference-line or band label in `color` (its author's own when `own`), its box with the halo at `box`: wholly over
+   *  filled marks the one that reads there, as a callout's. Null anywhere else: it keeps its colour and halo. */
+  const labelInk = (at: "annotations.xAxis" | "annotations.yAxis" | "annotations.bands", label: string, color: string, own: boolean, box: PxBox): { fill: string; halo: boolean } | null => {
+    const r = CALLOUT_HALO_RIM;
+    const fills = paintedUnder({ x0: box.x0 + r, x1: box.x1 - r, y0: box.y0 + r, y1: box.y1 - r });
+    if (!fills) return null;
+    const best = own ? ownInk(color, fills) : calloutInk(fills);
+    const who = `${at} ${JSON.stringify(label.replace(/\n/g, " "))}${paneFacetValue === undefined ? "" : ` in pane ${JSON.stringify(paneFacetValue)}`}`;
+    if (own && best.ink !== color) measureOnly?.(colorWarning(who, fills, color, best));
+    else if (best.score < READS_AT) measureOnly?.(inkWarning(who, fills, best));
+    return { fill: best.ink, halo: best.halo };
+  };
+  /** Where a label the plot anchors at `vAnchor` stands, in svg px: at `x` along the x scale, its px where it is a category's or
+   *  a value on a horizontal chart, in the row `row` there. Null without px geometry. */
+  const anchoredAt = (x: number | Date | string, vAnchor: "top" | "middle" | "bottom", row?: string): [number, number] | null => {
+    if (width == null || height == null) return null;
+    let [y0, y1] = [vMarginTop, height - xOpts.marginBottom];
+    const span = width - effMarginRight - frameLeft;
+    let px: number;
+    if (horizontal) {
+      const drawnRows = horizontalRows(layers, height, heightFromModel, xOpts.marginBottom, true);
+      const cell = !drawnRows ? null : row == null ? [drawnRows.top, drawnRows.bottom] : drawnRows.row(row);
+      if (!cell) return null;
+      [y0, y1] = cell as [number, number];
+      px = frameLeft + ((Number(x) - yDomain[0]) / (yDomain[1] - yDomain[0])) * span;
+    } else if (typeof x === "string") px = categoryPx?.(x) ?? NaN;
+    else px = numericX ? frameLeft + ((+x - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * span : NaN;
+    return Number.isFinite(px) ? [px, vAnchor === "top" ? y0 : vAnchor === "bottom" ? y1 : (y0 + y1) / 2] : null;
+  };
   // Horizontal reference lines' labels, by marker index, on a vertical chart with bars.
   const lineLabels = new Map<number, LineLabelPlace & { box: PxBox }>();
   let lineLabelRoom: LineLabelRoom | undefined;
@@ -1122,7 +1205,7 @@ export function assemblePlot({
     }
     boxes.forEach((box, i) => { if (box && !lineLabels.get(i)?.shift) usualLabels.push(box); });
   }
-  if (width != null && (numericX || (categoryPx != null && xAxisAnn.length > 0))) {
+  if (width != null && (numericX || (categoryPx != null && (xAxisAnn.length > 0 || ann.bands.some((b) => b.label && !keyedInLegend(b)))))) {
     const innerW = width - effMarginLeft - effMarginRight;
     const toPx = (v: number | Date | string | null): number | null => {
       if (v == null || typeof v === "string" || !numericX) return null;
@@ -1131,6 +1214,11 @@ export function assemblePlot({
     };
     const markerPx = (v: number | Date | string | null): number | null =>
       typeof v === "string" ? (categoryPx?.(v) ?? null) : toPx(v);
+    /** Where a band's label starts from, less its dx: the band's `start`, a category's at its centre. Null for a band that is not drawn. */
+    const bandPx = (b: { start: string; end: string }): number | null => {
+      const bx = bandXs(b);
+      return !bx || bx[0] == null || bx[1] == null ? null : markerPx(bx[0]);
+    };
     type Iv = [number, number];
     // Two labels in the same stagger row collide when their px spans come within LABEL_GAP.
     const hit = (a: Iv, b: Iv): boolean => a[0] < b[1] + LABEL_GAP && b[0] < a[1] + LABEL_GAP;
@@ -1194,9 +1282,7 @@ export function assemblePlot({
     };
     ann.bands.forEach((b, i) => {
       if (!b.label || keyedInLegend(b)) return;
-      const bx = bandXs(b);
-      if (!bx) return;
-      const px = toPx(bx[0]);
+      const px = bandPx(b);
       if (px == null) return;
       // A label that would run past the svg's right edge moves inward (D4).
       const inward = bandLabelInwardDx(b.label, px, width);
@@ -1378,11 +1464,11 @@ export function assemblePlot({
           const s = barAcross(b);
           return s != null && s[0] < box.x1 + BAR_CLEAR && s[1] > box.x0 - BAR_CLEAR;
         });
-        return { of: id[0] === "b" ? "bands" as const : "xAxis" as const, text: text.replace(/\n/g, " "), y0: box.y0, y1: box.y1, bars };
+        return { of: id[0] === "b" ? "bands" as const : "xAxis" as const, text: text.replace(/\n/g, " "), ...box, bars, letters: letterBoxes(text.split("\n"), x, vMarginTop + staggerDy.get(id)! + 0.71 * TBL.size.annotation, anchor, TBL.size.annotation) };
       };
       const topLabels = labels.flatMap(({ id }) => {
         const i = Number(id.slice(1));
-        if (id[0] === "b") return [at(id, ann.bands[i]!.label!, toPx(bandXs(ann.bands[i]!)![0])! + (bandLabelDx.get(i) ?? 6), "start")];
+        if (id[0] === "b") return [at(id, ann.bands[i]!.label!, bandPx(ann.bands[i]!)! + (bandLabelDx.get(i) ?? 6), "start")];
         const m = xAxisAnn[i]!;
         // One its author nudged stays where that puts it.
         if (m.labelDy != null) return [];
@@ -1403,7 +1489,7 @@ export function assemblePlot({
         ...ann.bands.flatMap((b, i) => {
           if (!staggerDy.has(`b${i}`)) return [];
           const lines = b.label!.split("\n");
-          return [boxOf(lines, toPx(bandXs(b)![0])! + (bandLabelDx.get(i) ?? 6), lastOfTop(`b${i}`, lines), "start")];
+          return [boxOf(lines, bandPx(b)! + (bandLabelDx.get(i) ?? 6), lastOfTop(`b${i}`, lines), "start")];
         }),
         ...xAxisAnn.flatMap((m, i) => {
           const px = !m.label || keyedInLegend(m) || xPastPinnedBound(spec, m.x) ? null : markerPx(xOpts.markerToX(m));
@@ -1418,10 +1504,10 @@ export function assemblePlot({
           return [boxOf(lines, px + dx, last - (m.labelDy ?? 0), anchor)];
         }),
       ];
-      return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels, markerLabels };
+      return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), seriesPaints: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels, markerLabels };
     }
   }
-  if (topLabelsOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels: [] };
+  if (topLabelsOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), seriesPaints: new Map(), labelNotes: [], segmentLabelsDropped: false, tickValues: yTicks, topLabels: [] };
 
   ann.bands.forEach((band, bandIdx) => {
     const bx = bandXs(band);
@@ -1449,6 +1535,10 @@ export function assemblePlot({
       if (drawnTexts && !horizontal && typeof x1 !== "string") {
         drawnTexts.push({ x: x1, y: yDomain[1], box: annotationDrawnBox(band.label.split("\n"), dx, dy, "start", "top", TBL.size.annotation) });
       }
+      const labelPx = typeof x1 === "string" ? (categoryPx?.(x1) ?? null) : null;
+      if (labelPx != null) usualLabels.push(annotationDrawnBox(band.label.split("\n"), labelPx + dx, vMarginTop + dy, "start", "top", TBL.size.annotation));
+      const from = anchoredAt(x1, "top");
+      const ink = from && labelInk("annotations.bands", band.label, TBL.color.axis, false, annotationDrawnBox(band.label.split("\n"), from[0] + dx, from[1] + dy, "start", "top", TBL.size.annotation));
       labelMarks.push(
         Plot.text([{ x: x1, y: yDomain[1], t: band.label }], {
           x: "x",
@@ -1458,10 +1548,10 @@ export function assemblePlot({
           textAnchor: "start",
           dx,
           dy,
-          fill: TBL.color.axis,
+          fill: ink?.fill ?? TBL.color.axis,
           fontSize: TBL.size.annotation,
           fontWeight: 600,
-          ...LABEL_HALO,
+          ...(ink && !ink.halo ? {} : LABEL_HALO),
         }),
       );
     }
@@ -1671,6 +1761,8 @@ export function assemblePlot({
         const [y0, y1] = [vMarginTop, height! - xOpts.marginBottom];
         usualLabels.push(annotationDrawnBox((fit?.text ?? m.label).split("\n"), labelPx + dx, (vAnchor === "top" ? y0 : vAnchor === "bottom" ? y1 : (y0 + y1) / 2) + dy, anchor, vAnchor, TBL.size.annotation));
       }
+      const from = anchoredAt(mx, vAnchor, labelFy);
+      const ink = from && labelInk("annotations.xAxis", m.label, mColor, m.color != null, annotationDrawnBox((fit?.text ?? m.label).split("\n"), from[0] + dx, from[1] + dy, anchor, vAnchor, TBL.size.annotation));
       labelMarks.push(
         Plot.text([{ x: mx, t: fit?.text ?? m.label, ...(labelFy != null ? { fy: labelFy } : {}), ...(fxCat != null ? { fx: fxCat } : {}) }], {
           ...(fxCat != null ? { fx: "fx" } : { x: "x" }),
@@ -1680,10 +1772,10 @@ export function assemblePlot({
           textAnchor: anchor,
           dx,
           dy,
-          fill: mColor,
+          fill: ink?.fill ?? mColor,
           fontSize: TBL.size.annotation,
           fontWeight: 600,
-          ...LABEL_HALO,
+          ...(ink && !ink.halo ? {} : LABEL_HALO),
         }),
       );
     }
@@ -1867,6 +1959,10 @@ export function assemblePlot({
       if (drawnTexts && !horizontal) {
         drawnTexts.push({ x: alongPos, y: m.y, box: annotationDrawnBox(m.label.split("\n"), dx, dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation) });
       }
+      const ends = labelFx != null && drawnCategories ? [-0.5, 0, 0.5].map((k) => (drawnCategories.px(labelFx) ?? NaN) + k * drawnCategories.band) : [effMarginLeft, (effMarginLeft + (width ?? NaN) - effMarginRight) / 2, (width ?? NaN) - effMarginRight];
+      const from: [number, number] = [ends[left ? 0 : mid ? 1 : 2]!, vMarginTop + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * ((height ?? NaN) - xOpts.marginBottom - vMarginTop)];
+      const ink = horizontal || !from.every(Number.isFinite) ? null
+        : labelInk("annotations.yAxis", m.label, markerColor, m.color != null, annotationDrawnBox(m.label.split("\n"), from[0] + dx, from[1] + dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation));
       labelMarks.push(
         Plot.text([{ y: m.y, t: m.label, ...(labelFx != null ? { fx: labelFx } : {}) }], {
           y: "y",
@@ -1877,10 +1973,10 @@ export function assemblePlot({
           ...(lineAnchor ? { lineAnchor } : {}),
           dx,
           dy,
-          fill: markerColor,
+          fill: ink?.fill ?? markerColor,
           fontSize: TBL.size.annotation,
           fontWeight: 600,
-          ...LABEL_HALO,
+          ...(ink && !ink.halo ? {} : LABEL_HALO),
         }),
       );
     }
@@ -2402,8 +2498,9 @@ export function assemblePlot({
     // does. An explicit `color` stays where it reads there.
     let ink: { ink: string; halo: boolean } | undefined = bar?.ink;
     const own = calloutPx(p);
-    if (paintedPx && own && (p.dx != null || p.dy != null || p.position != null)) {
-      const fills = fillsUnder(calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation), paintedPx());
+    const over = own && !bar && (paintedPx || layers.paintedBands) ? calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation) : null;
+    if (over && (layers.paintedBands || p.dx != null || p.dy != null || p.position != null)) {
+      const fills = layers.paintedBands ? paintedUnder(over) : fillsUnder(over, paintedPx!());
       if (fills) {
         const best = p.color == null ? calloutInk(fills) : ownInk(pColor, fills);
         if (p.color != null && best.ink !== pColor) measureOnly?.(calloutColorWarning(p.label, String(p.x), paneFacetValue, fills, pColor, best));
@@ -2473,7 +2570,7 @@ export function assemblePlot({
     if (changed && uniform && marks.includes(uniform.mark)) marks[marks.indexOf(uniform.mark)] = uniform.inked();
   }
 
-  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  if (measureOnly) return { svg: {} as SVGSVGElement, seriesHatches: new Map(), seriesPainted: new Map(), seriesPaints: new Map(), labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
 
   // The markers leaders end in, over every leader and under every label.
   marks.push(...endMarkers.map((m) => m.mark));
@@ -2624,27 +2721,21 @@ export function assemblePlot({
   const hatchChars = spec.series_patterns ?? {};
   const seriesColorMap = layers.seriesColors ?? colors;
   const hatchDefs = new Map<string, SeriesHatch>();
-  // Series → the hatch its marks were painted, handed back for the legend/tooltip/export key to
-  // draw from (see AssembleResult). Keyed by series rather than by pattern id, which is what
-  // `hatchDefs` is for — two series over the same ground share one <pattern> but need one entry
-  // each. FIRST element in DOM order wins: within a pane a series' marks share a ground unless a
-  // per-element override varies it (only `category_colors` can, and it is single-series, so it
-  // draws no legend series rows), and where they do vary the tooltip re-grounds per hovered
-  // element anyway — the legend, having no element under a cursor, has to name one of them.
-  const seriesHatches = new Map<string, SeriesHatch>();
-  // Series → the flat colour its marks are ACTUALLY painted, for the same reason `seriesHatches`
-  // exists and read in the same walk. `highlightSeries` dims through a literal per-mark fill that
+  // Series → the colours its marks are ACTUALLY painted, each with its hatch, handed back for the
+  // legend/tooltip/export key to draw from (see AssembleResult). Keyed by series rather than by
+  // pattern id, which is what `hatchDefs` is for: two series over the same ground share one <pattern>
+  // but need one entry each. `highlightSeries` dims through a literal per-mark fill that
   // never enters the colour map, so a dimmed series' chip showed its palette colour beside grey bars;
   // `bar_color`, `category_colors` and the title-selector accent override the same way. Filled layers
   // only — a line's colour is its STROKE and its key is a line swatch, which the colour map describes
-  // correctly. FIRST element in DOM order wins, exactly as for a hatch ground.
-  const seriesPainted = new Map<string, string>();
+  // correctly. Every colour is kept: a series keys the one it is painted in, or its own (series-key.ts).
+  const seriesPaints = new Map<string, SeriesPaint>();
 
   // The waterfall's hollow branch box is a Plot bar, labelled "bar" like the data bars; relabel it
   // before tagging and before any cursor runs, so no `g[aria-label="bar"] rect` selector sees it.
   svg.querySelectorAll("g.tbl-branch-box").forEach((g) => g.setAttribute("aria-label", "branch box"));
 
-  for (const { selector, seriesOrder, shapeOrder, categoryOrder, annotationOrder, fill } of layers.tagging) {
+  for (const { selector, seriesOrder, shapeOrder, categoryOrder, annotationOrder, categoryPainted, fill } of layers.tagging) {
     svg.querySelectorAll(selector).forEach((el, i) => {
       // Sparse, like `annotationOrder` below: an undefined slot holds the element's POSITION (so
       // later indices don't shift) without giving it a `data-series`. Writing SINGLE_SERIES_KEY
@@ -2666,23 +2757,28 @@ export function assemblePlot({
       // Read once, before any texture is written over it: the walk is the expensive part, and after
       // `style.fill` becomes a `url(#…)` the flat colour underneath is no longer what it returns.
       const char = fill && series !== undefined ? ownValue(hatchChars, series) : undefined;
-      // Walked only when the answer is wanted: a hatch needs the ground of THIS element (a
-      // `category_colors` bar grounds per category), while `seriesPainted` only needs the first, so
-      // an untextured chart walks once per series rather than once per bar.
-      const needPainted = fill && series !== undefined && (isHatchChar(char) || !seriesPainted.has(series));
-      const painted = needPainted ? paintedFill(el, svg) : null;
-      if (painted && series !== undefined && !seriesPainted.has(series)) seriesPainted.set(series, painted);
+      const painted = fill && series !== undefined ? paintedFill(el, svg) : null;
+      let hatch: SeriesHatch | undefined;
       if (char && isHatchChar(char) && series !== undefined) {
         const ground = painted ?? seriesColorMap.get(series);
         if (ground) {
-          const hatch = resolveHatch(char, ground);
+          hatch = resolveHatch(char, ground);
           (el as SVGElement).style.fill = `url(#${hatch.id})`;
           if (!hatchDefs.has(hatch.id)) hatchDefs.set(hatch.id, hatch);
-          if (!seriesHatches.has(series)) seriesHatches.set(series, hatch);
         }
+      }
+      // A texture covers the fill, so a mark with none of its own is painted in the texture's ground.
+      const color = painted ?? hatch?.ground ?? (fill && inheritsPageInk(el, svg) ? PAGE_INK : null);
+      if (color && series !== undefined) {
+        const paint = seriesPaints.get(series) ?? { own: new Map(), category: new Map() };
+        seriesPaints.set(series, paint);
+        const of = categoryPainted?.[i] ? paint.category : paint.own;
+        if (!of.has(color)) of.set(color, hatch);
       }
     });
   }
+
+  const { colors: seriesPainted, hatches: seriesHatches } = seriesKeys([seriesPaints], (s) => seriesColorMap.get(s));
 
   // A declared texture that reached NO mark. On a FILLED chart type — the only kind validation lets
   // carry `series_patterns`, and the only kind whose layers tag their marks `fill: true` — a named
@@ -2762,5 +2858,5 @@ export function assemblePlot({
     parseX: (v: string) => xOpts.markerToX({ x: v }),
   });
 
-  return { svg, seriesHatches, seriesPainted, labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
+  return { svg, seriesHatches, seriesPainted, seriesPaints, labelNotes, segmentLabelsDropped, tickValues, ...(lineLabelRoom ? { lineLabelRoom } : {}), ...(labelsAt ? { labelsAt } : {}), ...(labelsPast.length ? { labelsPast } : {}), ...(markerRoom ? { markerRoom } : {}) };
 }

@@ -341,6 +341,21 @@ Labels, ticks and bars keep clear of each other:
   drawn as before.
 - **Labels keep off a stack's net dots:** a callout 6 px (2 px inside a bar), a marker, band or
   reference-line label 4 px, for labels the author did not place.
+- **Band and reference-line labels on a category axis are placed as one set,** as on date and
+  numeric axes: a reference line's top label no longer prints over a band's label.
+- **A reference line's top label keeps off the data.** Where its letters would cover a line, an
+  area's edge, a dot or a dumbbell stem, the value axis runs on until it clears; on a pinned or
+  reversed axis it stays and `tbl-chart validate` warns. A chart with nothing covered is drawn as
+  before. Labels of horizontal reference lines are not moved.
+- **Text lying wholly on a fill takes the label ink.** A reference-line label, a band label or a
+  callout on an area whose whole text lies on a bar or area is drawn in the ink that reads on it,
+  without the white halo (which stays only where a dark ink reads badly on one of the fills
+  beneath). Text partly on the card is drawn as before. A callout over a `currentColor` bar
+  follows the same rule, and bars with `series_patterns` and a `none` or `currentColor` fill no
+  longer fail under a callout.
+- **A series' legend swatch is the one colour all its bars are painted, else its series colour.**
+  It took the colour of the series' first painted bar, so `category_colors` could key two series
+  in the same colour.
 
 ### Upgrading
 - **Callout colour.** One published figure changes, on the page and in the PNG, with no change of
@@ -349,6 +364,8 @@ Labels, ticks and bars keep clear of each other:
   marker labels, tick thinning, listed ticks, net dots or the new warnings (98 charts and 22
   tables at 728 px, 430 px and as the PNG); no published spec gains a warning. No golden was
   re-recorded.
+- **Labels on a category axis, labels off the data, ink on fills, legend swatches** move no
+  published figure (98 charts at 728 px, 430 px and as the PNG) and no golden.
 - **Ticks, totals, labels on bars** (97 published charts and 22 tables of `budget-lab-charts`,
   rendered before and after at 728 px, 430 px and as the PNG). Two published figures move, on the
   page at 430 px only, both in `revenue-potential-top-taxes/`: `effective-tax-rates-top-groups`

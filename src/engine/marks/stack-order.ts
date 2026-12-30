@@ -161,7 +161,12 @@ export type BandRun = Array<{ x: number | string; y1: number; y2: number }>;
 
 /** The pieces of band an area draws: each series' rows joined along x, broken at an x with no position and
  *  where the band changes side. A piece at one x has no width and is left out. */
-export function areaBandRuns({ rows, stack, turns }: AreaLayout, xField: string): BandRun[] {
+export function areaBandRuns(layout: AreaLayout, xField: string): BandRun[] {
+  return seriesBandRuns(layout, xField).map((b) => b.run);
+}
+
+/** The same with each piece's series, in the order they are painted. */
+export function seriesBandRuns({ rows, stack, turns }: AreaLayout, xField: string): Array<{ series: string; run: BandRun }> {
   const bySeries = new Map<string, BandRun[]>();
   for (const r of rows) {
     let runs = bySeries.get(r.series);
@@ -172,7 +177,7 @@ export function areaBandRuns({ rows, stack, turns }: AreaLayout, xField: string)
     if (x == null || (typeof x === "number" && !Number.isFinite(x))) runs.push([]);
     else runs.at(-1)!.push({ x, ...stack.get(r)! });
   }
-  return [...bySeries.values()].flat().filter((run) => run.some((q) => q.x !== run[0]!.x));
+  return [...bySeries].flatMap(([series, runs]) => runs.filter((run) => run.some((q) => q.x !== run[0]!.x)).map((run) => ({ series, run })));
 }
 
 /** Whether the value `v` at `x` lies on one of the bands `runs`, or within `tol` of its edge. */

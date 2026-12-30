@@ -18,7 +18,9 @@
 // cell — which forces the decomposition below: one-or-two PERPENDICULAR bands in the cell, plus one
 // tile rotation. `x` is `+` rotated 45°, NOT two separately rotated diagonals.
 import { locateOnRamp, lightness, shiftLightness } from "./palette";
-import type { HatchChar } from "../spec/types";
+import { ownValue } from "../spec/own-key";
+import { PAGE_INK } from "./series-key";
+import type { ChartSpec, HatchChar } from "../spec/types";
 
 export type { HatchChar };
 
@@ -307,4 +309,14 @@ export function defaultHatchStroke(ground: string): string {
   const l = lightness(ground);
   const canDarken = l != null && l - HATCH_FALLBACK_DL >= 0;
   return shiftLightness(ground, canDarken ? -HATCH_FALLBACK_DL : HATCH_FALLBACK_DL);
+}
+
+/** The colours a mark of `series` is painted in: its fill, and its texture's lines where it has one. `currentColor` is
+ *  the chart's text colour. Plot writes no fill a
+ *  texture can lie over for `none` and `currentColor`, so there it is drawn over the series' own colour (assemble-plot.ts).
+ *  It asks only what is painted, so a fill no texture can be drawn over is the painter's to refuse, never this one's. */
+export function hatchedFills(patterns: ChartSpec["series_patterns"], series: string, fill: string, seriesColor: string | undefined): string[] {
+  if (!isHatchChar(ownValue(patterns ?? {}, series))) return [/^currentcolor$/i.test(fill) ? PAGE_INK : fill];
+  const ground = fill === "none" || fill === "currentColor" ? (seriesColor ?? fill) : fill;
+  return [...new Set([ground, defaultHatchStroke(ground)])];
 }

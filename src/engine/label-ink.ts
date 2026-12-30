@@ -2,6 +2,7 @@
 // colours it was not picked for: another bar, or the page beside its own. The print port has the same rule and
 // warns in the same words (latex-templates lua/tblchart_bar.lua `label_ink`, `label_warning`): change both.
 import { categoryText } from "../spec/section-key";
+import { DESCENDS } from "./annotation-paint";
 import { measuredLabelWidth, type PxBox } from "./axes";
 import { CARD, READS_AT, fillsUnder, inkOver, scoreOver, type PaintedBox } from "./callout-ink";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
@@ -77,9 +78,6 @@ export interface LabelGeometry {
   /** `barStack.segmentGap`, and the least a segment keeps (assemble-plot.ts applySegmentGap). */
   gap?: { px: number; floor: number };
 }
-
-/** Characters whose ink goes below the baseline. */
-const DESCENDS = /[gjpqyQ,;()[\]{}|@$_]/;
 
 /** A label's ink: each line from its cap height to its baseline, and a box below it for each character that
  *  goes lower. A blank line has none. */

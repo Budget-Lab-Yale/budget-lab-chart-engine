@@ -5,6 +5,7 @@ import type { GapLabelChart } from "./dumbbell-gap";
 import type { DrawnDot } from "./drawn-dots";
 import type { LevelLabel, OuterLabel } from "./outer-label";
 import type { ValueLabelLayer } from "../label-ink";
+import type { PaintedBands, PaintedMark } from "../callout-ink";
 import type { BandRun } from "./stack-order";
 import type { ChartSpec, ChartType } from "../../spec/types";
 import type { NetMode } from "../../spec/bar-stack";
@@ -190,6 +191,10 @@ export interface MarkContext {
 export interface MarkLayers {
   /** Marks painted behind the gridlines (e.g. confidence bands). */
   underlay: unknown[];
+  /** The filled marks of a waterfall or an area as painted, for the ink of the text over them. Bars, stacks and bins say
+   *  theirs with `rectFill`. */
+  painted?: PaintedMark[];
+  paintedBands?: () => PaintedBands;
   /** Marks painted on top of the chrome (the lines). */
   overlay: unknown[];
   /** Bars, stacks and bins: the fill (and its opacity, where not 1) a row's rect is painted, before any
@@ -226,6 +231,8 @@ export interface MarkLayers {
     shapeOrder?: string[];
     categoryOrder?: string[];
     annotationOrder?: Array<string | undefined>;
+    /** Whether each element's fill is its category's own (`category_colors`), which does not key its series (series-key.ts). */
+    categoryPainted?: boolean[];
     /** These elements are area FILLS (bar rects, area paths) rather than strokes or markers, so a
      *  `series_patterns` texture applies to them. Set it on every filled-mark tagging entry; a
      *  builder that omits it silently renders flat. Deliberately NOT set on lines, dots and

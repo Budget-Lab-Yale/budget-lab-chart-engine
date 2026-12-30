@@ -1,10 +1,12 @@
 // `tbl-chart validate`'s warnings for callouts and value labels printed over bars in an ink that does not read there,
-// for labels no place clears of the bars (bar-clear.ts), and for callouts a horizontal chart does not draw. The
+// for labels no place clears of the bars, lines or dots (bar-clear.ts), and for callouts a horizontal chart does not draw. The
 // chart is laid out as it would be drawn, and nothing is drawn, so no DOM is needed (pane.ts measureOnly).
 import { INNER_W } from "../embed/figure-chrome";
+import { drawsLinesOrDots, hasTopLabels } from "./bar-clear";
 import { LEGEND_COLUMN_WIDTH, LEGEND_GAP, legendInRightColumn } from "./legend-layout";
 import { applyViewState, defaultViewState } from "../spec/view-state";
 import { emptyPickerMessage } from "../spec/controls";
+import { valueAxisIsX } from "../spec/dumbbell-orientation";
 import { filterRowsBySelections, resolveSelections } from "../spec/title";
 import { resolveAnnotations } from "../spec/annotations";
 import type { ChartSpec, PointCallout } from "../spec/types";
@@ -37,7 +39,7 @@ function undrawnCallouts(spec: ChartSpec, points: PointCallout[], series: number
 export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   spec = normalizeSpec(spec);
   const listedTicks = spec.xAxisType === "numeric" && Array.isArray(spec.x_ticks);
-  if (!listedTicks && spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "histogram" && spec.chartType !== "waterfall") return [];
+  if (!listedTicks && !(drawsLinesOrDots(spec.chartType) && !valueAxisIsX(spec) && hasTopLabels(spec)) && spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "histogram" && spec.chartType !== "waterfall" && spec.chartType !== "area") return [];
   ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
   // A stack prints its net totals unless told not to; a waterfall its levels only when told to.
   const valueLabels = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);

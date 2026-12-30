@@ -592,6 +592,19 @@ describe("hovering a bar whose value is printed as a callout", () => {
     });
   });
 
+  it("counts a number typed in the axis's unit, or in the data's", () => {
+    const rows = rowsOf(["c", "v"], ["A", 4.5e9], ["B", 6e9]);
+    const of = rowsOf(CSV, ["A", "", 4.5e9], ["B", "", 6e9]);
+    const at = (label: string, extra: Spec): string => {
+      const svg = live(bar([{ x: "A", y: 4.5e9, label }], extra), rows);
+      hover(svg, of, "A");
+      expect(pills(svg), label).toHaveLength(look(svg, label)[0] === "700" ? 0 : 1);
+      return look(svg, label)[0]!;
+    };
+    const unit = { axis_units: "billion" };
+    expect([at("$4.5B", unit), at("4,500,000,000", unit), at("$4.6B", unit), at("$4.5B", {})]).toEqual(["700", "700", "600", "600"]);
+  });
+
   it("a number typed without its bar's sign leaves the pill", () => {
     const rows = rowsOf(CSV, ["A", "", 4], ["B", "", -6]);
     for (const [label, left] of [["6.0", ["-6"]], ["-6.0", []], ["\u22126.0", []]] as const) {
