@@ -77,13 +77,13 @@ import {
 import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-bounds";
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import type { MarkerReach } from "./marks/point";
-import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, letterBoxes, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
+import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, edgeLabelWidth, labelSpan, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, letterBoxes, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
 import { BAR_CLEAR, baselineUnder, labelOnBarWarning, labelOnMarkWarning, netDotBars, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
 import { clearLineLabels } from "./line-label-marks";
 import type { TickScene } from "./tick-marks";
 import { calloutForm, ownBarSpots } from "./callout-bars";
 import { lineEndShift, marginLimit, moveAcross, placeLineLabel, placedByHand, type LineLabelPlace, type LineLabelPlot, type LineLabelRoom } from "./line-label";
-import { reachesStack, stackMarkerLabels, type StackedLabel, type StackLabel } from "./marker-stack";
+import { reachesStack, stackMarkerLabels, type StackedLabel, type StackLabel, type MarkerStackMeasure } from "./marker-stack";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -487,6 +487,12 @@ export interface AssembleResult {
 export interface MarkerRoom {
   top: number;
   gap: number;
+  /** Figure-wide first-baseline rises, by home and original author-list index. */
+  rises?: Record<string, number>;
+  measurements?: MarkerStackMeasure[];
+  /** Fixed-height allowance: no more room than the historical local stack, or half the plot. */
+  limit?: { top: number; gap: number; budget: number; gaps: number };
+  overflow?: boolean;
 }
 
 /** Where a horizontal reference line's label is drawn: along the line, its px offsets from there and its anchors. */
@@ -599,14 +605,31 @@ export function layoutValueMarkers({
   heightFromModel,
   marginBottom,
   chartBars,
-}: Pick<AssembleOptions, "spec" | "layers" | "yDomain" | "width" | "marginLeft" | "marginRight" | "paneFacetValue" | "markerRoom" | "height" | "heightFromModel" | "chartBars"> & { marginBottom: number }): {
+}: Pick<AssembleOptions, "spec" | "layers" | "yDomain" | "width" | "marginLeft" | "marginRight" | "paneFacetValue" | "markerRoom" | "height" | "heightFromModel" | "chartBars"> & { marginBottom: number }, historical = false): {
   fits: Map<number, MarkerLabelFit>;
   stacked: Map<number, StackedLabel>;
   room: MarkerRoom | undefined;
 } {
   const fits = new Map<number, MarkerLabelFit>();
   const groupX = annotationValueGrouping(spec, "x");
-  const markers = filterAnnotationsByFacet(resolveAnnotations(spec), paneFacetValue).xAxis;
+  const resolved = resolveAnnotations(spec);
+  const markers = filterAnnotationsByFacet(resolved, paneFacetValue).xAxis;
+  const sourceIndices = resolved.xAxis.flatMap((m, i) => paneFacetValue == null || m.facet == null || m.facet === paneFacetValue ? [i] : []);
+  const keys = new Map<number, string>();
+  const measurements: MarkerStackMeasure[] = [];
+  // The old local stack has no height cap. Use its allowance as the compatibility ceiling,
+  // additionally keeping half the original plot for rows (the section-gap safeguard).
+  const fixedPane = paneFacetValue != null && !heightFromModel && height != null && markers.some((m) =>
+    m.label && m.labelDx == null && m.labelDy == null && (m.labelPosition ?? 'top') === 'top' && !labelMovedToLegend(spec, m));
+  const legacy = !historical && fixedPane && !markerRoom?.limit
+    ? layoutValueMarkers({ spec, layers, yDomain, width, marginLeft, marginRight, paneFacetValue, height, heightFromModel, marginBottom, chartBars }, true).room
+    : undefined;
+  const budget = height == null ? Infinity : Math.max(0, height - (layers.marginTop ?? TBL_MARGIN_TOP) - (layers.marginBottom ?? marginBottom)) / 2;
+  const limit = markerRoom?.limit ?? (!historical && fixedPane ? {
+    budget, gaps: layers.sectionGaps?.before.length ?? 0,
+    top: Math.min(legacy?.top ?? 0, budget),
+    gap: Math.min(legacy?.gap ?? 0, Math.max(0, budget - Math.min(legacy?.top ?? 0, budget)) / Math.max(1, layers.sectionGaps?.before.length ?? 0)),
+  } : undefined);
   const room = { top: markerRoom?.top ?? 0, gap: markerRoom?.gap ?? 0 };
   let stacked = new Map<number, StackedLabel>();
   if (width != null && markers.length > 0) {
@@ -630,9 +653,15 @@ export function layoutValueMarkers({
       if (fit) fits.set(i, fit);
       const rowsOf = valueMarkerRows(m, layers);
       if (rowsOf?.length === 0) return;
+      const home = rowsOf?.[0] ?? "";
+      const automatic = m.labelDx == null && m.labelDy == null && (m.labelPosition ?? "top") === "top";
+      if (automatic) {
+        keys.set(i, JSON.stringify([home, sourceIndices[i]]));
+      }
+      const sharedRise = automatic ? markerRoom?.rises?.[keys.get(i)!] : undefined;
       const label: StackLabel = {
         marker: i,
-        home: rowsOf?.[0] ?? "",
+        home,
         px,
         text,
         anchor,
@@ -640,6 +669,8 @@ export function layoutValueMarkers({
         ...(fit ? { fit } : {}),
         engineSide: m.labelSide == null && m.labelDx == null,
         ...(m.labelDy != null ? { labelDy: m.labelDy } : {}),
+        ...(m.labelDx != null ? { labelDx: m.labelDx } : {}),
+        ...(sharedRise != null ? { sharedRise } : {}),
         ...(m.strokeWidth != null ? { stroke: m.strokeWidth } : {}),
       };
       if ((m.labelPosition ?? "top") === "top") tops.push(label);
@@ -648,6 +679,8 @@ export function layoutValueMarkers({
     const homes = [...new Set(tops.map((l) => l.home))];
     const topTicks = spec.x_axis_ticks === "top" || spec.x_axis_ticks === "both";
     const gapHomes = new Set(layers.sectionGaps?.before ?? []);
+    let stackContext: Parameters<typeof stackMarkerLabels>[1];
+    let held: StackLabel[] = [];
     // The room moves the rows of a chart whose height is set, so the stack is laid out again until neither changes.
     for (let k = 0; k < 8; k++) {
       const sized = withMarkerRoom(layers, height, heightFromModel, room.top > 0 || room.gap > 0 ? room : undefined);
@@ -671,7 +704,8 @@ export function layoutValueMarkers({
           return reachesStack(foot, lines) ? [{ ...label, home, foot }] : [];
         });
       });
-      stacked = stackMarkerLabels([...tops, ...lifted], {
+      held = [...tops.filter((l) => l.labelDy != null), ...lifted];
+      stackContext = {
         topDy: HORIZONTAL_MARKER_TOP_DY,
         left: frameLeft,
         // A dumbbell's gap column has its header in the right margin.
@@ -679,7 +713,9 @@ export function layoutValueMarkers({
         // Value ticks just above the rows: the stack stands over them.
         base: (home) => (topTicks && !fyFaceted && !gapHomes.has(home) ? VALUE_TICK_ROW + valueTickExtraPx(spec) : 0),
         over,
-      });
+        ...(historical ? { aboveRows: false } : {}),
+      };
+      stacked = stackMarkerLabels([...tops, ...lifted], stackContext);
       for (const l of tops) {
         const s = stacked.get(l.marker);
         if (!s) continue;
@@ -688,10 +724,56 @@ export function layoutValueMarkers({
         // Faceted rows have their top ticks at the svg's top (collapseFacetChromeY), over the stack.
         else room.top = Math.max(room.top, need + (topTicks && fyFaceted ? VALUE_TICK_ROW + 2 + valueTickExtraPx(spec) : 0) - (layers.marginTop ?? TBL_MARGIN_TOP));
       }
+      if (limit) {
+        room.top = Math.min(room.top, limit.top);
+        room.gap = Math.min(room.gap, limit.gap);
+      }
       if ((!over && !lower.length) || (room.top === before.top && room.gap === before.gap)) break;
     }
+    for (const l of tops) {
+      const s = stacked.get(l.marker);
+      const lines = l.fit?.lines ?? l.text.split("\n").length;
+      const loneRise = l.fit && l.fit.text !== l.text ? (lines - 1) * MARKER_LINE_H : 0;
+      const rise = s?.rise ?? loneRise + (l.labelDy ?? 0);
+      const key = keys.get(l.marker);
+      if (key != null && !historical) {
+        // The shared stack uses the standalone fit, not a pane-local cluster's wrapping.
+        // Measure that form too: a wider standalone label can reach a bar or net dot that
+        // the cluster's narrower form missed.
+        // Do not carry a pane-local cluster's tiers into a differently ordered shared stack:
+        // that stacks the same neighbours twice and can consume the whole fixed-height plot.
+        // Fixed texts contribute to the standalone requirement before the union is packed.
+        const solo = l.sharedRise == null ? stackMarkerLabels([l], stackContext!).get(l.marker) : undefined;
+        // Another pane can use more of the fixed-height allowance. Measure bar clearance
+        // at the smallest rows the common half-plot budget can leave, too.
+        const smallest = limit && height != null ? withMarkerRoom(layers, height, heightFromModel, { top: limit.budget, gap: 0 }) : undefined;
+        const worstOver = smallest && chartBars?.length ? overHorizontalBars({
+          layers: smallest.layers, height: smallest.height!, heightFromModel, marginBottom,
+          bars: [...chartBars, ...netDotBars(spec, layers)], valuePx: (v) => valueScale.apply(v),
+          frame: [frameLeft, width - effMarginRight], topDy: HORIZONTAL_MARKER_TOP_DY,
+        }) : undefined;
+        const worstSolo = l.sharedRise == null && worstOver ? stackMarkerLabels([l], { ...stackContext!, over: worstOver }).get(l.marker) : undefined;
+        const f = l.fit ?? { text: l.text, anchor: l.anchor, dx: l.dx };
+        const span = labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
+        // Fixed top texts are obstacles at every candidate tier, not just the first one.
+        const heldRise = held.filter((o) => o.home === l.home).reduce((need, o) => {
+          const f = o.fit ?? { text: o.text, anchor: o.anchor, dx: o.dx };
+          const x = labelSpan(o.px, edgeLabelWidth(f.text), f.anchor, f.dx);
+          const first = o.foot != null ? o.foot + ((o.fit?.lines ?? o.text.split('\n').length) - 1) * MARKER_LINE_H : o.labelDy!;
+          return span[0] < x[1] + 6 && x[0] < span[1] + 6 ? Math.max(need, first + 13 + (lines - 1) * MARKER_LINE_H) : need;
+        }, 0);
+        const half = Math.max(0, ((l.stroke ?? 1) - 1) / 2);
+        measurements.push({ key, home: l.home, rise: l.sharedRise == null ? Math.max(solo?.rise ?? loneRise, worstSolo?.rise ?? 0, heldRise) : rise, lines,
+          pane: paneFacetValue ?? '', x: [Math.min(span[0], l.px - half), Math.max(span[1], l.px + half)],
+          ...(limit ? { ceiling: Math.max(0, gapHomes.has(l.home)
+            ? layers.sectionGaps!.px + limit.gap + HORIZONTAL_MARKER_TOP_DY - 1
+            : (layers.marginTop ?? TBL_MARGIN_TOP) + limit.top + HORIZONTAL_MARKER_TOP_DY - 1 - (topTicks && fyFaceted ? VALUE_TICK_ROW + 2 + valueTickExtraPx(spec) : 0)), allowance: gapHomes.has(l.home) ? limit.gap : limit.top, inGap: gapHomes.has(l.home) } : {}),
+        });
+      }
+    }
   }
-  return { fits, stacked, room: room.top > 0 || room.gap > 0 ? room : undefined };
+  return { fits, stacked, room: room.top > 0 || room.gap > 0 || measurements.length
+    ? { ...room, measurements, ...(limit ? { limit } : {}), ...(markerRoom?.overflow ? { overflow: true } : {}), ...(markerRoom?.rises ? { rises: markerRoom.rises } : {}) } : undefined };
 }
 
 /** The marker labels of a horizontal chart as drawn on `rows`, laid out as `o` says: each at its line's `value`. */
@@ -883,6 +965,7 @@ export function assemblePlot({
   const valueLabelFit = markerLayout?.fits ?? new Map<number, MarkerLabelFit>();
   const stacked = markerLayout?.stacked ?? new Map<number, StackedLabel>();
   markerRoom = markerLayout?.room;
+  if (markerRoom?.overflow) measureOnly?.('annotations.xAxis: the shared marker stack exceeds the fixed-height room; labels overlap on the highest tier that fits');
   ({ layers, height } = withMarkerRoom(layers, height, heightFromModel, markerRoom));
 
   const printed = calloutLabelPrinter(spec, yTicks, valueAffixes, hooks);

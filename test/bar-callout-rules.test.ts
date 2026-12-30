@@ -267,16 +267,17 @@ describe("callouts laid out against bars and the marker and band labels", () => 
   });
 
   it("a chart whose callouts cover no label is laid out as without the rule, however near they stand", () => {
-    // An ordinary top label over the first row: just above its callout, and covering none of it.
+    // The automatic label now rises above the rows. Pinning the old top position also checks
+    // the original near-but-not-covering case; neither may change the callout.
     const m = { x: "6.4", label: "MARK", labelSide: "middle" };
     const points = [{ x: "A", y: 6, label: "CALL" }];
     const rows = rowsOf(CSV, ["A", "S", 6], ["B", "S", 4]);
     const spec = (xAxis: Spec[]): Spec => ({ ...bar(points, { orientation: "horizontal", yAxisPolicy: { min: 0, max: 8 } }), annotations: { xAxis, points } });
     const without = both(spec([]), rows);
-    both(spec([m]), rows).forEach((chart, i) => {
+    for (const marker of [m, { ...m, labelDy: 0 }]) both(spec([marker]), rows).forEach((chart, i) => {
       const c = labelBox(chart, "CALL");
       expect(c).toEqual(labelBox(without[i]!, "CALL"));
-      if (i === 0) expect(boxesMeet(grown(c, 4), labelBox(chart, "MARK"))).toBe(true);
+      if (i === 0) expect(boxesMeet(grown(c, 4), labelBox(chart, "MARK"))).toBe('labelDy' in marker);
     });
   });
 

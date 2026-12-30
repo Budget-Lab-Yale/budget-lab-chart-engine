@@ -59,15 +59,17 @@ describe("a value-axis marker label on a horizontal chart stays inside the svg",
     const long = label(live(spec("dumbbell", [{ x: "60", label: "A long reference label for this value" }])), "A long");
     expect(long.lines).toHaveLength(2);
     expect(span(long)[1]).toBeLessThanOrEqual(728 - FRAME_LABEL_EDGE_PAD);
-    const one = label(live(spec("dumbbell", [{ x: "60", label: "Far" }])), "Far");
-    expect(one.y - long.y).toBeCloseTo(11, 5);
+    expect(long.y).toBeGreaterThanOrEqual(0);
+    const svg = live(spec("dumbbell", [{ x: "60", label: "A long reference label for this value" }]));
+    expect(labelBox(svg, long.lines.join('\n')).y1 + 5.5).toBeLessThanOrEqual(Number(svg.dataset.marginTop));
   });
 
-  it("an author's own line breaks are kept, and not raised", () => {
-    const two = label(live(spec("dumbbell", [{ x: "60", label: "Far\nout" }])), "Far");
+  it("an author's own line breaks are kept above the rows unless an offset fixes their place", () => {
+    const svg = live(spec("dumbbell", [{ x: "60", label: "Far\nout" }]));
+    const two = label(svg, "Far");
     expect(two.lines).toEqual(["Far", "out"]);
     expect(two.anchor).toBe("end");
-    expect(two.y).toBeCloseTo(label(live(spec("dumbbell", [{ x: "60", label: "Far" }])), "Far").y, 5);
+    expect(labelBox(svg, 'Far\nout').y1 + 5.5).toBeLessThanOrEqual(Number(svg.dataset.marginTop));
   });
 
   it("follows a value axis that a pinned range moves", () => {
@@ -197,11 +199,12 @@ describe("top labels that would overlap on a horizontal chart are stacked above 
     expect(e!).toBeGreaterThan(f!);
   });
 
-  it("labels that overlap neither one another nor a bar draw no stem and take no room", () => {
+  it("labels clear of bars still stand above the rows, with carried lines", () => {
     const svg = draw(bar([m(25, "Low"), m(40, "High")]));
-    expect(stems(svg)).toHaveLength(0);
+    expect(stems(svg)).toHaveLength(2);
     expect(H(svg)).toBe(200);
     expect(label(svg, "Low").y).toBe(label(svg, "High").y);
+    expect(labelBox(svg, 'Low').y1 + 5.5).toBeLessThanOrEqual(top(svg));
   });
 
   it("the chart grows by the stack's room and the rows keep their size; a host's height holds", () => {
@@ -231,6 +234,16 @@ describe("top labels that would overlap on a horizontal chart are stacked above 
     const lineX = Number(svg.dataset.marginLeft) + (39 / 60) * (400 - Number(svg.dataset.marginLeft) - Number(svg.dataset.marginRight));
     expect(Math.abs(label(svg, "Shifted").x - (lineX - 20))).toBeLessThan(1);
     expectApart(svg, ["Median", "National", "Middle", "Shifted"]);
+  });
+
+  for (const labelDx of [0, 4]) it(`labelDx ${labelDx} still stacks colliding labels and keeps their horizontal nudges`, () => {
+    const svg = draw(bar([m(20, "First reference", { labelDx }), m(20.2, "Second reference", { labelDx })]));
+    expectApart(svg, ["First", "Second"]);
+    expect(label(svg, "First").y).not.toBe(label(svg, "Second").y);
+    for (const [name, value] of [["First", 20], ["Second", 20.2]] as const) {
+      const x = Number(svg.dataset.marginLeft) + (value / 60) * (400 - Number(svg.dataset.marginLeft) - Number(svg.dataset.marginRight));
+      expect(label(svg, name).x).toBeCloseTo(x + labelDx + 0.5, 5);
+    }
   });
 
   it("more labels than are laid out one by one, and labels no layout fits, still stand apart", () => {
@@ -265,7 +278,7 @@ describe("top labels that would overlap on a horizontal chart are stacked above 
     const cells = plotOf(buildExportSvg(s, TWO));
     for (const svgs of [fig.panes.map((p) => p.svg), cells]) {
       expect(stems(svgs[0]!)).toHaveLength(2);
-      expect(stems(svgs[1]!)).toHaveLength(0);
+      expect(stems(svgs[1]!)).toHaveLength(1);
       expect(top(svgs[0]!)).toBeGreaterThan(18);
       expect(top(svgs[1]!)).toBe(top(svgs[0]!));
       expect(H(svgs[1]!)).toBe(H(svgs[0]!));
@@ -373,6 +386,18 @@ describe("top labels that would overlap on a horizontal chart are stacked above 
       const fig = renderFigure(s, paned, { width: 900, height: 200, document });
       for (const p of fig.panes) expectClear(p.svg as SVGSVGElement);
       for (const svg of plotOf(buildExportSvg(noted(), same, { frame: { width: 700, height: 420, fitRows: true } } as never))) expectClear(svg);
+    });
+
+    it("a shared stack leaves rows and callouts in both panes of a fitted PNG", () => {
+      const paned = ["P", "Q"].flatMap((pane) => same.map((r) => ({ ...r, pane }))) as unknown as TidyRow[];
+      const s = noted({ columns: { x: "group", value: "v", facet: "pane" }, small_multiples: { columns: 2 } });
+      const svgs = plotOf(buildExportSvg(s, paned, { frame: { width: 900, height: 420, fitRows: true } } as never));
+      expect(svgs).toHaveLength(2);
+      for (const svg of svgs) {
+        expectClear(svg);
+        expectApart(svg, EIGHT.map((m) => m.label));
+        expect(top(svg)).toBeLessThan(H(svg) - 26);
+      }
     });
   });
 

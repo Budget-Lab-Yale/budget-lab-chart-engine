@@ -47,10 +47,13 @@ const HAND: Marker = { x: -16, label: "Label number 1", labelDy: 18 };
 const LATE: Marker = { x: -13, label: "Label number 3", style: "solid" };
 
 describe("the line carried up to a marker label", () => {
-  it("goes round a label placed by hand by taking the other side, where the label need not rise", () => {
-    for (const strokeWidth of [undefined, 8]) for (const [at, svg] of both(chart([HAND, { ...LATE, ...(strokeWidth ? { strokeWidth } : {}) }], SECTIONED), AB)) {
-      expect(labelBox(svg, "Label number 3").anchor, at).toBe("end");
+  it("goes round a label placed by hand, taking the other side when it leaves the lowest clear place", () => {
+    for (const x of [-13, -20]) for (const strokeWidth of [undefined, 8]) for (const [at, svg] of both(chart([HAND, { ...LATE, x, ...(strokeWidth ? { strokeWidth } : {}) }], SECTIONED), AB)) {
+      // At -13 the new above-row floor removes the old low left-hand place. At -20,
+      // the left side still clears the hand-placed label without climbing over it.
+      if (x === -20) expect(labelBox(svg, "Label number 3").anchor, at).toBe("end");
       expect(crossed(svg, ["Label number 1"]), at).toEqual([]);
+      expect(boxesMeet(labelBox(svg, "Label number 1"), labelBox(svg, "Label number 3")), at).toBe(false);
       const [first] = barRects(svg);
       expect(boxesMeet(labelBox(svg, "Label number 3"), first!), at).toBe(false);
     }
@@ -101,8 +104,9 @@ describe("the line carried up to a marker label", () => {
       stackMarkerLabels(labels, { left: 0, svgWidth: 700, topDy: -6, base: () => { asked++; return 0; } });
       return asked;
     };
-    // `base` is asked once for each choice laid out, and once a label to begin with is not raised.
-    expect(run(6)).toBe(66);
-    expect(run(7)).toBe(4);
+    // Each automatic label now also asks for its above-row baseline (at most three calls).
+    // Still bounded by 1 initial layout + 65 retries, or 1 + 3 for more than six labels.
+    expect(run(6)).toBeLessThanOrEqual(66 + 3 * 6);
+    expect(run(7)).toBeLessThanOrEqual(4 + 3 * 7);
   });
 });
