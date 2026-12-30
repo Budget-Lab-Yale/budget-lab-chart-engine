@@ -2014,6 +2014,7 @@ export function assemblePlot({
   const referenceGroupAt = annotationGroups.length;
   const drawHorizontalReferences = (): void => {
     const offMarks = new Map<number, number>();
+    const flippedMarks = new Set<number>();
     if (dataMarks && !horizontal && width != null && height != null) {
       const frame = { x0: effMarginLeft, x1: width - effMarginRight, y0: vMarginTop, y1: height - xOpts.marginBottom };
       const shown = markerList.flatMap((m, i) => {
@@ -2023,7 +2024,10 @@ export function assemblePlot({
         const y = (yDomain[0] === yDomain[1] ? (frame.y0 + frame.y1) / 2 : frame.y0 + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * (frame.y1 - frame.y0)) + dy;
         const lines = m.label.split("\n");
         const first = lineAnchor === "top" ? 0.71 : (164 - lines.length * 100) / 200;
-        return [{ m, i, box: annotationDrawnBox(lines, at, y, anchor, lineAnchor ?? "middle", TBL.size.annotation), letters: letterBoxes(lines, at, y + first * TBL.size.annotation, anchor, TBL.size.annotation), held: placedByHand(m) }];
+        const bottom = lineLabelPlace({ ...m, labelSide: "bottom" });
+        const opposite = m.labelSide == null && !placedByHand(m)
+          ? annotationDrawnBox(lines, at, y - dy + bottom.dy, bottom.anchor, bottom.lineAnchor!, TBL.size.annotation) : undefined;
+        return [{ m, i, box: annotationDrawnBox(lines, at, y, anchor, lineAnchor ?? "middle", TBL.size.annotation), letters: letterBoxes(lines, at, y + first * TBL.size.annotation, anchor, TBL.size.annotation), held: placedByHand(m), opposite }];
       });
       const texts = [...settledAnnotations, ...drawnBoxes];
       for (const t of layers.seriesTexts ?? []) {
@@ -2048,20 +2052,23 @@ export function assemblePlot({
       // reference still meets an overlay (pinned or unable to clear it). This keeps an already
       // clear reference/overlay pair byte-identical, including the overlay's chosen position.
       const beforeReferences = drawnTexts?.length ?? 0;
-      const reserve = initial.some((p) => p.shift !== 0) ? reserveOverlayLabels : undefined;
-      if (reserve && drawnTexts) shown.forEach((l, i) => drawnTexts.push({
-        x: "left", y: "top", box: { x0: l.box.x0 + initial[i]!.shift - frame.x0, x1: l.box.x1 + initial[i]!.shift - frame.x0, y0: l.box.y0 - frame.y0, y1: l.box.y1 - frame.y0 },
-      }));
+      const placedBox = (i: number) => moveAcross(initial[i]!.flipped ? shown[i]!.opposite! : shown[i]!.box, initial[i]!.shift);
+      const reserve = initial.some((p) => p.shift !== 0 || p.flipped) ? reserveOverlayLabels : undefined;
+      if (reserve && drawnTexts) shown.forEach((l, i) => {
+        const b = placedBox(i);
+        drawnTexts.push({ x: "left", y: "top", box: { x0: b.x0 - frame.x0, x1: b.x1 - frame.x0, y0: b.y0 - frame.y0, y1: b.y1 - frame.y0 } });
+      });
       const overlay = reserve?.(frame);
       if (reserve && drawnTexts) drawnTexts.length = beforeReferences;
       const meetsOverlay = overlay && initial.some((p, i) => {
-        const b = moveAcross(shown[i]!.box, p.shift);
-        return p.shift !== 0 && overlay.boxes.some((o) => o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1);
+        const b = placedBox(i);
+        return (p.shift !== 0 || p.flipped) && overlay.boxes.some((o) => o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1);
       });
       const placements = meetsOverlay ? clearLineLabels(shown, scene, [...texts, ...overlay!.boxes]) : initial;
       if (meetsOverlay) overlay!.commit();
       placements.forEach((p, j) => {
         const { m, i, held } = shown[j]!;
+        if (p.flipped) flippedMarks.add(i);
         if (p.shift) {
           offMarks.set(i, p.shift);
         }
@@ -2116,7 +2123,7 @@ export function assemblePlot({
         // over the line) / middle (centered ON it) / bottom (under it). lineAnchor sets the vertical
         // baseline; baseDy the small gap; labelDy (+ = UP) nudges. "top" keeps the historical -7 (no
         // lineAnchor) so existing charts render byte-identically.
-        const { dx: ownDx, dy, lineAnchor } = lineLabelPlace(m);
+        const { dx: ownDx, dy, lineAnchor } = lineLabelPlace(flippedMarks.has(i) ? { ...m, labelSide: "bottom" } : m);
         // Moved along the line where it would stand on a bar, line, area edge, dot or stem.
         const dx = ownDx + (lineLabels.get(i)?.shift ?? 0) + (offMarks.get(i) ?? 0);
         if (drawnTexts && !horizontal) {
