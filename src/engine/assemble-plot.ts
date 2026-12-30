@@ -53,7 +53,8 @@ import { labelsOnNames, labelsPastEdge, pastEdgeWarning, pastOnNameWarning, type
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
-import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, cardInk, fillsUnder, ownInk, readsOnCard, type PaintedBox } from "./callout-ink";
+import { CARD, READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, cardInk, colorWarning, fillsUnder, fillsUnderBands, inkWarning, ownInk, readsOnCard, type PaintedBox, type PaintedMark } from "./callout-ink";
+import { parseCssColor } from "./palette";
 import { setCalloutBoxes } from "./callout-boxes";
 import { printsValue, setPrintedValues } from "./printed-values";
 import type { DrawnText } from "./marks/overlay";
@@ -376,6 +377,8 @@ export interface AssembleOptions {
   /** A bar, stacked or histogram chart's bars as painted, in svg px. A callout its author placed takes its
    *  ink from those under it. */
   paintedPx?: () => PaintedBox[];
+  /** The filled marks as painted, in data coordinates. A reference-line or band label takes its ink from those under it. */
+  paintedMarks?: () => PaintedMark[];
   /** Draw nothing: place the callouts and report each its author placed over a bar in an ink that falls short (no DOM). */
   measureOnly?: (warning: string) => void;
   /** The resolved x-axis domain as a numeric span [min,max] (ms for dates) — the coordinate space
@@ -748,6 +751,7 @@ export function assemblePlot({
   calloutMarks,
   drawnTexts,
   paintedPx,
+  paintedMarks,
   measureOnly,
   xAxisDomain,
   width,
@@ -1020,6 +1024,79 @@ export function assemblePlot({
     const inner = drawnBand(layers.xScaleOpts as Record<string, unknown>, [0, cats!.band]);
     const at = inner.apply(series);
     return at == null || !Number.isFinite(at) ? null : mid - cats!.band / 2 + at + (inner.bandwidth ?? 0) / 2;
+  };
+  // The colours painted under `box` (svg px) by the chart's bars, steps, bins or areas. Null where any of it is on the
+  // card, so that a label half on a bar keeps the colour of its line, or where one there cannot be read as a colour.
+  const paintedUnder = ((): ((box: PxBox) => string[] | null) => {
+    if ((!paintedMarks && !layers.paintedBands) || width == null || height == null || yDomain[1] === yDomain[0]) return () => null;
+    let boxes: PaintedBox[] | undefined;
+    let bands: { bands: Array<{ run: Array<[number, number, number]>; fills: string[] }>; fades: PaintedBox[] } | undefined;
+    const drawnRows = horizontal ? horizontalRows(layers, height, heightFromModel, xOpts.marginBottom, true) : null;
+    const top = drawnRows?.top ?? vMarginTop;
+    const bottom = drawnRows?.bottom ?? height - xOpts.marginBottom;
+    const [from, to] = [frameLeft, width - effMarginRight];
+    const along = (v: number): number => {
+      const share = Math.min(1, Math.max(0, (v - yDomain[0]) / (yDomain[1] - yDomain[0])));
+      return horizontal ? from + share * (to - from) : bottom - share * (bottom - top);
+    };
+    const xAt = (x: number | string): number => (typeof x === "string" ? (drawnCategories?.px(x) ?? NaN) : numericX ? from + ((x - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * (to - from) : NaN);
+    const boxOf = (m: PaintedMark): PaintedBox[] => {
+      const paint = { fills: m.fills, ...(m.opacity != null ? { opacity: m.opacity } : {}) };
+      const [a, b] = [along(m.lo), along(m.hi)].sort((p, q) => p - q) as [number, number];
+      if (horizontal) {
+        const row = m.cat == null ? null : drawnRows?.row(m.cat);
+        if (!row) return [];
+        const inner = m.slot == null ? null : drawnBand(layers.yScaleOpts as Record<string, unknown>, [0, row[1] - row[0]]);
+        const y0 = row[0] + (inner?.apply(m.slot) ?? 0);
+        return [{ ...paint, x0: a, x1: b, y0, y1: inner ? y0 + (inner.bandwidth ?? 0) : row[1] }];
+      }
+      const x = m.cat != null ? barAcross({ cat: m.cat, ...(m.slot != null ? { slot: m.slot } : {}), lo: m.lo, hi: m.hi }) : [xAt(m.x0!), xAt(m.x1!)];
+      return x && x.every(Number.isFinite) ? [{ ...paint, x0: Math.min(x[0]!, x[1]!), x1: Math.max(x[0]!, x[1]!), y0: a, y1: b }] : [];
+    };
+    const readable = (fills: string[] | null): string[] | null => (fills && !fills.includes(CARD) && fills.every((f) => parseCssColor(f)) ? fills : null);
+    return (box) => {
+      if (layers.paintedBands) {
+        if (!bands) {
+          const own = layers.paintedBands();
+          bands = {
+            bands: own.bands.map(({ run, fills }) => ({ fills, run: run.map((q): [number, number, number] => [xAt(q.x), along(q.y1), along(q.y2)]).sort((p, q) => p[0] - q[0]) })),
+            fades: own.fades.flatMap(boxOf),
+          };
+        }
+        return readable(fillsUnderBands(box, bands.bands, bands.fades));
+      }
+      boxes ??= paintedMarks!().flatMap(boxOf);
+      return readable(fillsUnder(box, boxes));
+    };
+  })();
+  /** The ink of a reference-line or band label in `color` (its author's own when `own`), its box with the halo at `box`: wholly over
+   *  filled marks the one that reads there, as a callout's. Null anywhere else: it keeps its colour and halo. */
+  const labelInk = (at: "annotations.xAxis" | "annotations.yAxis" | "annotations.bands", label: string, color: string, own: boolean, box: PxBox): { fill: string; halo: boolean } | null => {
+    const r = CALLOUT_HALO_RIM;
+    const fills = paintedUnder({ x0: box.x0 + r, x1: box.x1 - r, y0: box.y0 + r, y1: box.y1 - r });
+    if (!fills) return null;
+    const best = own ? ownInk(color, fills) : calloutInk(fills);
+    const who = `${at} ${JSON.stringify(label.replace(/\n/g, " "))}${paneFacetValue === undefined ? "" : ` in pane ${JSON.stringify(paneFacetValue)}`}`;
+    if (own && best.ink !== color) measureOnly?.(colorWarning(who, fills, color, best));
+    else if (best.score < READS_AT) measureOnly?.(inkWarning(who, fills, best));
+    return { fill: best.ink, halo: best.halo };
+  };
+  /** Where a label the plot anchors at `vAnchor` stands, in svg px: at `x` along the x scale, its px where it is a category's or
+   *  a value on a horizontal chart, in the row `row` there. Null without px geometry. */
+  const anchoredAt = (x: number | Date | string, vAnchor: "top" | "middle" | "bottom", row?: string): [number, number] | null => {
+    if (width == null || height == null) return null;
+    let [y0, y1] = [vMarginTop, height - xOpts.marginBottom];
+    const span = width - effMarginRight - frameLeft;
+    let px: number;
+    if (horizontal) {
+      const drawnRows = horizontalRows(layers, height, heightFromModel, xOpts.marginBottom, true);
+      const cell = !drawnRows ? null : row == null ? [drawnRows.top, drawnRows.bottom] : drawnRows.row(row);
+      if (!cell) return null;
+      [y0, y1] = cell as [number, number];
+      px = frameLeft + ((Number(x) - yDomain[0]) / (yDomain[1] - yDomain[0])) * span;
+    } else if (typeof x === "string") px = categoryPx?.(x) ?? NaN;
+    else px = numericX ? frameLeft + ((+x - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * span : NaN;
+    return Number.isFinite(px) ? [px, vAnchor === "top" ? y0 : vAnchor === "bottom" ? y1 : (y0 + y1) / 2] : null;
   };
   // Horizontal reference lines' labels, by marker index, on a vertical chart with bars.
   const lineLabels = new Map<number, LineLabelPlace & { box: PxBox }>();
@@ -1438,6 +1515,8 @@ export function assemblePlot({
       }
       const labelPx = typeof x1 === "string" ? (categoryPx?.(x1) ?? null) : null;
       if (labelPx != null) usualLabels.push(annotationDrawnBox(band.label.split("\n"), labelPx + dx, vMarginTop + dy, "start", "top", TBL.size.annotation));
+      const from = anchoredAt(x1, "top");
+      const ink = from && labelInk("annotations.bands", band.label, TBL.color.axis, false, annotationDrawnBox(band.label.split("\n"), from[0] + dx, from[1] + dy, "start", "top", TBL.size.annotation));
       labelMarks.push(
         Plot.text([{ x: x1, y: yDomain[1], t: band.label }], {
           x: "x",
@@ -1447,10 +1526,10 @@ export function assemblePlot({
           textAnchor: "start",
           dx,
           dy,
-          fill: TBL.color.axis,
+          fill: ink?.fill ?? TBL.color.axis,
           fontSize: TBL.size.annotation,
           fontWeight: 600,
-          ...LABEL_HALO,
+          ...(ink && !ink.halo ? {} : LABEL_HALO),
         }),
       );
     }
@@ -1660,6 +1739,8 @@ export function assemblePlot({
         const [y0, y1] = [vMarginTop, height! - xOpts.marginBottom];
         usualLabels.push(annotationDrawnBox((fit?.text ?? m.label).split("\n"), labelPx + dx, (vAnchor === "top" ? y0 : vAnchor === "bottom" ? y1 : (y0 + y1) / 2) + dy, anchor, vAnchor, TBL.size.annotation));
       }
+      const from = anchoredAt(mx, vAnchor, labelFy);
+      const ink = from && labelInk("annotations.xAxis", m.label, mColor, m.color != null, annotationDrawnBox((fit?.text ?? m.label).split("\n"), from[0] + dx, from[1] + dy, anchor, vAnchor, TBL.size.annotation));
       labelMarks.push(
         Plot.text([{ x: mx, t: fit?.text ?? m.label, ...(labelFy != null ? { fy: labelFy } : {}), ...(fxCat != null ? { fx: fxCat } : {}) }], {
           ...(fxCat != null ? { fx: "fx" } : { x: "x" }),
@@ -1669,10 +1750,10 @@ export function assemblePlot({
           textAnchor: anchor,
           dx,
           dy,
-          fill: mColor,
+          fill: ink?.fill ?? mColor,
           fontSize: TBL.size.annotation,
           fontWeight: 600,
-          ...LABEL_HALO,
+          ...(ink && !ink.halo ? {} : LABEL_HALO),
         }),
       );
     }
@@ -1856,6 +1937,10 @@ export function assemblePlot({
       if (drawnTexts && !horizontal) {
         drawnTexts.push({ x: alongPos, y: m.y, box: annotationDrawnBox(m.label.split("\n"), dx, dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation) });
       }
+      const ends = labelFx != null && drawnCategories ? [-0.5, 0, 0.5].map((k) => (drawnCategories.px(labelFx) ?? NaN) + k * drawnCategories.band) : [effMarginLeft, (effMarginLeft + (width ?? NaN) - effMarginRight) / 2, (width ?? NaN) - effMarginRight];
+      const from: [number, number] = [ends[left ? 0 : mid ? 1 : 2]!, vMarginTop + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * ((height ?? NaN) - xOpts.marginBottom - vMarginTop)];
+      const ink = horizontal || !from.every(Number.isFinite) ? null
+        : labelInk("annotations.yAxis", m.label, markerColor, m.color != null, annotationDrawnBox(m.label.split("\n"), from[0] + dx, from[1] + dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation));
       labelMarks.push(
         Plot.text([{ y: m.y, t: m.label, ...(labelFx != null ? { fx: labelFx } : {}) }], {
           y: "y",
@@ -1866,10 +1951,10 @@ export function assemblePlot({
           ...(lineAnchor ? { lineAnchor } : {}),
           dx,
           dy,
-          fill: markerColor,
+          fill: ink?.fill ?? markerColor,
           fontSize: TBL.size.annotation,
           fontWeight: 600,
-          ...LABEL_HALO,
+          ...(ink && !ink.halo ? {} : LABEL_HALO),
         }),
       );
     }
@@ -2391,8 +2476,9 @@ export function assemblePlot({
     // does. An explicit `color` stays where it reads there.
     let ink: { ink: string; halo: boolean } | undefined = bar?.ink;
     const own = calloutPx(p);
-    if (paintedPx && own && (p.dx != null || p.dy != null || p.position != null)) {
-      const fills = fillsUnder(calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation), paintedPx());
+    const over = own && !bar && (paintedPx || layers.paintedBands) ? calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation) : null;
+    if (over && (layers.paintedBands || p.dx != null || p.dy != null || p.position != null)) {
+      const fills = layers.paintedBands ? paintedUnder(over) : fillsUnder(over, paintedPx!());
       if (fills) {
         const best = p.color == null ? calloutInk(fills) : ownInk(pColor, fills);
         if (p.color != null && best.ink !== pColor) measureOnly?.(calloutColorWarning(p.label, String(p.x), paneFacetValue, fills, pColor, best));

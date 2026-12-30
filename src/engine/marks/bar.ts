@@ -305,6 +305,7 @@ export function buildBarMarks(
         ...catLabelTagging,
       ],
       dashedNames: new Set<string>(),
+      rectFill: { of: (d) => fillFor(d.series) },
       yScaleOpts: innerYBandOpts,
       ...fyCategoryBandLayer(band, fyBandOpts(gutter)),
     };

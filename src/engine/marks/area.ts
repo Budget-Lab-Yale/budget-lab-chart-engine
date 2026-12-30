@@ -8,7 +8,9 @@ import type { ChartSpec } from "../../spec/types";
 import type { MarkContext, MarkLayers, PreparedRow } from "./index";
 import { dotsAt, type DrawnDot } from "./drawn-dots";
 import { splitProjectedRuns } from "./projected";
-import { areaBandRuns, areaLayout, stackSequence } from "./stack-order";
+import { areaLayout, seriesBandRuns, stackSequence } from "./stack-order";
+import { hatchedFills } from "../hatch";
+import type { PaintedMark } from "../callout-ink";
 import { clampSpanToPinnedX } from "../../spec/x-bounds";
 import { MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "../theme";
 
@@ -101,6 +103,7 @@ export function buildAreaMarks(
   // on an axis of one value.)
   const veil: unknown[] = [];
   let unseen: MarkLayers["unseen"];
+  const fades: PaintedMark[] = [];
   if (spec.projected_field && ctx.yDomain && !oneX) {
     const [y1, y2] = ctx.yDomain;
     const entries = Array.from(byX.values());
@@ -142,6 +145,8 @@ export function buildAreaMarks(
       return [{ x1, x2, y1, y2 }];
     });
     if (veilRects.length) {
+      const at = (x: unknown): number | string => (x instanceof Date ? x.getTime() : (x as number | string));
+      for (const v of veilRects) fades.push({ x0: at(v.x1), x1: at(v.x2), lo: y1, hi: y2, fills: ["#FFFFFF"], opacity: 1 - fillOpacity });
       veil.push(
         Plot.rect(veilRects, {
           x1: "x1",
@@ -197,12 +202,14 @@ export function buildAreaMarks(
   const categorical = xField === "_xc";
   const xScaleOpts = categorical ? { type: "point" as const, padding: 0.08 } : undefined;
 
+  const runs = seriesBandRuns(layout, xField);
   return {
     underlay: [],
     overlay,
+    paintedBands: () => ({ bands: runs.map(({ series, run }) => ({ run, fills: hatchedFills(spec.series_patterns, series, ctx.colors.get(series) ?? "") })), fades }),
     tagging,
     dashedNames: new Set<string>(),
-    bandRuns: areaBandRuns(layout, xField),
+    bandRuns: runs.map((b) => b.run),
     ...(veil.length ? { veil } : {}),
     ...(unseen ? { unseen } : {}),
     ...(dots.length ? { dots } : {}),

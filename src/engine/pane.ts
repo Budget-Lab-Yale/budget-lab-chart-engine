@@ -32,7 +32,7 @@ import {
 } from "./scales";
 import { barCalloutBlock } from "./annotation-paint";
 import { drawnBand } from "./drawn-band";
-import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
+import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox, type PaintedMark } from "./callout-ink";
 import { handPlacedOnBars } from "./callout-hand";
 import { BAR_CLEAR, drawsLinesOrDots, labelOnBarWarning, labelOnMarkWarning, paintedBar, topLabelsOverMarks, type ChartBar } from "./bar-clear";
 import { calloutForm } from "./callout-bars";
@@ -57,7 +57,7 @@ import { isBarValue, type StrayValue } from "./grouped-values";
 import { assemblePlot, calloutLabelPrinter, waterfallCalloutWraps, layoutValueMarkers, valueMarkerLabelBoxes, withMarkerRoom, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
-import { isHatchChar, resolveHatch, type SeriesHatch } from "./hatch";
+import { hatchedFills, type SeriesHatch } from "./hatch";
 import type { SeriesPaint } from "./series-key";
 import { rugAllowance } from "../spec/rug";
 import {
@@ -2002,10 +2002,9 @@ function assemblePaneResult(
       const f = frameAt(yDomain);
       const box = (x0: number, x1: number, a: number, b: number, r: PreparedRow): PaintedBox => {
         const fill = rectFill!.of(r);
-        const char = ownValue(spec.series_patterns ?? {}, r.series);
         return {
           x0, x1, y0: Math.min(pxOf(a, f), pxOf(b, f)), y1: Math.max(pxOf(a, f), pxOf(b, f)),
-          fills: isHatchChar(char) ? [fill, resolveHatch(char, fill).stroke] : [fill],
+          fills: hatchedFills(spec.series_patterns, r.series, fill),
           ...(rectFill!.opacity != null ? { opacity: rectFill!.opacity } : {}),
         };
       };
@@ -2644,6 +2643,20 @@ function assemblePaneResult(
     return marks;
   })();
 
+  // The bars, segments or bins as painted, or a waterfall's steps, in the order drawn: what lies under the text over them.
+  const paintedMarks = (): PaintedMark[] => {
+    const { rectFill, painted } = layers;
+    if (!rectFill) return painted ?? [];
+    const of = (r: PreparedRow, [a, b]: [number, number], at: Partial<PaintedMark>): PaintedMark => ({
+      ...at, lo: Math.min(a, b), hi: Math.max(a, b), fills: hatchedFills(spec.series_patterns, r.series, rectFill.of(r)),
+      ...(rectFill.opacity != null ? { opacity: rectFill.opacity } : {}),
+    });
+    const drawn = dataInScope.filter((r) => Number.isFinite(r._y as number));
+    if (chartType === "histogram") return seriesNames.flatMap((s) => drawn.filter((r) => r.series === s && r._x0 != null && r._x1 != null).map((r) => of(r, [0, r._y as number], { x0: +r._x0!, x1: +r._x1! })));
+    const part = barSegments();
+    return drawn.flatMap((r) => (r._xc == null ? [] : [of(r, part(r), { cat: r._xc, ...(groupedBars ? { slot: r.series } : {}) })]));
+  };
+
   const { svg, seriesHatches, seriesPainted, seriesPaints, labelNotes, segmentLabelsDropped, labelsAt, labelsPast, tickValues, lineLabelRoom, markerRoom: drawnRoom } = assemblePlot({
     layers,
     ...(opts.lineLabelMargin != null ? { lineLabelMargin: opts.lineLabelMargin } : {}),
@@ -2651,6 +2664,7 @@ function assemblePaneResult(
     ...(markerRoom ? { markerRoom } : {}),
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
     ...(paintedPx ? { paintedPx } : {}),
+    ...(layers.rectFill || layers.painted ? { paintedMarks } : {}),
     ...(chartBars.length ? { chartBars } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
     ...(spec.overlays?.length ? { drawnTexts } : {}),

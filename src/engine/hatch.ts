@@ -18,7 +18,8 @@
 // cell — which forces the decomposition below: one-or-two PERPENDICULAR bands in the cell, plus one
 // tile rotation. `x` is `+` rotated 45°, NOT two separately rotated diagonals.
 import { locateOnRamp, lightness, shiftLightness } from "./palette";
-import type { HatchChar } from "../spec/types";
+import { ownValue } from "../spec/own-key";
+import type { ChartSpec, HatchChar } from "../spec/types";
 
 export type { HatchChar };
 
@@ -307,4 +308,10 @@ export function defaultHatchStroke(ground: string): string {
   const l = lightness(ground);
   const canDarken = l != null && l - HATCH_FALLBACK_DL >= 0;
   return shiftLightness(ground, canDarken ? -HATCH_FALLBACK_DL : HATCH_FALLBACK_DL);
+}
+
+/** The colours a mark of `series` is painted in: its fill, and its texture's lines where it has one. */
+export function hatchedFills(patterns: ChartSpec["series_patterns"], series: string, fill: string): string[] {
+  const char = ownValue(patterns ?? {}, series);
+  return isHatchChar(char) ? [fill, resolveHatch(char, fill).stroke] : [fill];
 }

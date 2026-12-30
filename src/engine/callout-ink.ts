@@ -22,6 +22,47 @@ export interface PaintedBox extends PxBox {
   opacity?: number;
 }
 
+/** A filled mark in the chart's own terms, for the text over it: a bar, segment or step by its category (and its series'
+ *  `slot` in a group), or a bin or fade by its ends along x. */
+export interface PaintedMark {
+  cat?: string;
+  slot?: string;
+  x0?: number | string;
+  x1?: number | string;
+  lo: number;
+  hi: number;
+  fills: string[];
+  opacity?: number;
+}
+
+/** An area's bands, bottom first, and the fades over them. */
+export interface PaintedBands {
+  bands: Array<{ run: Array<{ x: number | string; y1: number; y2: number }>; fills: string[] }>;
+  fades: PaintedMark[];
+}
+
+/** `fillsUnder` on slanting bands (px, each a polyline of [x, y1, y2]): the text is read in strips this wide. */
+const STRIP_PX = 2;
+export function fillsUnderBands(box: PxBox, bands: Array<{ run: Array<[number, number, number]>; fills: string[] }>, fades: PaintedBox[]): string[] | null {
+  const found = new Set<string>();
+  const n = Math.max(1, Math.ceil((box.x1 - box.x0) / STRIP_PX));
+  for (let k = 0; k < n; k++) {
+    const [x0, x1] = [box.x0 + ((box.x1 - box.x0) * k) / n, box.x0 + ((box.x1 - box.x0) * (k + 1)) / n];
+    const mid = (x0 + x1) / 2;
+    const here = bands.flatMap(({ run, fills }): PaintedBox[] => {
+      const i = run.findIndex((q, j) => j > 0 && run[j - 1]![0] <= mid && mid <= q[0]);
+      if (i < 1) return [];
+      const [a, b] = [run[i - 1]!, run[i]!];
+      const t = b[0] === a[0] ? 0 : (mid - a[0]) / (b[0] - a[0]);
+      const [p, q] = [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+      return [{ x0, x1, y0: Math.min(p, q), y1: Math.max(p, q), fills }];
+    });
+    for (const c of fillsUnder({ ...box, x0, x1 }, [...here, ...fades]) ?? [CARD]) found.add(c);
+  }
+  const fills = [...found].filter((c) => c !== CARD);
+  return fills.length ? fills.concat(found.has(CARD) ? [CARD] : []) : null;
+}
+
 /** `color` at `opacity` painted over `under`. */
 function over(color: string, opacity: number, under: string): string {
   const [c, u] = [parseCssColor(color), parseCssColor(under)];
@@ -108,8 +149,12 @@ const named = (label: string, x: string, pane: string | undefined): string =>
   `callout ${JSON.stringify(label)} (x ${JSON.stringify(x)}${pane === undefined ? "" : `, pane ${JSON.stringify(pane)}`})`;
 
 /** `tbl-chart validate`'s warning for a callout no ink reads under. The print port prints it word for word. */
-export const calloutInkWarning = (label: string, x: string, pane: string | undefined, fills: string[], { ink, score }: Scored): string =>
-  `${named(label, x, pane)} lies over ${fills.join(", ")}: no text colour reaches a lightness difference of ${READS_AT} ` +
+export const calloutInkWarning = (label: string, x: string, pane: string | undefined, fills: string[], best: Scored): string =>
+  inkWarning(named(label, x, pane), fills, best);
+
+/** The same for any text, named `who`. */
+export const inkWarning = (who: string, fills: string[], { ink, score }: Scored): string =>
+  `${who} lies over ${fills.join(", ")}: no text colour reaches a lightness difference of ${READS_AT} ` +
   `on ${fills.length === 2 ? "both" : "all of them"} (the best, ${ink}, reaches ${Math.floor(score)})`;
 
 /** The lowest lightness difference `color`, painted over each of `fills`, has from it. Null where a colour cannot
@@ -121,6 +166,10 @@ export function scoreOver(color: string, fills: string[]): number | null {
 
 /** Its warning for a callout whose author gave it a colour that falls short on one of `fills`, and so is drawn in
  *  another (`ownInk`). Word for word in print too. */
-export const calloutColorWarning = (label: string, x: string, pane: string | undefined, fills: string[], color: string, { ink, score }: Scored): string =>
-  `${named(label, x, pane)} is ${color} over ${fills.join(", ")}: it reaches a lightness difference of ${Math.floor(scoreOver(color, fills) ?? 0)}, ` +
+export const calloutColorWarning = (label: string, x: string, pane: string | undefined, fills: string[], color: string, best: Scored): string =>
+  colorWarning(named(label, x, pane), fills, color, best);
+
+/** The same for any text, named `who`. */
+export const colorWarning = (who: string, fills: string[], color: string, { ink, score }: Scored): string =>
+  `${who} is ${color} over ${fills.join(", ")}: it reaches a lightness difference of ${Math.floor(scoreOver(color, fills) ?? 0)}, ` +
   `under ${READS_AT}, so it is drawn in ${ink}${score < READS_AT ? `, which reaches ${Math.floor(score)}` : ""}`;

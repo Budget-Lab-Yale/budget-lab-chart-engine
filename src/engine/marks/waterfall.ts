@@ -217,6 +217,7 @@ export function buildWaterfallMarks(
       { selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [], categoryOrder: categories },
     ],
     dashedNames: new Set<string>(),
+    painted: barSteps.map((s) => ({ cat: s.cat, lo: Math.min(s.base, s.top), hi: Math.max(s.base, s.top), fills: [fillFor(s)] })),
     ...(ctx.marginTop != null ? { marginTop: ctx.marginTop } : {}),
     ...(outerLabels.length ? { outerLabels } : {}),
     ...(levels.length ? { levels } : {}),
