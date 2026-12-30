@@ -81,7 +81,7 @@ import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, b
 import { BAR_CLEAR, baselineUnder, labelOnBarWarning, netDotBars, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
 import { calloutForm, ownBarSpots } from "./callout-bars";
 import { lineEndShift, marginLimit, moveAcross, placeLineLabel, placedByHand, type LineLabelPlace, type LineLabelPlot, type LineLabelRoom } from "./line-label";
-import { reachesStack, stackMarkerLabels, type StackedLabel, type StackLabel } from "./marker-stack";
+import { reachesStack, stackMarkerLabels, type StackedLabel, type StackLabel, type MarkerStackMeasure } from "./marker-stack";
 import { labelMovedToLegend, annotationKey, xMarkerRowKey } from "./annotation-legend";
 import { drawRug } from "./rug";
 import { drawsEndLabels } from "../spec/end-labels";
@@ -481,6 +481,9 @@ export interface AssembleResult {
 export interface MarkerRoom {
   top: number;
   gap: number;
+  /** Figure-wide first-baseline rises, by home, source label and occurrence. */
+  rises?: Record<string, number>;
+  measurements?: MarkerStackMeasure[];
 }
 
 /** Where a horizontal reference line's label is drawn: along the line, its px offsets from there and its anchors. */
@@ -600,7 +603,11 @@ export function layoutValueMarkers({
 } {
   const fits = new Map<number, MarkerLabelFit>();
   const groupX = annotationValueGrouping(spec, "x");
-  const markers = filterAnnotationsByFacet(resolveAnnotations(spec), paneFacetValue).xAxis;
+  const resolved = resolveAnnotations(spec);
+  const markers = filterAnnotationsByFacet(resolved, paneFacetValue).xAxis;
+  const keys = new Map<number, string>();
+  const occurrences = new Map<string, number>();
+  const measurements: MarkerStackMeasure[] = [];
   const room = { top: markerRoom?.top ?? 0, gap: markerRoom?.gap ?? 0 };
   let stacked = new Map<number, StackedLabel>();
   if (width != null && markers.length > 0) {
@@ -624,9 +631,20 @@ export function layoutValueMarkers({
       if (fit) fits.set(i, fit);
       const rowsOf = valueMarkerRows(m, layers);
       if (rowsOf?.length === 0) return;
+      const home = rowsOf?.[0] ?? "";
+      const automatic = m.labelDx == null && m.labelDy == null && (m.labelPosition ?? "top") === "top";
+      if (automatic) {
+        // Facet-scoped markers can name the same label at different values. Repeated labels
+        // inside one pane remain distinct, paired by their occurrence in the spec.
+        const identity = JSON.stringify([home, m.label]);
+        const occurrence = occurrences.get(identity) ?? 0;
+        occurrences.set(identity, occurrence + 1);
+        keys.set(i, JSON.stringify([home, m.label, occurrence]));
+      }
+      const sharedRise = automatic ? markerRoom?.rises?.[keys.get(i)!] : undefined;
       const label: StackLabel = {
         marker: i,
-        home: rowsOf?.[0] ?? "",
+        home,
         px,
         text,
         anchor,
@@ -634,6 +652,8 @@ export function layoutValueMarkers({
         ...(fit ? { fit } : {}),
         engineSide: m.labelSide == null && m.labelDx == null,
         ...(m.labelDy != null ? { labelDy: m.labelDy } : {}),
+        ...(m.labelDx != null ? { labelDx: m.labelDx } : {}),
+        ...(sharedRise != null ? { sharedRise } : {}),
         ...(m.strokeWidth != null ? { stroke: m.strokeWidth } : {}),
       };
       if ((m.labelPosition ?? "top") === "top") tops.push(label);
@@ -642,6 +662,7 @@ export function layoutValueMarkers({
     const homes = [...new Set(tops.map((l) => l.home))];
     const topTicks = spec.x_axis_ticks === "top" || spec.x_axis_ticks === "both";
     const gapHomes = new Set(layers.sectionGaps?.before ?? []);
+    let stackContext: Parameters<typeof stackMarkerLabels>[1];
     // The room moves the rows of a chart whose height is set, so the stack is laid out again until neither changes.
     for (let k = 0; k < 8; k++) {
       const sized = withMarkerRoom(layers, height, heightFromModel, room.top > 0 || room.gap > 0 ? room : undefined);
@@ -665,7 +686,7 @@ export function layoutValueMarkers({
           return reachesStack(foot, lines) ? [{ ...label, home, foot }] : [];
         });
       });
-      stacked = stackMarkerLabels([...tops, ...lifted], {
+      stackContext = {
         topDy: HORIZONTAL_MARKER_TOP_DY,
         left: frameLeft,
         // A dumbbell's gap column has its header in the right margin.
@@ -673,7 +694,8 @@ export function layoutValueMarkers({
         // Value ticks just above the rows: the stack stands over them.
         base: (home) => (topTicks && !fyFaceted && !gapHomes.has(home) ? VALUE_TICK_ROW + valueTickExtraPx(spec) : 0),
         over,
-      });
+      };
+      stacked = stackMarkerLabels([...tops, ...lifted], stackContext);
       for (const l of tops) {
         const s = stacked.get(l.marker);
         if (!s) continue;
@@ -684,8 +706,26 @@ export function layoutValueMarkers({
       }
       if ((!over && !lower.length) || (room.top === before.top && room.gap === before.gap)) break;
     }
+    for (const l of tops) {
+      const s = stacked.get(l.marker);
+      const lines = l.fit?.lines ?? l.text.split("\n").length;
+      const loneRise = l.fit && l.fit.text !== l.text ? (lines - 1) * MARKER_LINE_H : 0;
+      const rise = s?.rise ?? loneRise + (l.labelDy ?? 0);
+      const key = keys.get(l.marker);
+      if (key != null) {
+        // The shared stack uses the standalone fit, not a pane-local cluster's wrapping.
+        // Measure that form too: a wider standalone label can reach a bar or net dot that
+        // the cluster's narrower form missed.
+        // Do not carry a pane-local cluster's tiers into a differently ordered shared stack:
+        // that stacks the same neighbours twice and can consume the whole fixed-height plot.
+        // Fixed texts are checked again when the shared slots are placed in the next pass.
+        const solo = l.sharedRise == null ? stackMarkerLabels([l], stackContext!).get(l.marker) : undefined;
+        measurements.push({ key, home: l.home, rise: l.sharedRise == null ? solo?.rise ?? loneRise : rise, lines });
+      }
+    }
   }
-  return { fits, stacked, room: room.top > 0 || room.gap > 0 ? room : undefined };
+  return { fits, stacked, room: room.top > 0 || room.gap > 0 || measurements.length
+    ? { ...room, measurements, ...(markerRoom?.rises ? { rises: markerRoom.rises } : {}) } : undefined };
 }
 
 /** The marker labels of a horizontal chart as drawn on `rows`, laid out as `o` says: each at its line's `value`. */

@@ -6,7 +6,7 @@
 // would come within BAR_CLEAR px of a bar rises until it does not. Estimates only, no DOM, so the live
 // chart and the PNG export agree.
 import { annotationLabelWidth, edgeLabelWidth, labelSpan, placeLabelCluster, FRAME_LABEL_EDGE_PAD, MARKER_LABEL_LINE_GAP, type ClusterLabel, type MarkerLabelFit } from "./annotation-paint";
-import { baselineUnder, type OverBars } from "./bar-clear";
+import { BAR_CLEAR, baselineUnder, type OverBars } from "./bar-clear";
 import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { TBL } from "./theme";
 
@@ -19,6 +19,9 @@ const GAP = 6;
 const STEM_AIR = CALLOUT_HALO_RIM;
 /** The most labels whose sides are tried in every combination when a line crosses a text. */
 const SIDES_MAX = 6;
+
+/** Controller switch for the archive-wide change from collision-only to above-row placement. */
+export const HORIZONTAL_TOP_LABELS_ABOVE_ROWS = true;
 
 export interface StackLabel {
   marker: number;
@@ -35,11 +38,42 @@ export interface StackLabel {
   engineSide: boolean;
   /** The author's own nudge: the label is placed by hand and stays there. */
   labelDy?: number;
+  /** An authored horizontal nudge suppresses the new default rise, but still takes part in the old stack. */
+  labelDx?: number;
+  /** A figure-wide first-baseline rise. Only an authored obstacle or a bar can raise it locally. */
+  sharedRise?: number;
   /** A label from the middle or bottom of the rows, placed by hand too: how far its last baseline stands above
    *  a lone top label's. */
   foot?: number;
   /** Its line's painted width. Absent: 1px. */
   stroke?: number;
+}
+
+export interface MarkerStackMeasure {
+  key: string;
+  home: string;
+  rise: number;
+  lines: number;
+}
+
+/** One stack per home, from the union of the panes' needs. Its order cannot reverse when a pane's
+ *  values or label sides reverse. Each label reserves its largest line count in every pane. */
+export function sharedMarkerRises(
+  measurements: ReadonlyArray<MarkerStackMeasure>,
+): Record<string, number> {
+  const union = new Map<string, MarkerStackMeasure>();
+  for (const m of measurements) {
+    const prev = union.get(m.key);
+    union.set(m.key, { ...m, rise: Math.max(m.rise, prev?.rise ?? 0), lines: Math.max(m.lines, prev?.lines ?? 1) });
+  }
+  const foot = new Map<string, number>();
+  const rises: Record<string, number> = {};
+  for (const m of [...union.values()].sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) {
+    const rise = Math.max(m.rise, (foot.get(m.home) ?? 0) + (m.lines - 1) * LINE_H);
+    rises[m.key] = rise;
+    foot.set(m.home, rise + ROW_H);
+  }
+  return rises;
 }
 
 export interface StackedLabel {
@@ -81,8 +115,8 @@ export const reachesStack = (foot: number, lines: number): boolean => foot + lin
 const meets = (a: Iv, b: Iv, gap = 0): boolean => a[0] < b[1] + gap && b[0] < a[1] + gap;
 
 /**
- * The labels to move, by marker index: empty when no two overlap and none is near a bar, so such a chart
- * draws as it always did. Labels that overlap, directly or through one another, are laid out as a set,
+ * The labels to move, by marker index. Automatic top labels start above the rows; authored offsets
+ * keep their historical treatment. Labels that overlap, directly or through one another, are laid out as a set,
  * clear of the labels that stay. `base` is how far above a lone label's place a home's stack starts, and
  * the least a lone label that rises does. `over` is how far one must rise for the bars; one placed by hand
  * never does. `topDy` is a lone label's place below the row's top edge.
@@ -96,10 +130,17 @@ export function stackMarkerLabels(
   ctx: { left: number; svgWidth: number; topDy: number; base: (home: string) => number; over?: OverBars | undefined },
 ): Map<number, StackedLabel> {
   const moved = new Map<number, StackedLabel>();
+  // Last baseline: at least halo + 4px + descender above the row, rounded up in px like the bar lift.
+  const above = HORIZONTAL_TOP_LABELS_ABOVE_ROWS ? Math.ceil(baselineUnder(ctx.topDy) + DESCENDER_EM * LINE_H + CALLOUT_HALO_RIM + BAR_CLEAR) : 0;
+  const baseOf = (home: string): number => ctx.base(home);
+  // Keep the historical bar-clearance lift when its halo is already above the row. The
+  // painted first bar can start a pixel below the row origin; imposing the new 11px
+  // floor on an already-clear 10px lift would move the entire chart by one pixel.
+  const needsDefault = (l: StackLabel, foot: number): boolean => HORIZONTAL_TOP_LABELS_ABOVE_ROWS &&
+    l.labelDy == null && l.labelDx == null && foot < baselineUnder(ctx.topDy) + DESCENDER_EM * LINE_H + CALLOUT_HALO_RIM;
   const over = (l: StackLabel, f: MarkerLabelFit, foot: number): number => {
-    if (!ctx.over) return 0;
     const [x0, x1] = labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
-    return ctx.over(l.home, x0, x1, foot, foot + (f.lines - 1) * LINE_H);
+    return ctx.over?.(l.home, x0, x1, foot, foot + (f.lines - 1) * LINE_H) ?? 0;
   };
   const halfOf = (l: StackLabel): number => (l.stroke != null && l.stroke > 0 ? l.stroke : 1) / 2;
   // Plot shifts the line by the same half px as the text.
@@ -112,10 +153,28 @@ export function stackMarkerLabels(
   // `place`: where it stands before it rises over the bars.
   const at = labels.map((l) => {
     const { fit, up: place } = alone(l);
+    if (l.sharedRise != null) {
+      let foot = l.sharedRise - (fit.lines - 1) * LINE_H;
+      const span = labelSpan(l.px, edgeLabelWidth(fit.text), fit.anchor, fit.dx);
+      const held = labels.filter((o) => o.home === l.home && o.labelDy != null).map((o) => {
+        const a = alone(o);
+        return { x: labelSpan(o.px, a.fit.width, a.fit.anchor, a.fit.dx), up: a.up };
+      });
+      // Never re-stack shared labels in pane-local value order. Clear only fixed texts and
+      // painted bars here; the figure merges any additional need in its one common order.
+      for (;;) {
+        const next = held.reduce((f, o) => meets(span, o.x, GAP) && meets([foot, foot + fit.lines * LINE_H - 1], o.up)
+          ? Math.max(f, o.up[1] + ROW_H - LINE_H + 1) : f, foot + over(l, fit, foot));
+        if (next === foot) break;
+        foot = next;
+      }
+      return { fit, place, raised: true, up: [foot, foot + fit.lines * LINE_H - 1] as Iv };
+    }
     let more = l.labelDy != null ? 0 : over(l, fit, place[0]);
+    if (needsDefault(l, place[0] + more)) more = Math.max(more, baseOf(l.home) + above - place[0]);
     // Over any value ticks above the rows too.
-    if (more > 0 && place[0] + more < ctx.base(l.home)) {
-      more = ctx.base(l.home) - place[0];
+    if (more > 0 && place[0] + more < baseOf(l.home)) {
+      more = baseOf(l.home) - place[0];
       more += over(l, fit, place[0] + more);
     }
     return { fit, place, raised: more > 0, up: [place[0] + more, place[1] + more] as Iv };
@@ -141,11 +200,11 @@ export function stackMarkerLabels(
       if (!met && !through(i, j) && !through(j, i)) continue;
       hits.add(i).add(j);
       // One placed by hand is something to clear, not a link between two others.
-      if (a.labelDy == null && b.labelDy == null) parent[root(j)] = root(i);
+      if (a.labelDy == null && a.sharedRise == null && b.labelDy == null && b.sharedRise == null) parent[root(j)] = root(i);
     }
   });
   const groups = new Map<number, number[]>();
-  for (const i of hits) if (labels[i]!.labelDy == null) groups.set(root(i), [...(groups.get(root(i)) ?? []), i]);
+  for (const i of hits) if (labels[i]!.labelDy == null && labels[i]!.sharedRise == null) groups.set(root(i), [...(groups.get(root(i)) ?? []), i]);
 
   for (const group of [...groups.values()].sort((a, b) => Math.min(...a) - Math.min(...b))) {
     group.sort((a, b) => labels[a]!.px - labels[b]!.px || a - b);
@@ -195,7 +254,8 @@ export function stackMarkerLabels(
     const byMarker = new Map(group.map((i) => [labels[i]!.marker, labels[i]!]));
     /** The set laid out at the height the bars leave it, and how many texts its lines and the others' cross. */
     const settle = (sides: Array<"start" | "end"> | null, clear: boolean): { set: Array<{ l: StackLabel; fit: MarkerLabelFit; foot: number }>; crossed: number; top: number } | null => {
-      let base = ctx.base(home);
+      const start = baseOf(home);
+      let base = start;
       for (;;) {
         // No layout inside the edges: every label keeps the text and side it has alone, and only rises.
         const placed = place(false, base, sides, clear) ?? (sides ? null : place(true, base, null, clear) ?? []);
@@ -205,6 +265,13 @@ export function stackMarkerLabels(
         const more = set.reduce((m, p) => Math.max(m, over(p.l, p.fit, p.foot)), 0);
         if (more > 0) {
           base += more;
+          continue;
+        }
+        // First honour the existing collision/bar lift. Apply the new default only if
+        // that layout still leaves an automatic label at or inside its row.
+        const defaultRise = set.reduce((m, p) => needsDefault(p.l, p.foot) ? Math.max(m, start + above - p.foot) : m, 0);
+        if (defaultRise > 0) {
+          base += defaultRise;
           continue;
         }
         const own = set.map((p) => ({ text: textOf(p.l, p.fit, p.foot), stem: stemOf(p.l, p.fit, p.foot) }));

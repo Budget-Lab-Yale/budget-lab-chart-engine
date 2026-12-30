@@ -30,6 +30,7 @@ import { withBarValues, type StrayValue } from "./grouped-values";
 import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneBars, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { MeasuringOptions, RenderOptions, PaneResult } from "./pane";
 import type { MarkerRoom } from "./assemble-plot";
+import { sharedMarkerRises } from "./marker-stack";
 import { resolveAnnotations } from "../spec/annotations";
 import { figureSeriesColors } from "./color-map";
 import { buildLegendItems, buildSeriesKeyRows, buildShapeLegendItems } from "./legend-items";
@@ -1415,12 +1416,22 @@ export function renderFigure(
     // most any one needs, so the rows line up, and rows fitted under `rowsMaxHeight` leave it free.
     let markerRoom: MarkerRoom | undefined;
     if (hp && mayLiftRows(spec)) {
-      const rooms = paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), hooks: undefined, ...(opts.measureOnly ? { measureOnly: () => {} } : {}) }, `p${i}`).markerRoom ?? []);
-      if (rooms.length) {
-        markerRoom = { top: Math.max(...rooms.map((r) => r.top)), gap: Math.max(...rooms.map((r) => r.gap)) };
+      // Reserve one shared stack from the union of the panes' needs. Subsequent measurements
+      // can clear authored obstacles or resized bars, but cannot reverse this common order.
+      for (;;) {
+        const rooms = paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), markerRoom, hooks: undefined, ...(opts.measureOnly ? { measureOnly: () => {} } : {}) }, `p${i}`).markerRoom ?? []);
+        if (!rooms.length) break;
+        const measurements = rooms.flatMap((r) => r.measurements ?? []);
+        const rises = measurements.length ? sharedMarkerRises(measurements) : undefined;
+        const next: MarkerRoom = { top: Math.max(...rooms.map((r) => r.top)), gap: Math.max(...rooms.map((r) => r.gap)), ...(rises ? { rises } : {}) };
+        const settled = markerRoom != null && next.top === markerRoom.top && next.gap === markerRoom.gap &&
+          Object.entries(rises ?? {}).every(([key, rise]) => rise === markerRoom?.rises?.[key]);
+        markerRoom = next;
         const gaps = hp.order.sectionOf ? new Set(hp.order.categories.map((c) => hp.order.sectionOf!.get(c))).size - 1 : 0;
         if (opts.heightFromModel) markerRoomPx = markerRoom.top + markerRoom.gap * Math.max(0, gaps);
         if (opts.rowsMaxHeight != null) effHeight = rowsHeight(hp.order, opts.rowsMaxHeight - markerRoomPx);
+        // Without an automatic top label, retain the historical one-pass room coordination.
+        if (!rises || settled) break;
       }
     }
     const panes: FigurePane[] = paneValues.map((value, i) => {
