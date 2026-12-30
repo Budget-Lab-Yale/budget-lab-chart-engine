@@ -10,6 +10,7 @@ import { computeChartHeight } from "../src/engine/live/chart-body";
 import { isBarValue } from "../src/engine/grouped-values";
 import { attachHighlightPills, attachSecondaryBandCursor } from "../src/engine/crosshair";
 import { TOTAL_SERIES_KEY } from "../src/engine/series-keys";
+import { mountChart } from "../src/engine/render-live";
 import { cardInk } from "../src/engine/callout-ink";
 import { cutBarWarnings, loneBoundWarnings } from "../src/engine/figure";
 import { printsValue } from "../src/engine/printed-values";
@@ -543,6 +544,52 @@ describe("hovering a bar whose value is printed as a callout", () => {
       legend.setActive(new Set());
       expect([look(svg, "4.0"), look(svg, "2.8")]).toEqual([AT_REST, AT_REST]);
     }
+  });
+
+  describe("whatever else the hover draws", () => {
+    const mount = (spec: Spec, rows: TidyRow[]) => {
+      const el = document.body.appendChild(document.createElement("div"));
+      const handle = mountChart(el, { spec: spec as unknown as ChartSpec, rows, width: 728, height: 400 });
+      return { el, handle, svgs: () => [...el.querySelectorAll("svg")].filter((s) => s.querySelector("g[aria-label='bar']")) };
+    };
+    const pick = (el: Element, name: string): void => { (([...el.querySelectorAll(".tbl-legend-item, .tbl-legend button, [data-legend-key]")].find((x) => x.textContent === name)) as HTMLElement).click(); };
+    const NET = rowsOf(CSV, ["A", "a", 6], ["A", "b", -2], ["B", "a", 5], ["B", "b", -3]);
+    const netPoints = [value("A", "a"), value("B", "a"), { x: "A", y: 4, label: "Net {value}", value_format: { decimals: 0 } }];
+
+    it("with pills off, under the cursor and for a series picked in the legend, and no pill group is added", () => {
+      const { el, handle, svgs } = mount(grouped([value("G1", "a"), value("G2", "b")], { chrome: { valuePills: false } }), G);
+      const rest = svgs()[0]!.outerHTML;
+      handle.setHover("G1");
+      expect([look(svgs()[0]!, "4.0"), look(svgs()[0]!, "3.0")]).toEqual([["700", null, false], ["600", "0.45", false]]);
+      handle.setHover(null);
+      expect([look(svgs()[0]!, "4.0"), look(svgs()[0]!, "3.0")]).toEqual([AT_REST, AT_REST]);
+      expect(rest).not.toContain("tbl-hl-pills");
+      pick(el, "a");
+      expect([look(svgs()[0]!, "4.0"), look(svgs()[0]!, "3.0")]).toEqual([["700", null, false], ["600", null, true]]);
+      expect(pills(el)).toEqual([]);
+    });
+
+    it("with a card, on a stack with net dots, its printed total included", () => {
+      for (const extra of [{}, { orientation: "horizontal" }, { chrome: { tooltip: false } }]) {
+        const { handle, svgs } = mount(grouped(netPoints, { chartType: "stacked", ...extra }), NET);
+        handle.setHover("A");
+        expect([look(svgs()[0]!, "6.0"), look(svgs()[0]!, "Net 4"), look(svgs()[0]!, "5.0")]).toEqual([["700", null, false], ["700", null, false], ["600", "0.45", false]]);
+        handle.setHover("B");
+        expect([look(svgs()[0]!, "6.0")[0], look(svgs()[0]!, "5.0")[0]]).toEqual(["600", "700"]);
+        handle.setHover(null);
+        expect([look(svgs()[0]!, "6.0"), look(svgs()[0]!, "Net 4"), look(svgs()[0]!, "5.0")]).toEqual([AT_REST, AT_REST, AT_REST]);
+      }
+    });
+
+    it("in every pane that echoes the hover", () => {
+      const rows = (NET as unknown as Array<Record<string, string>>).flatMap((r) => ["p", "q"].map((f) => ({ ...r, f }))) as unknown as TidyRow[];
+      const { handle, svgs } = mount(grouped([value("A", "a"), value("B", "a")], { chartType: "stacked", columns: { x: "c", series: "s", value: "v", facet: "f" }, small_multiples: { mode: "shared", columns: 2 } }), rows);
+      expect(svgs()).toHaveLength(2);
+      handle.setHover("A");
+      for (const s of svgs()) expect([look(s, "6.0")[0], look(s, "5.0")[1]]).toEqual(["700", "0.45"]);
+      handle.setHover(null);
+      for (const s of svgs()) expect([look(s, "6.0"), look(s, "5.0")]).toEqual([AT_REST, AT_REST]);
+    });
   });
 
   it("a number typed without its bar's sign leaves the pill", () => {

@@ -1,6 +1,7 @@
 // The bar values a chart prints as callouts, kept beside its svg for the live hover, as callout-boxes.ts keeps their
 // boxes. A bar whose value is printed gets no value pill: the printed callout is emphasized in its place.
 import { NUMBER } from "./grouped-values";
+import { TOTAL_SERIES_KEY } from "./series-keys";
 
 interface PrintedValue {
   cat: string;
@@ -47,6 +48,20 @@ export function withoutPrinted<T extends { rect: { series: string }; v: number }
   state.on.set(source, on);
   paint(state);
   return left;
+}
+
+type ValueRow = { _xc?: string; series: string; _y: number | null };
+
+/** Emphasizes the printed values of the category under the cursor, and no others, whatever else the hover draws (a card,
+ *  pills or a bare shade): those of its bars or segments, from the `rows` it reads, and with `stack`, the rows the stack
+ *  is drawn from, its total. */
+export function hoverPrinted(svg: Element, cat: string, rows: ValueRow[], stack?: ValueRow[]): void {
+  calmValues(svg, "cursor");
+  if (!printed.has(svg)) return;
+  const barsOf = (from: ValueRow[]) => from.flatMap((r) => (r._xc === cat && r._y != null && Number.isFinite(r._y) ? [{ rect: { series: r.series }, v: r._y }] : []));
+  withoutPrinted(svg, "cursor", cat, barsOf(rows));
+  const parts = stack ? barsOf(stack) : [];
+  if (parts.length) withoutPrinted(svg, "cursor", cat, [{ rect: { series: TOTAL_SERIES_KEY }, v: parts.reduce((sum, b) => sum + b.v, 0) }]);
 }
 
 export function calmValues(svg: Element, source: Source): void {

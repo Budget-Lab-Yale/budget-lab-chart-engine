@@ -51,6 +51,8 @@ export interface HighlightPillsOptions {
   /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, so the Total
    *  pill reads the drawn stack's net. Absent: `rows`. */
   totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
+  /** false: draw no pills, and only emphasize the picked series' values printed as callouts (printed-values.ts). */
+  showPills?: boolean;
 }
 
 export interface HighlightPillsHandle {
@@ -117,7 +119,8 @@ export function attachHighlightPills(
   g.classList.add("tbl-hl-pills");
   g.setAttribute("opacity", "0");
   g.style.pointerEvents = "none";
-  svgEl.appendChild(g);
+  // Left out of the chart, the group still takes the pills, and nothing shows.
+  if (opts.showPills !== false) svgEl.appendChild(g);
   const doc = svgEl.ownerDocument;
 
   // `lastActive` is the pinned/hovered series set (driven by the legend). `suppressedCat` is the

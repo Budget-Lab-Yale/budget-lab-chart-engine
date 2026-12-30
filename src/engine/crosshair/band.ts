@@ -1,6 +1,6 @@
 // Band-axis (bar / stacked / waterfall) hover: the crosshair with its card, and the coordinated
 // echo cursor.
-import { calmValues, withoutPrinted } from "../printed-values";
+import { calmValues, hoverPrinted, withoutPrinted } from "../printed-values";
 import { TBL } from "../theme";
 import { categoryText } from "../../spec/section-key";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
@@ -401,6 +401,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
   /** Take down the highlight, the accent and the card, reporting nothing (the row still resolved). */
   function clearShown(): void {
     if (hl) hl.setAttribute("opacity", "0");
+    calmValues(svgEl, "cursor");
     accenter?.restore();
     if (tip) card.release();
   }
@@ -410,6 +411,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
   function present(category: string, hlMin: number, hlMax: number, withCard: boolean, at: CardAnchor): void {
     showHighlight(hlMin, hlMax);
     accenter?.accent(category);
+    hoverPrinted(svgEl, category, opts.rows, opts.isStacked ? opts.totalRows ?? opts.rows : undefined);
 
     if (!tip) return; // chrome.tooltip: false — highlight shown, no card.
     // `hideEmptyCard`: a card with no rows (every value at the category blank) is a bare header.
@@ -455,6 +457,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     active = false;
     driven = false;
     if (hl) hl.setAttribute("opacity", "0");
+    calmValues(svgEl, "cursor");
     accenter?.restore();
     if (detaching) card.release();
     else if (tip) tip.style.opacity = "0";
@@ -491,6 +494,7 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
     if (!driven) return;
     driven = false;
     if (hl) hl.setAttribute("opacity", "0");
+    calmValues(svgEl, "cursor");
     accenter?.restore();
     card.release();
     if (emit) opts.onResolve?.(null);
@@ -520,6 +524,8 @@ export function attachBandCrosshair(svgEl: SVGSVGElement, opts: BandCrosshairOpt
 
 export interface SecondaryBandOptions {
   rows: Array<{ _xc?: string; series: string; _y: number | null }>;
+  /** `no_hover_series`: every DRAWN row, where `rows` leaves the listed series out, for a stack's total. */
+  totalRows?: Array<{ _xc?: string; series: string; _y: number | null }>;
   isStacked?: boolean;
   isFaceted?: boolean;
   categories?: string[];
@@ -672,6 +678,7 @@ export function attachSecondaryBandCursor(
       g.setAttribute("opacity", "0");
       return;
     }
+    hoverPrinted(svgEl, category, opts.rows, opts.isStacked ? opts.totalRows ?? opts.rows : undefined);
     if (opts.echoOnly) {
       // Blank on the ACTIVE (hovered) pane: its own primary crosshair already draws that pane's
       // highlight rect and its card, so shading here too would read as a darker band on one pane.
