@@ -1,93 +1,132 @@
 // @vitest-environment jsdom
 //
 // The text of a hover value pill: its series' colour, or that colour's darker shade where it does not read on the pill,
-// whose white plate lets some of the bar or area under it through.
+// whose white plate lets some of a fill through. One ink for a series, wherever its pills stand.
 import { beforeEach, describe, expect, it } from "vitest";
-import { READS_AT, PILL_PLATE_OPACITY, pillInk, scoreOver } from "../src/engine/callout-ink";
-import { attachHighlightPills } from "../src/engine/crosshair";
-import { addBarPill } from "../src/engine/crosshair/coord-draw";
-import { TBL_COLORS, labelColor, resolveColor } from "../src/engine/palette";
+import { READS_AT, scoreOver } from "../src/engine/callout-ink";
+import { TBL_COLORS, resolveColor } from "../src/engine/palette";
+import { PILL_PLATE_OPACITY, filledPillInk, pillInk } from "../src/engine/pill-ink";
 import type { TidyRow } from "../src/data/index";
 import type { ChartSpec } from "../src/spec/types";
-import { BAR_MARK, HIST_MARK, PLOT_MIDDLE, hoverFirstMark, mountHover } from "./helpers/hover-harness";
+import { hoverPlotAt, mountHover } from "./helpers/hover-harness";
 
-const [BLUE, AMBER, ROSE] = ["blue", "amber", "rose"].map((c) => resolveColor(c)!) as [string, string, string];
+const [BLUE, AMBER, ROSE, GREEN] = ["blue", "amber", "rose", "green"].map((c) => resolveColor(c)!) as [string, string, string, string];
+const DARK_ROSE = "#9F507D";
+const DARK_GREEN = "#127B2C";
 beforeEach(() => { document.body.innerHTML = ""; });
 
-const PILL = ".tbl-coord-pill-text";
-const inks = (svgs: Element[]): string[] => [...new Set(svgs.flatMap((s) => [...s.querySelectorAll(PILL)].map((t) => t.getAttribute("fill")!)))];
-const rowsOf = (x: string[], series: string[], f = ["P", "Q"]): TidyRow[] =>
-  f.flatMap((p) => series.flatMap((s, i) => x.map((c, k) => ({ f: p, x: c, s, v: String(4 + i + k) })))) as unknown as TidyRow[];
-const spec = (chartType: string, xAxisType: string, extra: Record<string, unknown> = {}): ChartSpec =>
-  ({ chartType, title: "t", data: "d.csv", xAxisType, columns: { x: "x", value: "v", series: "s", facet: "f" }, small_multiples: { columns: 2 }, ...extra }) as unknown as ChartSpec;
-
 describe("pillInk", () => {
-  it("keeps a colour that reads, and darkens one that does not", () => {
-    expect(pillInk(BLUE)).toBe(BLUE);
-    expect(pillInk(AMBER)).toBe("#985E00");
-    expect(pillInk(resolveColor("sky")!)).toBe("#0070AF");
-    expect(pillInk(resolveColor("grey-200")!)).toBe("#666666");
+  it("a line's or dot's colour: kept where it reads on white, else darker", () => {
+    expect([BLUE, ROSE, GREEN].map((c) => pillInk(c))).toEqual([BLUE, ROSE, GREEN]);
+    expect([AMBER, resolveColor("sky")!, resolveColor("grey-200")!].map((c) => pillInk(c))).toEqual(["#985E00", "#0070AF", "#666666"]);
     expect(pillInk("var(--x)")).toBe("var(--x)");
   });
-  it("counts what shows through the plate: rose reads on white, and not over a rose segment", () => {
-    expect(pillInk(ROSE)).toBe(ROSE);
-    expect(pillInk(ROSE, [{ fill: ROSE }])).toBe(labelColor(ROSE));
-    expect(pillInk(ROSE, [{ fill: null }, { fill: "url(#h)" }, { fill: ROSE, opacity: 0 }])).toBe(ROSE);
+  it("a fill's: has to read over the fill showing through too, and over its texture's lines", () => {
+    expect(filledPillInk(ROSE, "One", ROSE, undefined)).toBe(DARK_ROSE);
+    expect(filledPillInk(GREEN, "One", GREEN, undefined)).toBe(GREEN);
+    expect(filledPillInk(GREEN, "One", GREEN, { One: "/" })).toBe(DARK_GREEN);
+    expect(filledPillInk(GREEN, "One", GREEN, { Two: "/" })).toBe(GREEN);
+    // A mark that names no fill is painted in the page's ink, or with a texture in the series' colour.
+    expect(filledPillInk(ROSE, "One", null, undefined)).toBe(DARK_ROSE);
+    expect(filledPillInk(BLUE, "One", null, { One: "/" })).toBe(BLUE);
   });
-  it("every palette colour ends in one that reads on the pill, alone and over its own fill", () => {
+  it("every palette colour ends in one that reads on the pill, over white and over its own fill", () => {
     const tint = (hex: string): string => `rgb(${[1, 3, 5].map((i) => Math.round(255 + (parseInt(hex.slice(i, i + 2), 16) - 255) * (1 - PILL_PLATE_OPACITY))).join(", ")})`;
     const colors = Object.keys(TBL_COLORS).flatMap((k) => resolveColor(k) ?? []).filter((c) => /^#[0-9A-F]{6}$/i.test(c));
     expect(colors.length).toBeGreaterThan(50);
     for (const c of colors) {
       expect(scoreOver(pillInk(c), ["#FFFFFF"]), c).toBeGreaterThanOrEqual(READS_AT);
-      expect(scoreOver(pillInk(c, [{ fill: c }]), [tint(c)]), c).toBeGreaterThanOrEqual(READS_AT);
+      expect(scoreOver(filledPillInk(c, "s", c, undefined), ["#FFFFFF", tint(c)]), c).toBeGreaterThanOrEqual(READS_AT);
     }
   });
 });
 
-describe("a bar's pill", () => {
-  it("takes the bars it lies on where it is drawn, moved off a callout or not", () => {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("width", "400");
-    svg.setAttribute("height", "300");
-    const bar = { x: 100, y: 100, w: 60, h: 80, fill: ROSE };
-    const ink = (cy: number): string => {
-      const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-      addBarPill(svg, g, document, 130, cy, "middle", "4.00", ROSE, 700, "y", [bar]);
-      return g.querySelector(PILL)!.getAttribute("fill")!;
-    };
-    expect(ink(91)).toBe(ROSE);
-    expect(ink(140)).toBe(labelColor(ROSE));
+type Point = [x: string, series: string, value: number, pane: string];
+const rowsOf = (points: Point[]): TidyRow[] => points.map(([x, s, v, f]) => ({ x, s, v: String(v), f })) as unknown as TidyRow[];
+const grid = (xs: string[], series: string[], v = (i: number, k: number): number => 4 + i + k): TidyRow[] =>
+  rowsOf(["P", "Q"].flatMap((f) => series.flatMap((s, i) => xs.map((x, k): Point => [x, s, v(i, k), f]))));
+const spec = (chartType: string, xAxisType: string, extra: Record<string, unknown> = {}): ChartSpec =>
+  ({ chartType, title: "t", data: "d.csv", xAxisType, columns: { x: "x", value: "v", series: "s", facet: "f" }, small_multiples: { columns: 2 }, ...extra }) as unknown as ChartSpec;
+/** The inks of every pill, hovering a two-pane chart from one end to the other. */
+const inksOver = (s: ChartSpec, rows: TidyRow[]): { inks: string[]; pills: number; dots: string[] } => {
+  const m = mountHover(s, rows, true);
+  const [seen, dots] = [[] as string[], new Set<string>()];
+  for (let i = 0; i <= 40; i++) {
+    hoverPlotAt(m.svgs[0]!, i / 40);
+    for (const svg of m.svgs) {
+      seen.push(...[...svg.querySelectorAll(".tbl-coord-pill-text")].map((t) => t.getAttribute("fill")!));
+      svg.querySelectorAll(".tbl-coord-dot").forEach((d) => dots.add(d.getAttribute("stroke")!));
+    }
+  }
+  m.teardown();
+  return { inks: [...new Set(seen)].sort(), pills: seen.length, dots: [...dots].sort() };
+};
+
+describe("a series has one ink over every place a pill stands", () => {
+  const [cats, nums, colors] = [["a", "b", "c"], ["1", "2", "3"], { series_colors: { One: "rose", Two: "blue" } }];
+  const both = ["One", "Two"];
+  const [filled, onWhite] = [[DARK_ROSE, BLUE].sort(), [ROSE, BLUE].sort()];
+  const cases: Array<[string, ChartSpec, TidyRow[], string[]]> = [
+    ["bars", spec("bar", "categorical", colors), grid(cats, both), filled],
+    ["horizontal bars", spec("bar", "categorical", { ...colors, orientation: "horizontal", small_multiples: { columns: 2, mode: "per-pane" } }), grid(cats, both), filled],
+    ["a stack", spec("stacked", "categorical", colors), grid(cats, both), filled],
+    ["an area", spec("area", "numeric", colors), grid(nums, both), filled],
+    ["an area on a category axis", spec("area", "categorical", colors), grid(cats, both), filled],
+    ["a histogram", spec("histogram", "numeric", { columns: { value: "v", facet: "f" }, bar_color: "rose" }), grid(nums, ["One"]), [DARK_ROSE]],
+    ["lines", spec("line", "numeric", colors), grid(nums, both), onWhite],
+    ["lines on a category axis", spec("line", "categorical", colors), grid(cats, both), onWhite],
+    ["dots", spec("dotplot", "categorical", colors), grid(cats, both), onWhite],
+  ];
+  for (const [name, s, rows, want] of cases) {
+    it(name, () => {
+      const { inks, pills, dots } = inksOver(s, rows);
+      expect(pills).toBeGreaterThan(4);
+      expect(inks).toEqual(want);
+      // Only the text is darker: the dots keep the series' colours.
+      if (s.chartType === "area") expect(dots).toEqual([BLUE, ROSE].sort());
+    });
+  }
+
+  it("an area whose pill stands on white beside its band", () => {
+    expect(inksOver(spec("area", "numeric", { series_colors: { One: "rose" } }), rowsOf(["P", "Q"].flatMap((f): Point[] => [["1", "One", 100, f], ["1.05", "One", 0, f], ["3", "One", 0, f]]))).inks).toEqual([DARK_ROSE]);
+  });
+  it("narrow bars, one far shorter than its neighbours", () => {
+    expect(inksOver(spec("bar", "categorical", { series_colors: { One: "rose" } }), grid(Array.from({ length: 24 }, (_, i) => `c${i}`), ["One"], (_, k) => (k ? 10 : 4))).inks).toEqual([DARK_ROSE]);
+  });
+  it("a value pinned by a callout, which moves the pill", () => {
+    const s = spec("bar", "categorical", { series_colors: { One: "rose" }, annotations: { points: cats.map((x) => ({ x, label: "A note in words" })) } });
+    expect(inksOver(s, grid(cats, ["One"])).inks).toEqual([DARK_ROSE]);
   });
 });
 
-describe("the pills a hover draws", () => {
-  const cats = ["a", "b"];
-  const cases: Array<[string, ChartSpec, TidyRow[], string, string[]]> = [
-    ["grouped bars", spec("bar", "categorical"), rowsOf(cats, ["One", "Two"]), BAR_MARK, [BLUE, "#985E00"]],
-    ["horizontal bars", spec("bar", "categorical", { orientation: "horizontal", series_colors: { One: "rose", Two: "amber" } }), rowsOf(cats, ["One", "Two"]), BAR_MARK, [ROSE, "#985E00"]],
-    ["a stack", spec("stacked", "categorical", { series_colors: { One: "rose", Two: "amber" } }), rowsOf(cats, ["One", "Two"]), BAR_MARK, [labelColor(ROSE), "#985E00"]],
-    ["lines", spec("line", "categorical", { series_colors: { One: "rose", Two: "amber" } }), rowsOf(cats, ["One", "Two"]), PLOT_MIDDLE, [ROSE, "#985E00"]],
-    ["lines on a numeric axis", spec("line", "numeric", { series_colors: { One: "rose", Two: "amber" } }), rowsOf(["1", "2", "3"], ["One", "Two"]), PLOT_MIDDLE, [ROSE, "#985E00"]],
-    ["an area", spec("area", "numeric", { series_colors: { One: "rose", Two: "blue" } }), rowsOf(["1", "2", "3"], ["One", "Two"]), PLOT_MIDDLE, [labelColor(ROSE), BLUE]],
-    ["an area on a category axis", spec("area", "categorical", { series_colors: { One: "rose", Two: "blue" } }), rowsOf(cats, ["One", "Two"]), PLOT_MIDDLE, [labelColor(ROSE), BLUE]],
-    ["a histogram", spec("histogram", "numeric", { columns: { value: "v", facet: "f" }, bar_color: "amber" }), rowsOf(["1", "2", "3"], ["One"]), HIST_MARK, ["#985E00"]],
-  ];
-  for (const [name, s, rows, mark, want] of cases) {
-    it(name, () => {
-      const m = mountHover(s, rows, true);
-      hoverFirstMark(m.svgs[0]!, mark);
-      expect(inks(m.svgs).sort()).toEqual([...want].sort());
-      // The dots and bars keep the series' colour.
-      if (s.chartType === "line") expect([...m.svgs[0]!.querySelectorAll(".tbl-coord-dot")].map((d) => d.getAttribute("stroke"))).toContain(AMBER);
-      m.teardown();
+describe("a textured series", () => {
+  const green = { series_colors: { One: "green", Two: "blue" } };
+  const both = ["One", "Two"];
+  for (const [type, axis, xs] of [["bar", "categorical", ["a", "b"]], ["stacked", "categorical", ["a", "b"]], ["area", "numeric", ["1", "2", "3"]], ["area", "categorical", ["a", "b"]]] as Array<[string, string, string[]]>) {
+    it(`${type}, ${axis}: the texture's lines count`, () => {
+      expect(inksOver(spec(type, axis, green), grid(xs, both)).inks).toEqual([BLUE, GREEN].sort());
+      expect(inksOver(spec(type, axis, { ...green, series_patterns: { One: "/" } }), grid(xs, both)).inks).toEqual([BLUE, DARK_GREEN].sort());
     });
   }
-  it("a picked series' pills", () => {
-    const m = mountHover(spec("bar", "categorical", { small_multiples: undefined, columns: { x: "x", value: "v", series: "s" } }), rowsOf(cats, ["One", "Two"], ["P"]));
-    const svg = m.svgs[0]!;
-    attachHighlightPills(svg, { chartType: "bar", rows: cats.map((c) => ({ _xc: c, series: "Two", _y: 4 })), categories: cats, isFaceted: true } as never).setActive(new Set(["Two"]));
-    expect(inks([svg])).toEqual(["#985E00"]);
+});
+
+describe("the pills of a picked series", () => {
+  const cats = ["a", "b"];
+  const picked = (extra: Record<string, unknown>, rows: TidyRow[]): string[] => {
+    const m = mountHover(spec("stacked", "categorical", { small_multiples: undefined, columns: { x: "x", value: "v", series: "s" }, ...extra }), rows);
+    m.container.querySelectorAll<HTMLElement>(".tbl-legend-item")[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const out = [...m.svgs[0]!.querySelectorAll(".tbl-hl-pills .tbl-coord-pill-text")].map((t) => t.getAttribute("fill")!);
     m.teardown();
+    return out;
+  };
+  const rows = rowsOf(["One", "Two"].flatMap((s) => cats.map((x, k): Point => [x, s, 4 + k, "P"])));
+  it("are in the ink a hover's are, textured or not", () => {
+    expect(picked({ series_colors: { One: "rose" } }, rows)).toEqual([DARK_ROSE, DARK_ROSE]);
+    expect(picked({ series_colors: { One: "green" } }, rows)).toEqual([GREEN, GREEN]);
+    expect(picked({ series_colors: { One: "green" }, series_patterns: { One: "/" } }, rows)).toEqual([DARK_GREEN, DARK_GREEN]);
+  });
+  it("a dot plot's are judged on white", () => {
+    expect(picked({ chartType: "dotplot", series_colors: { One: "rose" } }, rows)).toEqual([ROSE, ROSE]);
+    expect(picked({ chartType: "dotplot", series_colors: { One: "amber" } }, rows)).toEqual(["#985E00", "#985E00"]);
   });
 });

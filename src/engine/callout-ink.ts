@@ -152,22 +152,6 @@ export const readsOnCard = (color: string): boolean => (scoreOver(color, [CARD])
  *  levels take it (label-ink.ts). */
 export const cardInk = (color: string): string => (readsOnCard(color) ? color : labelColor(color));
 
-/** How opaque a hover value pill's white plate is: the rest of what is under it shows through. */
-export const PILL_PLATE_OPACITY = 0.82;
-
-/** A series' colour as a hover value pill's text: `cardInk` on the pill's plate, over the white card and over each of
- *  the fills it lies on. */
-export function pillInk(color: string, under: Array<{ fill: string | null; opacity?: number }> = []): string {
-  const plates = under.flatMap(({ fill, opacity = 1 }): string[] => {
-    const c = fill ? parseCssColor(fill) : null;
-    if (!c) return [];
-    const shows = (1 - PILL_PLATE_OPACITY) * opacity * c.opacity;
-    const [r, g, b] = [c.r, c.g, c.b].map((v) => Math.round(255 + (v - 255) * shows));
-    return [`rgb(${r}, ${g}, ${b})`];
-  });
-  return (scoreOver(color, [CARD, ...plates]) ?? Infinity) >= READS_AT ? color : labelColor(color);
-}
-
 /** `calloutInk` for a callout its author gave a `color`: that colour, with no halo, where it reads on all of `fills`;
  *  else its darker shade where that does; else the ink of any other callout there. */
 export function ownInk(color: string, fills: string[]): { ink: string; halo: boolean; score: number } {

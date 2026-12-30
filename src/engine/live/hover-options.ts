@@ -654,6 +654,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 yFormat,
                 symbols: markerSymbols(),
                 showPills: chromePills,
+                ...(spec.chartType === "area" ? { filled: true, patterns: spec.series_patterns } : {}),
               },
             }
           : null,
@@ -798,6 +799,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
           colors: i.colors,
           seriesOrder: i.seriesOrder,
           yFormat: cardYFormat,
+          ...(spec.series_patterns ? { patterns: spec.series_patterns } : {}),
           horizontal,
           hasNetDots: hasNetDots(i.netMode),
           ...(isStacked ? bandTotalRows : {}),
@@ -822,6 +824,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 seriesLabels: i.seriesLabels,
                 seriesOrder: i.seriesOrder,
                 yFormat: pillYFormat,
+                ...(spec.series_patterns ? { patterns: spec.series_patterns } : {}),
                 horizontal,
                 showPills: chromePills,
                 ...(isStacked ? bandTotalRows : {}),
@@ -899,6 +902,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 yFormat,
                 label: histogramBinLabelOpts(spec),
                 showPills: chromePills,
+                ...(spec.series_patterns ? { patterns: spec.series_patterns } : {}),
               },
             }
           : null,
@@ -979,6 +983,7 @@ export function buildHoverPlan(mount: HoverMount, i: HoverInputs): HoverPlan {
                 seriesOrder: i.seriesOrder,
                 symbols: markerSymbols(),
                 showPills: chromePills,
+                ...(spec.chartType === "area" ? { filled: true, patterns: spec.series_patterns } : {}),
                 // Each pane on its own x range: a hovered x past this pane's range draws nothing.
                 ...(spec.small_multiples?.x_range === "per-pane" ? { ownXRange: true } : {}),
               },

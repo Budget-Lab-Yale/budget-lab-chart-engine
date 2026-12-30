@@ -509,12 +509,6 @@ export interface CatRect {
   fill: string | null;
 }
 
-/** The fills of an area chart's own bands, any of which a value pill may lie on: the pill stands at its series' value,
- *  and a band at the stack's height. Empty on a line chart, whose confidence bands carry no series. */
-export function areaFills(svgEl: SVGSVGElement): Array<{ fill: string | null }> {
-  return Array.from(svgEl.querySelectorAll('g[aria-label="area"] path[data-series]'), (p) => ({ fill: paintedFill(p, svgEl) }));
-}
-
 /** Bucket the rendered bar rects by category. Vertical (default): fx-faceted → one group per
  *  category, single-band → grouped by rounded x. Horizontal: categories are on Y, so fy-faceted
  *  → group per facet (translate-y), single-band → grouped by rounded y. Returns category → its

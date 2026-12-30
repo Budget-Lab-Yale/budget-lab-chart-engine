@@ -2,6 +2,8 @@
 import { TBL } from "../theme";
 import { paintedFill } from "../painted-fill";
 import { resolveHatch } from "../hatch";
+import { filledPillInk } from "../pill-ink";
+import type { ChartSpec } from "../../spec/types";
 import { recolourIcons, type IconSpec } from "../icon";
 import { formatBinLabel, type BinLabelOpts } from "../histogram-label";
 import type { HistogramHoverCtx } from "../../spec/hooks";
@@ -17,7 +19,6 @@ import {
   coordPillWidth,
 } from "./coord-draw";
 import {
-  type CatRect,
   type HiddenTick,
   buildHistogramGeom,
   makeAxisRows,
@@ -53,6 +54,8 @@ export interface HistogramHoverOptions extends CardHooks {
    *  for a temporal x), `series`, and `_y` (bar height). Rows missing either edge are ignored. */
   rows: Array<{ _x0?: number; _x1?: number; _y: number | null; series: string }>;
   colors?: Map<string, string>;
+  /** `series_patterns`: the texture lines a pill's text has to read over too (pill-ink.ts). */
+  patterns?: ChartSpec["series_patterns"];
   seriesLabels?: Record<string, string>;
   seriesOrder?: string[];
   yFormat?: (v: number) => string;
@@ -295,7 +298,7 @@ export function attachSecondaryHistogramCursor(
 
   // Bucket the rendered bar rects by bin (via each rect center → its span), reading only attributes
   // so it works in jsdom (mirrors buildRectsByCategory for bars). Each carries the pill anchor.
-  const rectsByBin = new Map<number, CatRect[]>();
+  const rectsByBin = new Map<number, Array<{ series: string; cx: number; y: number; fill: string | null }>>();
   for (const r of Array.from(svgEl.querySelectorAll<SVGRectElement>('g[aria-label="rect"] rect'))) {
     const rx = parseFloat(r.getAttribute("x") ?? "0");
     const rw = parseFloat(r.getAttribute("width") ?? "0");
@@ -306,10 +309,7 @@ export function attachSecondaryHistogramCursor(
     rectsByBin.get(idx)!.push({
       series: r.getAttribute("data-series") ?? "",
       cx,
-      x: rx,
-      w: rw,
       y: parseFloat(r.getAttribute("y") ?? "0"),
-      h: parseFloat(r.getAttribute("height") ?? "0"),
       fill: paintedFill(r, svgEl),
     });
   }
@@ -352,13 +352,15 @@ export function attachSecondaryHistogramCursor(
         : rects;
       const valid = orderedRects
         .map((rect) => ({ rect, v: bin.bySeries.get(rect.series) }))
-        .filter((x) => x.v != null && Number.isFinite(x.v)) as Array<{ rect: CatRect; v: number }>;
+        .filter((x) => x.v != null && Number.isFinite(x.v)) as Array<
+        { rect: { series: string; cx: number; y: number; fill: string | null }; v: number }
+      >;
       const ys = staggerBarLabels(
         valid.map((x) => ({ cx: x.rect.cx, w: coordPillWidth(yFormat(x.v)), value: x.v, y: x.rect.y - 9 })),
         COORD_PILL_H,
       );
       valid.forEach((x, i) =>
-        addBarPill(svgEl, g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), x.rect.fill ?? colorFor(x.rect.series), weight, "y", rects),
+        addBarPill(svgEl, g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), filledPillInk(x.rect.fill ?? colorFor(x.rect.series), x.rect.series, x.rect.fill, opts.patterns), weight, "y"),
       );
     }
 
