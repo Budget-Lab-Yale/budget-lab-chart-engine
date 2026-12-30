@@ -2497,7 +2497,7 @@ export function assemblePlot({
     // declaration), so a LATER callout's leader cannot paint over an EARLIER callout's text.
     const b = bind(ty);
     const cat = calloutX(p);
-    const isValue = typeof cat === "string" && (spec.chartType === "bar" || spec.chartType === "stacked") && printsValue((points ?? ann.points)[pi]!.label, py);
+    const isValue = typeof cat === "string" && (spec.chartType === "bar" || spec.chartType === "stacked") && printsValue((points ?? ann.points)[pi]!.label, py, valueAxisFormat(spec)?.scale(py));
     labelMarks.push(
       Plot.text([{ ...b.data, t: labelText }], {
         ...b.channels,
