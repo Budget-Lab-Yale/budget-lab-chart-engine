@@ -66,7 +66,12 @@ describe("merge: shared marker room and painted keys", () => {
       expect(lines).toHaveLength(2);
       expect(lines.map((e) => e.getAttribute("data-annotation"))).toEqual([annotation, annotation]);
       const fills = (root: Element, selector: string) => [...root.querySelectorAll<SVGElement>(selector)].map((e) => e.style.fill);
-      const expected = ["#663399", "#0072B2", "#E69F00"];
+      // The DOM gives a style's colour back as rgb(): write each expected hex through a style to compare like with like.
+      const expected = ["#663399", "#0072B2", "#E69F00"].map((hex) => {
+        const probe = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        probe.style.fill = hex;
+        return probe.style.fill;
+      });
       expect(fills(host, ".tbl-legend-swatch rect")).toEqual(expected);
       const png = buildExportSvg(s, rows);
       expect(texts(png)).toContain(label);
