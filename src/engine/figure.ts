@@ -10,6 +10,8 @@
 // bars' own `fx` faceting never collides with the grid — the grid is CSS-composed).
 import type { ChartSpec, ValueAffixes } from "../spec/types";
 import { emptyPickerMessage } from "../spec/controls";
+import { applyViewState, defaultViewState } from "../spec/view-state";
+import type { ChartBar } from "./bar-clear";
 import type { NetMode } from "../spec/bar-stack";
 import { resolveColumns, isPreBinned, categoryOrderFor, SINGLE_SERIES_KEY } from "../spec/columns";
 import { parseDate } from "../spec/parse-time";
@@ -24,8 +26,8 @@ import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
-import { GROUPED_VALUES, withBarValues, type StrayValue } from "./grouped-values";
-import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
+import { withBarValues, type StrayValue } from "./grouped-values";
+import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneBars, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { MeasuringOptions, RenderOptions, PaneResult } from "./pane";
 import type { MarkerRoom } from "./assemble-plot";
 import { resolveAnnotations } from "../spec/annotations";
@@ -988,6 +990,41 @@ export function loneBoundWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
 }
 
 /**
+ * `tbl-chart validate`'s warning for the bars, stacks and waterfall steps that run past an end of the value axis pinned by
+ * `yAxisPolicy`, and are cut there: one for each pinned end, in the chart's opening view. None where `loneBoundWarnings`
+ * already says that every value is past it. The print port prints it word for word.
+ */
+export function cutBarWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
+  spec = normalizeSpec(spec);
+  const { min, max } = spec.yAxisPolicy ?? {};
+  if ((min == null && max == null) || !["bar", "stacked", "waterfall"].includes(spec.chartType) || emptyPickerMessage(spec) || loneBoundWarnings(spec, rows).length) return [];
+  ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
+  rows = filterRowsBySelections(spec, rows, resolveSelections(spec));
+  const facet = spec.small_multiples ? resolveColumns(spec, rows).facet : null;
+  const panes = facet ? figurePaneValues(spec, rows, facet) : [undefined];
+  const bars = panes.flatMap((pane) => paneBars(spec, pane == null ? rows : rows.filter((r) => (r[facet!] as string) === pane)).map((b) => ({ ...b, pane })));
+  const grouped = new Set(bars.map((b) => b.slot)).size > 1;
+  // `min` above `max` turns the axis over, and each is then the other's end.
+  const over = min != null && max != null && min > max;
+  const said = (key: "min" | "max", bound: number | undefined, end: (b: ChartBar) => number, past: (v: number) => boolean): string[] => {
+    const cut = bound == null ? [] : bars.filter((b) => end(b) !== 0 && past(end(b)));
+    if (!cut.length) return [];
+    const names = cut.map((b) =>
+      `${JSON.stringify(categoryText(b.cat!))}${grouped && b.slot != null ? ` of ${JSON.stringify(b.slot)}` : ""}${b.pane != null ? `, pane ${JSON.stringify(b.pane)}` : ""} (${+end(b).toPrecision(12)})`);
+    return [
+      `the value axis is pinned (yAxisPolicy.${key}: ${bound}) short of the end of ${cut.length === 1 ? "this bar, which is" : "these bars, which are"} cut there: ` +
+      `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`,
+    ];
+  };
+  const [top, foot] = over ? (["min", "max"] as const) : (["max", "min"] as const);
+  const bound = { min, max };
+  return [
+    ...said(top, bound[top], (b) => b.hi, (v) => v > bound[top]! + 1e-9 * Math.abs(v)),
+    ...said(foot, bound[foot], (b) => b.lo, (v) => v < bound[foot]! - 1e-9 * Math.abs(v)),
+  ];
+}
+
+/**
  * Render a small-multiples figure. Requires `spec.small_multiples`.
  *
  * Both modes: partition + order panes → grid layout → render N independent single-frame panes.
@@ -1005,7 +1042,7 @@ export function renderFigure(
   if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
-  if (GROUPED_VALUES.leaveOut && !opts.barValuesSettled) {
+  if (!opts.barValuesSettled) {
     return withBarValues(
       spec, opts, (s, o) => renderFigure(s, rows, o), (f) => f.panes.flatMap((p) => p.strayValues ?? []),
       (f, w) => ({ ...f, labelWarnings: [...(f.labelWarnings ?? []), w] }),

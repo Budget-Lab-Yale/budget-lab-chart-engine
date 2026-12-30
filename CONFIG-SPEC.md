@@ -404,6 +404,9 @@ these it leaves the axis the other panes set unchanged.
 every value (on a histogram, every bin height; on a small-multiples figure, per pane, naming it). A
 value exactly on the bound does not count as past it. The warning describes the data, not the
 drawing: `autoWiden`, for one, can still widen the axis over that data.
+It also warns, in the chart's opening view, of each `bar`, whole `stacked` bar or `waterfall` step that
+runs past a pinned end of the axis and is cut there, naming the bars and the bound: one warning for
+each end, and none where every value is past a lone bound and has the warning above.
 
 A reversed axis is a scale flip and nothing more, so the rest of the engine follows it:
 
