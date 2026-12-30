@@ -61,9 +61,10 @@ import { seriesKeys, type SeriesPaint } from "./series-key";
 import type { OverlayTooltipLine } from "./overlays";
 
 
-/** Whether a horizontal chart has two or more labelled value-axis markers, the least that can stack. */
-export function mayStackMarkers(spec: ChartSpec): boolean {
-  return resolveAnnotations(spec).xAxis.filter((m) => m.label).length > 1;
+/** Whether a horizontal chart's marker labels may take room above its rows, which only a render tells: it has one at
+ *  `top`. One alone is enough, when it has more than one line and rises off the first bar. */
+export function mayLiftRows(spec: ChartSpec): boolean {
+  return resolveAnnotations(spec).xAxis.some((m) => m.label && (m.labelPosition ?? "top") === "top");
 }
 
 /** Default grid-column count for `n` panes: ≈ ceil(sqrt(n)), capped at 4. */
@@ -1114,7 +1115,7 @@ export function renderFigure(
     opts = { ...opts, height: rowsHeight(hp.order, opts.rowsMaxHeight), heightFromModel: true };
   }
   let effHeight = opts.height;
-  // What stacked marker labels add to that height above the rows, once the panes are probed (below).
+  // What marker labels add to that height above the rows, once the panes are probed (below).
   let markerRoomPx = 0;
   // The panes the axes are probed over: every pane of the unfiltered figure, so a pane an option
   // empties still holds the shared axes where they were.
@@ -1410,10 +1411,10 @@ export function renderFigure(
     const gapRowLines = gapLines.length
       ? { rows: Math.max(...gapLines.map((l) => l.rows)), headerRows: Math.max(...gapLines.map((l) => l.headerRows)) }
       : undefined;
-    // Stacked marker labels take room above the rows (assemble-plot.ts MarkerRoom): every pane leaves the
+    // Marker labels stacked, or raised off the first bar, take room above the rows (assemble-plot.ts MarkerRoom): every pane leaves the
     // most any one needs, so the rows line up, and rows fitted under `rowsMaxHeight` leave it free.
     let markerRoom: MarkerRoom | undefined;
-    if (hp && mayStackMarkers(spec)) {
+    if (hp && mayLiftRows(spec)) {
       const rooms = paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), hooks: undefined, ...(opts.measureOnly ? { measureOnly: () => {} } : {}) }, `p${i}`).markerRoom ?? []);
       if (rooms.length) {
         markerRoom = { top: Math.max(...rooms.map((r) => r.top)), gap: Math.max(...rooms.map((r) => r.gap)) };
