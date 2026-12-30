@@ -310,8 +310,11 @@ export function defaultHatchStroke(ground: string): string {
   return shiftLightness(ground, canDarken ? -HATCH_FALLBACK_DL : HATCH_FALLBACK_DL);
 }
 
-/** The colours a mark of `series` is painted in: its fill, and its texture's lines where it has one. */
-export function hatchedFills(patterns: ChartSpec["series_patterns"], series: string, fill: string): string[] {
-  const char = ownValue(patterns ?? {}, series);
-  return isHatchChar(char) ? [fill, resolveHatch(char, fill).stroke] : [fill];
+/** The colours a mark of `series` is painted in: its fill, and its texture's lines where it has one. Plot writes no fill a
+ *  texture can lie over for `none` and `currentColor`, so there it is drawn over the series' own colour (assemble-plot.ts).
+ *  It asks only what is painted, so a fill no texture can be drawn over is the painter's to refuse, never this one's. */
+export function hatchedFills(patterns: ChartSpec["series_patterns"], series: string, fill: string, seriesColor: string | undefined): string[] {
+  if (!isHatchChar(ownValue(patterns ?? {}, series))) return [fill];
+  const ground = fill === "none" || fill === "currentColor" ? (seriesColor ?? fill) : fill;
+  return [...new Set([ground, defaultHatchStroke(ground)])];
 }

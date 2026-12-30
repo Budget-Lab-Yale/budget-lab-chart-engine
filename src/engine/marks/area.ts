@@ -206,7 +206,7 @@ export function buildAreaMarks(
   return {
     underlay: [],
     overlay,
-    paintedBands: () => ({ bands: runs.map(({ series, run }) => ({ run, fills: hatchedFills(spec.series_patterns, series, ctx.colors.get(series) ?? "") })), fades }),
+    paintedBands: () => ({ bands: runs.map(({ series, run }) => ({ run, fills: hatchedFills(spec.series_patterns, series, ctx.colors.get(series) ?? "", undefined) })), fades }),
     tagging,
     dashedNames: new Set<string>(),
     bandRuns: runs.map((b) => b.run),

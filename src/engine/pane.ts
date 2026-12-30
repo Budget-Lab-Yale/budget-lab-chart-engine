@@ -1998,13 +1998,14 @@ function assemblePaneResult(
     let painted: PaintedBox[] | undefined;
     const paintedBars = (): PaintedBox[] => {
       if (painted) return painted;
-      const { rectFill } = probe ?? buildLayers();
+      const { rectFill, seriesColors } = probe ?? buildLayers();
+      const ownColor = (s: string): string | undefined => (seriesColors ?? colors).get(s);
       const f = frameAt(yDomain);
       const box = (x0: number, x1: number, a: number, b: number, r: PreparedRow): PaintedBox => {
         const fill = rectFill!.of(r);
         return {
           x0, x1, y0: Math.min(pxOf(a, f), pxOf(b, f)), y1: Math.max(pxOf(a, f), pxOf(b, f)),
-          fills: hatchedFills(spec.series_patterns, r.series, fill),
+          fills: hatchedFills(spec.series_patterns, r.series, fill, ownColor(r.series)),
           ...(rectFill!.opacity != null ? { opacity: rectFill!.opacity } : {}),
         };
       };
@@ -2648,7 +2649,7 @@ function assemblePaneResult(
     const { rectFill, painted } = layers;
     if (!rectFill) return painted ?? [];
     const of = (r: PreparedRow, [a, b]: [number, number], at: Partial<PaintedMark>): PaintedMark => ({
-      ...at, lo: Math.min(a, b), hi: Math.max(a, b), fills: hatchedFills(spec.series_patterns, r.series, rectFill.of(r)),
+      ...at, lo: Math.min(a, b), hi: Math.max(a, b), fills: hatchedFills(spec.series_patterns, r.series, rectFill.of(r), (layers.seriesColors ?? colors).get(r.series)),
       ...(rectFill.opacity != null ? { opacity: rectFill.opacity } : {}),
     });
     const drawn = dataInScope.filter((r) => Number.isFinite(r._y as number));

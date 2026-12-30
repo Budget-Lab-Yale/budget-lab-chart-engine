@@ -41,10 +41,12 @@ export interface PaintedBands {
   fades: PaintedMark[];
 }
 
-/** `fillsUnder` on slanting bands (px, each a polyline of [x, y1, y2]): the text is read in strips this wide. */
+/** `fillsUnder` on slanting bands (px, each a polyline of [x, y1, y2]): the text is read in strips this wide. `covered` says
+ *  whether the bands lie under all of it: a fade paints the card too. */
 const STRIP_PX = 2;
-export function fillsUnderBands(box: PxBox, bands: Array<{ run: Array<[number, number, number]>; fills: string[] }>, fades: PaintedBox[]): string[] | null {
+export function fillsUnderBands(box: PxBox, bands: Array<{ run: Array<[number, number, number]>; fills: string[] }>, fades: PaintedBox[]): { fills: string[]; covered: boolean } | null {
   const found = new Set<string>();
+  let covered = true;
   const n = Math.max(1, Math.ceil((box.x1 - box.x0) / STRIP_PX));
   for (let k = 0; k < n; k++) {
     const [x0, x1] = [box.x0 + ((box.x1 - box.x0) * k) / n, box.x0 + ((box.x1 - box.x0) * (k + 1)) / n];
@@ -57,10 +59,12 @@ export function fillsUnderBands(box: PxBox, bands: Array<{ run: Array<[number, n
       const [p, q] = [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
       return [{ x0, x1, y0: Math.min(p, q), y1: Math.max(p, q), fills }];
     });
-    for (const c of fillsUnder({ ...box, x0, x1 }, [...here, ...fades]) ?? [CARD]) found.add(c);
+    const strip = { ...box, x0, x1 };
+    covered &&= coveredBy(strip, here);
+    for (const c of fillsUnder(strip, [...here, ...fades]) ?? [CARD]) found.add(c);
   }
-  const fills = [...found].filter((c) => c !== CARD);
-  return fills.length ? fills.concat(found.has(CARD) ? [CARD] : []) : null;
+  const fills = [...found].filter((c) => c !== CARD).concat(found.has(CARD) ? [CARD] : []);
+  return covered || fills.some((c) => c !== CARD) ? { fills, covered } : null;
 }
 
 /** `color` at `opacity` painted over `under`. */
@@ -73,24 +77,36 @@ function over(color: string, opacity: number, under: string): string {
   return `#${hex(c.r, u.r)}${hex(c.g, u.g)}${hex(c.b, u.b)}`.toUpperCase();
 }
 
-/** The colours under `box`: the painted boxes in the order drawn, a later one over an earlier, and the
- *  white card where none is. Null when no painted box is under it. */
-export function fillsUnder(box: PxBox, painted: PaintedBox[]): string[] | null {
+/** `box` cut along every edge of a painted box that crosses it: for each piece, the boxes over it in the order drawn. Null
+ *  when no painted box is under it. */
+function stacksUnder(box: PxBox, painted: PaintedBox[]): PaintedBox[][] | null {
   const near = painted.filter((p) => Math.min(p.x1, box.x1) - Math.max(p.x0, box.x0) > MIN_UNDER_PX && Math.min(p.y1, box.y1) - Math.max(p.y0, box.y0) > MIN_UNDER_PX);
   if (!near.length) return null;
-  // The box cut along every edge that crosses it: each piece has one stack of fills under it.
   const cuts = (lo: "x0" | "y0", hi: "x1" | "y1"): Array<[number, number]> => {
     const at = [box[lo], box[hi], ...near.flatMap((p) => [p[lo], p[hi]])].filter((v) => v >= box[lo] && v <= box[hi]).sort((a, b) => a - b);
     return at.slice(1).flatMap((v, i): Array<[number, number]> => (v - at[i]! > MIN_UNDER_PX ? [[at[i]!, v]] : []));
   };
-  const found = new Set<string>();
-  for (const [x0, x1] of cuts("x0", "x1")) for (const [y0, y1] of cuts("y0", "y1")) {
+  return cuts("x0", "x1").flatMap(([x0, x1]) => cuts("y0", "y1").map(([y0, y1]) => {
     const [x, y] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    return near.filter((p) => x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1);
+  }));
+}
+
+/** Whether painted boxes lie under all of `box`, whatever their colour: a white one covers the white card. */
+export function coveredBy(box: PxBox, painted: PaintedBox[]): boolean {
+  const seen = painted.filter((p) => (p.opacity ?? 1) > 0 && p.fills.every((c) => parseCssColor(c)?.opacity !== 0));
+  return stacksUnder(box, seen)?.every((s) => s.length > 0) ?? false;
+}
+
+/** The colours under `box`: the painted boxes in the order drawn, a later one over an earlier, and the
+ *  white card where none is. Null when no painted box is under it. */
+export function fillsUnder(box: PxBox, painted: PaintedBox[]): string[] | null {
+  const stacks = stacksUnder(box, painted);
+  if (!stacks) return null;
+  const found = new Set<string>();
+  for (const stack of stacks) {
     let here = [CARD];
-    for (const p of near) {
-      if (x < p.x0 || x > p.x1 || y < p.y0 || y > p.y1) continue;
-      here = [...new Set(here.flatMap((u) => p.fills.map((c) => over(c, p.opacity ?? 1, u))))];
-    }
+    for (const p of stack) here = [...new Set(here.flatMap((u) => p.fills.map((c) => over(c, p.opacity ?? 1, u))))];
     for (const c of here) found.add(c);
   }
   // The card last, so a list reads the same whichever side of the bar it shows on.

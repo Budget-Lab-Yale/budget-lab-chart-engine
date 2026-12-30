@@ -53,7 +53,7 @@ import { labelsOnNames, labelsPastEdge, pastEdgeWarning, pastOnNameWarning, type
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
 import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
-import { CARD, READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, cardInk, colorWarning, fillsUnder, fillsUnderBands, inkWarning, ownInk, readsOnCard, type PaintedBox, type PaintedMark } from "./callout-ink";
+import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, cardInk, colorWarning, coveredBy, fillsUnder, fillsUnderBands, inkWarning, ownInk, readsOnCard, type PaintedBox, type PaintedMark } from "./callout-ink";
 import { parseCssColor } from "./palette";
 import { setCalloutBoxes } from "./callout-boxes";
 import { printsValue, setPrintedValues } from "./printed-values";
@@ -1053,20 +1053,24 @@ export function assemblePlot({
       const x = m.cat != null ? barAcross({ cat: m.cat, ...(m.slot != null ? { slot: m.slot } : {}), lo: m.lo, hi: m.hi }) : [xAt(m.x0!), xAt(m.x1!)];
       return x && x.every(Number.isFinite) ? [{ ...paint, x0: Math.min(x[0]!, x[1]!), x1: Math.max(x[0]!, x[1]!), y0: a, y1: b }] : [];
     };
-    const readable = (fills: string[] | null): string[] | null => (fills && !fills.includes(CARD) && fills.every((f) => parseCssColor(f)) ? fills : null);
+    // A mark in `none` paints nothing, and one in `currentColor` the page's text colour.
+    const drawn = <T extends { fills: string[] }>(marks: T[]): T[] =>
+      marks.filter((m) => !m.fills.includes("none")).map((m) => ({ ...m, fills: m.fills.map((c) => (/^currentcolor$/i.test(c) ? PAGE_INK : c)) }));
+    const readable = (fills: string[] | null | undefined): string[] | null => (fills?.every((f) => parseCssColor(f)) ? fills : null);
     return (box) => {
       if (layers.paintedBands) {
         if (!bands) {
           const own = layers.paintedBands();
           bands = {
-            bands: own.bands.map(({ run, fills }) => ({ fills, run: run.map((q): [number, number, number] => [xAt(q.x), along(q.y1), along(q.y2)]).sort((p, q) => p[0] - q[0]) })),
+            bands: drawn(own.bands).map(({ run, fills }) => ({ fills, run: run.map((q): [number, number, number] => [xAt(q.x), along(q.y1), along(q.y2)]).sort((p, q) => p[0] - q[0]) })),
             fades: own.fades.flatMap(boxOf),
           };
         }
-        return readable(fillsUnderBands(box, bands.bands, bands.fades));
+        const under = fillsUnderBands(box, bands.bands, bands.fades);
+        return readable(under?.covered ? under.fills : null);
       }
-      boxes ??= paintedMarks!().flatMap(boxOf);
-      return readable(fillsUnder(box, boxes));
+      boxes ??= drawn(paintedMarks!()).flatMap(boxOf);
+      return readable(coveredBy(box, boxes) ? fillsUnder(box, boxes) : null);
     };
   })();
   /** The ink of a reference-line or band label in `color` (its author's own when `own`), its box with the halo at `box`: wholly over

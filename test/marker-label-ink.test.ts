@@ -79,6 +79,34 @@ describe("a reference-line label on a bar", () => {
     expect(calloutInkWarnings(s, BARS)).toEqual([expect.stringMatching(/^annotations\.xAxis "Mid" is #B8302C over #0072B2: .* so it is drawn in #FFFFFF$/)]);
   });
 
+  it("a white bar is a filled one however its colour is written, and one in currentColor is the page's text colour", () => {
+    for (const bar_color of ["#FFFFFF", "#fff", "white"]) expect(both(spec("bar", middle(), { bar_color }), BARS, "Mid"), bar_color).toEqual(DARK);
+    expect(both(spec("bar", middle(), { bar_color: "currentColor" }), BARS, "Mid")).toEqual(WHITE);
+  });
+
+  it("a bar that paints nothing is the card: colour and halo kept", () => {
+    for (const bar_color of ["none", "transparent"]) expect(both(spec("bar", middle(), { bar_color }), BARS, "Mid").halo, bar_color).toBe(true);
+  });
+
+  it("a textured bar in none or currentColor draws its texture over the series' colour, whatever text is on the chart", () => {
+    const points = { points: [{ x: "B", y: 4, label: "Mid", dx: 0, dy: 0 }] };
+    for (const bar_color of ["none", "currentColor"]) {
+      const s = (annotations: unknown): ChartSpec => spec("bar", annotations, { bar_color, series_patterns: { One: "/" } });
+      const drawn = (svg: Element): string[] => [...svg.querySelectorAll('g[aria-label="bar"] rect')].map((r) => (r as SVGElement).style.fill);
+      const bare = drawn(renderChart(s(undefined), BARS, OPTS).svg);
+      expect(bare).toHaveLength(3);
+      expect(bare.every((f) => /tblhatch-fwd-0072B2/i.test(f))).toBe(true);
+      // Beside the bars' middles, on one, and a callout on one.
+      for (const a of [{ xAxis: [{ x: "B", label: "Mid" }] }, middle(), points]) {
+        expect(drawn(renderChart(s(a), BARS, OPTS).svg)).toEqual(bare);
+        expect(drawn(buildExportSvg(s(a), BARS))).toEqual(bare);
+      }
+      expect(both(s({ xAxis: [{ x: "B", label: "Mid" }] }), BARS, "Mid").halo).toBe(true);
+      expect(both(s(middle()), BARS, "Mid")).toEqual(WHITE);
+      expect(both(s(points), BARS, "Mid")).toEqual(WHITE);
+    }
+  });
+
   it("in panes, each by its own bars", () => {
     const rows = rowsOf("x,v,s,f", ["A,8,One,P", "B,9,One,P", "A,8,One,Q", "B,1,One,Q"]);
     const s = spec("bar", middle(), { columns: { x: "x", value: "v", series: "s", facet: "f" }, small_multiples: { columns: 2 } });
@@ -97,6 +125,28 @@ describe("text on an area", () => {
     expect(both(spec("area", at(12)), AREA, "Here")).toEqual(DARK);
     expect(both(spec("area", at(16)), AREA, "Here").halo).toBe(true);
     expect(both(spec("area", at(18)), AREA, "Here").halo).toBe(true);
+  });
+
+  it("over two bands no ink reads on: the best one, dark, with its halo, and a warning, as a held callout", () => {
+    const callout = spec("area", at(8));
+    expect(both(callout, AREA, "Here")).toEqual({ fill: "#000000", halo: true });
+    expect(calloutInkWarnings(callout, AREA)).toEqual([expect.stringMatching(/^callout "Here" .* lies over .*: no text colour reaches/)]);
+    const line = spec("area", { yAxis: [{ y: 8, label: "Mid", labelPosition: "middle", labelSide: "middle" }] });
+    expect(both(line, AREA, "Mid")).toEqual({ fill: "#000000", halo: true });
+    expect(calloutInkWarnings(line, AREA)).toEqual([expect.stringMatching(/^annotations\.yAxis "Mid" lies over .*: no text colour reaches/)]);
+  });
+
+  it("over two bands one ink reads on: that ink, no halo", () => {
+    const s = (more: unknown): ChartSpec => spec("area", more, { series_colors: { One: "#0072B2", Two: "#1A1A2E" } });
+    expect(both(s(at(8)), AREA, "Here")).toEqual(WHITE);
+    expect(calloutInkWarnings(s(at(8)), AREA)).toEqual([]);
+  });
+
+  it("a white band is a filled one; the fade over the card is not", () => {
+    const s = spec("area", at(4), { series_colors: { One: "#FFFFFF", Two: "amber" } });
+    expect(both(s, AREA, "Here")).toEqual(DARK);
+    const rows = AREA.map((r) => ({ ...r, p: "true" })) as unknown as TidyRow[];
+    expect(both(spec("area", at(18), { projected_field: "p" }), rows, "Here").halo).toBe(true);
   });
 
   it("a faded stretch counts as it paints", () => {
