@@ -36,7 +36,7 @@ import { READS_AT, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } 
 import { handPlacedOnBars } from "./callout-hand";
 import { BAR_CLEAR, labelOnBarWarning, paintedBar, topLabelsOverBars, type ChartBar } from "./bar-clear";
 import { calloutForm } from "./callout-bars";
-import { rimOf, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, boxesMeet, pxOf, LEADER_DODGE_MAX, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot, type HandObstacle } from "./callout-placement";
+import { CALLOUT_HALO_RIM, rimOf, CAP_EM, DESCENDER_EM, HBAR_CALLOUT_WRAP_SHARE, barCalloutLeaders, layoutBarCallouts, barCalloutFits, atBarEnd, histogramCalloutLeaders, insideBarSpot, barCalloutDomain, boxesMeet, pxOf, LEADER_DODGE_MAX, BAR_CALLOUT_GAP, BAR_CALLOUT_STACK_GAP, BAR_CALLOUT_MIN_WRAP, BAR_CALLOUT_WRAP_PITCHES, type BarCalloutIn, type BarCalloutSpot, type BarFrame, type BarSlot, type HandObstacle } from "./callout-placement";
 import { d3 } from "./vendor";
 import { TBL_VALUE_LABEL, MARK_POINT_R, MARK_POINT_PANE_R, MARK_LINE_POINT_R, MARK_LINE_POINT_PANE_R } from "./theme";
 import { pointDodgeOffsets, pointMarkerReach, symbolReach, type MarkerReach } from "./marks/point";
@@ -55,7 +55,7 @@ import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
 import { GROUPED_VALUES, isBarValue, type StrayValue } from "./grouped-values";
 import { faceOf } from "./callout-face";
-import { assemblePlot, calloutLabelPrinter, waterfallCalloutWraps, layoutValueMarkers, withMarkerRoom, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
+import { assemblePlot, calloutLabelPrinter, waterfallCalloutWraps, layoutValueMarkers, valueMarkerLabelBoxes, withMarkerRoom, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
 import { resolveValueAffixes, resolveXValueAffixes, isTruthyFlag, formatNumericX, normalizeSpec, minMax } from "./util";
 import { isHatchChar, resolveHatch, type SeriesHatch } from "./hatch";
@@ -2002,6 +2002,22 @@ function assemblePaneResult(
         if (hi - lo > 2 * span0 + 1e-9) [lo, hi] = [lo0 - (can.lower ? span0 / (can.raise ? 2 : 1) : 0), hi0 + (can.raise ? span0 / (can.lower ? 2 : 1) : 0)];
         return { domain: [lo, hi], ticks: d3.scaleLinear().domain([lo, hi]).ticks(tickCount) };
       };
+      // On a horizontal chart the marker labels are such obstacles too: each moves with its line's value.
+      const markersOn = new Map<string, HandObstacle[]>();
+      const markersAt = (domain: [number, number]): HandObstacle[] => {
+        if (!rows || !ann.xAxis.some((m) => m.label)) return [];
+        const key = domain.join();
+        if (!markersOn.has(key)) {
+          markersOn.set(key, valueMarkerLabelBoxes({
+            spec, layers: probe!, yDomain: domain, width: opts.width!, marginLeft: opts.marginLeft, marginRight, paneFacetValue: opts.paneFacetValue,
+            markerRoom: room, height: height!, heightFromModel: opts.heightFromModel, marginBottom: xOpts.marginBottom, chartBars,
+          }, rows).map(({ value, box }) => ({
+            anchor: value,
+            box: { x0: box.y0, x1: box.y1, y0: CALLOUT_HALO_RIM - box.x1, y1: -box.x0 - CALLOUT_HALO_RIM },
+          })));
+        }
+        return markersOn.get(key)!;
+      };
       // The callouts placed by hand stay put, and the laid-out ones keep clear of them: their labels and
       // leaders as this axis would draw them, turned as the frame is.
       const handAt = (domain: [number, number], ticks: number[], leaders: boolean): HandObstacle[] => {
@@ -2017,7 +2033,7 @@ function assemblePaneResult(
             lines: (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, faceOf(p).size) : label).split("\n"),
           };
         });
-        return handPlacedOnBars(placed, frame).map(({ p, box, leader }) => {
+        return markersAt(domain).concat(handPlacedOnBars(placed, frame).map(({ p, box, leader }) => {
           const leg = leaders && leader ? leader : undefined;
           const { rim } = faceOf(p);
           const turned = rows ? { x0: box.y0, x1: box.y1, y0: -box.x1, y1: -box.x0 } : box;
@@ -2027,7 +2043,7 @@ function assemblePaneResult(
             box: { ...turned, y0: turned.y0 + rim, y1: turned.y1 - rim },
             leader: leg && rows ? [leg[1], -leg[0], leg[3], -leg[2]] : leg,
           };
-        });
+        }));
       };
       const [domain0, ticks0] = [yDomain, yTicks];
       const layOut = (leaders: boolean, clearBeside = beside) => {

@@ -46,7 +46,7 @@ import {
   inflate,
 } from "./callout-placement";
 import { AT_LEVEL_PX, LEVEL_AIR, pastLevelDy, type LevelLabel } from "./marks/outer-label";
-import { horizontalRows, drawnSectionGaps } from "./horizontal-rows";
+import { horizontalRows, drawnSectionGaps, type HorizontalRows } from "./horizontal-rows";
 import { inkValueLabels, labelBoxes, type BarBox, type LabelBox, type LabelGeometry, type ValueLabelNote } from "./label-ink";
 import { labelsOnNames, labelsPastEdge, pastEdgeWarning, pastOnNameWarning, type PlacedName } from "./label-room";
 import { calloutCrowds, crowdColumns, dumbbellSpots, endOf } from "./callout-crowd";
@@ -679,6 +679,35 @@ export function layoutValueMarkers({
     }
   }
   return { fits, stacked, room: room.top > 0 || room.gap > 0 ? room : undefined };
+}
+
+/** The marker labels of a horizontal chart as drawn on `rows`, laid out as `o` says: each at its line's `value`. */
+export function valueMarkerLabelBoxes(o: Parameters<typeof layoutValueMarkers>[0], rows: HorizontalRows): Array<{ value: number; box: PxBox }> {
+  const { spec, layers, yDomain, width, marginLeft, marginRight } = o;
+  if (width == null) return [];
+  const { fits, stacked } = layoutValueMarkers(o);
+  const groupX = annotationValueGrouping(spec, "x");
+  const frameLeft = marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT;
+  const valueScale = Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - (marginRight ?? TBL_MARGIN_RIGHT)] } }) as { apply: (v: number) => number };
+  return filterAnnotationsByFacet(resolveAnnotations(spec), o.paneFacetValue).xAxis.flatMap((m, i) => {
+    const value = Number(m.x);
+    const px = Number.isFinite(value) ? valueScale.apply(value) : NaN;
+    if (!m.label || labelMovedToLegend(spec, m) || !Number.isFinite(px)) return [];
+    const rowsOf = valueMarkerRows(m, layers);
+    const row = valueLabelRow(m, rowsOf);
+    const cell = rowsOf == null ? ([rows.top, rows.bottom] as const) : row != null ? rows.row(row) : null;
+    if (!cell) return [];
+    const text = xMarkerLabel(m, groupX, annotationXValue(spec));
+    const stack = stacked.get(i);
+    const fit = stack?.fit ?? fits.get(i);
+    const anchor = fit?.anchor ?? (m.labelSide === "left" ? "end" : m.labelSide === "middle" ? "middle" : "start");
+    const dx = fit?.dx ?? m.labelDx ?? (anchor === "end" ? -4 : anchor === "middle" ? 0 : 4);
+    const lines = (fit?.text ?? text).split("\n");
+    const at = m.labelPosition ?? "top";
+    const y = at === "middle" ? (cell[0] + cell[1]) / 2 : at === "bottom" ? cell[1] - 6
+      : cell[0] + HORIZONTAL_MARKER_TOP_DY - (stack ? stack.rise : fit && fit.text !== text ? (fit.lines - 1) * MARKER_LINE_H : 0);
+    return [{ value, box: annotationDrawnBox(lines, px + dx, y - (m.labelDy ?? 0), anchor, at, TBL.size.annotation) }];
+  });
 }
 
 /** A horizontal chart's layers and height with `room` made above its rows: the top margin (and the section
