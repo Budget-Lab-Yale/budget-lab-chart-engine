@@ -228,11 +228,22 @@ describe("a horizontal chart's marker labels", () => {
     expect(level).toBeGreaterThan(0);
   });
 
-  it("so does a stack, and one past the first bar's end stays", () => {
+  it("so does a stack, and one past the first bar's end rises above the rows with its line", () => {
     const close = make("stacked", { xAxis: [{ x: 10, label: "Median household" }, { x: 12, label: "National average" }] }, H);
     for (const [at, svg] of everywhere(close, ROWS, 200)) for (const l of ["Median household", "National average"]) expect(onBar(svg, l), `${at}: ${l}`).toBe(false);
     const past = make("bar", { xAxis: [{ x: 33, label: "Past" }] }, H);
-    expect(live(past, ROWS, 728, 200).querySelectorAll("g.tbl-marker-stem path")).toHaveLength(0);
+    for (const [at, svg] of everywhere(past, ROWS, 200)) {
+      const rowTop = Number((svg as SVGSVGElement).dataset.marginTop);
+      const label = boxOf(svg, "Past");
+      // A lone label over empty space rises 11px: baseline rowTop - 8.69,
+      // with 7.81px cap height and 2.31px descender at the 11px font size.
+      expect(label.y0, at).toBeCloseTo(rowTop - 16.5, 5);
+      expect(label.y1, at).toBeCloseTo(rowTop - 6.38, 5);
+      expect(onBar(svg, "Past"), at).toBe(false);
+      const stems = svg.querySelectorAll("g.tbl-marker-stem path");
+      expect(stems, at).toHaveLength(1);
+      expect(stems[0]!.getAttribute("d"), at).toBe("M0,0L0,-17");
+    }
   });
 });
 

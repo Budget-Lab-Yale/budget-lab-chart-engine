@@ -189,6 +189,8 @@ export interface MarkContext {
 }
 
 export interface MarkLayers {
+  /** Settled series text: data anchors (null x means the right frame edge), with px offsets. */
+  seriesTexts?: Array<{ x: number | string | null; y: number; box: { x0: number; x1: number; y0: number; y1: number } }>;
   /** Marks painted behind the gridlines (e.g. confidence bands). */
   underlay: unknown[];
   /** The filled marks of a waterfall or an area as painted, for the ink of the text over them. Bars, stacks and bins say

@@ -12,6 +12,8 @@ import { buildAnnotationLegendItems } from "./annotation-legend";
 import { categoryLegendKey } from "./category-legend";
 import { type SeriesHatch } from "./hatch";
 import { groupKey, resolveSeriesGroups } from "../spec/series-groups";
+import type { PaintedBar, SeriesPaint } from "./series-key";
+import { d3 } from "./vendor";
 
 export interface LegendItem {
   series: string;
@@ -41,6 +43,10 @@ export interface LegendItem {
    *  `series` gives every series its own region in its own color, so a single-color chip would key
    *  the gold and purple fills with the blue one. Absent ⇒ the single `color`. */
   colors?: string[];
+  /** Complete painted bar tiles; each tile retains its own texture and empty-fill outline. */
+  paints?: PaintedBar[];
+  /** Too many distinct fills to represent honestly in a small key. */
+  noSwatch?: boolean;
   /** Draw a hairline around a `rect` swatch. Set on annotation-derived fill rows, whose tint can be
    *  near-white (an `annotations.bands` fill is 10 % opaque) and would otherwise read as a gap.
    *  Off for series swatches, so bar/stacked legends stay byte-identical. */
@@ -278,10 +284,12 @@ export function buildLegendItems(
   /** The rows the chart draws (every pane's, on a figure), in drawn order. Read only for
    *  `category_legend`, whose rows key the categories drawn. Omitted → no category rows. */
   drawnRows?: readonly PreparedRow[],
+  panePaints?: readonly Map<string, SeriesPaint>[],
   paneValue?: NonNullable<Parameters<typeof buildAnnotationLegendItems>[3]>["paneValue"],
 ): LegendItem[] | null {
   if (spec.legend === false) return null;
   let baseItems = legendShowsSeriesRows(spec, seriesNames, layers) ? collapseGroups(spec, seriesNames, keyRows) : null;
+  if (baseItems && panePaints) baseItems = paintedBarLegend(baseItems, panePaints, keyRows);
   // `end_labels` names each ungrouped line at its end, which is its key, so only the `series_groups`
   // rows (whose members it does not name) stay.
   if (baseItems && drawsEndLabels(spec)) {
@@ -310,7 +318,8 @@ export function buildLegendItems(
     legendItems = legendItems ? [...legendItems, ...extras] : extras;
   }
   // `category_legend`: a row per `category_colors` colour the chart paints, after the series rows.
-  const categoryRows = buildCategoryLegendItems(spec, seriesNames, drawnRows ?? []);
+  const rawCategoryRows = buildCategoryLegendItems(spec, seriesNames, drawnRows ?? []);
+  const categoryRows = panePaints ? paintedBarLegend(rawCategoryRows, panePaints) : rawCategoryRows;
   if (categoryRows.length) {
     legendItems = legendItems ? [...legendItems, ...categoryRows] : categoryRows;
   }
@@ -328,6 +337,57 @@ export function buildLegendItems(
     legendItems = legendItems ? [...legendItems, ...annotationRows] : annotationRows;
   }
   return legendItems;
+}
+
+/** Apply only to bar-backed rows. Uniform series keys retain their exact historical
+ *  objects and markup. Mixed keys show up to four adjacent painted tiles. */
+export function paintedBarLegend(
+  items: LegendItem[],
+  panes: readonly Map<string, SeriesPaint>[],
+  originalRows: LegendItem[] = items,
+): LegendItem[] {
+  return items.flatMap((item): LegendItem[] => {
+    const members = new Set(item.members ?? [item.series]);
+    // Existing series groups deliberately key their first member. Do not redesign that feature
+    // when every member is still painted in its own series colour.
+    if (item.members && item.members.every((series) => {
+      const original = originalRows.find(r => r.series === series);
+      return original && panes.every(p => (p.get(series)?.bars ?? []).every(b => b.color === original.color));
+    })) return [item];
+    const paints: PaintedBar[] = [];
+    const seen = new Set<string>();
+    for (const pane of panes) {
+      const bars = [...pane].filter(([series]) => item.category || members.has(series))
+        .flatMap(([, p]) => p.bars ?? []).filter(b => !item.category || b.categoryKey === item.series);
+      bars.sort((a, b) => a.position - b.position);
+      for (const paint of bars) {
+        const key = `${d3.color(paint.color)?.formatRgb().toLowerCase() ?? paint.color.toLowerCase()}|${paint.fillOpacity ?? 1}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        paints.push(paint);
+      }
+    }
+    if (!paints.length) return [item];
+    // This lane replaces mixed series keys only. Keep the historical row for a uniform
+    // series, including unfilled marks and histogram opacity. Equivalent hatches resolved
+    // in different panes need not be the same object.
+    if (!item.category && paints.length === 1) return [item];
+    // Explicit category keys historically use flat chips. A correct category colour must not
+    // acquire a texture merely because this lane now has access to the mark's complete paint.
+    if (item.category && paints.length === 1 && paints[0]!.color === item.color) return [item];
+    if (paints.length === 1 && paints[0]!.color === item.color &&
+        paints[0]!.hatch === item.hatch && !paints[0]!.stroke) return [item];
+    const { hatch: _hatch, colors: _colors, paints: _paints, ...base } = item;
+    if (paints.length > 4) {
+      return [{ ...base, color: undefined, noSwatch: true,
+        label: `${item.label} (varied fills)` }];
+    }
+    if (paints.length === 1) {
+      const paint = paints[0]!;
+      return [{ ...base, color: paint.color, ...(paint.hatch ? { hatch: paint.hatch } : {}) }];
+    }
+    return [{ ...base, color: paints[0]!.color, paints }];
+  });
 }
 
 /** Whether a waterfall row paints a bar with height: not a `skip` step, and not a delta or branch

@@ -353,9 +353,31 @@ Labels, ticks and bars keep clear of each other:
   beneath). Text partly on the card is drawn as before. A callout over a `currentColor` bar
   follows the same rule, and bars with `series_patterns` and a `none` or `currentColor` fill no
   longer fail under a callout.
-- **A series' legend swatch is the one colour all its bars are painted, else its series colour.**
-  It took the colour of the series' first painted bar, so `category_colors` could key two series
-  in the same colour.
+- **A bar series painted in several colours is keyed in all of them.** Where `category_colors`,
+  `bar_color`, a per-pane difference or a texture paints a series' bars in more than one fill, its
+  legend chip is split into up to four tiles, one per fill in the order the bars appear, with the
+  fills' opacity and texture; beyond four it is a text row reading "(varied fills)". It took the
+  colour of the series' first painted bar, so two series could be keyed in the same colour. A
+  hover tooltip keys only its own bar. A series painted in one colour keeps the key it had.
+- **Horizontal panes leave the same room above their rows** when a pane has one marker label of
+  several lines: pane titles stood up to 22 px apart on the page and the PNG drew the taller plot
+  8 to 15% smaller. The PNG of a single horizontal chart with such a label is fixed the same way.
+- **A top marker label on a horizontal chart stands above its rows,** whether or not a bar is
+  under it, with a line carried down to its row, and at the same height in every pane of a
+  figure. Labels that fit side by side share a tier. A label with `labelDx`, `labelDy` or another
+  `labelPosition` stays where its author put it.
+- **A horizontal reference line's label moves off the data.** On line, area, scatter, dot-plot and
+  dumbbell charts a label with no `labelPosition`, `labelDx` or `labelDy` whose letters cover a
+  line, an area's edge, a dot or a stem moves along its line to the nearest stretch clear by 4 px,
+  keeping off other text in the plot; with none on its side and no `labelSide` set it goes to the
+  other side of the line; with none there either it stays and `tbl-chart validate` warns. A label
+  its author placed stays, with no warning.
+- **An annotation that draws nothing takes no room:** a band on grouped bars, and a horizontal
+  reference line far outside a pinned value axis, no longer take a label row.
+- **A hover value pill's text takes the darker shade a callout takes** where its series colour does
+  not read on the pill, decided once per colour (amber prints `#985E00`; rose darkens where the
+  series is drawn as a fill). A translucent colour is judged as it looks over white, for pills,
+  callouts and waterfall levels alike. Live only.
 
 ### Upgrading
 - **Callout colour.** One published figure changes, on the page and in the PNG, with no change of
@@ -364,8 +386,21 @@ Labels, ticks and bars keep clear of each other:
   marker labels, tick thinning, listed ticks, net dots or the new warnings (98 charts and 22
   tables at 728 px, 430 px and as the PNG); no published spec gains a warning. No golden was
   re-recorded.
-- **Labels on a category axis, labels off the data, ink on fills, legend swatches** move no
-  published figure (98 charts at 728 px, 430 px and as the PNG) and no golden.
+- **Labels on a category axis, labels off the data, ink on fills** move no published figure (98
+  charts at 728 px, 430 px and as the PNG) and no golden.
+- **Reference-line labels.** One published figure moves: `recession-indicators/cfnai` (2026/08),
+  whose "Threshold (-0.7)" label moves 70 px left along its line at 728 px (90 px in the PNG) and
+  is unchanged at 430 px, where no place is clear and `validate` now warns. The eight other
+  published charts with such a label set its position and do not move.
+- **Top marker labels on horizontal charts.** No published `chart.yaml` moves (the two with such a
+  label set `labelDy`). State of Tariffs injects its own total lines: in its phone layout each
+  "Total" or "Target" label stands 11 px higher with a 17 px line down to its row, and nothing
+  else moves. Goldens `hpanes-fallback-blocks` and `export/hpanes-blocks-lines` were re-recorded
+  for it.
+- **Hover pills.** The pill text of 34 of 87 published charts changes colour on hover, mostly
+  amber to `#985E00`; nothing drawn at rest or in the PNG changes.
+- **Legend chips.** Of the 87 published chart specs, four set `category_colors` or `bar_color`
+  and none of them shows a series legend, so none is expected to move (read from the specs).
 - **Ticks, totals, labels on bars** (97 published charts and 22 tables of `budget-lab-charts`,
   rendered before and after at 728 px, 430 px and as the PNG). Two published figures move, on the
   page at 430 px only, both in `revenue-potential-top-taxes/`: `effective-tax-rates-top-groups`

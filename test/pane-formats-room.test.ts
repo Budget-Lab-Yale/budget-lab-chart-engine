@@ -14,6 +14,114 @@ import type { TidyRow } from "../src/data/index";
 import type { ChartSpec } from "../src/spec/types";
 import { barRects, labelBox, boxesMeet } from "./helpers/callout-geometry";
 
+describe("merge: shared marker room and painted keys", () => {
+  it("keeps horizontal rows and top labels level without enabling unsupported pane formats", () => {
+    const s = spec("bar", LONG, {
+      orientation: "horizontal", yAxisPolicy: { min: 0, max: 40 },
+      annotations: { xAxis: [{ x: 35, label: "Average of\nall rows" }] },
+    });
+    // Horizontal panes share a value axis. Rendering directly bypasses validation;
+    // the rejected overrides must not silently become a new supported feature.
+    expect(validateSpec(s).errors?.some((e) => e.includes("pane_formats is not supported on horizontal panes"))).toBe(true);
+    const rows = rowsOf({ Dollars: [12, 20, 15], Percent: [38, 20, 15] });
+    const plain = { ...s, small_multiples: { mode: "per-pane", columns: 2 } } as ChartSpec;
+    const plots = (s: ChartSpec) => [
+      renderFigure(s, rows, { document, gridWidth: 1000, height: 220 }).panes.map((p) => p.svg!),
+      [...buildExportSvg(s, rows).querySelectorAll<SVGSVGElement>("svg")].filter((v) => v.dataset.marginLeft),
+    ];
+    const controls = plots(plain);
+    plots(s).forEach((svgs, route) => {
+      expect(svgs).toHaveLength(2);
+      expect(svgs.map((v) => v.outerHTML)).toEqual(controls[route]!.map((v) => v.outerHTML));
+      const boxes = svgs.map((v) => labelBox(v, "Average of\nall rows"));
+      expect(boxes[0]!.y0).toBeCloseTo(boxes[1]!.y0, 5);
+      const tops = svgs.map((v) => barRects(v).map((b) => b.y0));
+      expect(tops[0]).toHaveLength(3);
+      expect(tops[0]).toEqual(tops[1]);
+      boxes.forEach((b, i) => expect(b.y1 + 4).toBeLessThan(Math.min(...tops[i]!)));
+    });
+  });
+
+  it("retains split painted chips and each pane's reference legend values on page and export", () => {
+    const s = spec("bar", { Dollars: { value_prefix: "$" }, Percent: { value_suffix: "%" } }, {
+      columns: { x: "c", value: "v", series: "s", facet: "m" }, bar_color: "#663399",
+      annotations: { yAxis: [{ y: 2.5, label: "Target {value}", legend: true }] },
+    });
+    const rows = [
+      { c: "a", v: "4", s: "One", m: "Dollars" },
+      { c: "a", v: "3", s: "One", m: "Percent" },
+      { c: "a", v: "5", s: "Two", m: "Percent" },
+    ] as TidyRow[];
+    const fig = renderFigure(s, rows, { document, gridWidth: 728, height: 320 });
+    const key = fig.legendItems!.find((k) => k.series === "One")!;
+    expect(key.paints?.map((p) => p.color)).toEqual(["#663399", "#0072B2"]);
+    const label = "Target $2.5 / 2.5%";
+    expect(fig.legendItems!.map((k) => k.label)).toContain(label);
+    const host = document.body.appendChild(document.createElement("div"));
+    const handle = mountChart(host, { spec: s, rows, width: 900 });
+    try {
+      expect(host.textContent).toContain(label);
+      const annotation = host.querySelector<HTMLElement>(".tbl-legend-item[data-annotation]")!.dataset.annotation;
+      const lines = [...host.querySelectorAll("svg [data-annotation]")];
+      expect(lines).toHaveLength(2);
+      expect(lines.map((e) => e.getAttribute("data-annotation"))).toEqual([annotation, annotation]);
+      const fills = (root: Element, selector: string) => [...root.querySelectorAll<SVGElement>(selector)].map((e) => e.style.fill);
+      const expected = ["#663399", "#0072B2", "#E69F00"];
+      expect(fills(host, ".tbl-legend-swatch rect")).toEqual(expected);
+      const png = buildExportSvg(s, rows);
+      expect(texts(png)).toContain(label);
+      expect(fills(png, ".tbl-icon rect")).toEqual(expected);
+    } finally {
+      handle();
+      host.remove();
+    }
+  });
+
+  it("moves a reference label using the text printed in its own pane", () => {
+    const rows = ["Dollars", "Percent"].flatMap((m) =>
+      Array.from({ length: 11 }, (_, i) => ({ m, c: String(i), v: i < 8 ? "1" : "5.15" })),
+    ) as TidyRow[];
+    const formats = { Dollars: { value_prefix: "$" }, Percent: { value_suffix: "%" } };
+    const make = (typed: boolean, held = false) => spec("line", formats, {
+      xAxisType: "numeric", yAxisPolicy: { min: 0, max: 10 },
+      annotations: { yAxis: ["Dollars", "Percent"].map((facet) => ({
+        y: 5, facet, label: typed ? `Reference ${facet === "Dollars" ? "$5" : "5%"}` : "Reference {value}",
+        ...(held ? { labelPosition: "right" } : {}),
+      })) },
+    });
+    const typed = everywhere(make(true), rows);
+    const held = everywhere(make(false, true), rows);
+    everywhere(make(false), rows).forEach(([at, svgs], route) => {
+      expect(svgs).toHaveLength(2);
+      svgs.forEach((svg, i) => {
+        const label = i === 0 ? "Reference $5" : "Reference 5%";
+        const box = labelBox(svg, label);
+        expect(box, at).toEqual(labelBox(typed[route]![1][i]!, label));
+        expect(box, at).not.toEqual(labelBox(held[route]![1][i]!, label));
+      });
+    });
+  });
+
+  it("darkens amber hover pills while retaining each pane's value format", () => {
+    const s = spec("bar", {
+      Dollars: { value_prefix: "$", tooltip_decimals: 1 },
+      Percent: { value_suffix: "%", tooltip_decimals: 2 },
+    }, { bar_color: "#E69F00" });
+    const rows = rowsOf({ Dollars: [4, 5], Percent: [4, 5] });
+    const host = document.body.appendChild(document.createElement("div"));
+    const handle = mountChart(host, { spec: s, rows, width: 900 });
+    try {
+      handle.setHover("a");
+      const pills = [...host.querySelectorAll<SVGElement>(".tbl-coord-pill-text")];
+      expect(pills.map((p) => p.textContent)).toEqual(["$4.0", "4.00%"]);
+      expect(pills.map((p) => p.getAttribute("fill")?.toUpperCase())).toEqual(["#985E00", "#985E00"]);
+    } finally {
+      handle();
+      host.remove();
+    }
+  });
+});
+
 type Extra = Record<string, unknown>;
 const spec = (chartType: string, formats: Extra, extra: Extra = {}): ChartSpec =>
   ({

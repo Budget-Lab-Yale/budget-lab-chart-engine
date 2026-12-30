@@ -4,6 +4,8 @@ import { TBL } from "../theme";
 import { readLinearScale } from "../plot-scale";
 import { resolveHatch } from "../hatch";
 import { recolourIcons, type IconSpec } from "../icon";
+import { filledPillInk, pillInk } from "../pill-ink";
+import type { ChartSpec } from "../../spec/types";
 import type { TooltipHookCtx, CatlineHoverCtx } from "../../spec/hooks";
 import { categoryText } from "../../spec/section-key";
 import { type CardHooks, getSharedTooltip, tooltipOwnership, buildBandTooltipHtml, resolveCategorySeriesValues } from "./card";
@@ -59,6 +61,10 @@ export interface CategoricalLineOptions {
   /** `_section` on a sectioned dumbbell, for `tooltipSection`. */
   rows: Array<{ _xc?: string; series: string; _y: number | null; _section?: string }>;
   colors?: Map<string, string>;
+  /** The series are drawn as fills (an area), which a pill's text has to read over (pill-ink.ts), with the texture
+   *  lines of `patterns`. */
+  filled?: boolean;
+  patterns?: ChartSpec["series_patterns"];
   seriesLabels?: Record<string, string>;
   seriesOrder?: string[];
   yFormat?: (v: number) => string;
@@ -412,6 +418,8 @@ export function attachSecondaryCategoricalLineCursor(
     opts.pointSymbols ? (opts.pointSymbols.get(cat)?.get(series) ?? null) : opts.symbols?.get(series);
 
   const doc = svgEl.ownerDocument;
+  // One ink for a series' pills: an area's has to read over the area too.
+  const pillText = (s: string, color: string): string => (opts.filled ? filledPillInk(color, s, color, opts.patterns) : pillInk(color));
   const g = makeCoordGroup(svgEl);
   const axisRows = makeAxisRows(svgEl, mt + plotH);
   let centers: Array<{ category: string; cx: number }> | null = null;
@@ -475,7 +483,7 @@ export function attachSecondaryCategoricalLineCursor(
         if (opts.showPills !== false) {
           const centersX = spreadPillCentersX(pts.map((p) => ({ x: p.x, w: coordPillWidth(yFormat(p.v)) })), ml, ml + plotW);
           const pillY = Math.max(mt + 9, b.min - 2); // just above the row strip
-          pts.forEach((p, i) => addCoordPill(g, doc, centersX[i]!, pillY, "middle", yFormat(p.v), colorFor(p.s), weight));
+          pts.forEach((p, i) => addCoordPill(g, doc, centersX[i]!, pillY, "middle", yFormat(p.v), pillText(p.s, colorFor(p.s)), weight));
         }
       }
       g.setAttribute("opacity", "1");
@@ -526,13 +534,13 @@ export function attachSecondaryCategoricalLineCursor(
               p.dx < 0 ? (["pill-end", cx - PILL_GAP] as const)
               : p.dx > 0 ? (["pill-start", cx + PILL_GAP] as const)
               : (["middle", cx] as const);
-            addCoordPill(g, doc, ax, pillY, anchor, yFormat(p.v), colorFor(p.s), weight);
+            addCoordPill(g, doc, ax, pillY, anchor, yFormat(p.v), pillText(p.s, colorFor(p.s)), weight);
           }
         } else {
           const flip = cx > ml + (W - ml - mr) * 0.72;
           const labelYs = spreadLabelYs(pts.map((p) => p.y), COORD_PILL_H, mt, mt + plotH);
           pts.forEach((p, i) => {
-            addCoordPill(g, doc, flip ? cx - 10 : cx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colorFor(p.s), weight);
+            addCoordPill(g, doc, flip ? cx - 10 : cx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), pillText(p.s, colorFor(p.s)), weight);
           });
         }
       }

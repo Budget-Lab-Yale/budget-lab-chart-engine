@@ -270,7 +270,7 @@ export function renderLegend(
     applyHighlight();
   };
 
-  for (const { series, label: displayLabel, color, colors: swatchColors, dashed = false, vertical = false, bold = false, markerShape, markerSymbol, hollow = false, nonInteractive, annotation = false, outlined = false, hatch } of safeItems) {
+  for (const { series, label: displayLabel, color, colors: swatchColors, paints, noSwatch, dashed = false, vertical = false, bold = false, markerShape, markerSymbol, hollow = false, nonInteractive, annotation = false, outlined = false, hatch } of safeItems) {
     // Non-interactive rows (e.g. Total) are plain spans — they don't participate in
     // hover-dim / click-to-pin and carry no data-series attribute.
     const btn: HTMLElement = nonInteractive
@@ -290,6 +290,8 @@ export function renderLegend(
     if (color) btn.style.setProperty("--legend-color", color);
 
     const icon = iconFromLegendItem({
+      ...(paints ? { paints } : {}),
+      ...(noSwatch ? { noSwatch } : {}),
       color,
       dashed,
       ...(vertical ? { vertical } : {}),

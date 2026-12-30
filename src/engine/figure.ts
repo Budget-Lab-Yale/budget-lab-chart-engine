@@ -31,6 +31,7 @@ import { withBarValues, type StrayValue } from "./grouped-values";
 import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneBars, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { MeasuringOptions, RenderOptions, PaneResult } from "./pane";
 import type { MarkerRoom } from "./assemble-plot";
+import { sharedMarkerRises } from "./marker-stack";
 import { resolveAnnotations } from "../spec/annotations";
 import { paneRowKeys, type PaneValue } from "./annotation-legend";
 import { figureSeriesColors } from "./color-map";
@@ -79,9 +80,10 @@ function valueFormats(panes: readonly string[], of: ReadonlyMap<string, PaneValu
   return [...first.values()];
 }
 
-/** Whether a horizontal chart has two or more labelled value-axis markers, the least that can stack. */
-export function mayStackMarkers(spec: ChartSpec): boolean {
-  return resolveAnnotations(spec).xAxis.filter((m) => m.label).length > 1;
+/** Whether a horizontal chart's marker labels may take room above its rows, which only a render tells: it has one at
+ *  `top`. One alone is enough, when it has more than one line and rises off the first bar. */
+export function mayLiftRows(spec: ChartSpec): boolean {
+  return resolveAnnotations(spec).xAxis.some((m) => m.label && (m.labelPosition ?? "top") === "top");
 }
 
 /** Default grid-column count for `n` panes: ≈ ceil(sqrt(n)), capped at 4. */
@@ -1138,7 +1140,7 @@ export function renderFigure(
   const paneSpecs = new Map(figurePaneValues(spec, allRows, facetField).map((v) => [v, paneSpec(spec, v)]));
   const specOf = (value: string): ChartSpec => paneSpecs.get(value) ?? spec;
   if (hasPaneFormats(spec)) opts = { ...opts, paneSpecs: paneValues.map(specOf) };
-  // What stacked marker labels add to that height above the rows, once the panes are probed (below).
+  // What marker labels add to that height above the rows, once the panes are probed (below).
   let markerRoomPx = 0;
   // The panes the axes are probed over: every pane of the unfiltered figure, so a pane an option
   // empties still holds the shared axes where they were.
@@ -1435,16 +1437,44 @@ export function renderFigure(
     const gapRowLines = gapLines.length
       ? { rows: Math.max(...gapLines.map((l) => l.rows)), headerRows: Math.max(...gapLines.map((l) => l.headerRows)) }
       : undefined;
-    // Stacked marker labels take room above the rows (assemble-plot.ts MarkerRoom): every pane leaves the
+    // Marker labels stacked, or raised off the first bar, take room above the rows (assemble-plot.ts MarkerRoom): every pane leaves the
     // most any one needs, so the rows line up, and rows fitted under `rowsMaxHeight` leave it free.
     let markerRoom: MarkerRoom | undefined;
-    if (hp && mayStackMarkers(spec)) {
-      const rooms = paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), hooks: undefined, ...(opts.measureOnly ? { measureOnly: () => {} } : {}) }, `p${i}`).markerRoom ?? []);
-      if (rooms.length) {
-        markerRoom = { top: Math.max(...rooms.map((r) => r.top)), gap: Math.max(...rooms.map((r) => r.gap)) };
+    if (hp && mayLiftRows(spec)) {
+      // Solve the union once, then measure its room once. Shared slots are final: changing
+      // room cannot reorder or re-lift them, so no cross-pane convergence loop is needed.
+      for (let pass = 0; pass < 2; pass++) {
+        const rooms = paneValues.flatMap((value, i) => renderPane(specOf(value), paneRowsOf(value), { ...paneOpts(value, i), markerRoom, hooks: undefined, ...(opts.measureOnly ? { measureOnly: () => {} } : {}) }, `p${i}`).markerRoom ?? []);
+        if (!rooms.length) break;
+        const measurements = rooms.flatMap((r) => r.measurements ?? []);
+        const limits = rooms.flatMap((r) => r.limit ?? []);
+        const limit = limits.length ? {
+          budget: Math.min(...limits.map((l) => l.budget)), gaps: Math.max(...limits.map((l) => l.gaps)),
+          top: Math.max(...limits.map((l) => l.top)), gap: Math.max(...limits.map((l) => l.gap)),
+        } : undefined;
+        if (limit) {
+          limit.top = Math.min(limit.top, limit.budget);
+          limit.gap = Math.min(limit.gap, Math.max(0, limit.budget - limit.top) / Math.max(1, limit.gaps));
+        }
+        const rises = pass === 0 && measurements.length ? sharedMarkerRises(measurements) : markerRoom?.rises;
+        let overflow = markerRoom?.overflow ?? false;
+        if (pass === 0 && rises) for (const m of measurements) {
+          const ceiling = m.ceiling == null ? Infinity : m.ceiling + (m.inGap ? limit!.gap : limit!.top) - m.allowance!;
+          if (rises[m.key]! > ceiling) {
+            // A label taller than the available room keeps its standalone bar clearance;
+            // it may extend above the SVG, but never consumes another pixel of row space.
+            const minimum = Math.max(...measurements.filter((a) => a.key === m.key).map((a) => a.rise));
+            rises[m.key] = Math.max(minimum, ceiling);
+            overflow = true;
+          }
+        }
+        const next: MarkerRoom = { top: pass === 0 && rises ? 0 : Math.max(...rooms.map((r) => r.top)), gap: pass === 0 && rises ? 0 : Math.max(...rooms.map((r) => r.gap)), ...(rises ? { rises } : {}), ...(limit ? { limit } : {}), ...(overflow ? { overflow } : {}) };
+        markerRoom = next;
         const gaps = hp.order.sectionOf ? new Set(hp.order.categories.map((c) => hp.order.sectionOf!.get(c))).size - 1 : 0;
         if (opts.heightFromModel) markerRoomPx = markerRoom.top + markerRoom.gap * Math.max(0, gaps);
         if (opts.rowsMaxHeight != null) effHeight = rowsHeight(hp.order, opts.rowsMaxHeight - markerRoomPx);
+        // Without an automatic top label, retain the historical one-pass room coordination.
+        if (!rises) break;
       }
     }
     const panes: FigurePane[] = paneValues.map((value, i) => {
@@ -1542,6 +1572,7 @@ export function renderFigure(
       drawnKeyRows(buildSeriesKeyRows(spec, figureSeries, figureColors, figureLayers, keys.hatches, keys.colors)),
       firstFormatValue,
       panes.flatMap((p) => p.dataInScope ?? []),
+      panePaints,
       paneValue,
     );
 

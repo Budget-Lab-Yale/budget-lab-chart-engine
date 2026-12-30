@@ -7,6 +7,7 @@ import { bandLabelLines } from "../axes";
 import { findAxisLabelBox } from "./dom-geometry";
 import { timelineTextWidth } from "../timeline-text";
 import { calloutBoxesOf } from "../callout-boxes";
+import { PILL_PLATE_OPACITY } from "../pill-ink";
 
 // ---------------------------------------------------------------------------
 // Coordinated cursor — small-multiples cross-pane echo
@@ -196,7 +197,7 @@ export function addCoordPill(
   rect.setAttribute("height", String(h));
   rect.setAttribute("rx", "3");
   rect.setAttribute("fill", "#ffffff");
-  rect.setAttribute("fill-opacity", "0.82");
+  rect.setAttribute("fill-opacity", String(PILL_PLATE_OPACITY));
   rect.setAttribute("stroke", "#c8cdd7");
   rect.setAttribute("stroke-opacity", "0.7");
   g.appendChild(rect);

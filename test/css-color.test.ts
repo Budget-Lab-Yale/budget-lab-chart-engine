@@ -215,8 +215,10 @@ describe("each rule that reads a colour treats a CSS function as its hex", () =>
     expect(flattenOverWhite(DARK, 0.2)).toBe(flattenOverWhite(hexOf(DARK)!, 0.2));
     expect(flattenOverWhite("oklch(30% 0.1 260 / 0)", 0.2)).toBe("#ffffff");
     expect(labelColor(PALE)).toBe(labelColor(hexOf(PALE)!));
-    // Dark enough already, or not opaque: as written.
-    for (const c of [DARK, "oklch(85% 0.12 90 / 50%)"]) expect(labelColor(c)).toBe(c);
+    // Dark enough already, as it looks over white, or painting nothing: as written.
+    for (const c of [DARK, "oklch(30% 0.1 260 / 90%)", "oklch(85% 0.12 90 / 0)"]) expect(labelColor(c)).toBe(c);
+    // Not opaque and too light: the shade of the colour it makes over white.
+    expect(labelColor("oklch(85% 0.12 90 / 50%)")).toBe(labelColor(flattenOverWhite("oklch(85% 0.12 90 / 50%)", 1)));
     for (const f of ["hwb(0 0% 0%", "lab(50 0 0", "lch(50 0 0", "oklab(0.5 0 0", "oklch(0.5 0 0", "color(srgb 0 0 0"]) {
       expect([paints(`${f} / 0)`), parseCssColor(`${f} / 0)`)!.opacity, paints(`${f})`)]).toEqual([false, 0, true]);
     }

@@ -1,6 +1,8 @@
 // Legend-highlight value pills on categorical charts.
 import { TOTAL_SERIES_KEY } from "../series-keys";
 import { calmValues, withoutPrinted } from "../printed-values";
+import { filledPillInk, pillInk } from "../pill-ink";
+import type { ChartSpec } from "../../spec/types";
 import { spreadLabelYs, staggerBarLabels } from "./layout-math";
 import {
   COORD_NS,
@@ -37,6 +39,8 @@ export interface HighlightPillsOptions {
   /** Ordered category list (declaration / fx-domain order). */
   categories?: string[];
   colors?: Map<string, string>;
+  /** `series_patterns`: the texture lines a pill's text has to read over too (pill-ink.ts). */
+  patterns?: ChartSpec["series_patterns"];
   seriesOrder?: string[];
   yFormat?: (v: number) => string;
   /** Dot-plot dodge offsets (series → px), so pills land beside the dodged dots. */
@@ -103,7 +107,7 @@ export function attachHighlightPills(
   const colorFor = (s: string): string => opts.colors?.get(s) || COORD_LABEL_DARK;
   // Value pills color-match the bar's ACTUAL rendered fill (category_colors/bar_color/mono/dim),
   // falling back to the series' legend color; dot-plot pills have no rect and stay series-keyed.
-  const pillColor = (r: CatRect): string => r.fill ?? colorFor(r.series);
+  const pillColor = (r: CatRect): string => filledPillInk(r.fill ?? colorFor(r.series), r.series, r.fill, opts.patterns);
   const orderFor = (cat: string, active: Set<string>): string[] => {
     const vals = valByCat.get(cat);
     if (!vals) return [];
@@ -166,13 +170,13 @@ export function attachHighlightPills(
               p.dx < 0 ? (["pill-end", c.cx - PILL_GAP] as const)
               : p.dx > 0 ? (["pill-start", c.cx + PILL_GAP] as const)
               : (["middle", c.cx] as const);
-            addCoordPill(g, doc, ax, pillY, anchor, yFormat(p.v), colorFor(p.s), weight);
+            addCoordPill(g, doc, ax, pillY, anchor, yFormat(p.v), pillInk(colorFor(p.s)), weight);
           }
         } else {
           const flip = c.cx > ml + (W - ml - mr) * 0.72;
           const labelYs = spreadLabelYs(pts.map((p) => p.y), COORD_PILL_H, mt, mt + plotH);
           pts.forEach((p, i) => {
-            addCoordPill(g, doc, flip ? c.cx - 10 : c.cx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colorFor(p.s), weight);
+            addCoordPill(g, doc, flip ? c.cx - 10 : c.cx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), pillInk(colorFor(p.s)), weight);
           });
         }
       }
