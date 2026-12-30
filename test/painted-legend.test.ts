@@ -4,7 +4,7 @@ import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
-import { BAR_LEGEND_OPTION, paintedBarLegend, type LegendItem } from "../src/engine/legend-items";
+import { paintedBarLegend, type LegendItem } from "../src/engine/legend-items";
 import { iconFromLegendItem, iconShapes, iconWidth, iconSvgElement, iconSvgGroup, iconSvgMarkup, resolveTooltipIcons, recolourIcons } from "../src/engine/icon";
 import { renderLegend } from "../src/engine/legend";
 import type { SeriesPaint } from "../src/engine/series-key";
@@ -91,7 +91,7 @@ describe("painted bar legend", () => {
         const exported = buildExportSvg(s, rows);
         expect(fillsOf(exported, ".tbl-icon rect")).toEqual(fills);
         const one = fig.legendItems!.filter(i => i.series === "One");
-        expect(one).toHaveLength(BAR_LEGEND_OPTION === "A" ? 1 : 2);
+        expect(one).toHaveLength(1);
       });
     }
   }
@@ -189,7 +189,7 @@ const painted = (colors: string[]): Map<string, SeriesPaint>[] => [new Map([["On
   own: new Map(), category: new Map(), bars: colors.map((color, position) => ({ color, position })),
 }]])];
 
-describe.each(["A", "B"] as const)("painted legend option %s", option => {
+describe("painted legend tiles", () => {
   it("preserves uniform rows despite independently resolved hatches, opacity or an empty fill", () => {
     for (const color of ["#123456", "none"]) {
       for (const textured of [false, true]) {
@@ -203,7 +203,7 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
           });
           return pane;
         });
-        const result = paintedBarLegend([item], panes, option);
+        const result = paintedBarLegend([item], panes);
         expect(result).toHaveLength(1);
         expect(result[0]).toBe(item);
       }
@@ -213,7 +213,7 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
   it("hover icons discard shared tiles and re-ground the mark's texture", () => {
     const panes = painted(["#663399", "#123456"]);
     panes[0]!.get("One")!.bars!.forEach(b => { b.hatch = resolveHatch("/", b.color); });
-    const items = paintedBarLegend([base], panes, option);
+    const items = paintedBarLegend([base], panes);
     const icons = recolourIcons(resolveTooltipIcons({ legendItems: items,
       keyRows: [{ ...base, hatch: resolveHatch("/", base.color!) }] }),
     new Map([["One", "#663399"]]), resolveHatch);
@@ -223,7 +223,7 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
   });
 
   it("overflow legend rows still supply a visible single-mark tooltip icon", () => {
-    const items = paintedBarLegend([base], painted(Array.from({ length: 9 }, (_, i) => `#${i + 1}00000`)), option);
+    const items = paintedBarLegend([base], painted(Array.from({ length: 9 }, (_, i) => `#${i + 1}00000`)));
     const icons = recolourIcons(resolveTooltipIcons({ legendItems: items, keyRows: [base] }),
       new Map([["One", "#100000"]]), resolveHatch);
     expect(iconShapes(icons.get("One")!).filter(p => p.kind === "rect").map(p => p.fill))
@@ -236,7 +236,7 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
       b.fillOpacity = i === 0 ? 0.5 : 0.25;
       b.hatch = resolveHatch("/", b.color);
     });
-    const items = paintedBarLegend([base], panes, option);
+    const items = paintedBarLegend([base], panes);
     for (const emit of [iconSvgElement, iconSvgGroup, (doc: Document, icon: Parameters<typeof iconSvgMarkup>[0]) => {
       const host = doc.createElement("div");
       host.innerHTML = iconSvgMarkup(icon);
@@ -254,7 +254,7 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
   });
 
   it("does not alter an already truthful key or its live markup", () => {
-    const result = paintedBarLegend([base], painted(["#123456", "#123456"]), option);
+    const result = paintedBarLegend([base], painted(["#123456", "#123456"]));
     expect(result).toEqual([base]);
     expect(result[0]).toBe(base);
     const before = document.createElement("div"), after = document.createElement("div");
@@ -262,15 +262,14 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
     expect(after.innerHTML).toBe(before.innerHTML);
   });
   it("deduplicates paints in appearance order and keeps alpha and none", () => {
-    const result = paintedBarLegend([base], painted(["#663399", "rgba(0,0,255,0.3)", "none", "#663399"]), option);
+    const result = paintedBarLegend([base], painted(["#663399", "rgba(0,0,255,0.3)", "none", "#663399"]));
     const fills = result.flatMap(i => iconShapes(iconFromLegendItem(i))).filter(p => p.kind === "rect").map(p => p.fill);
     expect(fills).toEqual(["#663399", "rgba(0,0,255,0.3)", "none"]);
-    if (option === "A") expect(iconWidth(iconFromLegendItem(result[0]!))).toBe(42);
-    else expect(result.map(i => i.label)).toEqual(["One (#663399)", "One (rgba(0,0,255,0.3))", "One (none)"]);
+    expect(iconWidth(iconFromLegendItem(result[0]!))).toBe(42);
   });
   it("does not invent a sample colour when the palette exceeds the limit", () => {
     const colors = ["#100000", "#200000", "#300000", "#400000", "#500000", "#600000", "#700000", "#800000", "#900000"];
-    const result = paintedBarLegend([base], painted(colors.slice(0, option === "A" ? 5 : 9)), option);
+    const result = paintedBarLegend([base], painted(colors.slice(0, 5)));
     expect(result).toHaveLength(1);
     expect(result[0]!.label).toBe("One (varied fills)");
     expect(iconShapes(iconFromLegendItem(result[0]!))).toEqual([]);
@@ -279,7 +278,7 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
     const panes = painted(["#663399", "#123456"]);
     const bars = panes[0]!.get("One")!.bars!;
     bars.forEach(b => { b.hatch = resolveHatch("/", b.color); });
-    const result = paintedBarLegend([base], panes, option);
+    const result = paintedBarLegend([base], panes);
     const primitives = result.flatMap(i => iconShapes(iconFromLegendItem(i)));
     expect(primitives.filter(p => p.kind === "polygon").length).toBeGreaterThan(1);
     expect(primitives.filter(p => p.kind === "rect").map(p => p.fill)).toEqual(["#663399", "#123456"]);
@@ -287,7 +286,7 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
   it("shows an outline on an empty mixed-fill tile only when the bar has one", () => {
     const panes = painted(["none", "#663399"]);
     panes[0]!.get("One")!.bars![0]!.stroke = "#123456";
-    const result = paintedBarLegend([base], panes, option);
+    const result = paintedBarLegend([base], panes);
     expect(result.flatMap(i => iconShapes(iconFromLegendItem(i))).filter(p => p.kind === "rect").map(p => p.fill))
       .toEqual(["none", "#663399"]);
     expect(iconShapes(iconFromLegendItem(result[0]!)).slice(0, 1)).toEqual([
@@ -295,38 +294,21 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
     ]);
   });
   it("only whole-series rows can hover or pin", () => {
-    const result = paintedBarLegend([base], painted(["#663399", "#123456"]), option);
+    const result = paintedBarLegend([base], painted(["#663399", "#123456"]));
     const host = document.createElement("div");
     const handle = renderLegend(host, result)!;
     handle.toggle("One");
-    expect(handle.pinnedSeries()).toEqual(option === "A" ? ["One"] : []);
-    expect(host.querySelectorAll("button.tbl-legend-item")).toHaveLength(option === "A" ? 1 : 0);
+    expect(handle.pinnedSeries()).toEqual(["One"]);
+    expect(host.querySelectorAll("button.tbl-legend-item")).toHaveLength(1);
   });
 });
 
-describe("option B highlighting", () => {
+describe("legend highlighting", () => {
   it("does not add synthetic non-interactive rows to the selection universe", () => {
     const host = document.createElement("div"), plot = document.createElement("div");
     plot.innerHTML = '<span data-series="One"></span><span data-series="Total"></span>';
     const handle = renderLegend(host, [base, { ...base, series: "Total", nonInteractive: true }], { svg: plot })!;
     handle.toggle("One");
-    expect(plot.querySelector(".tbl-dimmed")).toBeNull();
-  });
-  it.each([2, 9])("non-interactive %i-paint rows remain in the dimming universe", count => {
-    const other: LegendItem = { ...base, series: "Two", label: "Two" };
-    const items = paintedBarLegend([base, other], painted(
-      Array.from({ length: count }, (_, i) => `#${i + 1}00000`)), "B");
-    const plot = document.createElement("div");
-    plot.innerHTML = '<span data-series="One"></span><span data-series="Two"></span>';
-    const host = document.createElement("div");
-    const handle = renderLegend(host, items, { svg: plot })!;
-    handle.toggle("One");
-    expect(handle.active().size).toBe(0);
-    handle.toggle("Two");
-    expect([...handle.active()]).toEqual(["Two"]);
-    expect(plot.querySelector('[data-series="One"]')!.classList.contains("tbl-dimmed")).toBe(true);
-    expect(plot.querySelector('[data-series="Two"]')!.classList.contains("tbl-dimmed")).toBe(false);
-    handle.toggle("Two");
     expect(plot.querySelector(".tbl-dimmed")).toBeNull();
   });
 });
