@@ -696,10 +696,11 @@ export const pxOf = (v: number, f: BarFrame): number => {
  * So are the callouts placed by hand (`hand`), which never move: a block moves past the label, and past as
  * much of the leader as runs over or under the block's width. It moves past a marker or band label (`f.labels`) where it
  * still fits the frame there; where it does not, it keeps its place and its room ends at that label (`limit`).
+ * A block with no room past one inside the next bar stands beside it, no nearer than it is to that bar.
  */
 export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: BarFrame, clamp = false, fixed: Array<{ c: BarCalloutIn; spot: BarCalloutSpot }> = [], hand: HandObstacle[] = []): BarCalloutSpot[] {
   const ascending = f.domain[1] >= f.domain[0];
-  type Placed = { x0: number; x1: number; y0: number; y1: number; spot: BarCalloutSpot; h: number };
+  type Placed = { x0: number; x1: number; y0: number; y1: number; spot: BarCalloutSpot; h: number; inBar?: true };
   const start = callouts.map((c) => {
     const half = c.w / 2;
     const bx = f.right - f.left <= c.w ? (f.left + f.right) / 2 : Math.min(f.right - half, Math.max(f.left + half, c.cx));
@@ -731,7 +732,7 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
   const placed: Placed[] = fixed.map(({ c, spot }) => {
     const near = pxOf(spot.anchor, f) + spot.off;
     const mid = c.cx + spot.dx;
-    return { x0: mid - c.w / 2, x1: mid + c.w / 2, y0: Math.min(near, near + spot.dir * c.h), y1: Math.max(near, near + spot.dir * c.h), spot, h: c.h };
+    return { x0: mid - c.w / 2, x1: mid + c.w / 2, y0: Math.min(near, near + spot.dir * c.h), y1: Math.max(near, near + spot.dir * c.h), spot, h: c.h, inBar: true };
   });
   /** A span up and down the frame, as a block standing on it: `off` from the px of `anchor`. */
   const standing = (x0: number, x1: number, y0: number, y1: number, anchor: number): Placed => ({ x0, x1, y0, y1, spot: { dx: 0, anchor, off: y1 - pxOf(anchor, f), dir: -1 }, h: y1 - y0 });
@@ -757,6 +758,8 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
     });
     const others = lines.length ? [...placed, ...lines] : placed;
     const labels = (f.labels ?? []).filter((b) => b.x0 < s.x1 + reach && s.x0 < b.x1 + reach);
+    // How near a side of one inside its bar it may stand.
+    let besideInBar = BAR_CALLOUT_STACK_GAP - 1e-6;
     const past = (inWay: Placed[]): boolean => {
       let label = false;
       for (let k = 0; k <= inWay.length; k++) {
@@ -764,7 +767,7 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
         // Closer than the stack gap, less a hair, so a block just moved past one does not hit it again
         // by a rounding error.
         const g = BAR_CALLOUT_STACK_GAP - 1e-6;
-        const hit = inWay.find((p) => p.x0 < s.x1 + g && s.x0 < p.x1 + g && p.y0 < y1 + g && y0 < p.y1 + g);
+        const hit = inWay.find((p) => { const a = p.inBar ? besideInBar : g; return p.x0 < s.x1 + a && s.x0 < p.x1 + a && p.y0 < y1 + g && y0 < p.y1 + g; });
         if (!hit) break;
         // Past the block it hit, measured from that block's own anchor so the two stay together when
         // the axis is rescaled.
@@ -779,9 +782,13 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
       }
       return label;
     };
-    if (past(labels.length ? [...others, ...labels.map((b) => standing(b.x0, b.x1, b.y0, b.y1, s.anchor))] : others)) {
+    const overruns = (): boolean => {
       const [y0, y1] = box();
-      if (s.dir < 0 ? y0 < f.top + rimOf(callouts[i]!) - 1e-6 : y1 > f.bottom - rimOf(callouts[i]!) + 1e-6) {
+      return s.dir < 0 ? y0 < (limit ?? f.top + rimOf(callouts[i]!)) - 1e-6 : y1 > (limit ?? f.bottom - rimOf(callouts[i]!)) + 1e-6;
+    };
+    const place = (): void => {
+      [anchor, off, limit] = [s.anchor, s.dir * (BAR_CALLOUT_GAP + s.pad), undefined];
+      if (past(labels.length ? [...others, ...labels.map((b) => standing(b.x0, b.x1, b.y0, b.y1, s.anchor))] : others) && overruns()) {
         [anchor, off] = [s.anchor, s.dir * (BAR_CALLOUT_GAP + s.pad)];
         past(others);
         // The nearest label it meets, or would further out.
@@ -789,6 +796,13 @@ export function layoutBarCallouts(callouts: BarCalloutIn[], bars: BarSlot[], f: 
         const met = labels.filter((l) => (s.dir < 0 ? l.y0 < b + reach : l.y1 > a - reach));
         if (met.length) limit = s.dir < 0 ? Math.max(...met.map((l) => l.y1)) + BAR_CALLOUT_STACK_GAP : Math.min(...met.map((l) => l.y0)) - BAR_CALLOUT_STACK_GAP;
       }
+    };
+    place();
+    if (fixed.length && overruns()) {
+      const was = [anchor, off, limit] as const;
+      besideInBar = 0;
+      place();
+      if (overruns()) [anchor, off, limit] = was;
     }
     const spot: BarCalloutSpot = { dx: s.dx, anchor, off, dir: s.dir, ...(limit != null ? { limit } : {}) };
     const [y0, y1] = box();

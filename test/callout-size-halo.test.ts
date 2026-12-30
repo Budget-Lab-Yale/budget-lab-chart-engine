@@ -370,6 +370,21 @@ describe("callouts laid out against bars and the marker and band labels", () => 
   });
 });
 
+describe("a callout beside one that goes inside its bar", () => {
+  it("stands above its own bar at every width, not over the bar's end", () => {
+    const cats = ["Bottom 10%", "25th percentile", "Median", "90th percentile"];
+    const v = [[7.4, 8.6, 1.2], [5.1, 5.9, 2.8], [3.2, 3.4, 2.6], [4.6, 4.1, 5.8]];
+    const rows = rowsOf(CSV, ...cats.flatMap((c, i) => ["a", "b", "c"].map((s, k) => [c, s, v[i]![k]!])));
+    const points = (rows as unknown as Array<Record<string, string>>).map((r) => ({ x: r.c, series: r.s, label: "{value}", value_format: { decimals: 1 } }));
+    for (let w = 350; w <= 480; w += 5) {
+      const chart = chartOf(live(grouped(points, { yAxisPolicy: { min: 0, max: 8 } }), rows, w));
+      const [c, next, bar] = [labelBox(chart, "7.4"), labelBox(chart, "8.6"), barRects(chart).sort((a, b) => a.x0 - b.x0)[0]!];
+      expect(bar.y0 - c.y1, `at ${w}px`).toBeGreaterThan(3.4);
+      expect(boxesMeet(c, next), `at ${w}px`).toBe(false);
+    }
+  });
+});
+
 describe("callouts horizontal grouped bars do not draw", () => {
   const warned = (spec: Spec, rows: TidyRow[]): string[] => calloutInkWarnings(spec as unknown as ChartSpec, rows).filter((w) => w.includes("draw no callouts"));
   const side = { orientation: "horizontal" };
