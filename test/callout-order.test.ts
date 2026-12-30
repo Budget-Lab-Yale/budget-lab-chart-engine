@@ -294,7 +294,7 @@ describe("many callouts: the work is bounded", () => {
     expect(sides(pile(13), { x0: 0, x1: 480, y0: 0, y1: 1000 })).toEqual([13, 0]);
     // Labels taller together than the frame: no columns, placed one by one.
     expect(crowdColumns(pile(13), { ...tall, frame: { x0: 0, x1: 728, y0: 400, y1: 480 } })).toBeNull();
-  }, 60_000); // a limit for a loaded machine: nothing here checks speed
+  });
 
   const placed = (n: number): { items: CalloutItem[]; at: number[] } => {
     const items = pile(n).map((c) => ({ ...c, spots: calloutSpots(c, { home: { dx: 0, dy: -12, anchor: "middle", leader: false, soft: 0 }, leader: true, sideways: false, frame: tall.frame }) }));

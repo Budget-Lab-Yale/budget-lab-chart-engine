@@ -275,7 +275,7 @@ describe("treemap render", () => {
       }
     }
     expect(pairs).toBeGreaterThan(1000);
-  }, 60_000); // a limit for a loaded machine: nothing here checks speed
+  });
 
   it("a group or a flat chart with exactly one tile draws it in its colour as resolved: the legend chip", () => {
     const one = ([["A", "a1", 300], ["B", "b1", 200], ["B", "b2", 100]] as const)

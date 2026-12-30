@@ -1320,5 +1320,5 @@ describe("CONFIG-SPEC annotations.points: many callouts", () => {
       const out = chartOf(buildExportSvg(spec, rows));
       expect(labelBox(out, "n0").y0, spec.chartType).not.toBe(labelBox(out, "n1").y0);
     }
-  }, 60_000); // a limit for a loaded machine: nothing here checks speed
+  });
 });
