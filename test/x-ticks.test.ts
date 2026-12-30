@@ -88,7 +88,7 @@ describe("x_ticks: a list", () => {
     expect(numericLabels(svg)).toEqual(["0", "2.5", "10"]);
   });
 
-  it("numeric: thins to every k-th value when the labels would overlap", () => {
+  it("numeric: thins the values when the labels would overlap", () => {
     const many = Array.from({ length: 40 }, (_, i) => 125 + i * 250);
     const { svg } = renderChart(
       line({ xAxisType: "numeric", x_ticks: many }),

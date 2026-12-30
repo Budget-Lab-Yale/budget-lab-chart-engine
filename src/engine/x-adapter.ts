@@ -5,7 +5,7 @@
 import { numericXPolicy } from "../spec/x-bounds";
 import { d3 } from "./vendor";
 import {
-  tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, binEdgeTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth, LISTED_TICKS, listedTicksShown, tickRowClearDrawn, tickRowInset, tickSpill,
+  tblXAxis, tblTemporalXAxis, temporalXTicks, thinTemporalTicks, binEdgeTicks, everyKthThatFits, labelsClear, maxClearLabels, measuredLabelWidth, listedTicksShown, tickRowClearDrawn, tickRowInset, tickSpill,
   tblBandXAxis, bandXNames, bandLabelMarginBottom, type BandLabelMode, type NameBox,
 } from "./axes";
 import { parseXValue, parseDate, parseQuarter, formatQuarter } from "../spec/parse-time";
@@ -70,7 +70,7 @@ export interface BuildXOptsOptions {
   sharedX?: SharedXDomain;
   /** `x_ticks`: the candidate tick positions in the axis' units (epoch ms on a date axis) — the
    *  data's x values or the listed ones. Values outside the drawn range are dropped and the rest
-   *  thinned to every k-th until the labels clear. Absent → the axis picks its own ticks. */
+   *  thinned until the labels clear. Absent → the axis picks its own ticks. */
   tickValues?: number[];
   /** The tick values are the author's own list. */
   tickList?: boolean;
@@ -311,14 +311,14 @@ export function makeXAdapter(
           });
           if (hard) [xMin, xMax] = hard;
         }
-        // `x_ticks`: the candidates inside the domain, every k-th until their labels clear.
+        // `x_ticks`: the candidates inside the domain. A list keeps its ends (`listedTicksShown`); `data`, whose ticks
+        // can be many, keeps every k-th first.
         let ticks: number[] | undefined;
         let droppedTicks: string[] = [];
         if (tickValues) {
           ticks = sortedInRange(tickValues, xMin, xMax);
-          const listed = ticks;
           if (tickWidth! > 0 && xMax > xMin) {
-            ticks = everyKthThatFits(
+            if (!tickList || !sideMargins) ticks = everyKthThatFits(
               ticks,
               (s) =>
                 labelsClear(
@@ -329,13 +329,13 @@ export function makeXAdapter(
               // No numeric label is narrower than one digit.
               maxClearLabels(tickWidth!, measuredLabelWidth("1")),
             );
-            if (LISTED_TICKS.thin !== "off" && sideMargins) {
+            if (sideMargins) {
               // As drawn, an end label moved in from the chart's edge included.
-              const from = tickList ? listed : ticks;
+              const from = ticks;
               const labels = from.map((v) => ({ x: ((v - xMin) / (xMax - xMin)) * tickWidth!, w: measuredLabelWidth(tickText(v)) }));
               const right = tickWidth! + sideMargins.right;
               const left = tickGap != null ? -SHARED_LABELLESS_MARGIN_LEFT - tickSpill(tickGap, tickRowInset(labels, right)) : -sideMargins.left;
-              const shown = labels.length ? listedTicksShown(from, (some) => tickRowClearDrawn(some.map((i) => labels[i]!), { left, right }), LISTED_TICKS.thin) : [];
+              const shown = labels.length ? listedTicksShown(from, (some) => tickRowClearDrawn(some.map((i) => labels[i]!), { left, right })) : [];
               if (tickList) droppedTicks = from.filter((_, i) => !shown.includes(i)).map(tickText);
               ticks = shown.map((i) => from[i]!);
             }

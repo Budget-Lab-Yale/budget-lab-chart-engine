@@ -125,51 +125,29 @@ function inherited(el: Element, attr: string): string | null {
   return null;
 }
 
-describe("callout halo and fontSize", () => {
-  it("keeps the white halo and house size by default, drops the halo and resizes when asked", () => {
+describe("callout halo and size", () => {
+  it("prints at the house size with the halo, and without it in white on a dark bar", () => {
     const { svg } = renderChart(
-      spec([
+      { ...spec([
         { x: "G1", series: "a", label: "PLAIN" },
-        { x: "G1", series: "b", label: "BARE", halo: false, fontSize: 9, position: "below", color: "#FFFFFF" },
-        { x: "G2", y: 7, label: "BARE_UNSNAPPED", halo: false, fontSize: 9 },
-      ]),
+        { x: "G1", series: "b", label: "BARE", position: "below", color: "#FFFFFF" },
+      ]), series_colors: { a: "blue", b: "navy" } },
       rows,
       { width: 720, height: 400, document },
     );
-    const plain = textsNamed(svg, /^PLAIN$/)[0]!;
+    const [plain, bare] = [textsNamed(svg, /^PLAIN$/)[0]!, textsNamed(svg, /^BARE$/)[0]!];
     expect(inherited(plain, "stroke")).toBe("#FFFFFF");
-    expect(inherited(plain, "font-size")).not.toBe("9");
-    for (const name of [/^BARE$/, /^BARE_UNSNAPPED$/]) {
-      const t = textsNamed(svg, name)[0]!;
-      expect(inherited(t, "stroke")).toBeNull();
-      expect(inherited(t, "font-size")).toBe("9");
-    }
+    expect(inherited(bare, "stroke")).toBeNull();
+    expect(inherited(bare, "fill")).toBe("#FFFFFF");
+    for (const t of [plain, bare]) expect(inherited(t, "font-size")).toBe("11");
   });
 });
 
-describe("callout fontSize in the bar layout", () => {
-  // Two adjacent bars of equal height, labels wide enough to overlap at the house 11px: the layout
-  // lifts the second over the first. At 6px they fit side by side, so both sit at one height.
-  const even: TidyRow[] = [
-    { time: "G1", series: "a", value: "5" },
-    { time: "G1", series: "b", value: "5" },
-  ] as TidyRow[];
-  const ys = (fontSize?: number): number[] => {
-    const extra = fontSize == null ? {} : { fontSize };
-    const { svg } = renderChart(
-      spec([
-        { x: "G1", series: "a", label: "WIDE_LABEL_A", ...extra },
-        { x: "G1", series: "b", label: "WIDE_LABEL_B", ...extra },
-      ]),
-      even,
-      { width: 240, height: 400, document },
-    );
-    return [/^WIDE_LABEL_A/, /^WIDE_LABEL_B/].map((re) => absY(textsNamed(svg, re)[0]!));
-  };
-  it("lifts an overlapping label at the house size, and not when fontSize makes it fit", () => {
-    const [a11, b11] = ys();
-    expect(Math.abs(a11! - b11!)).toBeGreaterThan(1);
-    const [a6, b6] = ys(6);
-    expect(Math.abs(a6! - b6!)).toBeLessThan(0.5);
+describe("two callouts too wide to stand side by side", () => {
+  it("one is lifted over the other", () => {
+    const even = [{ time: "G1", series: "a", value: "5" }, { time: "G1", series: "b", value: "5" }] as TidyRow[];
+    const { svg } = renderChart(spec([{ x: "G1", series: "a", label: "WIDE_LABEL_A" }, { x: "G1", series: "b", label: "WIDE_LABEL_B" }]), even, { width: 240, height: 400, document });
+    const [a, b] = [/^WIDE_LABEL_A/, /^WIDE_LABEL_B/].map((re) => absY(textsNamed(svg, re)[0]!));
+    expect(Math.abs(a! - b!)).toBeGreaterThan(1);
   });
 });

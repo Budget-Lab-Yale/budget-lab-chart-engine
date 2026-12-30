@@ -31,7 +31,7 @@ import { resolveColumns } from "../spec/columns";
 import { timelineWarnings, timelineExportChartWidth } from "../engine/marks/timeline";
 import { treemapWarnings, treemapExportChartWidth } from "../engine/marks/treemap";
 import { statemapWarnings } from "../engine/marks/statemap";
-import { loneBoundWarnings } from "../engine/figure";
+import { cutBarWarnings, loneBoundWarnings } from "../engine/figure";
 import { calloutInkWarnings } from "../engine/callout-ink-warnings";
 import { colorWarnings } from "../spec/color-off-page";
 
@@ -175,7 +175,7 @@ export async function runValidate(specPath: string): Promise<ValidateResult> {
         ? statemapWarnings(typedSpec, rows)
         // A lone yAxisPolicy min above, or max below, every value in a pane's data. A statement
         // about the data, not the drawing.
-        : loneBoundWarnings(typedSpec, rows);
+        : [...loneBoundWarnings(typedSpec, rows), ...cutBarWarnings(typedSpec, rows)];
   const warnings = [
     ...drawingWarnings,
     // Callouts and value labels over bars in an ink that does not read there, at the export's width.

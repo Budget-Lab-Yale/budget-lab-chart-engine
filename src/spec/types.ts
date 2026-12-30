@@ -373,10 +373,6 @@ export interface PointCallout {
   /** Wrap the label to at most this width (px), breaking on spaces into multiple lines. Omit ⇒
    *  the label renders on one line. */
   maxWidth?: number;
-  /** `false` draws the label without the white halo (white text inside a dark bar). Default true. */
-  halo?: boolean;
-  /** The label's size in px, 6 to 24. Default 11. */
-  fontSize?: number;
   /** Small multiples only: scope this callout to the pane whose facet value equals `facet`. Omit
    *  ⇒ render in every pane. Ignored on a non-faceted chart. */
   facet?: string;
@@ -870,8 +866,8 @@ export interface ChartSpec {
    *  section's categories apart or reorder the sections themselves. */
   x_order?: string[];
   /** Temporal, quarterly or numeric x-axis: where the ticks go — `"data"` (the data's own x values)
-   *  or a list in the axis' grammar (`"2001"`, `"2001-01-01"`, `"2001Q1"`, a number). Thinned to
-   *  every k-th value when the labels would overlap. Absent → the axis picks its own ticks. */
+   *  or a list in the axis' grammar (`"2001"`, `"2001-01-01"`, `"2001Q1"`, a number). Thinned
+   *  when the labels would overlap; a number axis keeps the first and last. Absent → the axis picks its own ticks. */
   x_ticks?: "data" | Array<string | number>;
   /** A synonym for `x_order` (order-only, never filters), named for the dumbbell's categorical axis
    *  but read wherever `x_order` is. `category_order` wins when both are set. See `categoryOrderFor`. */
