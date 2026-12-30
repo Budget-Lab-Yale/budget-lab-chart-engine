@@ -115,6 +115,8 @@ const POINT_CALLOUT_ARRAY = {
       position: { type: "string", enum: ["above", "below", "left", "right"] },
       connector: { type: "boolean" },
       maxWidth: { type: "number", exclusiveMinimum: 0 },
+      halo: { type: "boolean" },
+      fontSize: { type: "number", minimum: 6, maximum: 24 },
       facet: { type: "string" },
       toggle: { type: "string", minLength: 1 },
     },

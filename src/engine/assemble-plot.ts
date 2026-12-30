@@ -34,7 +34,6 @@ import {
   onALine,
   leaderLabelInset,
   CALLOUT_HALO_RIM,
-  CALLOUT_ROW_H,
   CAP_EM,
   DESCENDER_EM,
   type BarCalloutSpot,
@@ -55,6 +54,7 @@ import { drawnBand } from "./drawn-band";
 import { LEADER_END_INSET, POSITION_AIR, anchorOf, defaultDy, holdShift, markerReachOn, positionOffset, sideOffset } from "./callout-hand";
 import { READS_AT, calloutColorWarning, calloutInk, calloutInkWarning, fillsUnder, type PaintedBox } from "./callout-ink";
 import { setCalloutBoxes } from "./callout-boxes";
+import { faceOf, HOUSE_FACE } from "./callout-face";
 import type { DrawnText } from "./marks/overlay";
 import { paintedFill } from "./painted-fill";
 import { resolveColorOr } from "./palette";
@@ -313,8 +313,8 @@ export interface ResolvedPointCallout extends PointCallout {
 export interface CalloutMarks {
   lines: Array<Array<Array<[number | string, number]>>>;
   markers: Array<{ x: number | string; y: number; reach: MarkerReach }>;
-  /** Each category's bar or whole stack, as the value range it covers. */
-  bars: Array<{ x: string; lo: number; hi: number }>;
+  /** Each category's bar or whole stack, as the value range it covers; on grouped bars, each bar and its series. */
+  bars: Array<{ x: string; slot?: string; lo: number; hi: number }>;
   avoidMarkers: boolean;
   /** Overlay lines, as unbroken runs: a leader may end on one. */
   overlays: Array<Array<[number, number]>>;
@@ -323,8 +323,9 @@ export interface CalloutMarks {
   /** A histogram's bins, for callouts that stand beside their points. */
   bins?: Array<{ x0: number; x1: number; lo: number; hi: number }>;
   /** Whether a point (data coordinates) lies on a filled mark (a bar, a bin, an area), within `tol` px
-   *  of its edge given `perPx`, the values one px spans. */
-  onFill?: (x: number | string, v: number, tol: number) => boolean;
+   *  of its edge given `perPx`, the values one px spans. `series`: the callout's, which on grouped bars says
+   *  which bar it is on; without one it stands at the middle of its group. */
+  onFill?: (x: number | string, v: number, tol: number, series?: string) => boolean;
   /** A dumbbell's gap labels, which callouts keep clear of as they do of one another. */
   gapLabels?: GapLabelChart;
   /** A waterfall's printed levels and its steps' bars, which callouts keep clear of too. */
@@ -504,7 +505,7 @@ function leaderShaftFits(dx: number, dy: number, startInset: number): boolean {
 export function sidewaysLeaderDx(p: PointCallout): number | null {
   if (!p.connector || p.dx == null || p.dx === 0) return null;
   // A fixed callout's dy is its default; a dx leaves the label clear by the 2px of air alone.
-  return leaderShaftFits(p.dx, defaultDy(p), 2) ? p.dx : null;
+  return leaderShaftFits(p.dx, defaultDy(p, p.label.split("\n").length), 2) ? p.dx : null;
 }
 
 /** The widths (px) a waterfall's callout wraps at once it has to move: the author's `maxWidth`, or what a bar chart's
@@ -975,6 +976,15 @@ export function assemblePlot({
     const at = inner.apply(b.slot);
     return at == null ? null : [left + at, left + at + (inner.bandwidth ?? 0)];
   };
+  /** The centre px of a callout's bar: its category's, or on grouped bars its series' bar in the group, and the
+   *  whole group for one that names no series. */
+  const calloutCentre = (cat: string, series: string | undefined, cats = drawnCategories): number | null => {
+    const mid = cats?.px(cat) ?? null;
+    if (mid == null || !faceted || series == null) return mid;
+    const inner = drawnBand(layers.xScaleOpts as Record<string, unknown>, [0, cats!.band]);
+    const at = inner.apply(series);
+    return at == null || !Number.isFinite(at) ? null : mid - cats!.band / 2 + at + (inner.bandwidth ?? 0) / 2;
+  };
   // Horizontal reference lines' labels, by marker index, on a vertical chart with bars.
   const lineLabels = new Map<number, LineLabelPlace & { box: PxBox }>();
   let lineLabelRoom: LineLabelRoom | undefined;
@@ -1019,22 +1029,23 @@ export function assemblePlot({
         });
         const callouts = pointsAnn.flatMap((p): PxBox[] => {
           const x = p._row ?? (p.x == null ? null : xOpts.markerToX({ x: p.x }));
-          const across = typeof x === "string" ? cats?.px(x) : x == null || !numericX ? null : effMarginLeft + ((+x - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * (width - effMarginLeft - right);
+          const across = typeof x === "string" ? calloutCentre(x, p.series, cats) : x == null || !numericX ? null : effMarginLeft + ((+x - xAxisDomain![0]) / (xAxisDomain![1] - xAxisDomain![0])) * (width - effMarginLeft - right);
           if (across == null || !Number.isFinite(p.y as number)) return [];
           const bar = p.barSpot;
+          const face = faceOf(p);
           if (bar) {
-            const { w, h } = barCalloutBlock(p.label, bar.wrapPx, size);
+            const { w, h } = barCalloutBlock(p.label, bar.wrapPx, face.size, face.rim);
             const near = py(bar.anchor) + bar.off;
-            return [{ x0: across + bar.dx - w / 2 - CALLOUT_HALO_RIM, x1: across + bar.dx + w / 2 + CALLOUT_HALO_RIM, y0: bar.dir < 0 ? near - h : near, y1: bar.dir < 0 ? near : near + h }];
+            return [{ x0: across + bar.dx - w / 2 - face.rim, x1: across + bar.dx + w / 2 + face.rim, y0: bar.dir < 0 ? near - h : near, y1: bar.dir < 0 ? near : near + h }];
           }
           // One neither its author nor pane.ts has placed goes after these labels, and keeps off them.
           if (p.position == null && p.dx == null && p.dy == null) return [];
-          const lines = (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, size) : p.label).split("\n");
+          const lines = (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, face.size) : p.label).split("\n");
           const point: [number, number] = [across, py(p.y as number)];
           const [dx, dy] = p.position != null
-            ? positionOffset(p.position, lines, p.markerReach, point, { x0: effMarginLeft, x1: width - right, y0: vMarginTop, y1: vMarginTop + span })
-            : [p.dx ?? 0, defaultDy(p)];
-          return [calloutDrawnBox(lines, point[0] + dx, point[1] + dy, "middle", size)];
+            ? positionOffset(p.position, lines, p.markerReach, point, { x0: effMarginLeft, x1: width - right, y0: vMarginTop, y1: vMarginTop + span }, face)
+            : [p.dx ?? 0, defaultDy(p, lines.length)];
+          return [calloutDrawnBox(lines, point[0] + dx, point[1] + dy, "middle", face.size, face.rim)];
         });
         return { bars, texts: [...values, ...callouts], left: effMarginLeft };
       };
@@ -1810,9 +1821,10 @@ export function assemblePlot({
   //     shifts it inside by the least distance instead. On the left it is the inner FRAME edge,
   //     because the left margin is the y-tick-label gutter.
   // A data coordinate in svg px: `x` a number, epoch ms or category (a horizontal chart's row key), `v`
-  // the value. Null where the chart draws no such place or has no px geometry (grouped bars included).
-  const dataPx = (x: number | string, v: number): [number, number] | null => {
-    if (!frame || faceted || yDomain[1] === yDomain[0]) return null;
+  // the value. Null where the chart draws no such place or has no px geometry. `series` places it on that
+  // series' bar on grouped bars.
+  const dataPx = (x: number | string, v: number, series?: string): [number, number] | null => {
+    if (!frame || yDomain[1] === yDomain[0]) return null;
     const along = (v - yDomain[0]) / (yDomain[1] - yDomain[0]);
     if (horizontal) {
       const row = typeof x === "string" ? rows?.row(x) : null;
@@ -1820,7 +1832,7 @@ export function assemblePlot({
     }
     const px =
       typeof x === "string"
-        ? (categoryPx?.(x) ?? null)
+        ? calloutCentre(x, series)
         : xAxisDomain != null && xAxisDomain[1] > xAxisDomain[0]
           ? frame.x0 + ((x - xAxisDomain[0]) / (xAxisDomain[1] - xAxisDomain[0])) * (frame.x1 - frame.x0)
           : null;
@@ -1833,13 +1845,13 @@ export function assemblePlot({
   const calloutPx = (p: ResolvedPointCallout): [number, number] | null => {
     if (p.x == null || !Number.isFinite(p.y as number)) return null;
     const mx = calloutX(p);
-    return mx == null ? null : dataPx(mx, p.y as number);
+    return mx == null ? null : dataPx(mx, p.y as number, p.series);
   };
-  /** The box a bar callout's block paints, its anchor value at `at`: halo included across, not up and down. */
+  /** The box a bar callout's block paints, its anchor value at `at`: its halo included across, not up and down. */
   const barBlockBox = (p: ResolvedPointCallout, at: [number, number]): PxBox => {
     const bar = p.barSpot!;
-    const { w, h } = barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation);
-    const r = CALLOUT_HALO_RIM;
+    const { size, rim: r } = faceOf(p);
+    const { w, h } = barCalloutBlock(p.label, bar.wrapPx, size, r);
     if (horizontal) {
       const near = at[0] - bar.off;
       const [x0, x1] = bar.dir < 0 ? [near, near + w] : [near - w, near];
@@ -1848,11 +1860,11 @@ export function assemblePlot({
     const near = at[1] + bar.off;
     return { x0: at[0] + bar.dx - w / 2 - r, x1: at[0] + bar.dx + w / 2 + r, y0: bar.dir < 0 ? near - h : near, y1: bar.dir < 0 ? near : near + h };
   };
-  const textLines = pointsAnn.map((p) => (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, TBL.size.annotation) : p.label).split("\n"));
+  const textLines = pointsAnn.map((p) => (p.maxWidth != null ? wrapToWidth(p.label, p.maxWidth, faceOf(p).size) : p.label).split("\n"));
   const positioned = new Map<number, [number, number]>();
   pointsAnn.forEach((p, i) => {
     if (p.position == null) return;
-    positioned.set(i, positionOffset(p.position, textLines[i]!, p.markerReach, calloutPx(p), frame));
+    positioned.set(i, positionOffset(p.position, textLines[i]!, p.markerReach, calloutPx(p), frame, faceOf(p)));
   });
 
   // Labels placement moved off their first spot, and the default spots it computed. A label that has
@@ -1883,13 +1895,14 @@ export function assemblePlot({
     });
     const widest = (r: MarkerReach): number => Math.max(r.up, r.down, r.left, r.right);
     const barsPx = (calloutMarks?.bars ?? []).flatMap((m): PxBox[] => {
-      const a = dataPx(m.x, m.lo);
-      const b = dataPx(m.x, m.hi);
+      const a = dataPx(m.x, m.lo, m.slot);
+      const b = dataPx(m.x, m.hi, m.slot);
       if (!a || !b) return [];
+      const across = m.slot != null ? barAcross({ cat: m.x, slot: m.slot, lo: m.lo, hi: m.hi }) : null;
       const row = horizontal ? rows?.row(m.x) : null;
       return row
         ? [{ x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: row[0], y1: row[1] }]
-        : [{ x0: a[0] - categoryBandPx / 2, x1: a[0] + categoryBandPx / 2, y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }];
+        : [{ x0: across?.[0] ?? a[0] - categoryBandPx / 2, x1: across?.[1] ?? a[0] + categoryBandPx / 2, y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }];
     });
     const gaps = calloutMarks?.gapLabels;
     const texts: PxBox[] = [];
@@ -1955,6 +1968,7 @@ export function assemblePlot({
       if (!at) return;
       const [px, py] = at;
       const lines = textLines[i]!;
+      const face = faceOf(p);
       // The marker drawn at the point, if the point is on one.
       const atPoint = markersPx.find((m) => Math.hypot(m.x - px, m.y - py) <= ON_MARK_PX);
       const lineEnds = calloutMarks?.lineEnds;
@@ -1978,23 +1992,23 @@ export function assemblePlot({
       const [tx, ty] = near && near.d >= 0.5 ? [near.x - px, near.y - py] : [0, 0];
       if (tx || ty) placedFrom.set(i, [tx, ty]);
       if (near && !drawn) endsOnLine.set(i, lineEnds!.series[near.line]!);
-      if (!marker && !near && !calloutMarks?.onFill?.(calloutX(p)!, p.y as number, (ON_MARK_PX * Math.abs(yDomain[1] - yDomain[0])) / (horizontal ? frame.x1 - frame.x0 : frame.y1 - frame.y0)) && !onReference(px, py)) bare.add(i);
+      if (!marker && !near && !calloutMarks?.onFill?.(calloutX(p)!, p.y as number, (ON_MARK_PX * Math.abs(yDomain[1] - yDomain[0])) / (horizontal ? frame.x1 - frame.x0 : frame.y1 - frame.y0), p.series) && !onReference(px, py)) bare.add(i);
       const pos = positioned.get(i);
       const pinned = p.dx != null || p.dy != null || pos != null;
       let dx = pos ? pos[0] : (p.dx ?? 0);
-      let dy = pos ? pos[1] : defaultDy(p);
-      if (!pinned && horizontal) [dx, dy] = sideOffset("right", lines, marker?.reach);
+      let dy = pos ? pos[1] : defaultDy(p, lines.length);
+      if (!pinned && horizontal) [dx, dy] = sideOffset("right", lines, marker?.reach, face);
       else if (!pinned) {
         // The default clears the point's own marker: further up than its usual offset where it must.
         if (marker) {
-          const b = calloutDrawnBox(lines, 0, dy, "middle", TBL.size.annotation);
-          if (b.y1 > -markerReachOn(marker.reach, "above")) [, dy] = sideOffset("above", lines, marker.reach);
+          const b = calloutDrawnBox(lines, 0, dy, "middle", face.size, face.rim);
+          if (b.y1 > -markerReachOn(marker.reach, "above")) [, dy] = sideOffset("above", lines, marker.reach, face);
         }
         // Flip a label that runs off ONE side: anchor it away from that side, LABEL_FLIP_DX to the
         // inside of its point. Two ways to decline: a box that overruns both limits is wider than the
         // space available, and a flipped box that would overrun the OPPOSITE limit has only traded
         // which end is cut off. Both keep the centred default.
-        const w = Math.max(...lines.map((l) => l.length)) * LABEL_CHAR_PX;
+        const w = Math.max(...lines.map((l) => l.length)) * LABEL_CHAR_PX * (face.size / HOUSE_FACE.size);
         const rightLimit = frame.x1 + effMarginRight; // the canvas edge (= width)
         const overRight = px + w / 2 > rightLimit;
         const overLeft = px - w / 2 < frame.x0; // the y-tick-label gutter
@@ -2005,13 +2019,13 @@ export function assemblePlot({
         }
       }
       const anchor = anchorOf(dx);
-      const [sx, sy] = holdShift(lines, px + dx, py + dy, anchor, frame);
-      const g = calloutGlyphBox(lines, 0, 0, "middle", TBL.size.annotation);
+      const [sx, sy] = holdShift(lines, px + dx, py + dy, anchor, frame, face);
+      const g = calloutGlyphBox(lines, 0, 0, "middle", face.size);
       // On a numeric or date x a pinned label's leader stops LEADER_END_INSET from its marker's centre
       // whatever the symbol, so inside a triangle's, diamond's or star's tip.
       const reach = marker ? Math.max(MARK_POINT_R, widest(marker.reach)) : MARK_POINT_R;
       const plainEnd = pinned && !horizontal && typeof xOpts.markerToX({ x: p.x! }) !== "string";
-      const base = { x: px + tx, y: py + ty, ...(end ? { end: { x: end.x, y: end.y } } : {}), w: g.x1 - g.x0, up: -g.y0, down: g.y1, rows: lines.length, clear: plainEnd ? LEADER_END_INSET : reach + POSITION_AIR, marked: marker != null || (near != null && p.connector !== false && (!pinned || p.connector === true)) };
+      const base = { x: px + tx, y: py + ty, ...(end ? { end: { x: end.x, y: end.y } } : {}), w: g.x1 - g.x0, up: -g.y0, down: g.y1, rows: lines.length, rim: face.rim, row: face.row, clear: plainEnd ? LEADER_END_INSET : reach + POSITION_AIR, marked: marker != null || (near != null && p.connector !== false && (!pinned || p.connector === true)) };
       // A callout on a line has no mark of its own to sit beside, so its label always has a leader. Any other
       // the engine places has one where its label is moved out past the places that touch its point. A
       // `position` label off every mark has none: at a bar's end it would run through the label it moved for.
@@ -2023,7 +2037,7 @@ export function assemblePlot({
       const stands =
         pos == null ||
         ((sx !== 0 || sy !== 0) &&
-          Math.hypot(held.dx, held.dy) - leaderLabelInset(held.dx, held.dy, anchor, Math.max(...lines.map((l) => calloutLineWidth(l, TBL.size.annotation))), lines.length, CALLOUT_ROW_H) - base.clear > 0);
+          Math.hypot(held.dx, held.dy) - leaderLabelInset(held.dx, held.dy, anchor, Math.max(...lines.map((l) => calloutLineWidth(l, face.size, face.rim))), lines.length, face.row) - base.clear > 0);
       const home: CalloutSpot = { ...held, anchor, leader: pinned && p.connector === true && stands, soft: 0 };
       // Two `position` callouts on one point that would overprint: the first keeps its side.
       const moves =
@@ -2032,8 +2046,9 @@ export function assemblePlot({
           items.some((o, k) => {
             if (pointsAnn[itemOf[k]!]!.position == null || Math.hypot(o.x - px, o.y - py) > 0.5) return false;
             const at0 = o.spots[0]!;
-            const a = calloutDrawnBox(textLines[itemOf[k]!]!, o.x + at0.dx, o.y + at0.dy, at0.anchor, TBL.size.annotation);
-            const b = calloutDrawnBox(lines, px + home.dx, py + home.dy, anchor, TBL.size.annotation);
+            const other = faceOf(pointsAnn[itemOf[k]!]!);
+            const a = calloutDrawnBox(textLines[itemOf[k]!]!, o.x + at0.dx, o.y + at0.dy, at0.anchor, other.size, other.rim);
+            const b = calloutDrawnBox(lines, px + home.dx, py + home.dy, anchor, face.size, face.rim);
             return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
           }));
       // A dumbbell's callout stands by its own dot and has no leader, unless its author placed it.
@@ -2051,10 +2066,10 @@ export function assemblePlot({
         : [home];
       // A waterfall's callout whose first place is on a bar, too near one, or on a level: wrapped, and off to the
       // places by its own bar, or, for a point off its bar, to the usual ones.
-      const first = moves && !pinned && stepsPx.length ? calloutDrawnBox(lines, px + home.dx, py + home.dy, anchor, TBL.size.annotation) : null;
+      const first = moves && !pinned && stepsPx.length ? calloutDrawnBox(lines, px + home.dx, py + home.dy, anchor, face.size, face.rim) : null;
       const blocked = first != null && (stepsPx.some((b) => boxesMeet(inflate(first, BAR_CLEAR - 1e-6, BAR_CLEAR - 1e-6), b)) || levelsPx.some((l) => boxesMeet(inflate(first, LABEL_AIR_X, 0), l.box)));
       if (blocked) {
-        const forms = waterfallCalloutWraps(p, drawnCategories!).map((w) => calloutForm(barCalloutBlock(p.label, w, TBL.size.annotation).text.split("\n")));
+        const forms = waterfallCalloutWraps(p, drawnCategories!).map((w) => calloutForm(barCalloutBlock(p.label, w, face.size, face.rim).text.split("\n"), face.size));
         if (forms.length > 1 && forms[1]!.lines.join("\n") === forms[0]!.lines.join("\n")) forms.pop();
         const own = steps.find((s) => s.x === calloutX(p) && py >= s.box.y0 - AT_LEVEL_PX && py <= s.box.y1 + AT_LEVEL_PX);
         const level = levelsPx.find((l) => l.level.cat === calloutX(p));
@@ -2150,6 +2165,7 @@ export function assemblePlot({
     // Horizontal grouped bars draw no callouts, as vertical ones do not.
     if (horizontal && ((layers.yScaleOpts as { domain?: unknown[] }).domain?.length ?? 0) > 1 && fyFaceted) continue;
     const py = p.y as number;
+    const face = faceOf(p);
     // A callout that belongs to a series takes that series' colour, so the label reads as part of
     // the data it names rather than as detached chrome; an explicit `color:` still wins. A plain
     // `x` + `y` callout has no series to inherit from and keeps the neutral heading colour. This is
@@ -2168,30 +2184,35 @@ export function assemblePlot({
     let barLineAnchor: "top" | "bottom" | undefined;
     if (bar && horizontal) {
       dx = -bar.off;
-      dy = bar.dx;
+      // Plot centres a line on its x-height, 0.07em above the middle of its caps and descenders, which the block was laid
+      // out by: a size other than the usual one stays as far off it as that one is.
+      dy = bar.dx - 0.07 * (face.size - HOUSE_FACE.size);
       anchor = bar.dir < 0 ? "start" : "end";
     } else if (bar) {
       dx = bar.dx;
-      dy = bar.dir < 0 ? bar.off - DESCENDER_EM * TBL.size.annotation : bar.off;
+      dy = bar.dir < 0 ? bar.off - DESCENDER_EM * face.size : bar.off;
       anchor = "middle";
       barLineAnchor = bar.dir < 0 ? "bottom" : "top";
     } else if (spot) ({ dx, dy, anchor } = spot);
     else {
       // No px geometry: the default offset. dy is + = UP, so the user's value is negated for SVG.
       dx = pos ? pos[0] : (p.dx ?? (horizontal ? LEADER_END_INSET : 0));
-      dy = pos?.[1] ?? (horizontal && p.dy == null ? 0 : defaultDy(p));
+      dy = pos?.[1] ?? (horizontal && p.dy == null ? 0 : defaultDy(p, textLines[pi]!.length));
       anchor = anchorOf(dx);
     }
     // The value the text is drawn at: the bar callout's anchor (its bar's end, or the bar or block it
     // clears), else the point.
     const ty = bar ? bar.anchor : py;
-    const labelLines = bar ? barCalloutBlock(p.label, bar.wrapPx, TBL.size.annotation).text.split("\n") : textLines[pi]!;
+    const labelLines = bar ? barCalloutBlock(p.label, bar.wrapPx, face.size, face.rim).text.split("\n") : textLines[pi]!;
     const labelText = labelLines.join("\n");
     // Where the mark at (`v`, the callout's x) binds: a horizontal chart's value is on x and its row
-    // on y, or on the `fy` row facet with its one inner slot.
+    // on y, or on the `fy` row facet with its one inner slot. On grouped bars the category is the `fx` facet
+    // and the series its place inside; without one Plot centres the mark in the facet.
     const bind = (v: number): { data: Record<string, unknown>; channels: Record<string, unknown> } =>
       !horizontal
-        ? { data: { x: px, y: v }, channels: { x: "x", y: "y" } }
+        ? faceted
+          ? { data: { group: px, x: p.series, y: v }, channels: { fx: "group", ...(p.series != null ? { x: "x" } : {}), y: "y" } }
+          : { data: { x: px, y: v }, channels: { x: "x", y: "y" } }
         : fyFaceted
           ? { data: { x: v, row: px, slot: (layers.yScaleOpts as { domain: unknown[] }).domain[0] }, channels: { x: "x", fy: "row", y: "slot" } }
           : { data: { x: v, row: px }, channels: { x: "x", y: "row" } };
@@ -2234,13 +2255,13 @@ export function assemblePlot({
       if (bar.toPoint && bar.leader != null) {
         pxLine(py, 0, bar.dir * bar.leader, 0, -bar.dir, bar.leader);
         const q = calloutPx(p);
-        if (!calloutMarks?.onFill?.(calloutX(p)!, py, 0) && !(q && onReference(q[0], q[1]))) pointDot();
-      } else if (bar.leader != null) pxLine(ty, dx + (bar.dir < 0 ? -2 : 2), dy, bar.dir < 0 ? -1 : 1, 0, bar.leader);
+        if (!calloutMarks?.onFill?.(calloutX(p)!, py, 0, p.series) && !(q && onReference(q[0], q[1]))) pointDot();
+      } else if (bar.leader != null) pxLine(ty, dx + (bar.dir < 0 ? -2 : 2), bar.dx, bar.dir < 0 ? -1 : 1, 0, bar.leader);
     } else if (spot?.leader) {
       // From the label's box, 2px clear (leaderLabelInset), to just short of the point. No room
       // between the two ⇒ no shaft: the label is already touching its point.
       const [tx, ty] = leaderTo.get(pi) ?? [0, 0];
-      const startInset = leaderLabelInset(dx - tx, dy - ty, anchor, Math.max(...labelLines.map((l) => calloutLineWidth(l, TBL.size.annotation))), labelLines.length, CALLOUT_ROW_H);
+      const startInset = leaderLabelInset(dx - tx, dy - ty, anchor, Math.max(...labelLines.map((l) => calloutLineWidth(l, face.size, face.rim))), labelLines.length, face.row);
       const endInset = leaderEnd.get(pi) ?? LEADER_END_INSET;
       const len = Math.hypot(dx - tx, dy - ty);
       const length = len - startInset - endInset;
@@ -2308,7 +2329,7 @@ export function assemblePlot({
     let ink: { ink: string; halo: boolean } | undefined = bar?.ink;
     const own = calloutPx(p);
     if (paintedPx && own && (p.dx != null || p.dy != null || p.position != null)) {
-      const fills = fillsUnder(calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, TBL.size.annotation), paintedPx());
+      const fills = fillsUnder(calloutGlyphBox(labelLines, own[0] + dx, own[1] + dy, anchor, face.size), paintedPx());
       if (fills && p.color == null) {
         const best = calloutInk(fills);
         if (best.score < READS_AT) measureOnly?.(calloutInkWarning(p.label, String(p.x), paneFacetValue, fills, best));
@@ -2318,7 +2339,7 @@ export function assemblePlot({
         if (warning) measureOnly(warning);
       }
     }
-    const noHalo = bar?.inside || ink?.halo === false;
+    const noHalo = p.halo === false || bar?.inside || ink?.halo === false;
     // Into `labelMarks`, not `marks`: these are pushed after every line and rect (see the
     // declaration), so a LATER callout's leader cannot paint over an EARLIER callout's text.
     const b = bind(ty);
@@ -2331,7 +2352,7 @@ export function assemblePlot({
         textAnchor: anchor,
         ...(barLineAnchor ? { lineAnchor: barLineAnchor } : {}),
         fill: ink?.ink ?? pColor,
-        fontSize: TBL.size.annotation,
+        fontSize: face.size,
         fontWeight: 600,
         ...(bar?.inside ? { className: `${INSIDE_CLASS}-${pi}` } : {}),
         // On a bar's fill the ink is picked to read without the white halo.
@@ -2339,15 +2360,15 @@ export function assemblePlot({
       }),
     );
     const at = calloutPx({ ...p, y: ty });
-    if (at) drawnBoxes.push(bar ? barBlockBox(p, at) : calloutDrawnBox(labelLines, at[0] + dx, at[1] + dy, anchor, TBL.size.annotation));
+    if (at) drawnBoxes.push(bar ? barBlockBox(p, at) : calloutDrawnBox(labelLines, at[0] + dx, at[1] + dy, anchor, face.size, face.rim));
     if (drawnTexts && !horizontal && typeof px !== "string") {
       let box: PxBox;
       if (bar) {
         // The halo on all four sides; a block printed on its bar's fill has none.
         const b0 = barBlockBox(p, [0, 0]);
-        const r = CALLOUT_HALO_RIM;
+        const r = face.rim;
         box = noHalo ? { ...b0, x0: b0.x0 + r, x1: b0.x1 - r } : { ...b0, y0: b0.y0 - r, y1: b0.y1 + r };
-      } else box = (noHalo ? calloutGlyphBox : calloutDrawnBox)(labelLines, dx, dy, anchor, TBL.size.annotation);
+      } else box = (noHalo ? calloutGlyphBox : calloutDrawnBox)(labelLines, dx, dy, anchor, face.size);
       drawnTexts.push({ x: px, y: ty, leaderY: py, box, ...(shaft ? { leader: shaft } : {}), ...(end ? { end } : {}) });
     }
   }

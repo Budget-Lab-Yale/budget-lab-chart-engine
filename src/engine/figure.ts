@@ -44,13 +44,14 @@ import {
 } from "./horizontal-panes";
 import { dumbbellRowExtent } from "./marks/dumbbell-gap";
 import { dumbbellCalloutRowPx } from "./callout-crowd";
+import { faceOf } from "./callout-face";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
 import { rowBandGeometry, sectionHeaderRoom, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { ValueLabelNote } from "./label-ink";
 import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
-import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
+import { TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
 import type { LabelRoom } from "./label-room";
 import { withTickRoom, type TickRoom } from "./tick-room";
 import { withLineLabelRoom, type LineLabelRoom } from "./line-label";
@@ -215,8 +216,11 @@ function calloutRowPx(spec: ChartSpec, rows: TidyRow[], nRows: number): number {
   if (!isHorizontalDumbbellSpec(spec) || !spec.annotations?.points?.length) return 0;
   const placed = singleChartCallouts(spec, rows).filter(({ point: p }) => p.dx == null && p.dy == null && p.position == null);
   if (!placed.length) return 0;
-  const lines = Math.max(...placed.map(({ point: p, label }) => (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, TBL.size.annotation) : label).split("\n").length));
-  return dumbbellCalloutRowPx(lines, TBL.size.annotation, CAP_EM + DESCENDER_EM, dumbbellRowExtent(spec).above, nRows, FIT_ROW_CLEAR_PX);
+  return Math.max(...placed.map(({ point: p, label }) => {
+    const { size, rim } = faceOf(p);
+    const lines = (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, size) : label).split("\n").length;
+    return dumbbellCalloutRowPx(lines, size, CAP_EM + DESCENDER_EM, dumbbellRowExtent(spec).above, nRows, FIT_ROW_CLEAR_PX, rim);
+  }));
 }
 
 /** The smallest row slot (px) a fitted chart may compress to (FIT_LABEL_LINE_PX, FIT_MIN_PX_PER_BAR,
