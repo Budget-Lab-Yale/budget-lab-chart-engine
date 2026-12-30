@@ -11,6 +11,7 @@ import type { TidyRow } from "../data/index";
 import type { PreparedRow } from "./marks/index";
 import { normalizeSpec } from "./util";
 import type { OverlayTooltipLine } from "./overlays";
+import { GROUPED_VALUES, withBarValues, type StrayValue } from "./grouped-values";
 import { renderPane } from "./pane";
 import type { RenderOptions } from "./pane";
 import { buildSeriesKeyRows, buildLegendItems, buildShapeLegendItems } from "./legend-items";
@@ -79,6 +80,8 @@ export interface RenderResult {
   segmentLabelsDropped?: boolean;
   /** The value labels no ink reads under, in `tbl-chart validate`'s words, at the width drawn (label-ink.ts). */
   labelWarnings?: string[];
+  /** As PaneResult.strayValues. */
+  strayValues?: StrayValue[];
   /** Timeline only: the orientation actually rendered. */
   timelineOrientation?: "horizontal" | "vertical";
   /** Treemap only: per-tile hover payload, in DOM order of `rect.tbl-treemap-tile`. */
@@ -96,6 +99,12 @@ export function renderChart(
   if (spec.chartType === "timeline") return renderTimeline(spec, rows, opts);
   // Treemap likewise draws its own SVG.
   if (spec.chartType === "treemap") return renderTreemap(spec, rows, opts);
+  if (GROUPED_VALUES.leaveOut && !opts.barValuesSettled) {
+    return withBarValues(
+      spec, opts, (s, o) => renderChart(s, rows, o), (r) => r.strayValues ?? [],
+      (r, w) => ({ ...r, labelWarnings: [...(r.labelWarnings ?? []), w] }),
+    );
+  }
   // A filtering title selector draws the rows it keeps, with its x-axis and colours from every row
   // and its value axis from every selection.
   const [allRows, given] = [rows, opts];
@@ -168,6 +177,7 @@ export function renderChart(
     netMode: layers.netMode,
     segmentLabelsDropped: layers.segmentLabelsDropped,
     labelWarnings: [...valueLabelWarnings(pane.labelNotes, layers.yScaleOpts != null), ...roomWarnings, ...(pane.labelsPast ?? [])],
+    ...(pane.strayValues ? { strayValues: pane.strayValues } : {}),
   };
 }
 

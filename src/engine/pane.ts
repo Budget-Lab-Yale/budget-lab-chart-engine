@@ -53,6 +53,7 @@ import { binValues, histogramThresholds, normalizeBinned } from "./histogram-bin
 import type { BinInput, BinnedRow } from "./histogram-bin";
 import { markBuilderFor } from "./marks/index";
 import type { PreparedRow, MarkLayers, MarkContext } from "./marks/index";
+import { GROUPED_VALUES, isBarValue, type StrayValue } from "./grouped-values";
 import { faceOf } from "./callout-face";
 import { assemblePlot, calloutLabelPrinter, waterfallCalloutWraps, layoutValueMarkers, withMarkerRoom, withTickLabelHook, sidewaysLeaderDx, type CalloutMarks, type MarkerRoom, type ResolvedPointCallout } from "./assemble-plot";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_MARGIN_TOP } from "./theme";
@@ -137,6 +138,8 @@ export interface RenderOptions {
   marginLeft?: number;
   /** The live card draws the value ticks on plates over the plot, a few px wider than their text. */
   tickPlates?: boolean;
+  /** Set by grouped-values.ts withBarValues on the layouts it asks for, which ask for no other. */
+  barValuesSettled?: boolean;
   /** Set by tick-room.ts withTickRoom on the layouts it asks for, which ask for no other. */
   measuresTicks?: boolean;
   /** Set by line-label.ts withLineLabelRoom on the layouts it asks for: the right margin before it grew. */
@@ -374,6 +377,8 @@ export interface PaneResult {
   labelRoom?: LabelRoom;
   /** The warnings for its net totals and levels left out, or on a category name, at a pinned axis end (label-room.ts). */
   labelsPast?: string[];
+  /** The values of its bars that could not stand at them (grouped-values.ts); only with its switch on. */
+  strayValues?: StrayValue[];
   /** Series → the flat colour its FILLED marks were painted. Same purpose as `seriesHatches`: the
    *  render is the only thing that knows what a per-mark override produced. */
   seriesPainted: Map<string, string>;
@@ -1549,8 +1554,20 @@ function assemblePaneResult(
     return ext;
   };
   // The values [near zero, far end] each row's rect spans: the whole bar, or a stack's segment, stacked
-  // from zero in the order drawn, each side on its own.
+  // from zero in the order drawn, each side on its own. Grouped rows of one category and series stack as well.
   const barSegments = (): ((r: PreparedRow) => [number, number]) => {
+    if (groupedBars) {
+      const ends = new Map<string, number>();
+      const spans = new Map<PreparedRow, [number, number]>();
+      for (const r of dataInScope) {
+        if (r._xc == null || !Number.isFinite(r._y as number)) continue;
+        const key = JSON.stringify([r._xc, r.series, (r._y as number) < 0]);
+        const from = ends.get(key) ?? 0;
+        ends.set(key, from + (r._y as number));
+        spans.set(r, [from, from + (r._y as number)]);
+      }
+      return (r) => spans.get(r) ?? [0, 0];
+    }
     if (chartType !== "stacked") return (r) => [0, r._y as number];
     const ext = barExtents();
     const order = drawnStackOrder(spec, opts.stackOrder);
@@ -1594,6 +1611,8 @@ function assemblePaneResult(
   const fanOf = new Map<number, number>();
   // The bars, segments or bins as painted, in svg px: what lies under a callout its author placed.
   let paintedPx: (() => PaintedBox[]) | undefined;
+  // The values of a grouped chart's bars that the last layout set away from them (grouped-values.ts).
+  let strayValues: StrayValue[] = [];
   // What `measureOnly` is told of the laid-out callouts' ink: the last layout's, the one drawn.
   let inkWarnings: string[] = [];
   const onItsSide = valueAxisIsX(spec);
@@ -1778,6 +1797,7 @@ function assemblePaneResult(
       yDomain[1] === yDomain[0]
     ) return null;
     inkWarnings = [];
+    strayValues = [];
     // Built for a horizontal chart's rows and margins, and for a stack's net dots.
     const probe = onItsSide || chartType === "stacked" ? buildLayers() : null;
     const roomy = probe && onItsSide ? withMarkerRoom(probe, height, opts.heightFromModel, room) : null;
@@ -2099,6 +2119,17 @@ function assemblePaneResult(
         const wanted = (k: number): boolean => pointsForPlot[entries[k]!.i]!.connector !== false && !insideSpots.has(k);
         const ends = entries.map(({ key, at }, k): BarSlot => ownEnd.get(key) ?? { x0: at[0], x1: at[1], lo: callouts[k]!.y, hi: callouts[k]!.y });
         spots = barCalloutLeaders(callouts, spots, ends, bars, frameAt(yDomain), hand.map((o) => o.box)).map((s, k) => (wanted(k) ? s : spots[k]!));
+      }
+      if (GROUPED_VALUES.leaveOut && inGroup) {
+        const printed = calloutLabelPrinter(spec, yTicks, affixes, opts.hooks);
+        strayValues = entries.flatMap(({ i, key }, k) => {
+          const [p, s, c, own] = [resolvedPoints[i]!, spots[k]!, callouts[k]!, ownEnd.get(key)];
+          if (!own || s.inside || !isBarValue(p)) return [];
+          // Its place at its own bar: past its end, or past its own `y` where that is further out, and centred on it.
+          const ends = [own.lo, own.hi, c.y].map((v) => s.dir * pxOf(v, f));
+          const off = s.dir * (pxOf(s.anchor, f) + s.off) - Math.max(...ends) - BAR_CALLOUT_GAP;
+          return Math.abs(off) < 0.5 && Math.abs(s.dx) < 0.5 ? [] : [{ text: printed(pointsForPlot[i]!), cat: String(p.x), series: p.series!, ...(opts.paneFacetValue != null ? { pane: opts.paneFacetValue } : {}) }];
+        });
       }
       // The ink of a callout with a bar under it: printed inside one, or held over its end (callout-ink.ts).
       entries.forEach(({ i }, k) => {
@@ -2545,6 +2576,7 @@ function assemblePaneResult(
     ...(ownTickRoom ? { tickRoom: ownTickRoom } : {}),
     ...(lineLabelRoom ? { lineLabelRoom } : {}),
     ...(labelRoom ? { labelRoom } : {}),
+    ...(strayValues.length ? { strayValues } : {}),
     ...(labelsPast || xOpts.droppedTicks ? { labelsPast: [...(labelsPast ?? []), ...(xOpts.droppedTicks ? [listedTicksWarning(xOpts.droppedTicks, opts.paneFacetValue)] : [])] } : {}),
     seriesNames,
     paletteSeries: opts.paletteSeries ?? seriesNames,

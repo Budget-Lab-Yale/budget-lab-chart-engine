@@ -24,6 +24,7 @@ import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
+import { GROUPED_VALUES, withBarValues, type StrayValue } from "./grouped-values";
 import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { MeasuringOptions, RenderOptions, PaneResult } from "./pane";
 import type { MarkerRoom } from "./assemble-plot";
@@ -551,6 +552,8 @@ export interface FigurePane {
   labelRoom?: LabelRoom;
   /** As PaneResult.labelsPast. */
   labelsPast?: string[];
+  /** As PaneResult.strayValues. */
+  strayValues?: StrayValue[];
   /** The room its value ticks need beside its bars (tick-room.ts); unset where it draws none of either. */
   tickRoom?: TickRoom;
   /** The right margin its horizontal reference lines' labels need beside its bars (line-label.ts). */
@@ -1002,6 +1005,12 @@ export function renderFigure(
   if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
+  if (GROUPED_VALUES.leaveOut && !opts.barValuesSettled) {
+    return withBarValues(
+      spec, opts, (s, o) => renderFigure(s, rows, o), (f) => f.panes.flatMap((p) => p.strayValues ?? []),
+      (f, w) => ({ ...f, labelWarnings: [...(f.labelWarnings ?? []), w] }),
+    );
+  }
   // The panes that draw value ticks take one left margin, at which each one's bars are clear of its ticks.
   if (!opts.measuresTicks) {
     const labelWarnings: string[] = [];
@@ -1430,6 +1439,7 @@ export function renderFigure(
         ...(p.lineLabelRoom ? { lineLabelRoom: p.lineLabelRoom } : {}),
         ...(p.labelRoom ? { labelRoom: p.labelRoom } : {}),
         ...(p.labelsPast ? { labelsPast: p.labelsPast } : {}),
+        ...(p.strayValues ? { strayValues: p.strayValues } : {}),
         dataInScope: p.dataInScope,
         colors: p.colors,
         seriesOrder: p.seriesNames,

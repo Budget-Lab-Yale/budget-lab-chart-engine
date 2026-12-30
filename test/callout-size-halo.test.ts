@@ -2,12 +2,13 @@
 //
 // A callout's `fontSize` and `halo`, and callouts on vertical grouped bars: everything that measures a callout
 // uses its own size and halo, and each series' bar is a slot of its own. Live and in the PNG export.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { calloutBoxesOf } from "../src/engine/callout-boxes";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { computeChartHeight } from "../src/engine/live/chart-body";
+import { GROUPED_VALUES, isBarValue } from "../src/engine/grouped-values";
 import { validateSpec } from "../src/spec/validate";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
@@ -158,6 +159,13 @@ describe("fontSize and halo", () => {
     }
   });
 
+  it("a size that is no number, on a spec that was not validated, draws the usual one", () => {
+    const plain = both(grouped([{ x: "G1", series: "a", label: "Label" }]), G).map((c) => c.outerHTML);
+    for (const fontSize of [NaN, Infinity, -Infinity, 0, -4, "big"]) {
+      expect(both(grouped([{ x: "G1", series: "a", label: "Label", fontSize }]), G).map((c) => c.outerHTML), String(fontSize)).toEqual(plain);
+    }
+  });
+
   it("fontSize outside 6 to 24, or a halo that is not true or false, is refused", () => {
     const valid = (k: Spec): boolean => validateSpec({ ...bar([{ x: "B", y: 6, label: "Six", ...k }]), data: "d.csv" }).valid;
     for (const k of [{ fontSize: 6 }, { fontSize: 24 }, { halo: false }]) expect(valid(k), JSON.stringify(k)).toBe(true);
@@ -251,5 +259,106 @@ describe("vertical grouped bars", () => {
     const count = (c: Element): number => [...c.querySelectorAll("text")].filter((t) => t.textContent === "Six").length;
     for (const c of both(grouped([{ x: "G1", series: "b", label: "Six" }]), G.filter((_, i) => i !== 1))) expect(count(c)).toBe(0);
     for (const c of both(grouped([{ x: "G1", series: "b", label: "Six" }], { orientation: "horizontal" }), G)) expect(count(c)).toBe(0);
+  });
+
+  it("rows of one group and series stack, and the ink is judged against the whole bar", () => {
+    const rows = rowsOf(CSV, ["G1", "a", 4], ["G1", "a", 4], ["G1", "b", 3], ["G2", "a", -4], ["G2", "a", -4], ["G2", "b", 3]);
+    const extra = { series_colors: { a: "#00356B", b: "#F2D479" }, yAxisPolicy: { min: 0, max: 8 } };
+    const ends = [
+      grouped([{ x: "G1", series: "a", y: 8, label: "END" }], extra),
+      grouped([{ x: "G2", series: "a", y: -8, label: "END" }], { ...extra, yAxisPolicy: { min: -8, max: 0 } }),
+    ];
+    for (const spec of ends) for (const chart of both(spec, rows)) {
+      expect(attr(chart, "END", "fill")).toBe("#FFFFFF");
+      expect(attr(chart, "END", "stroke")).toBeNull();
+    }
+    const hand = grouped([{ x: "G1", series: "a", y: 7, label: "HAND", dy: 0 }], extra);
+    for (const chart of both(hand, rows)) expect(attr(chart, "HAND", "fill")).toBe("#FFFFFF");
+    const own = grouped([{ x: "G1", series: "a", y: 7, label: "HAND", dy: 0, color: "#00356B" }], extra);
+    expect(calloutInkWarnings(own as unknown as ChartSpec, rows).join()).toContain("HAND");
+  });
+});
+
+describe("callouts horizontal grouped bars do not draw", () => {
+  const warned = (spec: Spec, rows: TidyRow[]): string[] => calloutInkWarnings(spec as unknown as ChartSpec, rows).filter((w) => w.includes("draw no callouts"));
+  const side = { orientation: "horizontal" };
+  const F = rowsOf([...CSV, "f"], ...["p", "q"].flatMap((f) => (G as unknown as Array<Record<string, string>>).map((r) => [r.c!, r.s!, r.v!, f])));
+  const points = [{ x: "G1", series: "b", label: "Six" }, { x: "G2", y: 3, label: "Three" }];
+
+  it("are named in one warning", () => {
+    expect(warned(grouped(points, side), G)).toEqual(['annotations.points: horizontal grouped bars draw no callouts, so these are not drawn: "Six" at x "G1", "Three" at x "G2"']);
+    expect(warned(grouped(points, { ...side, columns: { x: "c", series: "s", value: "v", facet: "f" } }), F)).toHaveLength(1);
+  });
+
+  it("of panes that fold on a narrow page are said to go missing there", () => {
+    const panes = { ...side, columns: { x: "c", series: "s", value: "v", facet: "s" } };
+    const at = [{ x: "G1", y: 6, label: "Six", facet: "b" }];
+    expect(warned(grouped(at, panes), G)).toEqual([expect.stringMatching(/too narrow for the panes.*not drawn there: "Six" at x "G1"$/)]);
+    expect(warned(grouped(at, { ...panes, chartType: "stacked" }), G)).toHaveLength(1);
+    expect(warned(grouped(at, { ...panes, chartType: "stacked", barStack: { normalize: true } }), G)).toEqual([]);
+  });
+
+  it("are not warned of where they are drawn", () => {
+    expect(warned(grouped(points), G)).toEqual([]);
+    expect(warned(bar([{ x: "B", y: 6, label: "Six" }], side), ONE)).toEqual([]);
+    expect(warned(grouped([{ x: "G1", y: 11, label: "Six" }], { ...side, chartType: "stacked" }), G)).toEqual([]);
+    expect(warned(grouped([], side), G)).toEqual([]);
+  });
+});
+
+describe("the switch that leaves out values with no room at their own bars", () => {
+  afterEach(() => { GROUPED_VALUES.leaveOut = false; });
+  const cats = ["G1", "G2", "G3", "G4", "G5", "G6"];
+  const many = rowsOf(CSV, ...cats.flatMap((c, i) => ["a", "b", "c", "d", "e"].map((s, k) => [c, s, 10 + ((i * 7 + k * 5) % 9)])));
+  const values = (rows: TidyRow[], more: Spec = {}): Spec[] => (rows as unknown as Array<Record<string, string>>).map((r) => ({ x: r.c, series: r.s, label: "{value}", value_format: { decimals: 1 }, ...more }));
+  const texts = (c: Element, re: RegExp): number => [...c.querySelectorAll("text")].filter((t) => re.test(t.textContent ?? "")).length;
+  const VALUE = /^\d+\.\d$/;
+
+  it("is off, and then nothing is left out or said", () => {
+    expect(GROUPED_VALUES.leaveOut).toBe(false);
+    for (const c of both(grouped(values(many)), many)) expect(texts(c, VALUE)).toBe(30);
+    expect(calloutInkWarnings(grouped(values(many)) as unknown as ChartSpec, many)).toEqual([]);
+  });
+
+  it("on, leaves out every value where one has no room, says so once, and keeps no axis room for them", () => {
+    GROUPED_VALUES.leaveOut = true;
+    const spec = grouped([...values(many), { x: "G2", y: 20, label: "A note" }, { x: "G1", series: "a", label: "By hand", dy: 40 }]);
+    const bare = grouped([{ x: "G2", y: 20, label: "A note" }, { x: "G1", series: "a", label: "By hand", dy: 40 }]);
+    const [on, without] = [both(spec, many), both(bare, many)];
+    expect(on.map((c) => c.outerHTML)).toEqual(without.map((c) => c.outerHTML));
+    expect(texts(on[0]!, /A note|By hand/)).toBe(2);
+    const said = calloutInkWarnings(spec as unknown as ChartSpec, many);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("leaves out all the values on its bars");
+    expect(renderChart(spec as unknown as ChartSpec, many, { document, width: 728, height: 400 }).labelWarnings).toEqual(said);
+  });
+
+  it("on, draws what it did where every value has its place, past its bar or inside it", () => {
+    for (const extra of [{}, { yAxisPolicy: { min: 0, max: 6 } }]) {
+      const spec = grouped(values(G), extra);
+      GROUPED_VALUES.leaveOut = false;
+      const off = both(spec, G).map((c) => c.outerHTML);
+      GROUPED_VALUES.leaveOut = true;
+      expect(both(spec, G).map((c) => c.outerHTML)).toEqual(off);
+      expect(calloutInkWarnings(spec as unknown as ChartSpec, G)).toEqual([]);
+    }
+  });
+
+  it("on, one pane without room empties them all; a hook is called for the drawn layout alone", () => {
+    GROUPED_VALUES.leaveOut = true;
+    const rows = [...(G as unknown as Array<Record<string, string>>).map((r) => ({ ...r, f: "p" })), ...(many as unknown as Array<Record<string, string>>).map((r) => ({ ...r, f: "q" }))] as unknown as TidyRow[];
+    const s = grouped([...values(G, { facet: "p" }), ...values(many, { facet: "q" })], { columns: { x: "c", series: "s", value: "v", facet: "f" }, small_multiples: { mode: "shared", columns: 2 } }) as unknown as ChartSpec;
+    let calls = 0;
+    const fig = renderFigure(s, rows, { document, width: 350, height: 260, hooks: { afterRender: () => { calls++; } } });
+    for (const p of fig.panes) expect(texts(p.svg as Element, VALUE)).toBe(0);
+    expect(fig.labelWarnings).toHaveLength(1);
+    expect(calls).toBe(2);
+  });
+
+  it("counts a number or {value} as a value, and words, a group's or a hand-placed one as not", () => {
+    const is = (label: string, more: Spec = {}): boolean => isBarValue({ x: "G1", series: "a", label, ...more } as never);
+    for (const l of ["{value}", "7.4", "+7.4%", "-1,200", "\u22123", "$4.5B", "Up {value}"]) expect(is(l), l).toBe(true);
+    for (const l of ["Peak", "In 2024 it fell", "3 firms"]) expect(is(l), l).toBe(false);
+    expect(is("7.4", { series: undefined }) || is("7.4", { dy: 3 }) || is("7.4", { position: "above" })).toBe(false);
   });
 });
