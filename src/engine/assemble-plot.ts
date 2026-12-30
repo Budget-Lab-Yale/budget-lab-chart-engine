@@ -617,10 +617,26 @@ export function layoutValueMarkers({
   const sourceIndices = resolved.xAxis.flatMap((m, i) => paneFacetValue == null || m.facet == null || m.facet === paneFacetValue ? [i] : []);
   const keys = new Map<number, string>();
   const measurements: MarkerStackMeasure[] = [];
+  const frameLeft = marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT;
+  const effMarginRight = marginRight ?? TBL_MARGIN_RIGHT;
+  // Use the plot's scale and the same drawable labels for cap eligibility, fitting,
+  // identities and stack measurements. An undrawn entry must not cap its neighbours.
+  const valueScale = width != null && markers.length > 0
+    ? Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - effMarginRight] } }) as { apply: (v: number) => number }
+    : undefined;
+  const labels = markers.flatMap((m, i) => {
+    const vx = Number(m.x);
+    const px = Number.isFinite(vx) ? valueScale?.apply(vx) : undefined;
+    if (!m.label || labelMovedToLegend(spec, m) || px == null || !Number.isFinite(px)) return [];
+    const rowsOf = valueMarkerRows(m, layers);
+    if (rowsOf?.length === 0) return [];
+    const text = xMarkerLabel(m, groupX, annotationXValue(spec));
+    return [{ m, i, px, rowsOf, text }];
+  });
   // The old local stack has no height cap. Use its allowance as the compatibility ceiling,
   // additionally keeping half the original plot for rows (the section-gap safeguard).
-  const fixedPane = paneFacetValue != null && !heightFromModel && height != null && markers.some((m) =>
-    m.label && m.labelDx == null && m.labelDy == null && (m.labelPosition ?? 'top') === 'top' && !labelMovedToLegend(spec, m));
+  const fixedPane = paneFacetValue != null && !heightFromModel && height != null && labels.some(({ m }) =>
+    m.labelDx == null && m.labelDy == null && (m.labelPosition ?? 'top') === 'top');
   const legacy = !historical && fixedPane && !markerRoom?.limit
     ? layoutValueMarkers({ spec, layers, yDomain, width, marginLeft, marginRight, paneFacetValue, height, heightFromModel, marginBottom, chartBars }, true).room
     : undefined;
@@ -632,27 +648,17 @@ export function layoutValueMarkers({
   } : undefined);
   const room = { top: markerRoom?.top ?? 0, gap: markerRoom?.gap ?? 0 };
   let stacked = new Map<number, StackedLabel>();
-  if (width != null && markers.length > 0) {
-    const frameLeft = marginLeft ?? layers.marginLeft ?? TBL_MARGIN_LEFT;
-    const effMarginRight = marginRight ?? TBL_MARGIN_RIGHT;
+  if (width != null && valueScale) {
     const fyFaceted = layers.fyScaleOpts != null;
-    // The value scale is the one the plot draws (assemblePlot's `plotOpts.x`).
-    const valueScale = Plot.scale({ x: { domain: yDomain, ...(layers.xScaleOpts ?? {}), range: [frameLeft, width - effMarginRight] } }) as { apply: (v: number) => number };
     const tops: StackLabel[] = [];
     // Those at `middle` or `bottom`: one that reaches up to the stack is a text the stack keeps off.
     const lower: Array<{ label: StackLabel; at: "middle" | "bottom"; row: string | undefined }> = [];
-    markers.forEach((m, i) => {
-      const vx = Number(m.x);
-      const px = Number.isFinite(vx) ? valueScale.apply(vx) : NaN;
-      if (!m.label || labelMovedToLegend(spec, m) || !Number.isFinite(px)) return;
-      const text = xMarkerLabel(m, groupX, annotationXValue(spec));
+    labels.forEach(({ m, i, px, rowsOf, text }) => {
       const side = m.labelSide ?? "right";
       const anchor = side === "left" ? "end" : side === "middle" ? "middle" : "start";
       const dx = m.labelDx ?? (anchor === "end" ? -4 : anchor === "middle" ? 0 : 4);
       const fit = fitMarkerLabel(text, px, anchor, dx, width);
       if (fit) fits.set(i, fit);
-      const rowsOf = valueMarkerRows(m, layers);
-      if (rowsOf?.length === 0) return;
       const home = rowsOf?.[0] ?? "";
       const automatic = m.labelDx == null && m.labelDy == null && (m.labelPosition ?? "top") === "top";
       if (automatic) {
