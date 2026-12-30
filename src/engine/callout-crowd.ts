@@ -3,12 +3,12 @@
 // rest of placement, so another renderer can repeat it.
 import type { PxBox } from "./axes";
 import {
+  CALLOUT_HALO_RIM,
   LineIndex,
   boxAt,
   boxesMeet,
   distToSeg,
   inflate,
-  rimOf,
   segMeetsBox,
   shaftAt,
   type CalloutItem,
@@ -130,7 +130,7 @@ function layColumn(crowd: CalloutItem[], members: number[], side: -1 | 1, edge: 
       const own = costOf(m);
       const next = new Float64Array(rows).fill(Infinity);
       const back = new Int32Array(rows).fill(-1);
-      const apart = i === 0 ? 0 : Math.ceil((crowd[order[i - 1]!]!.down + crowd[m]!.up + (rimOf(crowd[order[i - 1]!]!) + rimOf(crowd[m]!)) + gap) / ROW_STEP);
+      const apart = i === 0 ? 0 : Math.ceil((crowd[order[i - 1]!]!.down + crowd[m]!.up + 2 * CALLOUT_HALO_RIM + gap) / ROW_STEP);
       let least = Infinity;
       let at = -1;
       for (let r = 0; r < rows; r++) {
@@ -225,7 +225,7 @@ export function crowdColumns(crowd: CalloutItem[], a: CrowdAround): CalloutSpot[
   const large = n > CROWD_SPLITS_MAX;
   const ways = (large ? ([1] as const) : ([1, -1] as const)).map((up) => crowdOrder(crowd, up));
   // Whether a side has room for a column of the widest label.
-  const widest = Math.max(...crowd.map((c) => c.w + rimOf(c)));
+  const widest = Math.max(...crowd.map((c) => c.w)) + CALLOUT_HALO_RIM;
   const hasLeft = x0 - widest - a.frame.x0 >= COLUMN_OFF_LEAST;
   const hasRight = a.frame.x1 - widest - x1 >= COLUMN_OFF_LEAST;
   const splits = large
@@ -243,8 +243,8 @@ export function crowdColumns(crowd: CalloutItem[], a: CrowdAround): CalloutSpot[
       return laid.get(key)!;
     };
     const layOut = (members: number[], side: -1 | 1): Column | null => {
-      const tall = members.reduce((h, m) => h + crowd[m]!.up + crowd[m]!.down + 2 * rimOf(crowd[m]!) + gap, -gap);
-      const w = Math.max(...members.map((m) => crowd[m]!.w + rimOf(crowd[m]!)));
+      const tall = members.reduce((h, m) => h + crowd[m]!.up + crowd[m]!.down + 2 * CALLOUT_HALO_RIM + gap, -gap);
+      const w = Math.max(...members.map((m) => crowd[m]!.w)) + CALLOUT_HALO_RIM;
       const room = side < 0 ? x0 - w - a.frame.x0 : a.frame.x1 - w - x1;
       // No room across, or labels taller together than the frame.
       if (room < COLUMN_OFF_LEAST || tall > a.frame.y1 - a.frame.y0 + 1e-6) return null;
@@ -311,8 +311,8 @@ export function dumbbellSpots(c: Omit<CalloutItem, "spots">, o: { horizontal: bo
 
 /** The rows a horizontal dumbbell's callout needs (px a row): room over or under a dot for a label `lines`
  *  tall whose marker reaches `reach`, clear of the next row's dots by `clear`. One row alone has only its
- *  own height to give, so it takes the label's room on both sides. `rim`: its halo's. */
-export function dumbbellCalloutRowPx(lines: number, em: number, capDescender: number, reach: number, nRows: number, clear: number, rim: number): number {
-  const label = reach + 2 + (lines - 1 + capDescender) * em + rim;
+ *  own height to give, so it takes the label's room on both sides. */
+export function dumbbellCalloutRowPx(lines: number, em: number, capDescender: number, reach: number, nRows: number, clear: number): number {
+  const label = reach + 2 + (lines - 1 + capDescender) * em + CALLOUT_HALO_RIM;
   return Math.ceil(nRows === 1 ? 2 * label : label + reach + clear);
 }

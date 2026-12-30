@@ -7,7 +7,7 @@ import { TBL } from "./theme";
 import { resolveColor } from "./palette";
 import { rugTrackColor } from "../spec/rug";
 import { measuredLabelWidth, type PxBox } from "./axes";
-import { CALLOUT_HALO_RIM, CAP_EM, DESCENDER_EM } from "./callout-placement";
+import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 
 export { SHADE_FILL_OPACITY } from "../spec/defaults";
 
@@ -388,12 +388,14 @@ export function annualBandSpan(start: Date, end: Date, drawn: [number, number]):
 // ---------------------------------------------------------------------------------------------
 
 /** Semibold allowance for a bar callout's block: Figtree's 500-weight advances run up to ~2% short
- *  of the 600 weight callouts draw at (see FRAME_LABEL_EDGE_PAD). */
+ *  of the 600 weight callouts draw at (see FRAME_LABEL_EDGE_PAD), and the 3px white halo adds a
+ *  1.5px rim each side. */
 const CALLOUT_WIDTH_FACTOR = 1.03;
+const CALLOUT_HALO_PX = 3;
 
-/** A callout line's estimated drawn width (px) at `fontSize`, its halo's `rim` on each side included (0 for none). */
-export function calloutLineWidth(line: string, fontSize: number, rim: number = CALLOUT_HALO_RIM): number {
-  return measuredLabelWidth(line, fontSize) * CALLOUT_WIDTH_FACTOR + 2 * rim;
+/** A callout line's estimated drawn width (px) at `fontSize`, halo included. */
+export function calloutLineWidth(line: string, fontSize: number): number {
+  return measuredLabelWidth(line, fontSize) * CALLOUT_WIDTH_FACTOR + CALLOUT_HALO_PX;
 }
 
 /**
@@ -402,13 +404,13 @@ export function calloutLineWidth(line: string, fontSize: number, rim: number = C
  * each segment wraps on its own), the block as wide as its widest line and as tall as Plot draws
  * its lines, from the first line's cap height to the last line's descender.
  */
-export function barCalloutBlock(label: string, wrapPx: number, fontSize: number, rim: number = CALLOUT_HALO_RIM): { text: string; w: number; h: number } {
+export function barCalloutBlock(label: string, wrapPx: number, fontSize: number): { text: string; w: number; h: number } {
   const lines: string[] = [];
   for (const seg of label.split("\n")) {
     let cur = "";
     for (const word of seg.split(/\s+/).filter(Boolean)) {
       const trial = cur ? `${cur} ${word}` : word;
-      if (!cur || calloutLineWidth(trial, fontSize, rim) <= wrapPx) cur = trial;
+      if (!cur || calloutLineWidth(trial, fontSize) <= wrapPx) cur = trial;
       else {
         lines.push(cur);
         cur = word;
@@ -416,7 +418,7 @@ export function barCalloutBlock(label: string, wrapPx: number, fontSize: number,
     }
     lines.push(cur);
   }
-  const w = Math.max(...lines.map((l) => calloutLineWidth(l, fontSize, rim)));
+  const w = Math.max(...lines.map((l) => calloutLineWidth(l, fontSize)));
   return { text: lines.join("\n"), w, h: (lines.length - 1 + CAP_EM + DESCENDER_EM) * fontSize };
 }
 
@@ -425,10 +427,11 @@ export function barCalloutBlock(label: string, wrapPx: number, fontSize: number,
  * (`x`, `y`) with this `textAnchor` and its default middle line anchor, `lines` its lines at
  * `fontSize` one em apart. Vertically from the first line's cap height to the last line's
  * descender; across, the widest line's 600-weight advances (`calloutLineWidth`'s allowance). The
- * halo's rim (1.5px, 0 for a callout without one) is added on every side, so a box that ends on an axis line leaves it unpainted.
+ * halo's 1.5px rim is added on every side, so a box that ends on an axis line leaves it unpainted.
  */
-export function calloutDrawnBox(lines: string[], x: number, y: number, textAnchor: "start" | "middle" | "end", fontSize: number, rim: number = CALLOUT_HALO_RIM): PxBox {
+export function calloutDrawnBox(lines: string[], x: number, y: number, textAnchor: "start" | "middle" | "end", fontSize: number): PxBox {
   const g = calloutGlyphBox(lines, x, y, textAnchor, fontSize);
+  const rim = CALLOUT_HALO_PX / 2;
   return { x0: g.x0 - rim, x1: g.x1 + rim, y0: g.y0 - rim, y1: g.y1 + rim };
 }
 

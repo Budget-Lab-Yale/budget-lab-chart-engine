@@ -10,6 +10,8 @@
 // bars' own `fx` faceting never collides with the grid — the grid is CSS-composed).
 import type { ChartSpec, ValueAffixes } from "../spec/types";
 import { emptyPickerMessage } from "../spec/controls";
+import { applyViewState, defaultViewState } from "../spec/view-state";
+import type { ChartBar } from "./bar-clear";
 import type { NetMode } from "../spec/bar-stack";
 import { resolveColumns, isPreBinned, categoryOrderFor, SINGLE_SERIES_KEY } from "../spec/columns";
 import { parseDate } from "../spec/parse-time";
@@ -24,8 +26,8 @@ import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
-import { GROUPED_VALUES, withBarValues, type StrayValue } from "./grouped-values";
-import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
+import { withBarValues, type StrayValue } from "./grouped-values";
+import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneBars, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { MeasuringOptions, RenderOptions, PaneResult } from "./pane";
 import type { MarkerRoom } from "./assemble-plot";
 import { resolveAnnotations } from "../spec/annotations";
@@ -45,14 +47,13 @@ import {
 } from "./horizontal-panes";
 import { dumbbellRowExtent } from "./marks/dumbbell-gap";
 import { dumbbellCalloutRowPx } from "./callout-crowd";
-import { faceOf } from "./callout-face";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
 import { rowBandGeometry, sectionHeaderRoom, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { ValueLabelNote } from "./label-ink";
 import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
-import { TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
+import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
 import type { LabelRoom } from "./label-room";
 import { withTickRoom, type TickRoom } from "./tick-room";
 import { withLineLabelRoom, type LineLabelRoom } from "./line-label";
@@ -217,11 +218,8 @@ function calloutRowPx(spec: ChartSpec, rows: TidyRow[], nRows: number): number {
   if (!isHorizontalDumbbellSpec(spec) || !spec.annotations?.points?.length) return 0;
   const placed = singleChartCallouts(spec, rows).filter(({ point: p }) => p.dx == null && p.dy == null && p.position == null);
   if (!placed.length) return 0;
-  return Math.max(...placed.map(({ point: p, label }) => {
-    const { size, rim } = faceOf(p);
-    const lines = (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, size) : label).split("\n").length;
-    return dumbbellCalloutRowPx(lines, size, CAP_EM + DESCENDER_EM, dumbbellRowExtent(spec).above, nRows, FIT_ROW_CLEAR_PX, rim);
-  }));
+  const lines = Math.max(...placed.map(({ point: p, label }) => (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, TBL.size.annotation) : label).split("\n").length));
+  return dumbbellCalloutRowPx(lines, TBL.size.annotation, CAP_EM + DESCENDER_EM, dumbbellRowExtent(spec).above, nRows, FIT_ROW_CLEAR_PX);
 }
 
 /** The smallest row slot (px) a fitted chart may compress to (FIT_LABEL_LINE_PX, FIT_MIN_PX_PER_BAR,
@@ -969,6 +967,11 @@ export function selectorFilterOptions(
  * figure with `small_multiples` omitted too (normalizeSpec fills it), so they warn per pane.
  */
 export function loneBoundWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
+  return loneBounds(spec, rows).map((w) => w.said);
+}
+
+/** `loneBoundWarnings`, each with the pane it is about (none on a chart without panes). */
+function loneBounds(spec: ChartSpec, rows: TidyRow[]): Array<{ pane?: string; said: string }> {
   spec = normalizeSpec(spec);
   const { min, max } = spec.yAxisPolicy ?? {};
   if ((min == null) === (max == null)) return [];
@@ -978,13 +981,50 @@ export function loneBoundWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   const what = min != null ? `yAxisPolicy.min (${min}) is above every ${noun}` : `yAxisPolicy.max (${max}) is below every ${noun}`;
   const cols = resolveColumns(spec, rows);
   if (!spec.small_multiples || !cols.facet) {
-    return past(paneValueExtent(spec, rows)) ? [`${what} in the data`] : [];
+    return past(paneValueExtent(spec, rows)) ? [{ said: `${what} in the data` }] : [];
   }
   const facetField = cols.facet;
   const binThresholds = figureBinThresholds(spec, rows, cols, spec.small_multiples.mode ?? "shared");
   return figurePaneValues(spec, rows, facetField)
     .filter((v) => past(paneValueExtent(spec, rows.filter((r) => (r[facetField] as string) === v), binThresholds)))
-    .map((v) => `${what} in pane "${v}"`);
+    .map((v) => ({ pane: v, said: `${what} in pane "${v}"` }));
+}
+
+/**
+ * `tbl-chart validate`'s warning for the bars, stacks and waterfall steps that run past an end of the value axis pinned by
+ * `yAxisPolicy`, and are cut there: one for each pinned end, in the chart's opening view. None in a pane where
+ * `loneBoundWarnings` already says that every value is past it. The print port prints it word for word.
+ */
+export function cutBarWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
+  spec = normalizeSpec(spec);
+  const { min, max } = spec.yAxisPolicy ?? {};
+  if ((min == null && max == null) || !["bar", "stacked", "waterfall"].includes(spec.chartType) || emptyPickerMessage(spec)) return [];
+  const told = loneBounds(spec, rows);
+  if (told.some((w) => w.pane === undefined)) return [];
+  ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
+  rows = filterRowsBySelections(spec, rows, resolveSelections(spec));
+  const facet = spec.small_multiples ? resolveColumns(spec, rows).facet : null;
+  const panes = facet ? figurePaneValues(spec, rows, facet) : [undefined];
+  const bars = panes.flatMap((pane) => paneBars(spec, pane == null ? rows : rows.filter((r) => (r[facet!] as string) === pane)).map((b) => ({ ...b, pane })));
+  const grouped = new Set(bars.map((b) => b.slot)).size > 1;
+  // `min` above `max` turns the axis over, and each is then the other's end.
+  const over = min != null && max != null && min > max;
+  const said = (key: "min" | "max", bound: number | undefined, end: (b: ChartBar) => number, past: (v: number) => boolean): string[] => {
+    const cut = bound == null ? [] : bars.filter((b) => end(b) !== 0 && past(end(b)) && !told.some((w) => w.pane === b.pane));
+    if (!cut.length) return [];
+    const names = cut.map((b) =>
+      `${JSON.stringify(categoryText(b.cat!))}${grouped && b.slot != null ? ` of ${JSON.stringify(b.slot)}` : ""}${b.pane != null ? `, pane ${JSON.stringify(b.pane)}` : ""} (${+end(b).toPrecision(12)})`);
+    return [
+      `the value axis is pinned (yAxisPolicy.${key}: ${bound}) short of the end of ${cut.length === 1 ? "this bar, which is" : "these bars, which are"} cut there: ` +
+      `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`,
+    ];
+  };
+  const [top, foot] = over ? (["min", "max"] as const) : (["max", "min"] as const);
+  const bound = { min, max };
+  return [
+    ...said(top, bound[top], (b) => b.hi, (v) => v > bound[top]! + 1e-9 * Math.abs(v)),
+    ...said(foot, bound[foot], (b) => b.lo, (v) => v < bound[foot]! - 1e-9 * Math.abs(v)),
+  ];
 }
 
 /**
@@ -1005,7 +1045,7 @@ export function renderFigure(
   if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
-  if (GROUPED_VALUES.leaveOut && !opts.barValuesSettled) {
+  if (!opts.barValuesSettled) {
     return withBarValues(
       spec, opts, (s, o) => renderFigure(s, rows, o), (f) => f.panes.flatMap((p) => p.strayValues ?? []),
       (f, w) => ({ ...f, labelWarnings: [...(f.labelWarnings ?? []), w] }),

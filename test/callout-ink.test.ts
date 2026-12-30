@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
 import { runValidate } from "../src/cli/index";
-import { calloutColorWarning, calloutInk, fillsUnder, inkOver, seenLightness } from "../src/engine/callout-ink";
+import { calloutColorWarning, calloutInk, fillsUnder, inkOver, seenLightness, ownInk } from "../src/engine/callout-ink";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { labelOnBarWarning } from "../src/engine/bar-clear";
 import { computeChartHeight } from "../src/engine/live/chart-body";
@@ -197,12 +197,12 @@ describe("a callout placed by hand", () => {
         const at = `${JSON.stringify(how)} ${fill} ${where}`;
         expect(print(chart, "Hand"), at).toEqual({ ink, halo: null });
         expect(labelBox(chart, "Hand"), at).toEqual(labelBox(kept[n]![1], "Hand"));
-        // An explicit colour stays, with its halo.
-        expect(print(kept[n]![1], "Hand"), at).toEqual({ ink: "#B8302C", halo: WHITE });
+        // A red that does not read there gives way.
+        expect(print(kept[n]![1], "Hand"), at).toEqual({ ink, halo: null });
       });
       expect(warned(spec(point), ONE)).toEqual([]);
       // Red reads on none of these, whether or not another ink would.
-      expect(warned(spec({ ...point, color: "red" }), ONE)).toEqual([expect.stringMatching(/^callout "Hand" \(x "A"\) is #B8302C over #\w{6}: it reaches a lightness difference of \d+, under 42$/)]);
+      expect(warned(spec({ ...point, color: "red" }), ONE)).toEqual([expect.stringMatching(/^callout "Hand" \(x "A"\) is #B8302C over #\w{6}: it reaches a lightness difference of \d+, under 42, so it is drawn in #\w{6}$/)]);
     }
   });
 
@@ -229,8 +229,8 @@ describe("a callout placed by hand", () => {
   it("part over the bar and part over the card: black with the halo and a warning, which an explicit colour gets too", () => {
     const label = "A label wider than its bar";
     const none = `callout "${label}" (x "B") lies over #0072B2, #FFFFFF: no text colour reaches a lightness difference of 42 on both (the best, #000000, reaches 39)`;
-    const own = `callout "${label}" (x "B") is #B8302C over #0072B2, #FFFFFF: it reaches a lightness difference of 3, under 42`;
-    for (const [color, ink, warning] of [[undefined, BLACK, none], ["red", "#B8302C", own]] as const) {
+    const own = `callout "${label}" (x "B") is #B8302C over #0072B2, #FFFFFF: it reaches a lightness difference of 3, under 42, so it is drawn in #000000, which reaches 39`;
+    for (const [color, ink, warning] of [[undefined, BLACK, none], ["red", BLACK, own]] as const) {
       const spec = bar([{ x: "B", y: 10, label, position: "below", ...(color ? { color } : {}) }], PINNED);
       for (const [where, chart] of both(spec, TWELVE)) expect(print(chart, label), where).toEqual({ ink, halo: WHITE });
       const doc = globalThis.document;
@@ -245,7 +245,7 @@ describe("a callout placed by hand", () => {
 
   it("warns of its own colour only where that falls short on a colour under it", () => {
     const at = (color: string, fill: string, how: Spec = { position: "below" }): Spec => bar([{ x: "A", y: 10, label: "Note", color, ...how }], { bar_color: fill, ...("position" in how && how.position === "below" ? PINNED : {}) });
-    expect(warned(at("red", "blue"), ONE)).toEqual(['callout "Note" (x "A") is #B8302C over #0072B2: it reaches a lightness difference of 3, under 42']);
+    expect(warned(at("red", "blue"), ONE)).toEqual(['callout "Note" (x "A") is #B8302C over #0072B2: it reaches a lightness difference of 3, under 42, so it is drawn in #FFFFFF']);
     // One that reads there, and pale yellow over the white card alone.
     expect(warned(at("#FFFFFF", "blue"), ONE)).toEqual([]);
     expect(warned(at("#FFF3B0", "blue", { position: "above" }), ONE)).toEqual([]);
@@ -255,15 +255,16 @@ describe("a callout placed by hand", () => {
   it("in a pane, its own colour's warning names the pane", () => {
     const rows = rowsOf(["g", "c", "v"], ["One", "A", 10], ["Two", "A", 10]);
     const spec = bar([{ x: "A", y: 10, label: "Note", color: "red", position: "below", facet: "Two" }], { ...PINNED, columns: { x: "c", value: "v", facet: "g" }, small_multiples: { mode: "shared" } });
-    expect(warned(spec, rows)).toEqual(['callout "Note" (x "A", pane "Two") is #B8302C over #0072B2: it reaches a lightness difference of 3, under 42']);
+    expect(warned(spec, rows)).toEqual(['callout "Note" (x "A", pane "Two") is #B8302C over #0072B2: it reaches a lightness difference of 3, under 42, so it is drawn in #FFFFFF']);
   });
 
   it("over several colours takes the lowest difference, a translucent colour as it paints", () => {
-    expect(calloutColorWarning("N", "A", undefined, ["#0072B2", WHITE], "#767676")).toBe('callout "N" (x "A") is #767676 over #0072B2, #FFFFFF: it reaches a lightness difference of 3, under 42');
+    const said = (fills: string[], color: string): string => calloutColorWarning("N", "A", undefined, fills, color, ownInk(color, fills));
+    expect(said(["#0072B2", WHITE], "#767676")).toBe('callout "N" (x "A") is #767676 over #0072B2, #FFFFFF: it reaches a lightness difference of 3, under 42, so it is drawn in #000000, which reaches 39');
     // Mid grey reaches it on black and on white, where none of the three inks does.
-    expect(calloutColorWarning("N", "A", undefined, [BLACK, WHITE], "#757575")).toBeNull();
-    expect(calloutColorWarning("N", "A", undefined, [WHITE], "#000000")).toBeNull();
-    expect(calloutColorWarning("N", "A", undefined, [WHITE], "rgba(0,0,0,0.2)")).toMatch(/it reaches a lightness difference of 22, under 42/);
+    expect(ownInk("#757575", [BLACK, WHITE])).toMatchObject({ ink: "#757575", halo: false });
+    expect(ownInk("#000000", [WHITE])).toMatchObject({ ink: "#000000", halo: false });
+    expect(said([WHITE], "rgba(0,0,0,0.2)")).toMatch(/it reaches a lightness difference of 22, under 42, so it is drawn in #1A1A2E$/);
   });
 
   it("clear of every bar, keeps the colour and halo it has; its leader keeps the colour everywhere", () => {

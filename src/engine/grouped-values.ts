@@ -1,12 +1,9 @@
 // The values printed on the bars of a vertical grouped bar chart, one callout each. Where a bar is narrower than its
-// value, the callout layout moves the value up past its neighbours, away from its bar. Behind the switch below, a chart
-// with one such value leaves them all out and says so.
+// value, the callout layout would move the value up past its neighbours, away from its bar. A chart with one such value
+// leaves them all out and says so; the hover pills show them.
 import { resolveAnnotations } from "../spec/annotations";
 import type { ChartSpec, PointCallout } from "../spec/types";
 import type { RenderOptions } from "./pane";
-
-/** Whether a chart whose bars' values cannot all stand at their own bars leaves them all out. */
-export const GROUPED_VALUES: { leaveOut: boolean } = { leaveOut: false };
 
 /** A value that could not stand at its own bar. */
 export interface StrayValue {
@@ -16,7 +13,7 @@ export interface StrayValue {
   pane?: string;
 }
 
-const NUMBER = /^[+\-\u2212(]?\s*[^\s\d]{0,3}\d[\d,]*(\.\d+)?\s*\D{0,2}$/;
+export const NUMBER = /^[+\-\u2212(]?\s*[^\s\d]{0,3}\d[\d,]*(\.\d+)?\s*\D{0,2}$/;
 
 /** Whether a callout prints its bar's value where the engine places it, rather than a note or one placed by hand. */
 export const isBarValue = (p: PointCallout): boolean =>
@@ -29,7 +26,7 @@ const named = (stray: StrayValue[]): string => {
 
 export const strayValuesWarning = (stray: StrayValue[]): string =>
   `annotations.points: not every value has room at its own bar (${named(stray)}), so the chart leaves out all the values on its bars. ` +
-  `To fix it, draw fewer groups or series, show fewer decimals, or set a smaller fontSize`;
+  `To fix it, draw fewer groups or series, or show fewer decimals`;
 
 /** `render` as asked, or without the bars' values where `strayOf` what it drew names any. A hook may be called once for
  *  each thing it names, so a chart with hooks is laid out first with none, drawing nothing. */

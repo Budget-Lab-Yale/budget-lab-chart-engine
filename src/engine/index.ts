@@ -11,7 +11,7 @@ import type { TidyRow } from "../data/index";
 import type { PreparedRow } from "./marks/index";
 import { normalizeSpec } from "./util";
 import type { OverlayTooltipLine } from "./overlays";
-import { GROUPED_VALUES, withBarValues, type StrayValue } from "./grouped-values";
+import { withBarValues, type StrayValue } from "./grouped-values";
 import { renderPane } from "./pane";
 import type { RenderOptions } from "./pane";
 import { buildSeriesKeyRows, buildLegendItems, buildShapeLegendItems } from "./legend-items";
@@ -99,7 +99,7 @@ export function renderChart(
   if (spec.chartType === "timeline") return renderTimeline(spec, rows, opts);
   // Treemap likewise draws its own SVG.
   if (spec.chartType === "treemap") return renderTreemap(spec, rows, opts);
-  if (GROUPED_VALUES.leaveOut && !opts.barValuesSettled) {
+  if (!opts.barValuesSettled) {
     return withBarValues(
       spec, opts, (s, o) => renderChart(s, rows, o), (r) => r.strayValues ?? [],
       (r, w) => ({ ...r, labelWarnings: [...(r.labelWarnings ?? []), w] }),
