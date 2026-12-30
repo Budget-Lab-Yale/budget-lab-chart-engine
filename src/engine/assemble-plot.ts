@@ -2776,6 +2776,7 @@ export function assemblePlot({
         const raw = inherited("fill");
         const actual = hatch?.ground ?? (raw == null || raw === "currentColor" ? PAGE_INK : raw);
         const stroke = inherited("stroke");
+        const fillOpacity = Number(inherited("fill-opacity") ?? 1);
         const paint: SeriesPaint = seriesPaints.get(series) ?? { own: new Map(), category: new Map() };
         seriesPaints.set(series, paint);
         let position = Number(el.getAttribute(horizontal ? "y" : "x"));
@@ -2786,6 +2787,7 @@ export function assemblePlot({
         }
         (paint.bars ??= []).push({
           color: actual,
+          ...(fillOpacity !== 1 ? { fillOpacity } : {}),
           ...(ann ? { categoryKey: ann } : {}),
           ...(hatch ? { hatch } : {}),
           ...(actual === "none" && stroke && stroke !== "none" ? { stroke: stroke === "currentColor" ? PAGE_INK : stroke } : {}),

@@ -3019,6 +3019,8 @@ Notes:
   produce a text-only row labelled with the series name followed by “(varied fills)”; no sample
   colour is substituted. `none` stays unfilled, with an outline only when the bar has one;
   `currentColor` resolves to the chart's text colour. Translucent colour values retain their alpha.
+  Newly constructed painted-fill keys also retain the mark's `fill-opacity`, including the 0.5
+  opacity of mixed histogram tiles; existing uniform histogram keys keep their historical appearance.
   This changes neither legend-presence rules nor whole-series hover and pin behavior. Existing
   series-group keys remain unchanged when every member keeps its own series colour.
 - **A small-multiples figure has ONE legend over N panes**, so its key takes the texture a pane

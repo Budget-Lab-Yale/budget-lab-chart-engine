@@ -16,6 +16,7 @@ export interface SeriesPaint {
 
 export interface PaintedBar {
   color: string;
+  fillOpacity?: number;
   hatch?: SeriesHatch;
   stroke?: string;
   categoryKey?: string;

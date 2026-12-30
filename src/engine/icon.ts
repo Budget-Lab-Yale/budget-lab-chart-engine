@@ -206,7 +206,8 @@ export interface IconSpec {
 
 /** A drawing primitive, in a box `ICON_BOX` square. */
 export type IconPrimitive =
-  | { kind: "rect"; x: number; y: number; width: number; height: number; rx?: number; fill: string; stroke?: string; strokeWidth?: number }
+  | { kind: "g"; opacity: number; children: IconPrimitive[] }
+  | { kind: "rect"; x: number; y: number; width: number; height: number; rx?: number; fill: string; fillOpacity?: number; stroke?: string; strokeWidth?: number }
   | { kind: "line"; x1: number; y1: number; x2: number; y2: number; stroke: string; strokeWidth: number; dasharray?: string }
   | { kind: "circle"; cx: number; cy: number; r: number; fill: string; stroke?: string; strokeWidth?: number }
   | { kind: "path"; d: string; transform: string; fill: string; stroke?: string; strokeWidth?: number }
@@ -226,12 +227,19 @@ export function iconShapes(icon: IconSpec): IconPrimitive[] {
     return icon.paints.flatMap((paint, i): IconPrimitive[] => {
       const x = i * ICON_BOX;
       const tile = iconShapes({ shape: "rect", color: paint.color, ...(paint.hatch ? { hatch: paint.hatch } : {}) });
-      return tile.map((p): IconPrimitive => {
+      const shapes = tile.map((p): IconPrimitive => {
+        const opacity = paint.fillOpacity != null && !paint.hatch ? { fillOpacity: paint.fillOpacity } : {};
         if (p.kind === "rect") return { ...p, x: p.x + x, rx: 0,
+          ...opacity,
           ...(paint.stroke ? { x: p.x + x + 0.5, y: 0.5, width: ICON_BOX - 1, height: ICON_BOX - 1, stroke: paint.stroke, strokeWidth: 1 } : {}) };
         if (p.kind === "polygon") return { ...p, points: p.points.map(([px, py]) => [px + x, py]) };
         return p;
       });
+      // A pattern is one composited fill: fading its ground and glyph independently
+      // would double-paint the overlap and make the glyph too dark.
+      return paint.hatch && paint.fillOpacity != null
+        ? [{ kind: "g", opacity: paint.fillOpacity, children: shapes }]
+        : shapes;
     });
   }
   const mid = ICON_BOX / 2;
@@ -381,12 +389,15 @@ function attrsOf(s: IconPrimitive): Array<[string, string]> {
   const style = (fill?: string, stroke?: string) =>
     [fill ? `fill:${fill}` : "fill:none", stroke ? `stroke:${stroke}` : ""].filter(Boolean).join(";");
   switch (s.kind) {
+    case "g":
+      return [["opacity", String(s.opacity)]];
     case "rect":
       return [
         ["x", String(s.x)],
         ["y", String(s.y)],
         ["width", String(s.width)],
         ["height", String(s.height)],
+        ...(s.fillOpacity != null ? ([["fill-opacity", String(s.fillOpacity)]] as Array<[string, string]>) : []),
         ...(s.rx != null ? ([["rx", String(s.rx)]] as Array<[string, string]>) : []),
         ...(s.strokeWidth != null ? ([["stroke-width", String(s.strokeWidth)]] as Array<[string, string]>) : []),
         ["style", style(s.fill, s.stroke)],
@@ -433,9 +444,11 @@ export function iconSvgMarkup(icon: IconSpec): string {
   const shapes = iconShapes(icon);
   if (!shapes.length) return "";
   const w = iconWidth(icon);
-  const body = shapes
-    .map((s) => `<${s.kind} ${attrsOf(s).map(([k, v]) => `${k}="${escapeHtml(v)}"`).join(" ")}/>`)
-    .join("");
+  const markup = (s: IconPrimitive): string => {
+    const start = `<${s.kind} ${attrsOf(s).map(([k, v]) => `${k}="${escapeHtml(v)}"`).join(" ")}`;
+    return s.kind === "g" ? `${start}>${s.children.map(markup).join("")}</g>` : `${start}/>`;
+  };
+  const body = shapes.map(markup).join("");
   return (
     `<svg width="${w}" height="${ICON_BOX}" viewBox="0 0 ${w} ${ICON_BOX}" aria-hidden="true">` +
     `${body}</svg>`
@@ -486,11 +499,13 @@ export function iconSvgElement(doc: Document, icon: IconSpec): SVGElement | null
   svg.setAttribute("height", String(ICON_BOX));
   svg.setAttribute("viewBox", `0 0 ${iconWidth(icon)} ${ICON_BOX}`);
   svg.setAttribute("aria-hidden", "true");
-  for (const s of shapes) {
+  const element = (s: IconPrimitive): SVGElement => {
     const el = doc.createElementNS(SVG_NS, s.kind);
     for (const [k, v] of attrsOf(s)) el.setAttribute(k, v);
-    svg.appendChild(el);
-  }
+    if (s.kind === "g") for (const child of s.children) el.appendChild(element(child));
+    return el;
+  };
+  for (const s of shapes) svg.appendChild(element(s));
   return svg;
 }
 
@@ -609,6 +624,9 @@ export function resolveTooltipIcons(opts: {
     outlined?: boolean;
     hatch?: SeriesHatch;
     annotation?: boolean;
+    paints?: PaintedBar[];
+    noSwatch?: boolean;
+    nonInteractive?: boolean;
   }> | null;
   /** The key row for EVERY series, drawn or not — `RenderResult.seriesKeyRows`. Fills the gaps. */
   keyRows?: ReadonlyArray<Parameters<typeof iconFromLegendItem>[0] & { series: string }> | null;
@@ -617,7 +635,14 @@ export function resolveTooltipIcons(opts: {
   for (const item of opts.legendItems ?? []) {
     // Annotation rows key bands and rules, never a hovered series.
     if (item.annotation) continue;
-    out.set(item.series, iconFromLegendItem(item));
+    // Shared palettes describe a whole figure, never the mark under the pointer.
+    // Use the pane's original series key for transformed legend rows when available.
+    const key = item.paints || item.noSwatch || item.nonInteractive
+      ? opts.keyRows?.find(row => row.series === item.series) : undefined;
+    const { paints, noSwatch: _noSwatch, ...single } = item;
+    out.set(item.series, iconFromLegendItem(key ?? {
+      ...single, ...(paints?.[0]?.hatch ? { hatch: paints[0].hatch } : {}),
+    }));
   }
   for (const row of opts.keyRows ?? []) {
     if (!out.has(row.series)) out.set(row.series, iconFromLegendItem(row));
@@ -642,10 +667,12 @@ export function recolourIcons(
   for (const [series, color] of painted) {
     const icon = out.get(series);
     if (!icon || !color) continue;
+    const { paints, ...single } = icon;
+    const hatch = icon.hatch ?? paints?.[0]?.hatch;
     out.set(series, {
-      ...icon,
+      ...single,
       color,
-      ...(icon.hatch ? { hatch: reHatch(icon.hatch.char, color) } : {}),
+      ...(hatch ? { hatch: reHatch(hatch.char, color) } : {}),
     });
   }
   return out;

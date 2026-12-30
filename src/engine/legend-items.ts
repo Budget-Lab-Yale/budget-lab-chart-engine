@@ -56,6 +56,8 @@ export interface LegendItem {
   outlined?: boolean;
   /** True for synthetic rows (e.g. Total) that are not interactive series. */
   nonInteractive?: boolean;
+  /** A painted-series row that cannot be selected but still counts when dimming other series. */
+  unselectableSeries?: boolean;
   /** True for a row that keys an ANNOTATION (a band, a `shading` fill, a reference line, a rug
    *  track) rather than a series. Interactive, but in its own selection dimension: `series` holds
    *  the annotation key and the chart elements it names carry it as `data-annotation`. Separate
@@ -364,7 +366,7 @@ export function paintedBarLegend(
         .flatMap(([, p]) => p.bars ?? []).filter(b => !item.category || b.categoryKey === item.series);
       bars.sort((a, b) => a.position - b.position);
       for (const paint of bars) {
-        const key = d3.color(paint.color)?.formatRgb().toLowerCase() ?? paint.color.toLowerCase();
+        const key = `${d3.color(paint.color)?.formatRgb().toLowerCase() ?? paint.color.toLowerCase()}|${paint.fillOpacity ?? 1}`;
         if (seen.has(key)) continue;
         seen.add(key);
         paints.push(paint);
@@ -379,18 +381,18 @@ export function paintedBarLegend(
     const { hatch: _hatch, colors: _colors, paints: _paints, ...base } = item;
     if (paints.length > (option === "A" ? 4 : 8)) {
       return [{ ...base, color: undefined, noSwatch: true,
-        label: `${item.label} (varied fills)`, ...(option === "B" ? { nonInteractive: true, annotation: false } : {}) }];
+        label: `${item.label} (varied fills)`, ...(option === "B" ? { nonInteractive: true, unselectableSeries: true, annotation: false } : {}) }];
     }
     if (paints.length === 1) {
       const paint = paints[0]!;
       return [{ ...base, color: paint.color, ...(paint.hatch ? { hatch: paint.hatch } : {}),
-        ...(paint.stroke ? { paints } : {}) }];
+        ...(paint.stroke || paint.fillOpacity != null ? { paints } : {}) }];
     }
     if (option === "A") return [{ ...base, color: paints[0]!.color, paints }];
     return paints.map((paint) => ({ ...base, color: paint.color,
-      label: `${item.label} (${paint.color})`, nonInteractive: true, ...(item.annotation ? { annotation: false } : {}),
+      label: `${item.label} (${paint.color})`, nonInteractive: true, unselectableSeries: true, ...(item.annotation ? { annotation: false } : {}),
       ...(paint.hatch ? { hatch: paint.hatch } : {}),
-      ...(paint.stroke ? { paints: [paint] } : {}),
+      ...(paint.stroke || paint.fillOpacity != null ? { paints: [paint] } : {}),
     }));
   });
 }

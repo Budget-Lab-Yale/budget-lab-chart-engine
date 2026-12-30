@@ -5,7 +5,7 @@ import { buildExportSvg } from "../src/embed/export-png";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
 import { BAR_LEGEND_OPTION, paintedBarLegend, type LegendItem } from "../src/engine/legend-items";
-import { iconFromLegendItem, iconShapes, iconWidth } from "../src/engine/icon";
+import { iconFromLegendItem, iconShapes, iconWidth, iconSvgElement, iconSvgGroup, iconSvgMarkup, resolveTooltipIcons, recolourIcons } from "../src/engine/icon";
 import { renderLegend } from "../src/engine/legend";
 import type { SeriesPaint } from "../src/engine/series-key";
 import { resolveHatch } from "../src/engine/hatch";
@@ -34,6 +34,42 @@ const rows = [
 ] as unknown as TidyRow[];
 
 describe("painted bar legend", () => {
+  const histogram = { ...spec, chartType: "histogram", xAxisType: "numeric",
+    histogram: { binWidth: 10, domain: [0, 20] },
+    small_multiples: { columns: 2, coordinated_cursor: false },
+  } as ChartSpec;
+  const histRows = rows.map(r => ({ ...r, time: "5" })) as TidyRow[];
+
+  it("mixed histogram keys retain the bars' fill opacity on the page and export", () => {
+    const host = document.createElement("div");
+    const handle = mountChart(host, { spec: histogram, rows: histRows, width: 900 });
+    const tiles = [...host.querySelectorAll(".tbl-legend-swatch rect")];
+    expect(tiles).toHaveLength(3);
+    // Two's unchanged uniform key retains its historic markup; the two new tiles key One.
+    expect(tiles.slice(0, 2).map(e => e.getAttribute("fill-opacity"))).toEqual(["0.5", "0.5"]);
+    const exported = buildExportSvg(histogram, histRows);
+    expect([...exported.querySelectorAll(".tbl-icon rect")].slice(0, 2)
+      .map(e => e.getAttribute("fill-opacity"))).toEqual(["0.5", "0.5"]);
+    const fig = renderFigure(histogram, histRows, { document, width: 728, height: 400 });
+    expect(fig.panes[0]!.svg!.querySelector('[fill-opacity="0.5"]')).not.toBeNull();
+    handle();
+  });
+
+  it.each(["bar", "histogram"] as const)("%s hover card keys only the hovered mark", chartType => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const s = chartType === "histogram" ? histogram : { ...spec,
+      small_multiples: { columns: 2, coordinated_cursor: false } } as ChartSpec;
+    const handle = mountChart(host, { spec: s, rows: chartType === "histogram" ? histRows : rows, width: 900 });
+    handle.setHover(chartType === "histogram" ? 5 : "A", { facet: "L", card: true });
+    const tip = document.body.querySelector(".tbl-tooltip")!;
+    expect(tip).not.toBeNull();
+    expect(fillsOf(tip, ".tbl-tooltip-swatch rect")).toEqual([cssFill("#663399")]);
+    handle.setHover(null);
+    handle();
+    host.remove();
+  });
+
   it("includes the override from the first pane in the shared key and export", () => {
     const fig = renderFigure(spec, rows, { document, width: 728, height: 400 });
     const key = fig.legendItems!.find(i => i.series === "One")!;
@@ -154,6 +190,49 @@ const painted = (colors: string[]): Map<string, SeriesPaint>[] => [new Map([["On
 }]])];
 
 describe.each(["A", "B"] as const)("painted legend option %s", option => {
+  it("hover icons discard shared tiles and re-ground the mark's texture", () => {
+    const panes = painted(["#663399", "#123456"]);
+    panes[0]!.get("One")!.bars!.forEach(b => { b.hatch = resolveHatch("/", b.color); });
+    const items = paintedBarLegend([base], panes, option);
+    const icons = recolourIcons(resolveTooltipIcons({ legendItems: items,
+      keyRows: [{ ...base, hatch: resolveHatch("/", base.color!) }] }),
+    new Map([["One", "#663399"]]), resolveHatch);
+    const primitives = iconShapes(icons.get("One")!);
+    expect(primitives.filter(p => p.kind === "rect").map(p => p.fill)).toEqual(["#663399"]);
+    expect(primitives.some(p => p.kind === "polygon")).toBe(true);
+  });
+
+  it("overflow legend rows still supply a visible single-mark tooltip icon", () => {
+    const items = paintedBarLegend([base], painted(Array.from({ length: 9 }, (_, i) => `#${i + 1}00000`)), option);
+    const icons = recolourIcons(resolveTooltipIcons({ legendItems: items, keyRows: [base] }),
+      new Map([["One", "#100000"]]), resolveHatch);
+    expect(iconShapes(icons.get("One")!).filter(p => p.kind === "rect").map(p => p.fill))
+      .toEqual(["#100000"]);
+  });
+
+  it("distinct opacity is retained in new keys, including textured primitives", () => {
+    const panes = painted(["#663399", "#663399"]);
+    panes[0]!.get("One")!.bars!.forEach((b, i) => {
+      b.fillOpacity = i === 0 ? 0.5 : 0.25;
+      b.hatch = resolveHatch("/", b.color);
+    });
+    const items = paintedBarLegend([base], panes, option);
+    for (const emit of [iconSvgElement, iconSvgGroup, (doc: Document, icon: Parameters<typeof iconSvgMarkup>[0]) => {
+      const host = doc.createElement("div");
+      host.innerHTML = iconSvgMarkup(icon);
+      return host;
+    }]) {
+      const keys = items.map(i => emit(document, iconFromLegendItem(i))!);
+      const groups = keys.flatMap(k => [...k.querySelectorAll("g[opacity]")]);
+      expect(groups.map(g => g.getAttribute("opacity"))).toEqual(["0.5", "0.25"]);
+      for (const g of groups) {
+        expect(g.querySelector("rect")).not.toBeNull();
+        expect(g.querySelector("polygon")).not.toBeNull();
+        expect(g.querySelector("[fill-opacity]")).toBeNull();
+      }
+    }
+  });
+
   it("does not alter an already truthful key or its live markup", () => {
     const result = paintedBarLegend([base], painted(["#123456", "#123456"]), option);
     expect(result).toEqual([base]);
@@ -200,5 +279,32 @@ describe.each(["A", "B"] as const)("painted legend option %s", option => {
     handle.toggle("One");
     expect(handle.pinnedSeries()).toEqual(option === "A" ? ["One"] : []);
     expect(host.querySelectorAll("button.tbl-legend-item")).toHaveLength(option === "A" ? 1 : 0);
+  });
+});
+
+describe("option B highlighting", () => {
+  it("does not add synthetic non-interactive rows to the selection universe", () => {
+    const host = document.createElement("div"), plot = document.createElement("div");
+    plot.innerHTML = '<span data-series="One"></span><span data-series="Total"></span>';
+    const handle = renderLegend(host, [base, { ...base, series: "Total", nonInteractive: true }], { svg: plot })!;
+    handle.toggle("One");
+    expect(plot.querySelector(".tbl-dimmed")).toBeNull();
+  });
+  it.each([2, 9])("non-interactive %i-paint rows remain in the dimming universe", count => {
+    const other: LegendItem = { ...base, series: "Two", label: "Two" };
+    const items = paintedBarLegend([base, other], painted(
+      Array.from({ length: count }, (_, i) => `#${i + 1}00000`)), "B");
+    const plot = document.createElement("div");
+    plot.innerHTML = '<span data-series="One"></span><span data-series="Two"></span>';
+    const host = document.createElement("div");
+    const handle = renderLegend(host, items, { svg: plot })!;
+    handle.toggle("One");
+    expect(handle.active().size).toBe(0);
+    handle.toggle("Two");
+    expect([...handle.active()]).toEqual(["Two"]);
+    expect(plot.querySelector('[data-series="One"]')!.classList.contains("tbl-dimmed")).toBe(true);
+    expect(plot.querySelector('[data-series="Two"]')!.classList.contains("tbl-dimmed")).toBe(false);
+    handle.toggle("Two");
+    expect(plot.querySelector(".tbl-dimmed")).toBeNull();
   });
 });
