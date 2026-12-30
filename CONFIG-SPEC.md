@@ -2124,7 +2124,7 @@ would without the field. A value that asks for nothing (`false`, `{}`, `[]`, `or
 | `value_format` | `dumbbell` | without gap_annotation |
 | `value_axis_title` | `line`, `area`, `bar`, `stacked`, `scatter`, `dotplot`, `waterfall`, `histogram`, `dumbbell` |  |
 | `category_colors` | `line`, `area`, `stacked`, `scatter`, `dotplot`, `histogram`, `dumbbell` |  |
-| `category_colors`, `annotations.points`, `annotations.bands`, `xAxisPolicy.bands` | `bar` | with two or more series |
+| `category_colors`, `annotations.bands`, `xAxisPolicy.bands` | `bar` | with two or more series |
 | `bar_color` | `line`, `area`, `stacked`, `scatter`, `dotplot`, `waterfall`, `dumbbell` |  |
 | `bar_color` | `bar`, `histogram` | with two or more series |
 | `columns.shape`, `shape_order`, `shape_labels`, `shape_legend_title`, `color_legend_title` | `line`, `area`, `bar`, `stacked`, `waterfall`, `histogram`, `dumbbell` |  |
@@ -2147,6 +2147,9 @@ a single series is enough to draw the field, so there is no warning. Nor is ther
 where one has `legend: true`, which draws its legend row; or for a `bar_color` or
 `category_colors` on a horizontal `stacked` chart whose panes are its series, whose narrow-screen
 layout can use them.
+
+Callouts (`annotations.points`) that horizontal grouped bars do not draw have one warning of their
+own, which names them; on vertical grouped bars they are drawn.
 
 ### Customisation
 
