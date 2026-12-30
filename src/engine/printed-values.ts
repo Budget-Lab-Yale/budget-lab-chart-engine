@@ -21,14 +21,15 @@ export const setPrintedValues = (svg: Element, values: PrintedValue[]): void => 
 };
 
 /** Whether a callout's `label`, as its author wrote it, prints the value `y` of its point: a `{value}` token, or the
- *  same number typed out, with its sign, to the decimals typed. */
-export function printsValue(label: string, y: number): boolean {
+ *  same number typed out, with its sign, to the decimals typed: in the data's own units, or in the axis's
+ *  (`inUnit`, under `axis_units`). */
+export function printsValue(label: string, y: number, inUnit = y): boolean {
   if (label.includes("{value}")) return true;
   if (!NUMBER.test(label.trim())) return false;
   const typed = label.replaceAll(",", "").match(/\d+(?:\.(\d+))?/)!;
   // A minus (hyphen, en dash or minus sign) or an accountant's bracket before the digits.
   const sign = /[-\u2013\u2212(]/.test(label.slice(0, label.search(/\d/))) ? -1 : 1;
-  return Math.abs(y - sign * Number(typed[0])) <= 0.5 * 10 ** -(typed[1]?.length ?? 0) + 1e-9;
+  return Math.min(...[y, inUnit].map((v) => Math.abs(v - sign * Number(typed[0])))) <= 0.5 * 10 ** -(typed[1]?.length ?? 0) + 1e-9;
 }
 
 /** The same value, but for the rounding error of a stack's sum. */
