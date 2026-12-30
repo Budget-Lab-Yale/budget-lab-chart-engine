@@ -325,6 +325,7 @@ export function buildBarMarks(
   return {
     underlay: [],
     overlay,
+    rectFill: { of: (d) => fillFor(d.series) },
     tagging: [
       { selector: 'g[aria-label="bar"] rect', seriesOrder: rectSeriesOrder, fill: true },
       // Vertical grouped: this builder supplies its own fx-faceted category labels below (always

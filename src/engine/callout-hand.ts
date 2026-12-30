@@ -1,12 +1,13 @@
 // Callouts their author placed (`dx`, `dy` or `position`): where the label stands and the leader it draws,
 // in svg px. Read by the drawing (assemble-plot.ts) and by the layout of a bar chart's callouts (pane.ts),
 // which keeps clear of both.
-import { MARK_POINT_R, TBL } from "./theme";
+import { MARK_POINT_R } from "./theme";
 import type { PointCallout } from "../spec/types";
 import type { PxBox } from "./axes";
 import type { MarkerReach } from "./marks/point";
 import { calloutDrawnBox, calloutGlyphBox, calloutLineWidth } from "./annotation-paint";
-import { CALLOUT_ROW_H, boxesMeet, leaderLabelInset, shiftIntoFrame, type CalloutAnchor, type Seg } from "./callout-placement";
+import { HOUSE_FACE, faceOf, type CalloutFace } from "./callout-face";
+import { boxesMeet, leaderLabelInset, shiftIntoFrame, type CalloutAnchor, type Seg } from "./callout-placement";
 
 // A callout that draws a connector sits 12px above its point, not the 28 it used to: the 1.14.0
 // visual review read labels that far out as floating free of any point, and the research
@@ -32,31 +33,34 @@ const OPPOSITE_SIDE: Record<PositionSide, PositionSide> = { above: "below", belo
 export const markerReachOn = (reach: MarkerReach | undefined, side: PositionSide): number =>
   Math.max(MARK_POINT_R, reach ? reach[REACH_KEY[side]] : 0);
 
-/** A point callout's label offset (px, SVG-down) when nothing auto-placed it. */
-export const defaultDy = (p: PointCallout): number => (p.dy != null ? -p.dy : p.connector ? -LABEL_CONNECTOR_DY : -6);
+/** A point callout's label offset (px, SVG-down) when nothing auto-placed it. At another size than the usual
+ *  one it moves by what its text, `lines` lines, reaches further below its middle, so its last line ends where it
+ *  would at the usual size. */
+export const defaultDy = (p: PointCallout, lines = 1): number =>
+  p.dy != null ? -p.dy : (p.connector ? -LABEL_CONNECTOR_DY : -6) - (faceOf(p).size - HOUSE_FACE.size) * (lines / 2 + 0.03);
 export const anchorOf = (dx: number): CalloutAnchor => (dx < 0 ? "end" : dx > 0 ? "start" : "middle");
 
 /** The frame hold: the shift that brings a callout's drawn text, at (`x`, `y`) svg px with this
  *  anchor, inside the plot frame (shiftIntoFrame). [0, 0] without the px geometry. */
-export const holdShift = (lines: string[], x: number, y: number, anchor: CalloutAnchor, frame: PxBox | null): [number, number] =>
-  frame ? shiftIntoFrame(calloutDrawnBox(lines, x, y, anchor, TBL.size.annotation), frame) : [0, 0];
+export const holdShift = (lines: string[], x: number, y: number, anchor: CalloutAnchor, frame: PxBox | null, face: CalloutFace = HOUSE_FACE): [number, number] =>
+  frame ? shiftIntoFrame(calloutDrawnBox(lines, x, y, anchor, face.size, face.rim), frame) : [0, 0];
 
 /** A label on one side of its point: its glyphs' near edge POSITION_AIR px beyond the marker's reach on
  *  that side, centred on the point along the other axis (left/right: Plot's middle line anchor on the
  *  point, the text anchored by the edge facing it). */
-export function sideOffset(side: PositionSide, lines: string[], reach: MarkerReach | undefined): [number, number] {
+export function sideOffset(side: PositionSide, lines: string[], reach: MarkerReach | undefined, face: CalloutFace = HOUSE_FACE): [number, number] {
   const gap = markerReachOn(reach, side) + POSITION_AIR;
   if (side === "right") return [gap, 0];
   if (side === "left") return [-gap, 0];
-  const g = calloutGlyphBox(lines, 0, 0, "middle", TBL.size.annotation);
+  const g = calloutGlyphBox(lines, 0, 0, "middle", face.size);
   return [0, side === "above" ? -gap - g.y1 : gap - g.y0];
 }
 
 /** Whether a label at (`dx`, `dy`) from its point, held inside the frame, covers the marker there. */
-function coversMarker(at: [number, number] | null, [dx, dy]: [number, number], lines: string[], reach: MarkerReach | undefined, frame: PxBox | null): boolean {
+function coversMarker(at: [number, number] | null, [dx, dy]: [number, number], lines: string[], reach: MarkerReach | undefined, frame: PxBox | null, face: CalloutFace): boolean {
   if (at == null) return false;
-  const [sx, sy] = holdShift(lines, at[0] + dx, at[1] + dy, anchorOf(dx), frame);
-  const b = calloutDrawnBox(lines, at[0] + dx + sx, at[1] + dy + sy, anchorOf(dx), TBL.size.annotation);
+  const [sx, sy] = holdShift(lines, at[0] + dx, at[1] + dy, anchorOf(dx), frame, face);
+  const b = calloutDrawnBox(lines, at[0] + dx + sx, at[1] + dy + sy, anchorOf(dx), face.size, face.rim);
   if (reach == null || reach.round) {
     const nx = Math.min(Math.max(at[0], b.x0), b.x1);
     const ny = Math.min(Math.max(at[1], b.y0), b.y1);
@@ -74,13 +78,13 @@ function coversMarker(at: [number, number] | null, [dx, dy]: [number, number], l
 /** A `position` callout's offset. Where the frame hold would bring the label onto its own marker on that
  *  side (a point on or near the frame edge it faces), it takes the opposite side, unless that covers the
  *  marker too. */
-export function positionOffset(side: PositionSide, lines: string[], reach: MarkerReach | undefined, at: [number, number] | null, frame: PxBox | null): [number, number] {
-  const own = sideOffset(side, lines, reach);
-  const other = sideOffset(OPPOSITE_SIDE[side], lines, reach);
-  return coversMarker(at, own, lines, reach, frame) && !coversMarker(at, other, lines, reach, frame) ? other : own;
+export function positionOffset(side: PositionSide, lines: string[], reach: MarkerReach | undefined, at: [number, number] | null, frame: PxBox | null, face: CalloutFace = HOUSE_FACE): [number, number] {
+  const own = sideOffset(side, lines, reach, face);
+  const other = sideOffset(OPPOSITE_SIDE[side], lines, reach, face);
+  return coversMarker(at, own, lines, reach, frame, face) && !coversMarker(at, other, lines, reach, frame, face) ? other : own;
 }
 
-/** A hand-placed callout of a bar chart: its label's box, halo included, and its leader from the label to the point, or null when it draws none. */
+/** A hand-placed callout of a bar chart: its label's box, its halo included, and its leader from the label to the point, or null when it draws none. */
 export interface HandPlaced {
   p: PointCallout;
   at: [number, number];
@@ -93,18 +97,19 @@ export interface HandPlaced {
 export function handPlacedOnBars(callouts: Array<{ p: PointCallout; at: [number, number]; lines: string[] }>, frame: PxBox): HandPlaced[] {
   const positioned: Array<{ at: [number, number]; drawn: PxBox }> = [];
   return callouts.flatMap(({ p, at, lines }) => {
-    const [dx0, dy0] = p.position != null ? positionOffset(p.position, lines, undefined, at, frame) : [p.dx ?? 0, defaultDy(p)];
+    const face = faceOf(p);
+    const [dx0, dy0] = p.position != null ? positionOffset(p.position, lines, undefined, at, frame, face) : [p.dx ?? 0, defaultDy(p, lines.length)];
     const anchor = anchorOf(dx0);
-    const [sx, sy] = holdShift(lines, at[0] + dx0, at[1] + dy0, anchor, frame);
+    const [sx, sy] = holdShift(lines, at[0] + dx0, at[1] + dy0, anchor, frame, face);
     const [dx, dy] = [dx0 + sx, dy0 + sy];
-    const drawn = calloutDrawnBox(lines, at[0] + dx, at[1] + dy, anchor, TBL.size.annotation);
+    const drawn = calloutDrawnBox(lines, at[0] + dx, at[1] + dy, anchor, face.size, face.rim);
     if (p.position != null) {
       const moves = positioned.some((o) => Math.hypot(o.at[0] - at[0], o.at[1] - at[1]) <= 0.5 && boxesMeet(o.drawn, drawn));
       positioned.push({ at, drawn });
       if (moves) return [];
     }
     const len = Math.hypot(dx, dy);
-    const inset = leaderLabelInset(dx, dy, anchor, Math.max(...lines.map((l) => calloutLineWidth(l, TBL.size.annotation))), lines.length, CALLOUT_ROW_H);
+    const inset = leaderLabelInset(dx, dy, anchor, Math.max(...lines.map((l) => calloutLineWidth(l, face.size, face.rim))), lines.length, face.row);
     // A `position` label has a leader only where the frame hold moved it off its point (assemble-plot.ts).
     const drawsOne = p.connector === true && (p.position == null ? len > inset : (sx !== 0 || sy !== 0) && len - inset > LEADER_END_INSET);
     return [{ p, at, box: drawn, leader: drawsOne ? ([at[0] + dx * (1 - inset / len), at[1] + dy * (1 - inset / len), at[0], at[1]] as Seg) : null }];

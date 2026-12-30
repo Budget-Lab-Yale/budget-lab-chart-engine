@@ -24,6 +24,7 @@ import { histogramThresholds } from "./histogram-bin";
 import { domainBounds, isReversedDomain } from "./scales";
 import type { TidyRow } from "../data/index";
 import type { PreparedRow, MarkLayers } from "./marks/index";
+import { GROUPED_VALUES, withBarValues, type StrayValue } from "./grouped-values";
 import { renderPane, paneXValues, singleChartDrawsNetDots, singleChartNetTotalLines, singleChartGapHeaderPx, singleChartCallouts, shapeDomainOver, paneValueExtent, histogramXDomain, applyMinPlotHeight, STATEMAP_NOT_A_PANE } from "./pane";
 import type { MeasuringOptions, RenderOptions, PaneResult } from "./pane";
 import type { MarkerRoom } from "./assemble-plot";
@@ -44,13 +45,14 @@ import {
 } from "./horizontal-panes";
 import { dumbbellRowExtent } from "./marks/dumbbell-gap";
 import { dumbbellCalloutRowPx } from "./callout-crowd";
+import { faceOf } from "./callout-face";
 import { CAP_EM, DESCENDER_EM } from "./callout-placement";
 import { NET_DOT_ROW_PX } from "./marks/stacked";
 import { rowBandGeometry, sectionHeaderRoom, HBAND_PADDING_INNER, VBAND_PADDING_INNER, VBAND_PADDING_OUTER } from "./marks/category-band";
 import type { ValueLabelNote } from "./label-ink";
 import { horizontalLeftGutter, labelLineCount, wrapToWidth, GUTTER_TEXT_PAD, FACETED_CAT_LABEL_PX, bandLabelMode, bandLabelMarginBottom, sectionGapPx, SECTION_LABEL_INDENT, valueTickExtraPx } from "./axes";
 import type { BandLabelMode } from "./axes";
-import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
+import { TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, SHARED_LABELLESS_MARGIN_LEFT, TBL_VALUE_LABEL } from "./theme";
 import type { LabelRoom } from "./label-room";
 import { withTickRoom, type TickRoom } from "./tick-room";
 import { withLineLabelRoom, type LineLabelRoom } from "./line-label";
@@ -215,8 +217,11 @@ function calloutRowPx(spec: ChartSpec, rows: TidyRow[], nRows: number): number {
   if (!isHorizontalDumbbellSpec(spec) || !spec.annotations?.points?.length) return 0;
   const placed = singleChartCallouts(spec, rows).filter(({ point: p }) => p.dx == null && p.dy == null && p.position == null);
   if (!placed.length) return 0;
-  const lines = Math.max(...placed.map(({ point: p, label }) => (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, TBL.size.annotation) : label).split("\n").length));
-  return dumbbellCalloutRowPx(lines, TBL.size.annotation, CAP_EM + DESCENDER_EM, dumbbellRowExtent(spec).above, nRows, FIT_ROW_CLEAR_PX);
+  return Math.max(...placed.map(({ point: p, label }) => {
+    const { size, rim } = faceOf(p);
+    const lines = (p.maxWidth != null ? wrapToWidth(label, p.maxWidth, size) : label).split("\n").length;
+    return dumbbellCalloutRowPx(lines, size, CAP_EM + DESCENDER_EM, dumbbellRowExtent(spec).above, nRows, FIT_ROW_CLEAR_PX, rim);
+  }));
 }
 
 /** The smallest row slot (px) a fitted chart may compress to (FIT_LABEL_LINE_PX, FIT_MIN_PX_PER_BAR,
@@ -547,6 +552,8 @@ export interface FigurePane {
   labelRoom?: LabelRoom;
   /** As PaneResult.labelsPast. */
   labelsPast?: string[];
+  /** As PaneResult.strayValues. */
+  strayValues?: StrayValue[];
   /** The room its value ticks need beside its bars (tick-room.ts); unset where it draws none of either. */
   tickRoom?: TickRoom;
   /** The right margin its horizontal reference lines' labels need beside its bars (line-label.ts). */
@@ -998,6 +1005,12 @@ export function renderFigure(
   if (spec.chartType === "statemap") throw new Error(STATEMAP_NOT_A_PANE);
   const sm = spec.small_multiples;
   if (!sm) throw new Error("renderFigure called without spec.small_multiples.");
+  if (GROUPED_VALUES.leaveOut && !opts.barValuesSettled) {
+    return withBarValues(
+      spec, opts, (s, o) => renderFigure(s, rows, o), (f) => f.panes.flatMap((p) => p.strayValues ?? []),
+      (f, w) => ({ ...f, labelWarnings: [...(f.labelWarnings ?? []), w] }),
+    );
+  }
   // The panes that draw value ticks take one left margin, at which each one's bars are clear of its ticks.
   if (!opts.measuresTicks) {
     const labelWarnings: string[] = [];
@@ -1426,6 +1439,7 @@ export function renderFigure(
         ...(p.lineLabelRoom ? { lineLabelRoom: p.lineLabelRoom } : {}),
         ...(p.labelRoom ? { labelRoom: p.labelRoom } : {}),
         ...(p.labelsPast ? { labelsPast: p.labelsPast } : {}),
+        ...(p.strayValues ? { strayValues: p.strayValues } : {}),
         dataInScope: p.dataInScope,
         colors: p.colors,
         seriesOrder: p.seriesNames,
