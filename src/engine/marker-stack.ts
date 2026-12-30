@@ -54,6 +54,12 @@ export interface MarkerStackMeasure {
   home: string;
   rise: number;
   lines: number;
+  /** Pane-local horizontal ink plus carried line; only boxes in the same pane can collide. */
+  pane: string;
+  x: [number, number];
+  ceiling?: number;
+  allowance?: number;
+  inGap?: boolean;
 }
 
 /** One stack per home, from the union of the panes' needs. Its order cannot reverse when a pane's
@@ -66,12 +72,25 @@ export function sharedMarkerRises(
     const prev = union.get(m.key);
     union.set(m.key, { ...m, rise: Math.max(m.rise, prev?.rise ?? 0), lines: Math.max(m.lines, prev?.lines ?? 1) });
   }
-  const foot = new Map<string, number>();
   const rises: Record<string, number> = {};
+  const placed: MarkerStackMeasure[] = [];
+  const floors = new Map<string, number>();
+  for (const m of union.values()) floors.set(m.home, Math.max(floors.get(m.home) ?? 0, m.rise - (m.lines - 1) * LINE_H));
   for (const m of [...union.values()].sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) {
-    const rise = Math.max(m.rise, (foot.get(m.home) ?? 0) + (m.lines - 1) * LINE_H);
+    const boxes = measurements.filter((b) => b.key === m.key);
+    const conflicts = placed.filter((p) => p.home === m.home && boxes.some((b) =>
+      measurements.some((a) => a.key === p.key && a.pane === b.pane && meets(a.x, b.x, GAP))));
+    let rise = Math.max(m.rise, floors.get(m.home)! + (m.lines - 1) * LINE_H);
+    // Each conflict can be crossed only once: rise is monotone and the occupied intervals
+    // are fixed. Disjoint boxes can reuse the lowest tier in every pane.
+    for (const p of conflicts.sort((a, b) => rises[a.key]! - rises[b.key]!)) {
+      const other = rises[p.key]!;
+      if (rise - (m.lines - 1) * LINE_H < other + ROW_H && other - (p.lines - 1) * LINE_H < rise + ROW_H) {
+        rise = other + ROW_H + (m.lines - 1) * LINE_H;
+      }
+    }
     rises[m.key] = rise;
-    foot.set(m.home, rise + ROW_H);
+    placed.push(m);
   }
   return rises;
 }
@@ -127,16 +146,17 @@ const meets = (a: Iv, b: Iv, gap = 0): boolean => a[0] < b[1] + gap && b[0] < a[
  */
 export function stackMarkerLabels(
   labels: ReadonlyArray<StackLabel>,
-  ctx: { left: number; svgWidth: number; topDy: number; base: (home: string) => number; over?: OverBars | undefined },
+  ctx: { left: number; svgWidth: number; topDy: number; base: (home: string) => number; over?: OverBars | undefined; aboveRows?: boolean },
 ): Map<number, StackedLabel> {
   const moved = new Map<number, StackedLabel>();
   // Last baseline: at least halo + 4px + descender above the row, rounded up in px like the bar lift.
-  const above = HORIZONTAL_TOP_LABELS_ABOVE_ROWS ? Math.ceil(baselineUnder(ctx.topDy) + DESCENDER_EM * LINE_H + CALLOUT_HALO_RIM + BAR_CLEAR) : 0;
+  const defaultAbove = ctx.aboveRows ?? HORIZONTAL_TOP_LABELS_ABOVE_ROWS;
+  const above = defaultAbove ? Math.ceil(baselineUnder(ctx.topDy) + DESCENDER_EM * LINE_H + CALLOUT_HALO_RIM + BAR_CLEAR) : 0;
   const baseOf = (home: string): number => ctx.base(home);
   // Keep the historical bar-clearance lift when its halo is already above the row. The
   // painted first bar can start a pixel below the row origin; imposing the new 11px
   // floor on an already-clear 10px lift would move the entire chart by one pixel.
-  const needsDefault = (l: StackLabel, foot: number): boolean => HORIZONTAL_TOP_LABELS_ABOVE_ROWS &&
+  const needsDefault = (l: StackLabel, foot: number): boolean => defaultAbove &&
     l.labelDy == null && l.labelDx == null && foot < baselineUnder(ctx.topDy) + DESCENDER_EM * LINE_H + CALLOUT_HALO_RIM;
   const over = (l: StackLabel, f: MarkerLabelFit, foot: number): number => {
     const [x0, x1] = labelSpan(l.px, edgeLabelWidth(f.text), f.anchor, f.dx);
@@ -154,20 +174,9 @@ export function stackMarkerLabels(
   const at = labels.map((l) => {
     const { fit, up: place } = alone(l);
     if (l.sharedRise != null) {
-      let foot = l.sharedRise - (fit.lines - 1) * LINE_H;
-      const span = labelSpan(l.px, edgeLabelWidth(fit.text), fit.anchor, fit.dx);
-      const held = labels.filter((o) => o.home === l.home && o.labelDy != null).map((o) => {
-        const a = alone(o);
-        return { x: labelSpan(o.px, a.fit.width, a.fit.anchor, a.fit.dx), up: a.up };
-      });
-      // Never re-stack shared labels in pane-local value order. Clear only fixed texts and
-      // painted bars here; the figure merges any additional need in its one common order.
-      for (;;) {
-        const next = held.reduce((f, o) => meets(span, o.x, GAP) && meets([foot, foot + fit.lines * LINE_H - 1], o.up)
-          ? Math.max(f, o.up[1] + ROW_H - LINE_H + 1) : f, foot + over(l, fit, foot));
-        if (next === foot) break;
-        foot = next;
-      }
+      const foot = l.sharedRise - (fit.lines - 1) * LINE_H;
+      // The figure already solved the union. A local re-lift would break identity/alignment
+      // and turn the finite packing problem back into cross-pane feedback.
       return { fit, place, raised: true, up: [foot, foot + fit.lines * LINE_H - 1] as Iv };
     }
     let more = l.labelDy != null ? 0 : over(l, fit, place[0]);

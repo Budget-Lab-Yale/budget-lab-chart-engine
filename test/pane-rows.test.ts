@@ -4,6 +4,7 @@
 // as what it draws. One label alone takes room when it has two or more lines and rises off the first bar.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as pane from "../src/engine/pane";
+import { sharedMarkerRises, type MarkerStackMeasure } from '../src/engine/marker-stack';
 import { buildExportSvg } from "../src/embed/export-png";
 import { renderChart, renderFigure } from "../src/engine/index";
 import type { TidyRow } from "../src/data/index";
@@ -50,6 +51,94 @@ const baseline = (svg: Element, label: string): number => {
   return labelBox(svg, label).y0 + 7.81;
 };
 
+for (const chartType of ['bar', 'stacked']) {
+  it(`${chartType}: eight separated markers share one tier without reducing fixed-height rows`, () => {
+    const rows = rowsOf({ P: [12, 12, 12, 12], Q: [12, 12, 12, 12] });
+    const more = { chartType };
+    const markers = Array.from({ length: 8 }, (_, i) => ({ x: 2 + i * 5, label: `M${i}` }));
+    const opts = { gridWidth: 1600, height: 120, document };
+    const bare = renderFigure(make([], more), rows, opts);
+    const fig = renderFigure(make(markers, more), rows, opts);
+    expect(fig.panes).toHaveLength(2);
+    for (const [i, p] of fig.panes.entries()) {
+      expect(p.svg!.getAttribute('data-margin-top')).toBe(bare.panes[i]!.svg!.getAttribute('data-margin-top'));
+      expect(new Set(markers.map((m) => baseline(p.svg!, m.label).toFixed(4))).size).toBe(1);
+      const bars = [...p.svg!.querySelectorAll('g[aria-label="bar"] rect')];
+      expect(bars).toHaveLength(4);
+      // b48ca4d: 76px plot range. Bar outer padding .02 gives a 19px step
+      // and 15px band; stacked outer padding .2 gives an 18px step and 14px band.
+      const historicalHeight = chartType === 'bar' ? 15 : 14;
+      for (const bar of bars) expect(Number(bar.getAttribute('height'))).toBeGreaterThanOrEqual(historicalHeight);
+      expect(tops(p.svg!)).toEqual(tops(bare.panes[i]!.svg!));
+      expect(bars.map((b) => b.getAttribute('height'))).toEqual(
+        [...bare.panes[i]!.svg!.querySelectorAll('g[aria-label="bar"] rect')].map((b) => b.getAttribute('height')),
+      );
+    }
+  });
+}
+
+it('dumbbell: eight separated markers share one tier without reducing fixed-height dot rows', () => {
+  // Horizontal dumbbells have no facet panes. Exercise their supported standalone layout.
+  const rows = rowsOf({ P: [12, 12, 12, 12] })
+    .flatMap((r) => [{ ...r, s: 'A' }, { ...r, s: 'B', v: '8' }]) as TidyRow[];
+  const markers = Array.from({ length: 8 }, (_, i) => ({ x: 2 + i * 5, label: `M${i}` }));
+  const more = { chartType: 'dumbbell', columns: { x: 'c', value: 'v', series: 's' }, small_multiples: undefined };
+  const opts = { width: 800, height: 120, document };
+  const bare = renderChart(make([], more), rows, opts).svg;
+  const svg = renderChart(make(markers, more), rows, opts).svg;
+  expect(svg.getAttribute('data-margin-top')).toBe(bare.getAttribute('data-margin-top'));
+  expect(new Set(markers.map((m) => baseline(svg, m.label).toFixed(4))).size).toBe(1);
+  const ys = (plot: Element) => [...plot.querySelectorAll('g[aria-label="dot"] circle')].map((d) => Number(d.getAttribute('cy')));
+  expect(ys(svg)).toHaveLength(8);
+  expect(ys(svg)).toEqual(ys(bare));
+  const centers = [...new Set(ys(svg))].sort((a, b) => a - b);
+  expect(centers).toHaveLength(4);
+  // b48ca4d: 80px plot range, inner/outer padding .4, floor(80 / 4.4) = 18px pitch.
+  expect(centers.slice(1).map((y, i) => y - centers[i]!)).toEqual([18, 18, 18]);
+});
+
+it('keeps a global duplicate marker aligned by its author-list index after facet filtering', () => {
+  const rows = PANES.filter((r) => r.p !== 'R');
+  for (const localX of [5, 34]) {
+    const s = make([{ x: localX, label: 'Target', facet: 'P' }, { x: 35, label: 'Target' }]);
+    const measures = ['P', 'Q'].map((paneFacetValue) => pane.renderPane(s, rows.filter((r) => r.p === paneFacetValue), { width: 400, height: 200, pane: true, paneFacetValue, document }).markerRoom!.measurements!);
+    expect(measures[0]![1]!.key).toBe(measures[1]![0]!.key);
+    expect(measures[0]![0]!.key).not.toBe(measures[1]![0]!.key);
+    for (const plots of [renderFigure(s, rows, { gridWidth: 728, height: 120, document }).panes.map((p) => p.svg!), plotsOf(buildExportSvg(s, rows))]) {
+      const globals = plots.map((svg) => [...svg.querySelectorAll('text')].filter((t) => t.textContent === 'Target').at(-1)!);
+      expect(globals).toHaveLength(2);
+      expect(textBox(globals[0]!).y0).toBeCloseTo(textBox(globals[1]!).y0, 5);
+    }
+  }
+});
+
+it('caps a tall shared stack at a fixed height, preserves rows, and warns', () => {
+  const s = make(Array.from({ length: 20 }, (_, i) => ({ x: 30 + i * 0.01, label: `Marker ${i}` })));
+  const rows = rowsOf({ P: [12, 12, 12, 12], Q: [12, 12, 12, 12] });
+  const warnings: string[] = [];
+  renderFigure(s, rows, { gridWidth: 1600, height: 120, document, measureOnly: (w) => warnings.push(w) });
+  expect(warnings.some((w) => w.includes('highest tier that fits'))).toBe(true);
+  const fig = renderFigure(s, rows, { gridWidth: 1600, height: 120, document });
+  for (const p of fig.panes) {
+    expect(Number(p.svg!.getAttribute('data-margin-top'))).toBeLessThanOrEqual(56);
+    const bars = [...p.svg!.querySelectorAll('g[aria-label="bar"] rect')];
+    expect(bars).toHaveLength(4);
+    for (const b of bars) expect(Number(b.getAttribute('height'))).toBeGreaterThan(0);
+  }
+});
+
+it('packs opposite pane orders with stable tiers independent of measurement order', () => {
+  const measures: MarkerStackMeasure[] = ['P', 'Q', 'R'].flatMap((pane, p) =>
+    Array.from({ length: 8 }, (_, i) => ({ key: String(i), home: '', pane, rise: 11, lines: 1,
+      x: [(p % 2 ? 7 - i : i) * 30, (p % 2 ? 7 - i : i) * 30 + 10] as [number, number] })));
+  expect(Object.values(sharedMarkerRises(measures))).toEqual(Array(8).fill(11));
+  measures.push({ key: 'local', home: '', pane: 'P', rise: 22, lines: 2, x: [0, 40] });
+  const rises = sharedMarkerRises(measures);
+  expect(rises.local).toBeGreaterThan(rises['0']!);
+  // Recomputing from the original geometry is stable; no pane-render feedback is involved.
+  expect(sharedMarkerRises(measures.slice().reverse())).toEqual(rises);
+});
+
 it('measures standalone label clearance for the shared stack without counting local tiers twice', () => {
   const markers = Array.from({ length: 8 }, (_, i) => ({ x: 20 + i * 0.2, label: `marker ${i}`, labelSide: 'right' }));
   const result = pane.renderPane(make(markers), PANES.filter((r) => r.p === 'P'), {
@@ -81,31 +170,31 @@ it('shares a label height when another pane has an extra overlapping label', () 
   }
 });
 
-it('matches facet-scoped instances of the same label template at different values', () => {
+it('keeps separate facet-scoped author entries distinct even with the same template', () => {
   const s = make([
     { x: 10, label: 'Average {value}', facet: 'P' },
     { x: 35, label: 'Average {value}', facet: 'Q' },
   ]);
   const rows = PANES.filter((r) => r.p !== 'R');
-  for (const plots of [renderFigure(s, rows, { gridWidth: 728, document }).panes.map((p) => p.svg!), plotsOf(buildExportSvg(s, rows))]) {
-    expect(plots).toHaveLength(2);
-    expect(baseline(plots[0]!, 'Average 10')).toBeCloseTo(baseline(plots[1]!, 'Average 35'), 5);
-  }
+  const measured = ['P', 'Q'].map((paneFacetValue) => pane.renderPane(s, rows.filter((r) => r.p === paneFacetValue), { width: 400, height: 200, pane: true, paneFacetValue, document }).markerRoom!.measurements!);
+  expect(measured[0]).toHaveLength(1);
+  expect(measured[1]).toHaveLength(1);
+  expect(measured[0]![0]!.key).not.toBe(measured[1]![0]!.key);
 });
 
 for (const count of [2, 3]) {
-  it(`${count} panes: opposite label orders and a local two-line label settle before a ninth measurement`, () => {
+  it(`${count} panes: global labels and differently ordered local labels settle before a ninth measurement`, () => {
     const names = ['P', 'Q', 'R'].slice(0, count);
     const rows = PANES.filter((r) => names.includes(String(r.p)));
     const shared = ['First average\nall rows', 'Second average\nall rows'];
-    const markers = names.flatMap((facet, i) => shared.map((label, j) => ({
-      facet, label, x: i % 2 === 0 ? 10 + j : 11 - j, labelSide: 'right',
-    })));
+    // Identity is the author's entry, not matching text in different facet-only entries.
+    const markers: Array<{ facet?: string; label: string; x: number; labelSide: string }> = shared.map((label, j) => ({ label, x: 10 + j, labelSide: 'right' }));
+    markers.push(...names.map((facet, i) => ({ facet, label: `Side ${facet}`, x: i % 2 === 0 ? 9 : 12, labelSide: 'right' })));
     markers.push({ facet: 'P', label: 'Local median\nP only', x: 10.5, labelSide: 'right' });
     const s = make(markers);
     const capture = vi.spyOn(pane, 'renderPane'); // Calls the real renderer; retain its final inputs for another pass.
     try {
-      const fig = renderFigure(s, rows, { gridWidth: 728, height: 240, document });
+      const fig = renderFigure(s, rows, { gridWidth: 728, height: 240, heightFromModel: true, document });
       const svgs = fig.panes.map((p) => p.svg!);
       const finalCalls = capture.mock.calls.slice(-count);
       expect(finalCalls).toHaveLength(count);

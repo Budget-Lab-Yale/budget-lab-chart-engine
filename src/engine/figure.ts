@@ -1416,22 +1416,40 @@ export function renderFigure(
     // most any one needs, so the rows line up, and rows fitted under `rowsMaxHeight` leave it free.
     let markerRoom: MarkerRoom | undefined;
     if (hp && mayLiftRows(spec)) {
-      // Reserve one shared stack from the union of the panes' needs. Subsequent measurements
-      // can clear authored obstacles or resized bars, but cannot reverse this common order.
-      for (;;) {
+      // Solve the union once, then measure its room once. Shared slots are final: changing
+      // room cannot reorder or re-lift them, so no cross-pane convergence loop is needed.
+      for (let pass = 0; pass < 2; pass++) {
         const rooms = paneValues.flatMap((value, i) => renderPane(spec, paneRowsOf(value), { ...paneOpts(value, i), markerRoom, hooks: undefined, ...(opts.measureOnly ? { measureOnly: () => {} } : {}) }, `p${i}`).markerRoom ?? []);
         if (!rooms.length) break;
         const measurements = rooms.flatMap((r) => r.measurements ?? []);
-        const rises = measurements.length ? sharedMarkerRises(measurements) : undefined;
-        const next: MarkerRoom = { top: Math.max(...rooms.map((r) => r.top)), gap: Math.max(...rooms.map((r) => r.gap)), ...(rises ? { rises } : {}) };
-        const settled = markerRoom != null && next.top === markerRoom.top && next.gap === markerRoom.gap &&
-          Object.entries(rises ?? {}).every(([key, rise]) => rise === markerRoom?.rises?.[key]);
+        const limits = rooms.flatMap((r) => r.limit ?? []);
+        const limit = limits.length ? {
+          budget: Math.min(...limits.map((l) => l.budget)), gaps: Math.max(...limits.map((l) => l.gaps)),
+          top: Math.max(...limits.map((l) => l.top)), gap: Math.max(...limits.map((l) => l.gap)),
+        } : undefined;
+        if (limit) {
+          limit.top = Math.min(limit.top, limit.budget);
+          limit.gap = Math.min(limit.gap, Math.max(0, limit.budget - limit.top) / Math.max(1, limit.gaps));
+        }
+        const rises = pass === 0 && measurements.length ? sharedMarkerRises(measurements) : markerRoom?.rises;
+        let overflow = markerRoom?.overflow ?? false;
+        if (pass === 0 && rises) for (const m of measurements) {
+          const ceiling = m.ceiling == null ? Infinity : m.ceiling + (m.inGap ? limit!.gap : limit!.top) - m.allowance!;
+          if (rises[m.key]! > ceiling) {
+            // A label taller than the available room keeps its standalone bar clearance;
+            // it may extend above the SVG, but never consumes another pixel of row space.
+            const minimum = Math.max(...measurements.filter((a) => a.key === m.key).map((a) => a.rise));
+            rises[m.key] = Math.max(minimum, ceiling);
+            overflow = true;
+          }
+        }
+        const next: MarkerRoom = { top: pass === 0 && rises ? 0 : Math.max(...rooms.map((r) => r.top)), gap: pass === 0 && rises ? 0 : Math.max(...rooms.map((r) => r.gap)), ...(rises ? { rises } : {}), ...(limit ? { limit } : {}), ...(overflow ? { overflow } : {}) };
         markerRoom = next;
         const gaps = hp.order.sectionOf ? new Set(hp.order.categories.map((c) => hp.order.sectionOf!.get(c))).size - 1 : 0;
         if (opts.heightFromModel) markerRoomPx = markerRoom.top + markerRoom.gap * Math.max(0, gaps);
         if (opts.rowsMaxHeight != null) effHeight = rowsHeight(hp.order, opts.rowsMaxHeight - markerRoomPx);
         // Without an automatic top label, retain the historical one-pass room coordination.
-        if (!rises || settled) break;
+        if (!rises) break;
       }
     }
     const panes: FigurePane[] = paneValues.map((value, i) => {
