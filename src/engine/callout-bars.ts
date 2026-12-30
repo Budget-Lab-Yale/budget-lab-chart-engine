@@ -4,8 +4,9 @@
 // Plain px arithmetic over a finite, ordered list, like the rest of placement, so print can repeat it.
 import { calloutGlyphBox } from "./annotation-paint";
 import { BAR_CLEAR } from "./bar-clear";
-import { BAR_CALLOUT_GAP, boxAt, rimOf, shaftAt, type CalloutAnchor, type CalloutForm, type CalloutItem, type CalloutSpot } from "./callout-placement";
+import { BAR_CALLOUT_GAP, CALLOUT_HALO_RIM, boxAt, shaftAt, type CalloutAnchor, type CalloutForm, type CalloutItem, type CalloutSpot } from "./callout-placement";
 import type { PxBox } from "./axes";
+import { TBL } from "./theme";
 
 /** Px between two successive places further out. */
 const STEP = 4;
@@ -23,9 +24,9 @@ const COST_BESIDE = 28;
 /** With a leader. */
 const COST_LEADER = 8;
 
-/** A callout's text wrapped one way, measured for placement at `size` px. */
-export function calloutForm(lines: string[], size: number): CalloutForm {
-  const g = calloutGlyphBox(lines, 0, 0, "middle", size);
+/** A callout's text wrapped one way, measured for placement. */
+export function calloutForm(lines: string[]): CalloutForm {
+  const g = calloutGlyphBox(lines, 0, 0, "middle", TBL.size.annotation);
   return { lines, w: g.x1 - g.x0, up: -g.y0, down: g.y1, rows: lines.length };
 }
 
@@ -51,7 +52,6 @@ export interface OwnBar {
 export function ownBarSpots(c: Omit<CalloutItem, "spots">, bar: OwnBar, forms: CalloutForm[], leader: "always" | "far" | "never", frame: PxBox): CalloutSpot[] {
   const out: CalloutSpot[] = [];
   const { box } = bar;
-  const rim = rimOf(c);
   const mid = (box.x0 + box.x1) / 2;
   const item = c as CalloutItem;
   const inside = (s: CalloutSpot): boolean => {
@@ -79,7 +79,7 @@ export function ownBarSpots(c: Omit<CalloutItem, "spots">, bar: OwnBar, forms: C
         const at = (dx: number, anchor: CalloutAnchor, soft: number): CalloutSpot =>
           slid({ dx, dy: edge + from + away * d, anchor, leader: joined, soft: base + d + soft, form, to: { x: mid - c.x, y: edge } });
         const centred = at(mid - c.x, "middle", joined ? COST_LEADER : 0);
-        if (!inside(centred) && form.w + 2 * rim <= frame.x1 - frame.x0) break;
+        if (!inside(centred) && form.w + 2 * CALLOUT_HALO_RIM <= frame.x1 - frame.x0) break;
         const spots = joined ? [centred] : [centred, at(box.x0 - c.x, "start", COST_FLUSH), at(box.x1 - c.x, "end", COST_FLUSH)];
         out.push(...spots.filter((s) => inside(s) && (!joined || shaftAt(item, s))));
       }
@@ -87,10 +87,10 @@ export function ownBarSpots(c: Omit<CalloutItem, "spots">, bar: OwnBar, forms: C
     for (const side of [1, -1] as const) {
       const edge = (side > 0 ? box.x1 : box.x0) - c.x;
       // Level with the point, held inside the frame, and on the bar's side.
-      const y = Math.min(Math.max(c.y, frame.y0 + form.up + rim), frame.y1 - form.down - rim);
+      const y = Math.min(Math.max(c.y, frame.y0 + form.up + CALLOUT_HALO_RIM), frame.y1 - form.down - CALLOUT_HALO_RIM);
       if (y < box.y0 || y > box.y1) continue;
       for (let d = 0; d <= frame.x1 - frame.x0; d += STEP) {
-        const off = rim + (leader === "never" ? BAR_CLEAR : BESIDE_MIN) + d;
+        const off = CALLOUT_HALO_RIM + (leader === "never" ? BAR_CLEAR : BESIDE_MIN) + d;
         const s: CalloutSpot = {
           dx: edge + side * off, dy: y - c.y, anchor: side > 0 ? "start" : "end", leader: leader !== "never",
           soft: lines + COST_BESIDE + off, form, to: { x: edge, y: y - c.y },

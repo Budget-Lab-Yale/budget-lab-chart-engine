@@ -1,0 +1,68 @@
+// The bar values a chart prints as callouts, kept beside its svg for the live hover, as callout-boxes.ts keeps their
+// boxes. A bar whose value is printed gets no value pill: the printed callout is emphasized in its place.
+import { NUMBER } from "./grouped-values";
+
+interface PrintedValue {
+  cat: string;
+  series: string | undefined;
+  value: number;
+  /** The callout's text, as Plot drew it. */
+  el: Element;
+}
+
+/** What asks for an emphasis: the category under the cursor, or the series picked in the legend. */
+type Source = "cursor" | "legend";
+
+const printed = new WeakMap<Element, { values: PrintedValue[]; on: Map<Source, Set<Element>> }>();
+
+export const setPrintedValues = (svg: Element, values: PrintedValue[]): void => {
+  if (values.length) printed.set(svg, { values, on: new Map() });
+};
+
+/** Whether a callout's `label`, as its author wrote it, prints the value `y` of its point: a `{value}` token, or the
+ *  same number typed out, to the decimals typed. */
+export function printsValue(label: string, y: number): boolean {
+  if (label.includes("{value}")) return true;
+  if (!NUMBER.test(label.trim())) return false;
+  const typed = label.replaceAll(",", "").match(/\d+(?:\.(\d+))?/)!;
+  return Math.abs(Math.abs(y) - Number(typed[0])) <= 0.5 * 10 ** -(typed[1]?.length ?? 0) + 1e-9;
+}
+
+/** Those of a category's `bars` that `picked` takes and whose value is not printed as a callout. The callouts of the
+ *  others it takes are emphasized, with those already emphasized for `source`, until `calmValues`. */
+export function withoutPrinted<T extends { rect: { series: string }; v: number }>(svg: Element, source: Source, cat: string, bars: T[], picked: (bar: T) => boolean = () => true): T[] {
+  const state = printed.get(svg);
+  if (!state) return bars.filter(picked);
+  const on = state.on.get(source) ?? new Set();
+  const left = bars.filter(picked).filter(({ rect, v }) => {
+    const of = state.values.filter((p) => p.cat === cat && p.value === v && (p.series === undefined ? bars.length === 1 : p.series === rect.series));
+    for (const p of of) on.add(p.el);
+    return !of.length;
+  });
+  state.on.set(source, on);
+  paint(state);
+  return left;
+}
+
+export function calmValues(svg: Element, source: Source): void {
+  const state = printed.get(svg);
+  if (state?.on.delete(source)) paint(state);
+}
+
+/** How far the chart's other printed values fade while a category is hovered: their bars do not, so they stay readable. */
+const HOVER_FADE = "0.45";
+
+/** Bolder, as the hovered category's name is, and the chart's other printed values faded: under the cursor to
+ *  HOVER_FADE, and for a series picked in the legend as far as the legend fades the other series' bars. */
+function paint({ values, on }: { values: PrintedValue[]; on: Map<Source, Set<Element>> }): void {
+  const lit = new Set([...on.values()].flatMap((s) => [...s]));
+  const picked = (on.get("legend")?.size ?? 0) > 0;
+  for (const { el } of values) {
+    const other = lit.size > 0 && !lit.has(el);
+    el.setAttribute("font-weight", lit.has(el) ? "700" : "600");
+    if (other && !picked) el.setAttribute("opacity", HOVER_FADE);
+    else el.removeAttribute("opacity");
+    el.classList.toggle("tbl-dimmed", other && picked);
+    if (!el.classList.length) el.removeAttribute("class");
+  }
+}

@@ -1,5 +1,6 @@
 // Legend-highlight value pills on categorical charts.
 import { TOTAL_SERIES_KEY } from "../series-keys";
+import { calmValues, withoutPrinted } from "../printed-values";
 import { spreadLabelYs, staggerBarLabels } from "./layout-math";
 import {
   COORD_NS,
@@ -130,6 +131,7 @@ export function attachHighlightPills(
   function render(): void {
     const active = lastActive;
     while (g.firstChild) g.removeChild(g.firstChild);
+    calmValues(svgEl, "legend");
     // No highlight = nothing pinned/hovered → no pills. (Selecting EVERY series still shows pills:
     // "all selected" is a deliberate state, distinct from "none selected".)
     if (!active || active.size === 0) {
@@ -186,10 +188,9 @@ export function attachHighlightPills(
     for (const [category, rects] of rectsByCat) {
       if (category === suppressedCat) continue;
       const vals = valByCat.get(category);
-      const valid = rects
-        .filter((r) => active.has(r.series))
+      const valid = withoutPrinted(svgEl, "legend", category, rects
         .map((rect) => ({ rect, v: vals?.get(rect.series) }))
-        .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>;
+        .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>, (x) => active.has(x.rect.series));
       if (!valid.length) continue;
       if (opts.horizontal) {
         // Categories on Y: stacked → segment center; single/grouped → just past the bar tip,

@@ -1,5 +1,6 @@
 // Band-axis (bar / stacked / waterfall) hover: the crosshair with its card, and the coordinated
 // echo cursor.
+import { calmValues, withoutPrinted } from "../printed-values";
 import { TBL } from "../theme";
 import { categoryText } from "../../spec/section-key";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
@@ -666,6 +667,7 @@ export function attachSecondaryBandCursor(
   return (category: string | null, active = false): void => {
     while (g.firstChild) g.removeChild(g.firstChild);
     accenter?.restore();
+    calmValues(svgEl, "cursor");
     if (category == null) {
       g.setAttribute("opacity", "0");
       return;
@@ -706,10 +708,10 @@ export function attachSecondaryBandCursor(
       // showPills: false (chrome.valuePills) suppresses only the per-series value pills below — the
       // shaded row region and the accented Y-axis label (above) still render, mirroring
       // chrome.tooltip's "hit-testing and the band/point highlight are untouched" contract.
+      const valid = withoutPrinted(svgEl, "cursor", category, (rectsByCat.get(category) ?? [])
+        .map((rect) => ({ rect, v: vals.get(rect.series) }))
+        .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>);
       if (opts.showPills !== false) {
-        const valid = (rectsByCat.get(category) ?? [])
-          .map((rect) => ({ rect, v: vals.get(rect.series) }))
-          .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>;
         for (const x of valid) {
           const cy = x.rect.y + x.rect.h / 2;
           if (opts.isStacked) {
@@ -746,9 +748,9 @@ export function attachSecondaryBandCursor(
         addCoordCategoryHighlight(g, doc, svgEl, mt + plotH, region.centre, category, detectBandLabelMode(svgEl, mt + plotH), ys);
       }
     }
-    const valid = (rectsByCat.get(category) ?? [])
+    const valid = withoutPrinted(svgEl, "cursor", category, (rectsByCat.get(category) ?? [])
       .map((rect) => ({ rect, v: vals?.get(rect.series) }))
-      .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>;
+      .filter((x) => x.v != null && !Number.isNaN(x.v)) as Array<{ rect: CatRect; v: number }>);
     // Pill color: prefer the bar's ACTUAL rendered fill (category_colors/bar_color/mono/dim),
     // falling back to the series' legend color.
     const colorFor = (s: string) => opts.colors?.get(s) || COORD_LABEL_DARK;

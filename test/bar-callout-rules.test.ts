@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
 //
-// A callout's `fontSize` and `halo`, and callouts on vertical grouped bars: everything that measures a callout
-// uses its own size and halo, and each series' bar is a slot of its own. Live and in the PNG export.
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+// Callouts on bars: their ink on and off the bars, each series' bar of a group as a slot of its own, marker and band
+// labels in the way, values left out where one has no room, and the hover of a printed value. Live and in the PNG export.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { renderChart, renderFigure } from "../src/engine/index";
 import { buildExportSvg } from "../src/embed/export-png";
-import { calloutBoxesOf } from "../src/engine/callout-boxes";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { computeChartHeight } from "../src/engine/live/chart-body";
-import { GROUPED_VALUES, isBarValue } from "../src/engine/grouped-values";
+import { isBarValue } from "../src/engine/grouped-values";
+import { attachHighlightPills, attachSecondaryBandCursor } from "../src/engine/crosshair";
+import { cardInk } from "../src/engine/callout-ink";
+import { cutBarWarnings } from "../src/engine/figure";
+import { printsValue } from "../src/engine/printed-values";
 import { validateSpec } from "../src/spec/validate";
 import type { ChartSpec } from "../src/spec/types";
 import type { TidyRow } from "../src/data/index";
-import { barRects, boxesMeet, chartOf, labelBox, leaders, segMeetsBox, textBox, type Box } from "./helpers/callout-geometry";
+import { barRects, boxesMeet, chartOf, labelBox, leaders, textBox, type Box } from "./helpers/callout-geometry";
 
 const realGetContext = HTMLCanvasElement.prototype.getContext;
 beforeAll(() => {
@@ -55,121 +58,56 @@ const FORMS: Array<[string, (k: Spec) => Spec, TidyRow[]]> = [
   ["dumbbell", (k) => bar([{ x: "G1", series: "a", label: "Label", ...k }], { chartType: "dumbbell", columns: { category: "c", series: "s", value: "v" } }), G],
 ];
 
-describe("fontSize and halo", () => {
-  it("at their defaults draw what a callout without them draws, on every chart type", () => {
+describe("a callout's ink and halo", () => {
+  const NAVY = "#00356B";
+  const print = (chart: Element, label: string): [string | null, string | null] => [attr(chart, label, "fill"), attr(chart, label, "stroke")];
+
+  it("has no size or halo of its own to set", () => {
+    const errors = (k: Spec): string[] => validateSpec({ ...bar([{ x: "B", y: 6, label: "Six", ...k }]), data: "d.csv" }).errors ?? [];
+    expect(errors({})).toEqual([]);
+    for (const k of [{ fontSize: 11 }, { halo: false }, { nonsense: 1 }]) expect(errors(k).join(), JSON.stringify(k)).toContain(Object.keys(k)[0]);
     for (const [name, spec, rows] of FORMS) {
-      const [plain, keyed] = [both(spec({}), rows), both(spec({ fontSize: 11, halo: true }), rows)];
+      const [plain, keyed] = [both(spec({}), rows), both(spec({ fontSize: 20, halo: false }), rows)];
       plain.forEach((c, i) => expect(keyed[i]!.outerHTML === c.outerHTML, name).toBe(true));
     }
   });
 
-  it("set the drawn size and drop the halo, on every chart type", () => {
-    for (const [name, spec, rows] of FORMS) {
-      for (const size of [6, 24]) {
-        for (const chart of both(spec({ fontSize: size, halo: false }), rows)) {
-          expect(attr(chart, "Label", "font-size"), name).toBe(String(size));
-          expect(attr(chart, "Label", "stroke"), name).toBeNull();
-        }
-      }
+  it("over a bar has no halo, and keeps its author's colour only where that reads", () => {
+    const at = (color: string | undefined, fill: string): Spec => bar([{ x: "B", y: 6, label: "Six", position: "below", ...(color ? { color } : {}) }], { bar_color: fill });
+    for (const [color, fill, ink] of [
+      ["#FFFFFF", NAVY, "#FFFFFF"],
+      ["#FFC63D", NAVY, "#FFC63D"],
+      ["#1A1A2E", NAVY, "#FFFFFF"],
+      // Its darker shade reads on the bar where it does not itself.
+      ["#E69F00", "#FFF3D0", "#985E00"],
+      [undefined, NAVY, "#FFFFFF"],
+    ] as const) for (const chart of both(at(color, fill), ONE)) expect(print(chart, "Six"), `${color} on ${fill}`).toEqual([ink, null]);
+    expect(calloutInkWarnings(at("#FFFFFF", NAVY) as unknown as ChartSpec, ONE)).toEqual([]);
+    expect(calloutInkWarnings(at("#1A1A2E", NAVY) as unknown as ChartSpec, ONE).join()).toContain("so it is drawn in #FFFFFF");
+  });
+
+  it("put inside its bar by the engine is white or the heading colour, with no halo", () => {
+    for (const [fill, ink] of [[NAVY, "#FFFFFF"], ["#F2D479", "#1A1A2E"]] as const) {
+      for (const chart of both(bar([{ x: "B", y: 6, label: "Six", color: "#B8302C" }], { bar_color: fill, yAxisPolicy: { min: 0, max: 6 } }), ONE)) expect(print(chart, "Six")).toEqual([ink, null]);
     }
   });
 
-  it("the hover's box is the label's own, at every size, with its halo or without", () => {
-    for (const [name, spec, rows] of FORMS) {
-      for (const k of [{ fontSize: 24 }, { fontSize: 7, halo: false }]) {
-        const svg = live(spec(k), rows);
-        const drawn = labelBox(svg, "Label");
-        const rim = "halo" in k ? 0 : 1.5;
-        // One laid out against its bar counts its halo more than once along its lines, and not across them; on a
-        // horizontal chart it stands 0.77px under its row at every size, and Plot shifts text by half a px.
-        const about = (b: Box): boolean => [drawn.x0 - b.x0, b.x1 - drawn.x1, drawn.y0 - b.y0, b.y1 - drawn.y1].every((d) => d > -1.4 && d < 3 * rim + 1.4);
-        expect(calloutBoxesOf(svg).some(about), `${name} ${JSON.stringify(k)}`).toBe(true);
-      }
+  it("off the bars, a light colour of its author's has no halo and a dark one keeps it", () => {
+    for (const [color, stroke] of [["#FFFFFF", null], ["#E69F00", null], ["#B8302C", "#FFFFFF"]] as const) {
+      for (const chart of both(line([{ x: "3", y: 4, label: "Label", color }]), NUM)) expect(print(chart, "Label")).toEqual([color, stroke]);
     }
   });
 
-  it("the value axis makes the room a large callout needs, and every label clears the bars by 4px", () => {
-    const top = (chart: Element): number => barRects(chart)[0]!.y0;
-    const at = (size: number, label = "Four words of it"): Element[] => both(bar([{ x: "B", y: 6, label, fontSize: size, maxWidth: 20 }], {}), ONE);
-    at(24).forEach((big, i) => {
-      expect(top(big)).toBeGreaterThan(top(at(11)[i]!));
-    });
-    for (const size of [6, 11, 24]) {
-      for (const halo of [true, false]) {
-        for (const chart of both(bar([{ x: "B", y: 6, label: "Six", fontSize: size, halo }]), ONE)) {
-          const b = labelBox(chart, "Six");
-          near(top(chart) - b.y1, 6);
-          expect(barRects(chart).some((r) => boxesMeet(grown(b, 3.5), r))).toBe(false);
-        }
-      }
+  it("off the bars, a series' colour that does not read on white takes its darker shade; the marks and the leader do not", () => {
+    for (const [from, to] of [["#E69F00", "#985E00"], ["#0072B2", "#0072B2"], ["#8856BF", "#8856BF"], ["#2A8B3A", "#2A8B3A"], ["#B8302C", "#B8302C"], ["#CC79A7", "#CC79A7"], ["#7A5230", "#7A5230"], ["#63AAFF", "#0070AF"], ["#B9B9B9", "#666666"]]) expect(cardInk(from!), from).toBe(to);
+    const spec = grouped([{ x: "G1", series: "b", label: "Six" }, { x: "G1", series: "a", label: "Four" }, { x: "G2", series: "b", label: "Hand", dy: 60, connector: true }], { series_colors: { a: "blue", b: "amber" } });
+    for (const chart of both(spec, G)) {
+      expect(print(chart, "Six")).toEqual(["#985E00", "#FFFFFF"]);
+      expect(print(chart, "Four")).toEqual(["#0072B2", "#FFFFFF"]);
+      expect(chart.querySelector('[aria-label="vector"] [stroke="#E69F00"]')).not.toBeNull();
+      expect(chart.querySelector('rect[fill="#985E00"]')).toBeNull();
+      expect(chart.querySelector('rect[fill="#E69F00"]')).not.toBeNull();
     }
-  });
-
-  it("a hand-placed label's near edge stays where an 11px one's is, whatever its size", () => {
-    const gap = (k: Spec, y0: "y0" | "y1"): number => labelBox(live(line([{ x: "3", y: 4, label: "Label", dx: 0.001, ...k }]), NUM), "Label")[y0];
-    for (const size of [6, 24]) expect(gap({ fontSize: size }, "y1")).toBeCloseTo(gap({}, "y1"), 1);
-    for (const side of ["above", "below"] as const) {
-      const edge = side === "above" ? "y1" : "y0";
-      expect(gap({ dx: undefined, position: side, fontSize: 24 }, edge)).toBeCloseTo(gap({ dx: undefined, position: side }, edge), 1);
-    }
-  });
-
-  it("a leader starts 2px off the label's own box", () => {
-    for (const size of [6, 11, 24]) {
-      const svg = live(line([{ x: "3", y: 4, label: "Label", dx: 0, dy: 60, connector: true, fontSize: size }]), NUM);
-      const b = labelBox(svg, "Label");
-      const mid = (b.y0 + b.y1) / 2;
-      const [leader] = leaders(svg);
-      // Half of the size plus 2 below the middle line, plus 2.
-      expect(Math.min(leader!.y0, leader!.y1) - mid).toBeGreaterThan(size / 2);
-      expect(Math.min(leader!.y0, leader!.y1) - mid).toBeLessThan(size / 2 + 5);
-      expect(segMeetsBox(leader!, b)).toBe(false);
-    }
-  });
-
-  it("a hand-placed label over a bar keeps its colour, and validate warns by the label's own box", () => {
-    const at = (k: Spec): Spec => bar([{ x: "B", y: 6, label: "Six", position: "below", color: "#FFFFFF", ...k }], { bar_color: "#00356B" });
-    for (const chart of both(at({ halo: false }), ONE)) {
-      expect(attr(chart, "Six", "fill")).toBe("#FFFFFF");
-      expect(attr(chart, "Six", "stroke")).toBeNull();
-    }
-    expect(calloutInkWarnings(at({ halo: false }) as unknown as ChartSpec, ONE)).toEqual([]);
-    // Above the bar's end a small white label is on the card; a large one with a bar behind it is on both.
-    const beside = (size: number): string[] => calloutInkWarnings(bar([{ x: "B", y: 6, label: "Six six six six six six", dx: 0, dy: 10, color: "#FFFFFF", halo: false, fontSize: size }], { bar_color: "#00356B" }) as unknown as ChartSpec, ONE);
-    expect(beside(6)).toEqual([]);
-    expect(beside(24)).toHaveLength(1);
-  });
-
-  it("a label put inside its bar is white or the heading colour and has no halo, with either halo setting", () => {
-    for (const halo of [true, false]) {
-      for (const [fill, ink] of [["#00356B", "#FFFFFF"], ["#F2D479", "#1A1A2E"]]) {
-        for (const chart of both(bar([{ x: "B", y: 6, label: "Six", halo, color: "#B8302C" }], { bar_color: fill, yAxisPolicy: { min: 0, max: 6 } }), ONE)) {
-          expect(attr(chart, "Six", "fill")).toBe(ink);
-          expect(attr(chart, "Six", "stroke")).toBeNull();
-        }
-      }
-    }
-  });
-
-  it("one half on a dark bar keeps its halo, unless halo is false; validate warns of it either way", () => {
-    const at = (k: Spec): Spec => bar([{ x: "B", y: 6, label: "Longer than its own bar is wide by far", dx: 0, dy: -30, fontSize: 24, ...k }], { bar_color: "#00356B" });
-    for (const [k, stroke] of [[{}, "#FFFFFF"], [{ halo: false }, null]] as Array<[Spec, string | null]>) {
-      for (const chart of both(at(k), ONE)) expect(attr(chart, "Longer than its own bar is wide by far", "stroke")).toBe(stroke);
-      expect(calloutInkWarnings(at(k) as unknown as ChartSpec, ONE)).toHaveLength(1);
-    }
-  });
-
-  it("a size that is no number, on a spec that was not validated, draws the usual one", () => {
-    const plain = both(grouped([{ x: "G1", series: "a", label: "Label" }]), G).map((c) => c.outerHTML);
-    for (const fontSize of [NaN, Infinity, -Infinity, 0, -4, "big"]) {
-      expect(both(grouped([{ x: "G1", series: "a", label: "Label", fontSize }]), G).map((c) => c.outerHTML), String(fontSize)).toEqual(plain);
-    }
-  });
-
-  it("fontSize outside 6 to 24, or a halo that is not true or false, is refused", () => {
-    const valid = (k: Spec): boolean => validateSpec({ ...bar([{ x: "B", y: 6, label: "Six", ...k }]), data: "d.csv" }).valid;
-    for (const k of [{ fontSize: 6 }, { fontSize: 24 }, { halo: false }]) expect(valid(k), JSON.stringify(k)).toBe(true);
-    for (const k of [{ fontSize: 5 }, { fontSize: 25 }, { fontSize: "11" }, { halo: "none" }]) expect(valid(k), JSON.stringify(k)).toBe(false);
   });
 });
 
@@ -296,7 +234,7 @@ describe("callouts laid out against bars and the marker and band labels", () => 
   });
 
   it("the review's two markers, one lifted beside the other", () => {
-    const s = grouped([{ x: "G1", y: 7.5, label: "CALL", fontSize: 20, halo: false }], { yAxisPolicy: { min: 0, max: 8 } });
+    const s = grouped([{ x: "G1", y: 7.5, label: "CALL" }], { yAxisPolicy: { min: 0, max: 8 } });
     (s.annotations as Spec).xAxis = [{ x: "G1", label: "LIFTED", labelPosition: "middle", labelDy: 280, labelSide: "middle" }, { x: "G1", label: "TOP" }];
     for (const chart of both(s, G)) for (const l of ["LIFTED", "TOP"]) expect(meets(labelBox(chart, "CALL"), labelBox(chart, l)), l).toBe(false);
   });
@@ -348,7 +286,21 @@ describe("callouts laid out against bars and the marker and band labels", () => 
     expect(meets(c, m)).toBe(false);
   });
 
-  // On its side the label stands at a value, so the callout moves past it.
+  it("one with a label in its place at a pinned end goes inside its bar, not past the label", () => {
+    // Room for it above the label, which stands just over the bar's end.
+    const s = bar([{ x: "G1", y: 4, label: "CALL" }], { yAxisPolicy: { min: 0, max: 10 } });
+    const rows = rowsOf(CSV, ["G1", "", 4], ["G2", "", 9]);
+    const without = both(s, rows);
+    const place = labelBox(without[0]!, "CALL");
+    const first = both({ ...s, annotations: { ...(s.annotations as Spec), xAxis: [{ ...top, labelPosition: "middle" }] } }, rows)[0]!;
+    const lift = (labelBox(first, "MARK").y0 + labelBox(first, "MARK").y1 - place.y0 - place.y1) / 2;
+    const chart = both({ ...s, annotations: { ...(s.annotations as Spec), xAxis: [{ ...top, labelPosition: "middle", labelDy: lift }] } }, rows)[0]!;
+    const [c, own] = [labelBox(chart, "CALL"), barRects(chart).sort((a, b) => a.x0 - b.x0)[0]!];
+    expect(labelBox(chart, "MARK").y1).toBeLessThan(own.y0);
+    expect(c.y0 > own.y0 && c.y1 < own.y1).toBe(true);
+  });
+
+  // On its side the label stands at a value, so no axis makes room before it.
   const side = (chartType: string, xAxis: Spec[], points: Spec[], extra: Spec = {}): Spec =>
     ({ ...bar(points, { orientation: "horizontal", chartType, ...extra }), annotations: { xAxis, points } });
   const EACH = [{ x: "A", y: 4, label: "Four" }, { x: "B", y: 6, label: "CALL" }, { x: "C", y: 5, label: "Five" }];
@@ -370,15 +322,27 @@ describe("callouts laid out against bars and the marker and band labels", () => 
     }
   });
 
-  it("a free horizontal axis grows for it; at a pinned end the callout goes inside its bar", () => {
-    const m = mk({ x: "7.9", labelSide: "left" });
-    const rows = rowsOf(CSV, ["A", "S", 4], ["B", "S", 7.4], ["C", "S", 5]);
-    const at = [{ x: "B", y: 7.4, label: "CALL" }];
-    for (const chart of both(side("bar", [m], at), rows)) expect(labelBox(chart, "CALL").x0 - labelBox(chart, "MARK").x1).toBeGreaterThan(3.4);
-    for (const chart of both(side("bar", [m], at, { yAxisPolicy: { min: 0, max: 8 } }), rows)) {
-      const [c, k, b] = [labelBox(chart, "CALL"), labelBox(chart, "MARK"), barRects(chart)[1]!];
-      expect(meets(c, k)).toBe(false);
-      expect(c.x1).toBeLessThan(b.x1);
+  it("on a horizontal chart the callout goes inside its bar, and past the label only from a bar too short", () => {
+    const at = (label: string, v: number, x: string, extra: Spec = {}): Element[] =>
+      both(side("bar", [mk({ x, labelSide: "left" })], [{ x: "B", y: v, label }], extra), rowsOf(CSV, ["A", "S", 4], ["B", "S", v], ["C", "S", 5]));
+    for (const extra of [{}, { yAxisPolicy: { min: 0, max: 8 } }]) {
+      for (const chart of at("CALL", 7, "7.6", extra)) {
+        const [c, k, b] = [labelBox(chart, "CALL"), labelBox(chart, "MARK"), barRects(chart)[1]!];
+        expect(meets(c, k)).toBe(false);
+        expect(c.x0 > b.x0 && c.x1 < b.x1).toBe(true);
+        expect(attr(chart, "CALL", "stroke")).toBeNull();
+      }
+    }
+    // Too short a bar for the word: past the label.
+    for (const chart of at("CALL", 0.2, "0.5")) {
+      const [c, k] = [labelBox(chart, "CALL"), labelBox(chart, "MARK")];
+      expect(c.x0 - k.x1).toBeGreaterThan(3.4);
+    }
+    // An 18px bar holds one line: a note longer than its bar stays whole, past the label.
+    const words = "Several words of a note";
+    for (const chart of at(words, 0.4, "0.7")) {
+      const [c, k] = [labelBox(chart, words), labelBox(chart, "MARK")];
+      expect(c.x0 - k.x1).toBeGreaterThan(3.4);
     }
   });
 
@@ -403,10 +367,11 @@ describe("a callout beside one that goes inside its bar", () => {
     const cats = ["Bottom 10%", "25th percentile", "Median", "90th percentile"];
     const v = [[7.4, 8.6, 1.2], [5.1, 5.9, 2.8], [3.2, 3.4, 2.6], [4.6, 4.1, 5.8]];
     const rows = rowsOf(CSV, ...cats.flatMap((c, i) => ["a", "b", "c"].map((s, k) => [c, s, v[i]![k]!])));
-    const points = (rows as unknown as Array<Record<string, string>>).map((r) => ({ x: r.c, series: r.s, label: "{value}", value_format: { decimals: 1 } }));
+    const points = (rows as unknown as Array<Record<string, string>>).map((r) => ({ x: r.c, series: r.s, label: r.v!.replace(".", ":") }));
+    // Words, since a chart leaves out values one of which has no such place.
     for (let w = 350; w <= 480; w += 5) {
       const chart = chartOf(live(grouped(points, { yAxisPolicy: { min: 0, max: 8 } }), rows, w));
-      const [c, next, bar] = [labelBox(chart, "7.4"), labelBox(chart, "8.6"), barRects(chart).sort((a, b) => a.x0 - b.x0)[0]!];
+      const [c, next, bar] = [labelBox(chart, "7:4"), labelBox(chart, "8:6"), barRects(chart).sort((a, b) => a.x0 - b.x0)[0]!];
       expect(bar.y0 - c.y1, `at ${w}px`).toBeGreaterThan(3.4);
       expect(boxesMeet(c, next), `at ${w}px`).toBe(false);
     }
@@ -451,22 +416,14 @@ describe("callouts horizontal grouped bars do not draw", () => {
   });
 });
 
-describe("the switch that leaves out values with no room at their own bars", () => {
-  afterEach(() => { GROUPED_VALUES.leaveOut = false; });
+describe("values with no room at their own bars", () => {
   const cats = ["G1", "G2", "G3", "G4", "G5", "G6"];
   const many = rowsOf(CSV, ...cats.flatMap((c, i) => ["a", "b", "c", "d", "e"].map((s, k) => [c, s, 10 + ((i * 7 + k * 5) % 9)])));
   const values = (rows: TidyRow[], more: Spec = {}): Spec[] => (rows as unknown as Array<Record<string, string>>).map((r) => ({ x: r.c, series: r.s, label: "{value}", value_format: { decimals: 1 }, ...more }));
   const texts = (c: Element, re: RegExp): number => [...c.querySelectorAll("text")].filter((t) => re.test(t.textContent ?? "")).length;
   const VALUE = /^\d+\.\d$/;
 
-  it("is off, and then nothing is left out or said", () => {
-    expect(GROUPED_VALUES.leaveOut).toBe(false);
-    for (const c of both(grouped(values(many)), many)) expect(texts(c, VALUE)).toBe(30);
-    expect(calloutInkWarnings(grouped(values(many)) as unknown as ChartSpec, many)).toEqual([]);
-  });
-
-  it("on, leaves out every value where one has no room, says so once, and keeps no axis room for them", () => {
-    GROUPED_VALUES.leaveOut = true;
+  it("are all left out where one has no room, says so once, and keeps no axis room for them", () => {
     const spec = grouped([...values(many), { x: "G2", y: 20, label: "A note" }, { x: "G1", series: "a", label: "By hand", dy: 40 }]);
     const bare = grouped([{ x: "G2", y: 20, label: "A note" }, { x: "G1", series: "a", label: "By hand", dy: 40 }]);
     const [on, without] = [both(spec, many), both(bare, many)];
@@ -478,19 +435,22 @@ describe("the switch that leaves out values with no room at their own bars", () 
     expect(renderChart(spec as unknown as ChartSpec, many, { document, width: 728, height: 400 }).labelWarnings).toEqual(said);
   });
 
-  it("on, draws what it did where every value has its place, past its bar or inside it", () => {
+  it("are all drawn where each has its place, past its bar or inside it", () => {
     for (const extra of [{}, { yAxisPolicy: { min: 0, max: 6 } }]) {
       const spec = grouped(values(G), extra);
-      GROUPED_VALUES.leaveOut = false;
-      const off = both(spec, G).map((c) => c.outerHTML);
-      GROUPED_VALUES.leaveOut = true;
-      expect(both(spec, G).map((c) => c.outerHTML)).toEqual(off);
+      for (const c of both(spec, G)) expect(texts(c, VALUE)).toBe(6);
       expect(calloutInkWarnings(spec as unknown as ChartSpec, G)).toEqual([]);
     }
   });
 
-  it("on, one pane without room empties them all; a hook is called for the drawn layout alone", () => {
-    GROUPED_VALUES.leaveOut = true;
+  it("left out, show as hover pills and never as callouts", () => {
+    const svg = live(grouped(values(many)), many);
+    hover(svg, many, "G2");
+    expect(pills(svg)).toHaveLength(5);
+    expect([...svg.querySelectorAll("text")].filter((x) => VALUE.test(x.textContent!) && !x.classList.contains("tbl-coord-pill-text"))).toEqual([]);
+  });
+
+  it("one pane without room empties them all; a hook is called for the drawn layout alone", () => {
     const rows = [...(G as unknown as Array<Record<string, string>>).map((r) => ({ ...r, f: "p" })), ...(many as unknown as Array<Record<string, string>>).map((r) => ({ ...r, f: "q" }))] as unknown as TidyRow[];
     const s = grouped([...values(G, { facet: "p" }), ...values(many, { facet: "q" })], { columns: { x: "c", series: "s", value: "v", facet: "f" }, small_multiples: { mode: "shared", columns: 2 } }) as unknown as ChartSpec;
     let calls = 0;
@@ -505,5 +465,104 @@ describe("the switch that leaves out values with no room at their own bars", () 
     for (const l of ["{value}", "7.4", "+7.4%", "-1,200", "\u22123", "$4.5B", "Up {value}"]) expect(is(l), l).toBe(true);
     for (const l of ["Peak", "In 2024 it fell", "3 firms"]) expect(is(l), l).toBe(false);
     expect(is("7.4", { series: undefined }) || is("7.4", { dy: 3 }) || is("7.4", { position: "above" })).toBe(false);
+  });
+});
+
+const pills = (svg: Element): string[] => [...svg.querySelectorAll(".tbl-coord-pill-text")].map((x) => x.textContent!);
+const hoverRows = (rows: TidyRow[]) => (rows as unknown as Array<Record<string, string>>).map((r) => ({ _xc: r.c!, series: r.s ?? "", _y: Number(r.v) }));
+/** Puts the cursor on `cat`, as the live chart's coordinated cursor does, and returns the driver. */
+const hover = (svg: SVGSVGElement, rows: TidyRow[], cat: string, more: Spec = {}) => {
+  const of = hoverRows(rows);
+  const drive = attachSecondaryBandCursor(svg, { rows: of, isFaceted: new Set(of.map((r) => r.series)).size > 1, categories: [...new Set(of.map((r) => r._xc))], ...more } as never);
+  drive(cat, true);
+  return drive;
+};
+
+describe("hovering a bar whose value is printed as a callout", () => {
+  /** A callout's weight and fade, by its text. */
+  const look = (svg: Element, label: string): [string | null, string | null, boolean] => {
+    const g = [...svg.querySelectorAll("text")].find((x) => x.textContent === label && !x.classList.contains("tbl-coord-pill-text"))!.parentElement!;
+    return [g.getAttribute("font-weight"), g.getAttribute("opacity"), g.classList.contains("tbl-dimmed")];
+  };
+  const AT_REST = ["600", null, false];
+  const value = (c: string, s: string, more: Spec = {}): Spec => ({ x: c, series: s, label: "{value}", value_format: { decimals: 1 }, ...more });
+
+  it("draws no pill for it, and emphasizes the callout until the hover ends", () => {
+    const svg = live(grouped([value("G1", "a"), value("G1", "b"), value("G2", "b"), { x: "G1", series: "c", label: "Low" }]), G);
+    const before = svg.outerHTML;
+    const drive = hover(svg, G, "G1");
+    // The bar with words alone keeps its pill.
+    expect(pills(svg)).toEqual(["1"]);
+    expect([look(svg, "4.0"), look(svg, "6.0")]).toEqual([["700", null, false], ["700", null, false]]);
+    expect(look(svg, "3.0")).toEqual(["600", "0.45", false]);
+    expect(look(svg, "Low")).toEqual(AT_REST);
+    drive("G2");
+    expect(pills(svg)).toEqual(["5", "5.5"]);
+    expect([look(svg, "4.0")[0], look(svg, "3.0")[0]]).toEqual(["600", "700"]);
+    drive(null);
+    svg.querySelector(".tbl-coord")!.remove();
+    expect(svg.outerHTML).toBe(before);
+  });
+
+  it("does so on a plain bar with no series named, on a horizontal one, and where pills are off", () => {
+    for (const extra of [{}, { orientation: "horizontal" }]) {
+      const svg = live(bar([{ x: "B", label: "6.0", y: 6 }, { x: "A", y: 4, label: "Four words" }], extra), rowsOf(["c", "v"], ["A", 4], ["B", 6], ["C", 5]));
+      const rows = rowsOf(CSV, ["A", "", 4], ["B", "", 6], ["C", "", 5]);
+      const more = { horizontal: "orientation" in extra };
+      hover(svg, rows, "B", more);
+      expect(pills(svg)).toEqual([]);
+      expect(look(svg, "6.0")).toEqual(["700", null, false]);
+      hover(svg, rows, "A", more);
+      expect(pills(svg)).toEqual(["4"]);
+      hover(svg, rows, "B", { ...more, showPills: false });
+      expect(look(svg, "6.0")[0]).toBe("700");
+    }
+  });
+
+  it("does so for a series picked in the legend, fading the other values as their bars fade", () => {
+    const svg = live(grouped([value("G1", "a"), value("G2", "a"), value("G2", "b")]), G);
+    const legend = attachHighlightPills(svg, { rows: hoverRows(G), chartType: "bar", isFaceted: true, categories: ["G1", "G2"] });
+    legend.setActive(new Set(["a"]));
+    expect(pills(svg)).toEqual([]);
+    expect([look(svg, "4.0"), look(svg, "5.0"), look(svg, "3.0")]).toEqual([["700", null, false], ["700", null, false], ["600", null, true]]);
+    legend.setActive(new Set(["b"]));
+    expect(pills(svg)).toEqual(["6"]);
+    legend.setActive(new Set());
+    expect([look(svg, "4.0"), look(svg, "5.0"), look(svg, "3.0")]).toEqual([AT_REST, AT_REST, AT_REST]);
+  });
+
+  it("a callout at another value than its bar's leaves the pill", () => {
+    const svg = live(grouped([value("G1", "a", { y: 5 })]), G);
+    hover(svg, G, "G1");
+    expect(pills(svg)).toEqual(["4", "6", "1"]);
+    expect(look(svg, "5.0")).toEqual(AT_REST);
+  });
+
+  it("tells a printed value from words, to the decimals typed", () => {
+    for (const [label, y, is] of [["{value}", 7.42, true], ["Up {value}", 7.42, true], ["7.4", 7.42, true], ["7.42%", 7.42, true], ["-1,200", -1200, true], ["7.5", 7.42, false], ["Peak", 7.42, false], ["2024", 7.42, false]] as const) expect(printsValue(label, y), label).toBe(is);
+  });
+});
+
+describe("the warning for bars cut by a pinned axis", () => {
+  const warned = (s: Spec, rows: TidyRow[]): string[] => cutBarWarnings(s as unknown as ChartSpec, rows);
+  const START = "the value axis is pinned (yAxisPolicy.";
+
+  it("names the bar and the bound, at either end and on a reversed axis", () => {
+    expect(warned(bar([], { yAxisPolicy: { min: 0, max: 5 } }), ONE)).toEqual([`${START}max: 5) short of the end of this bar, which is cut there: "B" (6)`]);
+    expect(warned(grouped([], { yAxisPolicy: { max: 5 } }), G)).toEqual([`${START}max: 5) short of the end of these bars, which are cut there: "G1" of "b" (6), "G2" of "c" (5.5)`]);
+    expect(warned(bar([], { yAxisPolicy: { min: 5, max: 0 } }), ONE)).toEqual([`${START}min: 5) short of the end of this bar, which is cut there: "B" (6)`]);
+    expect(warned(bar([], { yAxisPolicy: { min: -3 } }), rowsOf(CSV, ["A", "S", -4], ["B", "S", 6]))).toEqual([`${START}min: -3) short of the end of this bar, which is cut there: "A" (-4)`]);
+    expect(warned(grouped([], { chartType: "stacked", yAxisPolicy: { max: 12 } }), G)).toEqual([`${START}max: 12) short of the end of this bar, which is cut there: "G2" (13.5)`]);
+  });
+
+  it("names the pane, and three bars at most", () => {
+    const rows = rowsOf([...CSV, "f"], ...["p", "q"].flatMap((f) => (G as unknown as Array<Record<string, string>>).map((r) => [r.c!, r.s!, r.v!, f])));
+    const s = grouped([], { columns: { x: "c", series: "s", value: "v", facet: "f" }, small_multiples: { mode: "shared" }, yAxisPolicy: { max: 4.5 } });
+    expect(warned(s, rows)).toEqual([`${START}max: 4.5) short of the end of these bars, which are cut there: "G1" of "b", pane "p" (6), "G2" of "a", pane "p" (5), "G2" of "c", pane "p" (5.5) and 3 more`]);
+  });
+
+  it("says nothing of an end on the bound, one with room, a bar's own baseline, a line, or a bound past every value", () => {
+    for (const s of [bar([], {}), bar([], { yAxisPolicy: { min: 0, max: 6 } }), bar([], { yAxisPolicy: { min: 2, max: 8 } }), bar([], { yAxisPolicy: { max: 3 } })]) expect(warned(s, ONE)).toEqual([]);
+    expect(warned(line([], { yAxisPolicy: { min: 0, max: 5 } }), NUM)).toEqual([]);
   });
 });
