@@ -39,7 +39,8 @@ function undrawnCallouts(spec: ChartSpec, points: PointCallout[], series: number
 export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   spec = normalizeSpec(spec);
   const listedTicks = spec.xAxisType === "numeric" && Array.isArray(spec.x_ticks);
-  if (!listedTicks && !(drawsLinesOrDots(spec.chartType) && !valueAxisIsX(spec) && hasTopLabels(spec)) && spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "histogram" && spec.chartType !== "waterfall" && spec.chartType !== "area") return [];
+  const referenceLabels = resolveAnnotations(spec).yAxis.some((m) => m.label);
+  if (!listedTicks && !(drawsLinesOrDots(spec.chartType) && !valueAxisIsX(spec) && (hasTopLabels(spec) || referenceLabels)) && spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "histogram" && spec.chartType !== "waterfall" && spec.chartType !== "area") return [];
   ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
   // A stack prints its net totals unless told not to; a waterfall its levels only when told to.
   const valueLabels = spec.chartType === "stacked" || (spec.chartType === "waterfall" && spec.valueLabels?.show === true);

@@ -78,7 +78,9 @@ import { clampSpanToPinnedX, pinnedXBounds, xPastPinnedBound } from "../spec/x-b
 import { resolveRugTracks, rugHeight } from "../spec/rug";
 import type { MarkerReach } from "./marks/point";
 import { BAND_FILL_OPACITY, rugBlockColor, fitMarkerLabel, wrappedMarkerLabel, bandLabelInwardDx, annotationLabelWidth, FRAME_LABEL_EDGE_PAD, annualBandSpan, barCalloutBlock, annotationDrawnBox, calloutDrawnBox, calloutGlyphBox, calloutLineWidth, letterBoxes, placeLabelCluster, MARKER_LABEL_LINE_GAP, type MarkerLabelFit, type ClusterLabel } from "./annotation-paint";
-import { BAR_CLEAR, baselineUnder, labelOnBarWarning, netDotBars, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
+import { BAR_CLEAR, baselineUnder, labelOnBarWarning, labelOnMarkWarning, netDotBars, overHorizontalBars, paintedBar, type ChartBar } from "./bar-clear";
+import { clearLineLabels } from "./line-label-marks";
+import type { TickScene } from "./tick-marks";
 import { calloutForm, ownBarSpots } from "./callout-bars";
 import { lineEndShift, marginLimit, moveAcross, placeLineLabel, placedByHand, type LineLabelPlace, type LineLabelPlot, type LineLabelRoom } from "./line-label";
 import { reachesStack, stackMarkerLabels, type StackedLabel, type StackLabel } from "./marker-stack";
@@ -377,6 +379,8 @@ export interface AssembleOptions {
   /** A bar, stacked or histogram chart's bars as painted, in svg px. A callout its author placed takes its
    *  ink from those under it. */
   paintedPx?: () => PaintedBox[];
+  /** Data lines, area edges, dots and stems, for horizontal reference labels. */
+  dataMarks?: Pick<TickScene, "marks" | "x" | "clipped">;
   /** The filled marks as painted, in data coordinates. A reference-line or band label takes its ink from those under it. */
   paintedMarks?: () => PaintedMark[];
   /** Draw nothing: place the callouts and report each its author placed over a bar in an ink that falls short (no DOM). */
@@ -752,6 +756,7 @@ export function assemblePlot({
   drawnTexts,
   paintedPx,
   paintedMarks,
+  dataMarks,
   measureOnly,
   xAxisDomain,
   width,
@@ -1895,6 +1900,24 @@ export function assemblePlot({
   //     same as vertical (xAxis) markers (see drawXAxisMarker) so the two axes are consistent;
   //     an explicit marker.color overrides. The label color always matches its line.
   const markerList = yAxisAnn;
+  const offMarks = new Map<number, number>();
+  if (dataMarks && !horizontal && width != null && height != null) {
+    const frame = { x0: effMarginLeft, x1: width - effMarginRight, y0: vMarginTop, y1: height - xOpts.marginBottom };
+    const shown = markerList.flatMap((m, i) => {
+      if (!m.label || keyedInLegend(m)) return [];
+      const { x, dx, dy, anchor, lineAnchor } = lineLabelPlace(m);
+      const at = (x === "left" ? frame.x0 : x === "middle" ? (frame.x0 + frame.x1) / 2 : frame.x1) + dx;
+      const y = (yDomain[0] === yDomain[1] ? (frame.y0 + frame.y1) / 2 : frame.y0 + ((yDomain[1] - m.y) / (yDomain[1] - yDomain[0])) * (frame.y1 - frame.y0)) + dy;
+      const lines = m.label.split("\n");
+      const first = lineAnchor === "top" ? 0.71 : (164 - lines.length * 100) / 200;
+      return [{ m, i, box: annotationDrawnBox(lines, at, y, anchor, lineAnchor ?? "middle", TBL.size.annotation), letters: letterBoxes(lines, at, y + first * TBL.size.annotation, anchor, TBL.size.annotation), held: placedByHand(m) }];
+    });
+    clearLineLabels(shown, { ...dataMarks, yDomain, frame }).forEach((p, j) => {
+      const { m, i, held } = shown[j]!;
+      if (p.shift) offMarks.set(i, p.shift);
+      if (p.covered && !held) measureOnly?.(labelOnMarkWarning("annotations.yAxis", m.label!.replace(/\n/g, " "), paneFacetValue));
+    });
+  }
   markerList.forEach((m, i) => {
     const markerColor = resolveColorOr(m.color, TBL.color.annotationDim);
     // The rule already carries a per-marker className unconditionally, so a keyed yAxis marker needs
@@ -1941,8 +1964,8 @@ export function assemblePlot({
       // baseline; baseDy the small gap; labelDy (+ = UP) nudges. "top" keeps the historical -7 (no
       // lineAnchor) so existing charts render byte-identically.
       const { dx: ownDx, dy, lineAnchor } = lineLabelPlace(m);
-      // Moved along the line where it would stand on a bar.
-      const dx = ownDx + (lineLabels.get(i)?.shift ?? 0);
+      // Moved along the line where it would stand on a bar, line, area edge, dot or stem.
+      const dx = ownDx + (lineLabels.get(i)?.shift ?? 0) + (offMarks.get(i) ?? 0);
       if (drawnTexts && !horizontal) {
         drawnTexts.push({ x: alongPos, y: m.y, box: annotationDrawnBox(m.label.split("\n"), dx, dy, mid ? "middle" : left ? "start" : "end", lineAnchor ?? "middle", TBL.size.annotation) });
       }

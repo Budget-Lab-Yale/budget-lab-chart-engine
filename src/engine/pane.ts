@@ -70,7 +70,7 @@ import type { OverlayTooltipLine } from "./overlays";
 import { PLATE_PAD_PX, drawsOverTicks, firstBarOnBands, tickRoomOf, type TickRoom } from "./tick-room";
 import type { LineLabelRoom } from "./line-label";
 import { paints, resolveColor } from "./palette";
-import { marksUnderLabel, tickMarksRoom, type TickMarks } from "./tick-marks";
+import { marksUnderLabel, tickMarksRoom, type TickMarks, type TickScene } from "./tick-marks";
 import { horizontalRows } from "./horizontal-rows";
 import type { ValueLabelNote } from "./label-ink";
 import { LABEL_AIR_PX, LINE_AIR_PX, labelRoomOf, type LabelPlan, type LabelRoom } from "./label-room";
@@ -2644,6 +2644,12 @@ function assemblePaneResult(
     return marks;
   })();
 
+  const marksScale = ((): TickScene["x"] | null => {
+    if (onItsSide || !drawsLinesOrDots(chartType) || !ann.yAxis.some((m) => m.label)) return null;
+    const band = plainBand({ ...(xOpts.xPlotOpts ?? {}), ...(layers.xScaleOpts ?? {}) });
+    return adapter.xField === "_xc" ? (Array.isArray(band.domain) ? { band } : null) : xAxisDomain && xAxisDomain[1] > xAxisDomain[0] ? { domain: xAxisDomain } : null;
+  })();
+
   // The bars, segments or bins as painted, or a waterfall's steps, in the order drawn: what lies under the text over them.
   const paintedMarks = (): PaintedMark[] => {
     const { rectFill, painted } = layers;
@@ -2666,6 +2672,7 @@ function assemblePaneResult(
     ...(opts.measureOnly ? { measureOnly: classNameSuffix === "probe" ? () => {} : opts.measureOnly } : {}),
     ...(paintedPx ? { paintedPx } : {}),
     ...(layers.rectFill || layers.painted ? { paintedMarks } : {}),
+    ...(marksScale ? { dataMarks: { marks: tickMarks(layers), x: marksScale, clipped: clipMarks } } : {}),
     ...(chartBars.length ? { chartBars } : {}),
     ...(calloutMarks ? { calloutMarks } : {}),
     ...(spec.overlays?.length ? { drawnTexts } : {}),

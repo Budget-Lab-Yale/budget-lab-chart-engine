@@ -1,0 +1,143 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest";
+import { buildExportSvg } from "../src/embed/export-png";
+import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
+import { renderChart } from "../src/engine/index";
+import { mountChart } from "../src/engine/render-live";
+import { clearLineLabels } from "../src/engine/line-label-marks";
+import type { TickScene } from "../src/engine/tick-marks";
+import type { ChartSpec, YAxisMarker } from "../src/spec/types";
+import type { TidyRow } from "../src/data/index";
+import { chartOf, labelBox, linePoints, segMeetsBox } from "./helpers/callout-geometry";
+
+const LABEL = "Reference threshold";
+const opts = { document, width: 728, height: 400 };
+const rows = (values: number[]): TidyRow[] => values.map((v, x) => ({ x: String(x), v: String(v), s: "One" }));
+const covered = rows([1, 1, 1, 1, 1, 1, 1, 1, 5.15, 5.15, 5.15]);
+const spec = (marker: Partial<YAxisMarker> = {}, extra: Partial<ChartSpec> = {}): ChartSpec => ({
+  chartType: "line", xAxisType: "numeric", data: "data.csv", title: "Reference labels", legend: false,
+  columns: { x: "x", value: "v", series: "s" }, yAxisPolicy: { min: 0, max: 10 },
+  annotations: { yAxis: [{ y: 5, label: LABEL, ...marker }] }, ...extra,
+});
+const box = (s: ChartSpec, data = covered) => labelBox(renderChart(s, data, opts).svg, LABEL);
+
+describe("horizontal reference labels clear of data marks", () => {
+  it("moves a covered default left along its line until its halo is 4px clear", () => {
+    const svg = renderChart(spec(), covered, opts).svg;
+    const moved = labelBox(svg, LABEL);
+    const held = box(spec({ labelPosition: "right" }));
+    expect(moved.x1).toBeLessThan(held.x1 - 20);
+    expect(moved.y0).toBe(held.y0);
+    expect(moved.y1).toBe(held.y1);
+    const padded = { x0: moved.x0 - 5.5, x1: moved.x1 + 5.5, y0: moved.y0 - 5.5, y1: moved.y1 + 5.5 };
+    for (const path of linePoints(svg)) for (let i = 1; i < path.length; i++) {
+      const [x0, y0] = path[i - 1]!;
+      const [x1, y1] = path[i]!;
+      expect(segMeetsBox({ x0, y0, x1, y1 }, padded)).toBe(false);
+    }
+  });
+
+  it("leaves a clear default at the explicit default position", () => {
+    const clear = rows(Array(11).fill(1));
+    expect(box(spec(), clear)).toEqual(box(spec({ labelPosition: "right" }), clear));
+  });
+
+  for (const marker of [{ labelPosition: "right" as const }, { labelDx: 0 }, { labelDy: 0 }]) {
+    it(`respects ${Object.keys(marker)[0]}, including zero`, () => {
+      expect(box(spec(marker))).toEqual(box(spec(marker), rows(Array(11).fill(1))));
+      expect(calloutInkWarnings(spec(marker), covered).filter((w) => w.includes("line or dot"))).toEqual([]);
+    });
+  }
+
+  it("stays on its own side and warns once when no stretch is clear", () => {
+    const all = rows(Array(11).fill(5.15));
+    expect(box(spec(), all)).toEqual(box(spec({ labelPosition: "right" }), all));
+    expect(calloutInkWarnings(spec(), all).filter((w) => w.includes(LABEL) && w.includes("line or dot"))).toHaveLength(1);
+  });
+
+  for (const chartType of ["line", "area", "scatter", "dotplot", "dumbbell"] as const) {
+    it(`${chartType}: moves on a categorical axis`, () => {
+      // Keep both endpoints below the label on the left: a 1-to-7 stem would block that space.
+      const data = chartType === "dumbbell" ? covered.flatMap((r) => [r, { ...r, v: Number(r.v) > 5 ? "7" : "2", s: "Two" }]) : covered;
+      const extra = { chartType, xAxisType: "categorical" as const, orientation: "vertical" as const };
+      expect(box(spec({}, extra), data).x1).toBeLessThan(box(spec({ labelPosition: "right" }, extra), data).x1);
+    });
+  }
+
+  it("dumbbell: stays and warns when categorical stems leave no stretch wide enough", () => {
+    const data = covered.flatMap((r) => [r, { ...r, v: "7", s: "Two" }]);
+    const extra = { chartType: "dumbbell" as const, xAxisType: "categorical" as const, orientation: "vertical" as const };
+    expect(box(spec({}, extra), data)).toEqual(box(spec({ labelPosition: "right" }, extra), data));
+    expect(calloutInkWarnings(spec({}, extra), data).filter((w) => w.includes(LABEL) && w.includes("line or dot"))).toHaveLength(1);
+  });
+
+  it("moves on a temporal axis", () => {
+    const data = covered.map((r, i) => ({ ...r, x: `2020-${String(i + 1).padStart(2, "0")}-01` }));
+    const extra = { xAxisType: "temporal" as const };
+    expect(box(spec({}, extra), data).x1).toBeLessThan(box(spec({ labelPosition: "right" }, extra), data).x1);
+  });
+
+  it("uses screen directions on a reversed value axis", () => {
+    const reversed = { yAxisPolicy: { min: 10, max: 0 } };
+    const data = covered.map((r) => ({ ...r, v: Number(r.v) > 5 ? "4.85" : "9" }));
+    expect(box(spec({}, reversed), data).x1).toBeLessThan(box(spec({ labelPosition: "right" }, reversed), data).x1);
+  });
+
+  it("also places legacy yAxisPolicy markers and reports their unresolved collisions", () => {
+    const s = spec({}, { annotations: undefined, yAxisPolicy: { min: 0, max: 10, markers: [{ y: 5, label: LABEL }] } });
+    expect(box(s).x1).toBeLessThan(box(spec({ labelPosition: "right" })).x1);
+    expect(calloutInkWarnings(s, rows(Array(11).fill(5.15))).filter((w) => w.includes(LABEL))).toHaveLength(1);
+  });
+
+  for (const labelSide of ["middle", "bottom"] as const) {
+    it(`keeps the ${labelSide} side when sliding`, () => {
+      const data = covered.map((r) => ({ ...r, v: Number(r.v) > 5 ? (labelSide === "middle" ? "5" : "4.7") : r.v! }));
+      const placed = box(spec({ labelSide }), data);
+      const held = box(spec({ labelSide, labelPosition: "right" }), data);
+      expect(placed.x1).toBeLessThan(held.x1);
+      expect(placed.y0).toBe(held.y0);
+    });
+  }
+
+  it("page and export place a moved label alike at matching chart dimensions", () => {
+    const exported = chartOf(buildExportSvg(spec(), covered));
+    const size = { document, width: Number(exported.getAttribute("width")), height: Number(exported.getAttribute("height")) };
+    const live = renderChart(spec(), covered, size).svg;
+    expect(labelBox(live, LABEL)).toEqual(labelBox(exported, LABEL));
+    expect(labelBox(live, LABEL).x1).toBeLessThan(labelBox(renderChart(spec({ labelPosition: "right" }), covered, size).svg, LABEL).x1);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const unmount = mountChart(container, { spec: spec(), rows: covered, width: size.width, height: size.height });
+    try {
+      expect(labelBox(chartOf(container), LABEL)).toEqual(labelBox(exported, LABEL));
+    } finally {
+      unmount();
+      container.remove();
+    }
+  });
+});
+
+describe("the horizontal search geometry", () => {
+  const label = { box: { x0: 70, x1: 90, y0: 40, y1: 50 }, letters: [{ x0: 72, x1: 88, y0: 42, y1: 48 }], held: false };
+  const scene: Omit<TickScene, "ticks" | "plates"> = {
+    frame: { x0: 0, x1: 120, y0: 0, y1: 100 }, yDomain: [0, 100], x: { domain: [0, 120] }, clipped: true,
+    marks: { paths: [{ points: [[80, 100], [80, 0]], half: 1 }], dots: [] },
+  };
+  it("takes the nearest 2px step, left before right on a tie, with 4px off the stroke", () => {
+    // At -14 the halo's right edge is 76, only 3px from the stroke at 79. -16 leaves 5px.
+    expect(clearLineLabels([label], scene)).toEqual([{ shift: -16, covered: false }]);
+  });
+  it("takes the equally near right position when another label occupies the left", () => {
+    const other = { box: { x0: 52, x1: 68, y0: 40, y1: 50 }, letters: [], held: true };
+    expect(clearLineLabels([label, other], scene)[0]).toEqual({ shift: 16, covered: false });
+  });
+  it("does not fall back to a place with less than 4px clearance", () => {
+    const narrow = { ...scene, frame: { ...scene.frame, x0: 60, x1: 100 }, x: { domain: [60, 100] as [number, number] } };
+    expect(clearLineLabels([label], narrow)).toEqual([{ shift: 0, covered: true }]);
+  });
+  it("does not move for marks in a gap between lines of text", () => {
+    const gap = { ...label, box: { x0: 70, x1: 90, y0: 30, y1: 60 }, letters: [{ x0: 72, x1: 88, y0: 32, y1: 38 }, { x0: 72, x1: 88, y0: 52, y1: 58 }] };
+    const line = { ...scene, marks: { paths: [{ points: [[0, 55], [120, 55]] as Array<[number, number]>, half: 1 }], dots: [] } };
+    expect(clearLineLabels([gap], line)).toEqual([{ shift: 0, covered: false }]);
+  });
+});
