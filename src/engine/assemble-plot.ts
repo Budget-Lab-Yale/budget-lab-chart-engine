@@ -989,6 +989,9 @@ export function assemblePlot({
   // adapter's mapping as it always was.
   const xPinned = pinnedXBounds(spec) != null;
   const bandXs = (b: { start: string; end: string }): [ReturnType<XOpts["markerToX"]>, ReturnType<XOpts["markerToX"]>] | null => {
+    // Grouped bars carry their categories on `fx`, so no x scale holds a band's ends and it draws nothing
+    // (spec/noop-fields.ts): its label takes no row either.
+    if (faceted) return null;
     let x1 = xOpts.markerToX({ x: b.start });
     let x2 = xOpts.markerToX({ x: b.end });
     // Annual data: the band covers its years whole, half a year either side (D2).
@@ -1224,6 +1227,9 @@ export function assemblePlot({
         const relSide = m.labelSide ?? "top";
         const baseDy = relSide === "middle" ? 0 : relSide === "bottom" ? 6 : -7;
         const ly = py + baseDy - (m.labelDy ?? 0);
+        // Off the image, where a pinned axis leaves its line far outside: not seen, so it takes no row.
+        const box = annotationDrawnBox(m.label.split("\n"), 0, ly, "start", "middle", TBL.size.annotation);
+        if (box.y1 < 0 || box.y0 > height!) continue;
         const row = Math.max(0, Math.round((ly - vMarginTop - LABEL_BASE_DY) / LABEL_ROW_H));
         const w = m.label.length * LABEL_CHAR_PX;
         const alongPos = m.labelPosition ?? "right";
