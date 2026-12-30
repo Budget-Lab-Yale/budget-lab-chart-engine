@@ -15,6 +15,7 @@ const FORMAT_RULE = {
     decimals: { type: "integer", minimum: 0, maximum: 10 },
     thousands: { type: "boolean" },
     signColor: { type: "boolean" },
+    showPlus: { type: "boolean" },
     prefix: { type: "string" },
     suffix: { type: "string" },
   },
