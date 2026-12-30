@@ -15,7 +15,6 @@ import { horizontalPanes } from "../spec/facet-groups";
 import { renderChart } from "./index";
 import { resolveAccentColor } from "./palette";
 import { valueLabelWarnings } from "./label-ink";
-import { LISTED_TICKS } from "./axes";
 import { normalizeSpec } from "./util";
 import { resolveColumns } from "../spec/columns";
 
@@ -37,7 +36,7 @@ function undrawnCallouts(spec: ChartSpec, points: PointCallout[], series: number
 /** The chart in its opening view, as wide as the default PNG export draws it and as tall as the page does. */
 export function calloutInkWarnings(spec: ChartSpec, rows: TidyRow[]): string[] {
   spec = normalizeSpec(spec);
-  const listedTicks = LISTED_TICKS.thin !== "off" && spec.xAxisType === "numeric" && Array.isArray(spec.x_ticks);
+  const listedTicks = spec.xAxisType === "numeric" && Array.isArray(spec.x_ticks);
   if (!listedTicks && spec.chartType !== "bar" && spec.chartType !== "stacked" && spec.chartType !== "histogram" && spec.chartType !== "waterfall") return [];
   ({ spec, rows } = applyViewState(spec, rows, defaultViewState(spec)));
   // A stack prints its net totals unless told not to; a waterfall its levels only when told to.

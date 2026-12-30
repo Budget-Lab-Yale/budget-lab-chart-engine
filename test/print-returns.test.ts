@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 //
 // A marker label lifted from the middle or bottom of the plot is a text the engine's own labels and carried lines keep
-// off; ticks along a numeric axis are thinned from their values; and listed ticks can be thinned behind a switch.
-import { afterEach, describe, expect, it } from "vitest";
+// off; ticks along a numeric axis are thinned from their values; and listed ticks whose labels would touch give way to the first and the last.
+import { describe, expect, it } from "vitest";
 import { buildExportSvg } from "../src/embed/export-png";
-import { LISTED_TICKS, keepTickLabelsInside, listedTicksShown, measuredLabelWidth } from "../src/engine/axes";
+import { keepTickLabelsInside, listedTicksShown, measuredLabelWidth } from "../src/engine/axes";
 import { calloutInkWarnings } from "../src/engine/callout-ink-warnings";
 import { renderChart, renderFigure } from "../src/engine/index";
 import type { TidyRow } from "../src/data/index";
@@ -189,39 +189,45 @@ describe("tick labels clear by 8px wherever Plot draws them", () => {
 });
 
 describe("listed ticks whose labels would touch", () => {
-  afterEach(() => { LISTED_TICKS.thin = "off"; });
   const ROWS = rowsOf("x,v", ["0,1", "10,3"]);
   const LONG = numeric({ x_ticks: [0, 5, 10], x_value_suffix: " thousand households of two people in the state" });
   const draw = (s: ChartSpec, width = 728) => renderChart(s, ROWS, { document, width, height: 300 });
 
-  it("stay as they were with the switch off, and nothing is said", () => {
-    expect(LISTED_TICKS.thin).toBe("off");
-    expect(ticksOf(draw(LONG).svg)).toEqual([0, 5, 10]);
-    expect(calloutInkWarnings(LONG, ROWS)).toEqual([]);
-  });
-
-  it.each(["even", "ends"] as const)("under %s lose the middle ones, and a warning names them", (rule) => {
-    LISTED_TICKS.thin = rule;
+  it("lose the ones that touch an end, and a warning names them", () => {
     const d = draw(LONG);
     expect(ticksOf(d.svg)).toEqual([0, 10]);
     expect(d.labelWarnings).toEqual(['x_ticks: the label "5 thousand households of two people in the state" would touch the others: not drawn']);
     expect(ticksOf(draw(LONG, 430).svg)).toEqual([0]);
     const narrower = numeric({ x_ticks: [0, 2, 4, 6, 8, 10], x_value_suffix: " thousand households of two people" });
-    expect(ticksOf(buildExportSvg(narrower, ROWS))).toEqual(rule === "even" ? [0, 6, 10] : [0, 4, 10]);
+    expect(ticksOf(buildExportSvg(narrower, ROWS))).toEqual([0, 4, 10]);
     expect(calloutInkWarnings(narrower, ROWS)).toHaveLength(1);
   });
 
-  it.each(["even", "ends"] as const)("under %s a list that fits is untouched", (rule) => {
+  it("are all drawn where they fit, and nothing is said", () => {
     const s = numeric({ x_ticks: [0, 2.5, 7, 10], x_value_suffix: " miles" });
-    const off = draw(s).svg.outerHTML;
-    LISTED_TICKS.thin = rule;
-    const on = draw(s);
-    expect(on.svg.outerHTML).toBe(off);
-    expect(on.labelWarnings ?? []).toEqual([]);
+    const d = draw(s);
+    expect(ticksOf(d.svg)).toEqual([0, 2.5, 7, 10]);
+    expect(d.labelWarnings ?? []).toEqual([]);
+    expect(calloutInkWarnings(s, ROWS)).toEqual([]);
   });
 
-  it.each(["even", "ends"] as const)("under %s panes side by side keep the same ones", (rule) => {
-    LISTED_TICKS.thin = rule;
+  it("are thinned to a wider step only where the rest still touch", () => {
+    const s = (over: object) => numeric({ x_value_suffix: " thousand households", ...over });
+    const six = s({ x_ticks: [0, 2, 4, 6, 8, 10] });
+    expect(ticksOf(draw(six).svg)).toEqual([0, 2, 4, 6, 10]);
+    expect(ticksOf(draw(six, 430).svg)).toEqual([0, 4, 10]);
+    expect(ticksOf(draw(s({ x_ticks: [0, 1, 3, 5, 7.5, 10] })).svg)).toEqual([0, 3, 5, 7.5, 10]);
+  });
+
+  it("from the data keep the first and last too, without a warning", () => {
+    const rows = rowsOf("x,v", ["0,1", "2,1", "4,2", "6,2", "8,1", "10,3"]);
+    const s = numeric({ x_ticks: "data", x_value_suffix: " thousand households" });
+    const d = renderChart(s, rows, { document, width: 728, height: 300 });
+    expect(ticksOf(d.svg)).toEqual([0, 2, 4, 6, 10]);
+    expect(d.labelWarnings ?? []).toEqual([]);
+  });
+
+  it("in panes side by side are the same ones", () => {
     const s = numeric({ x_ticks: [0, 5, 10], columns: { x: "x", value: "v", facet: "p" }, small_multiples: { columns: 2, mode: "shared" } });
     const rows = rowsOf("x,v,p", ["0,1,One", "10,3,One", "0,2,Two", "10,1,Two"]);
     for (let n = 0; n < 40; n += 2) {
@@ -230,16 +236,12 @@ describe("listed ticks whose labels would touch", () => {
     }
   });
 
-  it("keep the first and last while those two fit, by either rule", () => {
+  it("keep the first and last while those two fit, and drop the ones that touch them", () => {
     const apart = (px: number) => (some: number[]) => some.every((n, i) => i === 0 || n - some[i - 1]! >= px);
-    for (const rule of ["even", "ends"] as const) {
-      expect(listedTicksShown([0, 1, 2, 3, 4], apart(1), rule)).toEqual([0, 1, 2, 3, 4]);
-      expect(listedTicksShown([0, 1, 2, 3, 4], apart(2), rule)).toEqual([0, 2, 4]);
-      expect(listedTicksShown([0, 1, 2], () => false, rule)).toEqual([0]);
-    }
+    expect(listedTicksShown([0, 1, 2, 3, 4], apart(1))).toEqual([0, 1, 2, 3, 4]);
+    expect(listedTicksShown([0, 1, 2, 3, 4], apart(2))).toEqual([0, 2, 4]);
+    expect(listedTicksShown([0, 1, 2], () => false)).toEqual([0]);
     const uneven = [-1, 0, 1, 2, 3, 4];
-    const kept = (rule: "even" | "ends") => listedTicksShown(uneven, apart(2), rule).map((i) => uneven[i]);
-    expect(kept("even")).toEqual([-1, 4]);
-    expect(kept("ends")).toEqual([-1, 2, 4]);
+    expect(listedTicksShown(uneven, apart(2)).map((i) => uneven[i])).toEqual([-1, 2, 4]);
   });
 });
