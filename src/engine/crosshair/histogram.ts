@@ -2,6 +2,8 @@
 import { TBL } from "../theme";
 import { paintedFill } from "../painted-fill";
 import { resolveHatch } from "../hatch";
+import { filledPillInk } from "../pill-ink";
+import type { ChartSpec } from "../../spec/types";
 import { recolourIcons, type IconSpec } from "../icon";
 import { formatBinLabel, type BinLabelOpts } from "../histogram-label";
 import type { HistogramHoverCtx } from "../../spec/hooks";
@@ -52,6 +54,8 @@ export interface HistogramHoverOptions extends CardHooks {
    *  for a temporal x), `series`, and `_y` (bar height). Rows missing either edge are ignored. */
   rows: Array<{ _x0?: number; _x1?: number; _y: number | null; series: string }>;
   colors?: Map<string, string>;
+  /** `series_patterns`: the texture lines a pill's text has to read over too (pill-ink.ts). */
+  patterns?: ChartSpec["series_patterns"];
   seriesLabels?: Record<string, string>;
   seriesOrder?: string[];
   yFormat?: (v: number) => string;
@@ -356,7 +360,7 @@ export function attachSecondaryHistogramCursor(
         COORD_PILL_H,
       );
       valid.forEach((x, i) =>
-        addBarPill(svgEl, g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), x.rect.fill ?? colorFor(x.rect.series), weight, "y"),
+        addBarPill(svgEl, g, doc, x.rect.cx, ys[i]!, "middle", yFormat(x.v), filledPillInk(x.rect.fill ?? colorFor(x.rect.series), x.rect.series, x.rect.fill, opts.patterns), weight, "y"),
       );
     }
 

@@ -1141,7 +1141,7 @@ between them.
 |---|---|---|
 | `waterfall.colors.increase` | color | Fill of a `delta` or `branch` step whose value is zero or more. Default `blue`. |
 | `waterfall.colors.decrease` | color | Fill of a `delta` or `branch` step whose value is below zero. Default `red`. |
-| `waterfall.colors.total` | color | Fill of a `total` step (the start, end and any subtotal levels). Default `grey`, on screen and in the PNG export; its value label and its hover pill's text take the same colour. |
+| `waterfall.colors.total` | color | Fill of a `total` step (the start, end and any subtotal levels). Default `grey`, on screen and in the PNG export; its value label and its hover pill's text take the same colour, or its darker shade where it is too light to read as text. |
 | `waterfall.connectors` | boolean | Dotted lines joining each bar to the next. Default `true`; `false` draws none. |
 | `waterfall.connectorColor` | color | The connectors' color. Default the dim annotation neutral. |
 
@@ -2548,7 +2548,7 @@ so a consumer stylesheet can target them without depending on presentation attri
 |---|---|---|
 | `tbl-coord-region` | the shaded band/column `<rect>` | every coordinated-cursor chart type except line and area (any x-axis type), which draw `tbl-coord-guide` instead |
 | `tbl-coord-pill` | a value-pill's background `<rect>` | every coordinated-cursor chart type except dumbbell (its coordinated cursor is a pure band echo — no pills) — and on a **waterfall**, one pill per step but a `skip`: signed on a *delta* or `branch` step, its level on a `total` step; a `skip` step gets the shaded region and the axis-label echo but no pill. Also draws the legend-hover/pin value pills on bar, stacked-bar, waterfall and dot-plot. `test/hover-surface-matrix.test.ts` records the waterfall's total and delta steps as separate rows, and `test/waterfall-branch.test.ts` gates the branch step's single pill |
-| `tbl-coord-pill-text` | a value-pill's `<text>` | same as `tbl-coord-pill` |
+| `tbl-coord-pill-text` | a value-pill's `<text>`, in the colour of its bar or series, or that colour's darker shade where it does not read on the pill (a lightness difference under 42). The pill's plate is white at 0.82 opacity, so on a bar, stack, histogram, waterfall or area the colour has to read on the plate over white and over that same fill, the lines of its [texture](#series-textures) included; on a line or dots, over white. Where the pill stands does not matter: amber `#E69F00` prints as `#985E00` in every pill, rose `#CC79A7` as `#9F507D` on a chart of fills and as it is on a line or dots. A net total's is black | same as `tbl-coord-pill` |
 | `tbl-coord-axis-label` | the hovered category's echoed axis-label `<rect>` background | every coordinated-cursor chart type except dumbbell and horizontal bar/stacked/waterfall (which bold the existing axis label instead) — the actively-hovered pane only. On **line/area** it is additionally conditional on there being something to draw: absent `tooltip_x_format` the echo mirrors the pane's x-axis tick rows, so a pane spanning less than a month (a temporal axis ticks on whole months) draws no ticks and no echoed label either, unless `x_ticks` gives it ticks. Setting `tooltip_x_format` draws it regardless, anchored below the plot where there are no tick rows — and where there are, the tick labels the pill covers carry an inline `visibility: hidden` while it shows, removed when the cursor leaves the pane. A **histogram** pane's bin-range echo hides the tick labels it covers the same way, with no field to set; a histogram draws the echo only where the figure coordinates (see `histogram.bin_label`) |
 | `tbl-coord-axis-label-text` | that echoed axis label's `<text>` | same as `tbl-coord-axis-label` |
 | `tbl-coord-guide` | the vertical guide `<line>` | line charts (any x-axis type) and area charts |
@@ -3103,6 +3103,8 @@ label or a callout over bars, the darker shade of a level's label, a flattened l
 every `rgb()` and `hsl()` a browser paints (`none`, a hue in `deg`, `rad`, `grad` or `turn` and fractional
 channels included), and `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()` as the sRGB color they convert to by the CSS
 Color 4 formulas, with each channel cut to sRGB's range: `oklch(40% 0.1 20)` is treated as `#742D31`.
+The darker shade of a translucent color (a callout's, a level's, a hover pill's) is that of the color it makes over white; a
+color at alpha 0 is kept, and its text is not seen.
 `color()` is read in `srgb`, `srgb-linear`, `display-p3`, `a98-rgb`, `prophoto-rgb`, `rec2020`, `xyz`,
 `xyz-d50` and `xyz-d65`. `var()`, `url()`, `color-mix()`, `currentColor`, relative colors and anything with
 `calc()` in it cannot be read: a segment label, treemap label or callout on one of them alone is drawn in

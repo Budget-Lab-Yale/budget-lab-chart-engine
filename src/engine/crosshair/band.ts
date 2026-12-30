@@ -6,6 +6,8 @@ import { categoryText } from "../../spec/section-key";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
 import { ownValue } from "../../spec/own-key";
 import { resolveHatch } from "../hatch";
+import { filledPillInk } from "../pill-ink";
+import type { ChartSpec } from "../../spec/types";
 import { recolourIcons, type IconSpec } from "../icon";
 import type { TotalRow } from "../../spec/bar-stack";
 import type { TooltipHookCtx, BandHoverCtx } from "../../spec/hooks";
@@ -530,6 +532,8 @@ export interface SecondaryBandOptions {
   isFaceted?: boolean;
   categories?: string[];
   colors?: Map<string, string>;
+  /** `series_patterns`: the texture lines a pill's text has to read over too (pill-ink.ts). */
+  patterns?: ChartSpec["series_patterns"];
   seriesLabels?: Record<string, string>;
   seriesOrder?: string[];
   yFormat?: (v: number) => string;
@@ -707,7 +711,7 @@ export function attachSecondaryBandCursor(
       // Pill color: prefer the bar's ACTUAL rendered fill (so a category_colors/bar_color/mono/
       // highlight-dimmed bar gets a matching pill), falling back to the series' legend color.
       const colorFor = (s: string) => opts.colors?.get(s) || COORD_LABEL_DARK;
-      const pillColor = (r: CatRect) => r.fill ?? colorFor(r.series);
+      const pillColor = (r: CatRect) => filledPillInk(r.fill ?? colorFor(r.series), r.series, r.fill, opts.patterns);
       // Accent the hovered category's Y label by bolding + darkening the existing label element
       // (weight/color only, no background pill — the shaded row already provides the emphasis).
       accenter?.accent(category);
@@ -761,7 +765,7 @@ export function attachSecondaryBandCursor(
     // Pill color: prefer the bar's ACTUAL rendered fill (category_colors/bar_color/mono/dim),
     // falling back to the series' legend color.
     const colorFor = (s: string) => opts.colors?.get(s) || COORD_LABEL_DARK;
-    const pillColor = (r: CatRect) => r.fill ?? colorFor(r.series);
+    const pillColor = (r: CatRect) => filledPillInk(r.fill ?? colorFor(r.series), r.series, r.fill, opts.patterns);
     // showPills: false (chrome.valuePills) suppresses only the value pills below — the shaded
     // column region and the accented x-axis category pill (above) still render.
     if (opts.showPills !== false) {

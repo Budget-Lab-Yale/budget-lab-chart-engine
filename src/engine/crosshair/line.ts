@@ -5,7 +5,8 @@ import { readScaleDomain } from "../plot-scale";
 import { isAnnualSeries, formatNumericX } from "../util";
 import type { IconSpec } from "../icon";
 import type { OverlayTooltipLine } from "../overlays";
-import type { XAxisType, ValueAffixes } from "../../spec/types";
+import type { ChartSpec, XAxisType, ValueAffixes } from "../../spec/types";
+import { filledPillInk, pillInk } from "../pill-ink";
 import type { CrosshairHoverCtx } from "../../spec/hooks";
 import { type CardHooks, getSharedTooltip, tooltipOwnership, buildLineTooltipHtml, resolveLineSeriesValues, overlayTooltipRows } from "./card";
 import { spreadLabelYs } from "./layout-math";
@@ -76,6 +77,10 @@ export interface CrosshairOptions extends CardHooks {
    *  (attachSecondaryLineCursor, which shares this options type). NOT the tooltip key's colour —
    *  that comes from `icons`, resolved once so it cannot disagree with the legend. */
   colors?: Map<string, string>;
+  /** The series are drawn as fills (an area), which a pill's text has to read over (pill-ink.ts), with the texture
+   *  lines of `patterns`. */
+  filled?: boolean;
+  patterns?: ChartSpec["series_patterns"];
   /** Short data key → display label. */
   seriesLabels?: Record<string, string>;
   /** Fixed tooltip row order (matches the legend); else data-encounter order. */
@@ -412,6 +417,8 @@ export function attachSecondaryLineCursor(
   const isAnnual = isDate && isAnnualSeries(xs.map((x) => new Date(x)));
 
   const doc = svgEl.ownerDocument;
+  // One ink for a series' pills: an area's has to read over the area too.
+  const pillText = (s: string, color: string): string => (opts.filled ? filledPillInk(color, s, color, opts.patterns) : pillInk(color));
   const g = makeCoordGroup(svgEl);
   const axisRows = makeAxisRows(svgEl, mt + plotH);
   // Tick labels this pane's echo pill is currently covering. Restored at the TOP of every driver
@@ -500,7 +507,7 @@ export function attachSecondaryLineCursor(
       if (opts.showPills !== false) {
         const labelYs = spreadLabelYs(pts.map((p) => toPy(p.v)), COORD_PILL_H, mt, mt + plotH);
         pts.forEach((p, i) => {
-          addCoordPill(g, doc, flip ? gx - 10 : gx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), colors?.get(p.s) || "#666666", weight);
+          addCoordPill(g, doc, flip ? gx - 10 : gx + 10, labelYs[i]!, flip ? "end" : "start", yFormat(p.v), pillText(p.s, colors?.get(p.s) || "#666666"), weight);
         });
       }
     }

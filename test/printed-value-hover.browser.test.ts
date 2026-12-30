@@ -79,6 +79,16 @@ describe.skipIf(!HAS_BROWSER)("hovering a printed value in Chromium", () => {
     await expect.poll(seen).toEqual({ pills: ["5.00"], "4.0": "700 1", "3.0": "600 0.15", Peak: "600 1" });
   });
 
+  it("a pill over an amber bar is written in amber's darker shade, on hover and for a picked series", async () => {
+    const pills = () => page.$$eval("#chart .tbl-coord-pill-text", (ts) => ts.map((t) => `${t.textContent} ${getComputedStyle(t).fill}`));
+    await mount({ ...SPEC, annotations: {} }, ROWS);
+    await page.mouse.move(...(await barAt(0)));
+    await expect.poll(pills).toEqual(["4.00 rgb(0, 114, 178)", "6.00 rgb(152, 94, 0)"]);
+    await page.mouse.click(...(await barAt(1)));
+    await page.mouse.move(790, 690);
+    await expect.poll(pills).toEqual(["6.00 rgb(152, 94, 0)", "3.00 rgb(152, 94, 0)"]);
+  });
+
   it("with valuePills false, the hover and a series picked by a click still emphasize it, and draw no pill", async () => {
     await mount({ ...SPEC, chrome: { valuePills: false } }, ROWS);
     await page.mouse.move(...(await barAt(0)));
