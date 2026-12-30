@@ -21,6 +21,7 @@ import { computeWaterfallSteps, groupThousands, waterfallValueDecimals, domainBo
 import type { WaterfallStep } from "../scales";
 import { valueAxisFormat, type ValueAxisFormat } from "../number-words";
 import { SINGLE_SERIES_KEY } from "../../spec/columns";
+import { hatchedFills } from "../hatch";
 import { categoryLegendTagging } from "../category-legend";
 import type { ChartSpec } from "../../spec/types";
 import { BOLD, boldWidth, centredBelowOffset, firstBaseline, lineCount, verticalInk, verticalOffset, verticalReach, wrapLabel, type LevelLabel, type OuterLabel } from "./outer-label";
@@ -217,7 +218,7 @@ export function buildWaterfallMarks(
       { selector: `g.${CAT_LABEL_CLASS} text`, seriesOrder: [], categoryOrder: categories },
     ],
     dashedNames: new Set<string>(),
-    painted: barSteps.map((s) => ({ cat: s.cat, lo: Math.min(s.base, s.top), hi: Math.max(s.base, s.top), fills: [fillFor(s)] })),
+    painted: barSteps.map((s) => ({ cat: s.cat, lo: Math.min(s.base, s.top), hi: Math.max(s.base, s.top), fills: hatchedFills(undefined, SINGLE_SERIES_KEY, fillFor(s), undefined) })),
     ...(ctx.marginTop != null ? { marginTop: ctx.marginTop } : {}),
     ...(outerLabels.length ? { outerLabels } : {}),
     ...(levels.length ? { levels } : {}),

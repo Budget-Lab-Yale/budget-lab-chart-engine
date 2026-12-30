@@ -81,7 +81,13 @@ describe("a reference-line label on a bar", () => {
 
   it("a white bar is a filled one however its colour is written, and one in currentColor is the page's text colour", () => {
     for (const bar_color of ["#FFFFFF", "#fff", "white"]) expect(both(spec("bar", middle(), { bar_color }), BARS, "Mid"), bar_color).toEqual(DARK);
-    expect(both(spec("bar", middle(), { bar_color: "currentColor" }), BARS, "Mid")).toEqual(WHITE);
+    // A callout there agrees with a label: placed by hand, and laid out (inside the bar, for want of room past it).
+    const byHand = { points: [{ x: "B", y: 4, label: "Mid", dx: 0, dy: 0 }] };
+    for (const a of [middle(), byHand]) expect(both(spec("bar", a, { bar_color: "currentColor" }), BARS, "Mid")).toEqual(WHITE);
+    const inside = spec("bar", { points: [{ x: "B", y: 7, label: "Mid" }] }, { bar_color: "currentColor", yAxisPolicy: { min: 0, max: 7 } });
+    expect(both(inside, BARS, "Mid")).toEqual(WHITE);
+    const step = { chartType: "waterfall", title: "t", xAxisType: "categorical", data: "d.csv", columns: { x: "x", value: "v", kind: "k" }, category_colors: { C: "currentColor" }, annotations: { xAxis: [{ x: "C", label: "Mid", labelPosition: "middle" }] } } as unknown as ChartSpec;
+    expect(both(step, rowsOf("x,v,k", ["A,8,total", "B,4,delta", "C,12,total"]), "Mid")).toEqual(WHITE);
   });
 
   it("a bar that paints nothing is the card: colour and halo kept", () => {

@@ -1053,9 +1053,8 @@ export function assemblePlot({
       const x = m.cat != null ? barAcross({ cat: m.cat, ...(m.slot != null ? { slot: m.slot } : {}), lo: m.lo, hi: m.hi }) : [xAt(m.x0!), xAt(m.x1!)];
       return x && x.every(Number.isFinite) ? [{ ...paint, x0: Math.min(x[0]!, x[1]!), x1: Math.max(x[0]!, x[1]!), y0: a, y1: b }] : [];
     };
-    // A mark in `none` paints nothing, and one in `currentColor` the page's text colour.
-    const drawn = <T extends { fills: string[] }>(marks: T[]): T[] =>
-      marks.filter((m) => !m.fills.includes("none")).map((m) => ({ ...m, fills: m.fills.map((c) => (/^currentcolor$/i.test(c) ? PAGE_INK : c)) }));
+    // A mark in `none` paints nothing.
+    const drawn = <T extends { fills: string[] }>(marks: T[]): T[] => marks.filter((m) => !m.fills.includes("none"));
     const readable = (fills: string[] | null | undefined): string[] | null => (fills?.every((f) => parseCssColor(f)) ? fills : null);
     return (box) => {
       if (layers.paintedBands) {
