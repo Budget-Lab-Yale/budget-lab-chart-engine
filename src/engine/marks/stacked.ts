@@ -6,7 +6,7 @@
 // primary path; horizontal mirrors with barX/swapped channels.
 //
 // Unlike grouped bars (bar.ts), stacked bars use a SINGLE band x-scale with Plot's
-// automatic stacking (one bar per category, segmented by series) — NO `fx` faceting — so
+// stacking (one bar per category, segmented by series) — NO `fx` faceting — so
 // the A6.5 facet chrome does not apply. The exception is a SECTIONED horizontal stack
 // (`columns.section`), which puts its category rows on `fy` like a sectioned bar (see
 // category-band.ts and `rowChannels` below). The generic chrome (gridlines, y-labels, zero
@@ -19,6 +19,7 @@
 // series upward in declaration order; negatives stack downward from 0 in declaration
 // order (first-declared negative just below 0). That is exactly the Style-Guide rule, so
 // we pass NO order/reverse option and rely on data being supplied in declaration order.
+// Gapped stacks use explicit endpoints from that same row-order accumulation, shared with ink.
 import { Plot } from "../vendor";
 import { markerInk } from "../marker-ink";
 import { TBL, TBL_MARGIN_LEFT, TBL_MARGIN_RIGHT, TBL_VALUE_LABEL } from "../theme";
@@ -349,9 +350,27 @@ export function buildStackedMarks(
   // Clip only the segments, as bar.ts does: the net dot and labels stay unclipped so a label is
   // never cut in half. Gated on ctx.clipMarks, so a stack that fits its domain is byte-identical.
   const clipOpt = ctx.clipMarks ? { clip: true as const } : {};
+  // One set of extents for gapped marks AND ink. Compute after ordering and normalization;
+  // zero rows belong at the current positive total, not at the baseline. Keep Plot's original
+  // implicit stack for ungapped charts to preserve their serialized output exactly.
+  const reached = new Map<string, [number, number]>();
+  const spans = new Map<PreparedRow, [number, number]>();
+  for (const r of stackData) {
+    const y = r._y;
+    if (y == null || !Number.isFinite(y)) continue;
+    const cat = (r as unknown as Record<string, unknown>)[catField] as string;
+    const at = reached.get(cat) ?? [0, 0];
+    reached.set(cat, at);
+    const side = y < 0 ? 0 : 1;
+    const from = at[side];
+    at[side] += y;
+    spans.set(r, [Math.min(from, at[side]), Math.max(from, at[side])]);
+  }
+  const lo = (r: PreparedRow): number => spans.get(r)?.[0] ?? NaN;
+  const hi = (r: PreparedRow): number => spans.get(r)?.[1] ?? NaN;
   const stackMark = horizontal
-    ? Plot.barX(stackData, { ...rowChannels(catField), x: "_y", fill: fillChannel, ...clipOpt })
-    : Plot.barY(stackData, { x: catField, y: "_y", fill: fillChannel, ...clipOpt });
+    ? Plot.barX(stackData, { ...rowChannels(catField), ...(segmentGap > 0 ? { x1: lo, x2: hi } : { x: "_y" }), fill: fillChannel, ...clipOpt })
+    : Plot.barY(stackData, { x: catField, ...(segmentGap > 0 ? { y1: lo, y2: hi } : { y: "_y" }), fill: fillChannel, ...clipOpt });
 
   const overlay: unknown[] = [stackMark];
 
@@ -392,17 +411,10 @@ export function buildStackedMarks(
   const valueLabels: ValueLabel[] = [];
   let uniform: ValueLabelLayer["uniform"];
   const segmentBars = (): Array<ValueBar & { row: PreparedRow }> => {
-    const reached = new Map<string, [number, number]>();
     return stackData.flatMap((r, i) => {
-      const y = r._y;
       const cat = (r as unknown as Record<string, unknown>)[catField] as string;
-      if (y == null || !Number.isFinite(y)) return [];
-      const at = reached.get(cat) ?? [0, 0];
-      reached.set(cat, at);
-      const side = y < 0 ? 0 : 1;
-      const from = at[side];
-      at[side] += y;
-      return [{ cat, lo: Math.min(from, at[side]), hi: Math.max(from, at[side]), fills: paintOf(r), row: data[i]! }];
+      const span = spans.get(r);
+      return span ? [{ cat, lo: span[0], hi: span[1], fills: paintOf(r), row: data[i]! }] : [];
     });
   };
   if (netMode === "text" && !pane && !ctx.labelsOut) {
@@ -605,6 +617,7 @@ export function buildStackedMarks(
       overlay,
       ...(hideLabels ? {} : { rowNames: () => rowNames(categories, gutter, catFont, sectioned ? SECTION_LABEL_INDENT : 0) }),
       rectFill,
+      stackSegments: segmentBars,
       dots,
       tagging: [
         { selector: 'g[aria-label="bar"] rect', seriesOrder: rectSeriesOrder, fill: true },
@@ -629,6 +642,7 @@ export function buildStackedMarks(
     underlay: [],
     overlay,
     rectFill,
+    stackSegments: segmentBars,
     dots,
     tagging: [
       { selector: 'g[aria-label="bar"] rect', seriesOrder: rectSeriesOrder, fill: true },
@@ -736,7 +750,6 @@ function buildSegmentLabels(
       .slice()
       .sort((a, b) => (rank.get(a.series) ?? 0) - (rank.get(b.series) ?? 0));
     const posTotal = posSumAbsByCat.get(cat) ?? 0;
-    const negTotal = negSumAbsByCat.get(cat) ?? 0;
     let posCum = 0;
     let negCum = 0;
     for (const r of ordered) {
@@ -750,7 +763,8 @@ function buildSegmentLabels(
         posCum += segValue;
         labelNum = segValue;
       } else {
-        segValue = normalize ? (negTotal ? (Math.abs(y) / negTotal) * 100 : 0) : Math.abs(y);
+        // Both signs use the positive total, exactly as stackData does above.
+        segValue = normalize ? (posTotal ? (Math.abs(y) / posTotal) * 100 : 0) : Math.abs(y);
         mid = -(negCum + segValue / 2);
         negCum += segValue;
         labelNum = normalize ? segValue : y;

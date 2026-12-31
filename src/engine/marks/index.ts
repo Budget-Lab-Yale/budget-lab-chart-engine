@@ -196,6 +196,9 @@ export interface MarkLayers {
   /** The filled marks of a waterfall or an area as painted, for the ink of the text over them. Bars, stacks and bins say
    *  theirs with `rectFill`. */
   painted?: PaintedMark[];
+  /** Stacked marks' full data-space segments, in paint order, before gaps and clipping.
+   *  Gapped marks and their ink consumers share these extents; legacy ungapped ink stays unchanged. */
+  stackSegments?: () => Array<PaintedMark & { row: PreparedRow }>;
   paintedBands?: () => PaintedBands;
   /** Marks painted on top of the chrome (the lines). */
   overlay: unknown[];
@@ -334,7 +337,8 @@ export interface MarkLayers {
    *  Carried here rather than applied as a Plot option because Plot's bar insets are scalars, not
    *  channels (the vendored 0.6.16 coerces `insetTop=+T`), so one inset cannot separate the
    *  interior boundaries while leaving the bar's outer ends alone. assemblePlot applies it as a
-   *  shrink-only geometric pass over `segmentGapSelector`. Absent/0 ⇒ no pass ⇒ byte-identical. */
+   *  geometric pass with a 0.5px positive-extent floor over `segmentGapSelector`.
+   *  The floor can enlarge a sub-0.5px segment. Absent/0 ⇒ no pass ⇒ byte-identical. */
   segmentGap?: number;
   /** The selector matching the segments `segmentGap` applies to. Set alongside it. */
   segmentGapSelector?: string;
