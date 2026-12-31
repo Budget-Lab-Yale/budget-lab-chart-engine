@@ -196,6 +196,9 @@ export interface MarkLayers {
   /** The filled marks of a waterfall or an area as painted, for the ink of the text over them. Bars, stacks and bins say
    *  theirs with `rectFill`. */
   painted?: PaintedMark[];
+  /** Stacked marks' full data-space segments, in paint order, before gaps and clipping.
+   *  Gapped marks and their ink consumers share these extents; legacy ungapped ink stays unchanged. */
+  stackSegments?: () => Array<PaintedMark & { row: PreparedRow }>;
   paintedBands?: () => PaintedBands;
   /** Marks painted on top of the chrome (the lines). */
   overlay: unknown[];

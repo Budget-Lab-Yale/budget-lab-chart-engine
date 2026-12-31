@@ -2000,7 +2000,7 @@ function assemblePaneResult(
     let painted: PaintedBox[] | undefined;
     const paintedBars = (): PaintedBox[] => {
       if (painted) return painted;
-      const { rectFill, seriesColors } = probe ?? buildLayers();
+      const { rectFill, seriesColors, stackSegments } = probe ?? buildLayers();
       const ownColor = (s: string): string | undefined => (seriesColors ?? colors).get(s);
       const f = frameAt(yDomain);
       const gap = chartType === "stacked" ? spec.barStack?.segmentGap ?? 0 : 0;
@@ -2021,7 +2021,10 @@ function assemblePaneResult(
       // Series over series, as the marks are drawn.
       if (binSpan) return painted = seriesNames.flatMap((s) => dataInScope.filter((r) => r.series === s && drawn(r) && r._x0 != null && r._x1 != null).map((r) => box(binPx(+r._x0!), binPx(+r._x1!), 0, r._y as number, r)));
       const part = barSegments();
-      const boxes = dataInScope.flatMap((r) => {
+      const boxes = gap && stackSegments ? stackSegments().flatMap(b => {
+        const at = b.cat == null ? null : acrossOf(b.cat, b.row.series);
+        return at ? [box(at[0], at[1], b.lo, b.hi, b.row)] : [];
+      }) : dataInScope.flatMap((r) => {
         const at = r._xc != null && drawn(r) ? acrossOf(r._xc, r.series) : null;
         return at ? [box(at[0], at[1], ...part(r), r)] : [];
       });
@@ -2674,6 +2677,7 @@ function assemblePaneResult(
       ...at, lo: Math.min(a, b), hi: Math.max(a, b), fills: hatchedFills(spec.series_patterns, r.series, rectFill.of(r), (layers.seriesColors ?? colors).get(r.series)),
       ...(rectFill.opacity != null ? { opacity: rectFill.opacity } : {}),
     });
+    if (layers.segmentGap && layers.stackSegments) return layers.stackSegments().map(b => of(b.row, [b.lo, b.hi], { cat: b.cat }));
     const drawn = dataInScope.filter((r) => Number.isFinite(r._y as number));
     if (chartType === "histogram") return seriesNames.flatMap((s) => drawn.filter((r) => r.series === s && r._x0 != null && r._x1 != null).map((r) => of(r, [0, r._y as number], { x0: +r._x0!, x1: +r._x1! })));
     const part = barSegments();
