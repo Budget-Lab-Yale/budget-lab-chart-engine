@@ -369,6 +369,12 @@ Labels, ticks and bars keep clear of each other:
   not read on the pill, decided once per colour (amber prints `#985E00`; rose darkens where the
   series is drawn as a fill). A translucent colour is judged as it looks over white, for pills,
   callouts and waterfall levels alike. Live only.
+- **Text over a stack with `barStack.segmentGap` takes its ink from the segments as painted.** The
+  ink of a callout, and of a reference-line or band label, was chosen before the gaps were cut, so
+  text over a seam could be white on the card showing through. The gap now counts as card.
+- **A negative segment of a normalized stack is labelled where it is drawn.** Its label was
+  computed against the negative total while the segment is drawn against the positive one: for
+  +100 and -20 it read 100 and stood at -50, where it could be lost; it reads 20 at -10.
 
 ### Upgrading
 - **Callout colour.** One published figure changes, on the page and in the PNG, with no change of
@@ -390,6 +396,8 @@ Labels, ticks and bars keep clear of each other:
   for it.
 - **Hover pills.** The pill text of 34 of 87 published charts changes colour on hover, mostly
   amber to `#985E00`; nothing drawn at rest or in the PNG changes.
+- **Stacks with gaps and normalized negatives** move no golden, and no published spec sets
+  `barStack.normalize` or `barStack.segmentGap`.
 - **Legend chips.** Of the 87 published chart specs, four set `category_colors` or `bar_color`
   and none of them shows a series legend, so none is expected to move (read from the specs).
 - **Ticks, totals, labels on bars** (97 published charts and 22 tables of `budget-lab-charts`,
